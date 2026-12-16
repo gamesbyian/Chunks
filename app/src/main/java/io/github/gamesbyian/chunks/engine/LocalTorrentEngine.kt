@@ -2250,6 +2250,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalAddResult.FetchingMetadata(status)
     }
 
+    /** A saved request, never a verified torrent identity or authority for a command. */
+    @Synchronized
+    internal fun pendingRequest(key: String, token: String, place: String): LocalPendingRequest? {
+        if (!started || token.isBlank() || nativeReviewTokens[key] != token || key !in awaitingMetadata) return null
+        val handle = handles[key] ?: return null
+        val saved = pendingMagnets.saved(key) ?: return null
+        if (saved.saveDirectory.path != place || magnetIdentity(saved.magnet) != key) return null
+        val topics = TorrentMagnetTopics.parse(saved.magnet)
+        val selection = LocalMagnetSelection.parse(saved.magnet) ?: return null
+        synchronized(handles) {
+            if (key !in awaitingMetadata || handles[key] != handle || !handle.isValid ||
+                handle.savePath() != place || nativeReviewTokens[key] != token ||
+                selection != (magnetSelectOnly[key] ?: java.util.BitSet())) return null
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            if (status.hasMetadata()) return null
+            val native = LocalResumeIdentity.read(status.infoHashes)
+            if (native.v1 != key || native.v2 != topics.btmh) return null
+            return LocalPendingRequest(key, topics.btmh, LocalMagnetSelection.describe(selection),
+                key in startWhenMetadataArrives)
+        }
+    }
+
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
     private fun magnetIdentity(magnet: String): String? {
         if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192 ||
@@ -5187,32 +5209,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read only the exact current registration. A calendar change invalidates an open review. */
     @Synchronized
-    internal fun downloadCap(owner: LocalFolderOwner): LocalDownloadCap? {
+    internal fun transferCap(owner: LocalFolderOwner, upload: Boolean = false): LocalTransferCap? {
         val key = owner.identity.legacyLocator()
         val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
         if (owner.token.isBlank() || owner.place.isBlank() || fileRegistration(key, handle) != owner ||
             readVerifiedInfohashes(key) != LocalVerifiedInfohashes(owner.identity, owner.token)) return null
-        return LocalDownloadCap(owner, handle.downloadLimit.coerceAtLeast(0), rateLimits().downloadBytesPerSecond)
+        if (upload) return LocalTransferCap(owner, handle.uploadLimit.coerceAtLeast(0),
+            rateLimits().uploadBytesPerSecond, upload = true)
+        return LocalTransferCap(owner, handle.downloadLimit.coerceAtLeast(0), rateLimits().downloadBytesPerSecond)
     }
 
-    internal fun applyDownloadCap(reviewed: LocalDownloadCap, target: Int, current: () -> Boolean): LocalCapResult {
-        if (target !in 0..LocalDownloadCap.MAX || target % 1024 != 0) return LocalCapResult.REFUSED
+    internal fun applyTransferCap(reviewed: LocalTransferCap, target: Int, current: () -> Boolean): LocalCapResult {
+        if (target !in 0..LocalTransferCap.MAX || target % 1024 != 0) return LocalCapResult.REFUSED
         val owner = reviewed.owner
         val key = owner.identity.legacyLocator()
         val dispatched = synchronized(this) {
-            if (downloadCap(owner) != reviewed || !current()) return LocalCapResult.REFUSED
+            if (transferCap(owner, reviewed.upload) != reviewed || !current()) return LocalCapResult.REFUSED
             if (target == reviewed.bytes) return LocalCapResult.UNCHANGED
             val handle = handles[key] ?: return LocalCapResult.REFUSED
-            handle.downloadLimit = target
+            if (reviewed.upload) handle.uploadLimit = target else handle.downloadLimit = target
             // The synchronous getter follows the setter on libtorrent’s session thread.
-            if (downloadCap(owner)?.bytes != target) return LocalCapResult.UNKNOWN
+            if (transferCap(owner, reviewed.upload)?.bytes != target) return LocalCapResult.UNKNOWN
             handle
         }
         val saved = saveResumeDataFor(key, 3000L, dispatched)
         return synchronized(this) {
-            if (handles[key] !== dispatched || downloadCap(owner)?.bytes != target) return LocalCapResult.UNKNOWN
+            if (handles[key] !== dispatched || transferCap(owner, reviewed.upload)?.bytes != target) return LocalCapResult.UNKNOWN
             val record = if (saved) readStoredResume(key) else null
-            if (record != null && record.downloadLimit.coerceAtLeast(0) == target &&
+            if (record != null && (if (reviewed.upload) record.uploadLimit else record.downloadLimit).coerceAtLeast(0) == target &&
                 LocalResumeIdentity.read(record.infoHashes) == owner.identity && File(record.savePath) == File(owner.place))
                 LocalCapResult.SAVED else LocalCapResult.LIVE
         }

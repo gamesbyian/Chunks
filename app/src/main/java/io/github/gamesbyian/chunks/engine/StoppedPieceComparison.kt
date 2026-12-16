@@ -123,8 +123,24 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (size > LIMIT || source.size > LIMIT || source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
-            targetBytes.size != size || sourceHave.size != source.count || targetHave.size != count ||
+        if (size > LIMIT || targetBytes.size != size) return null
+        return scan(source, sourceBytes, sourceHave, targetBytes, targetHave, cancelled)
+    }
+
+    /** A read-only match has no destination disk evidence and cannot approve reconstruction. */
+    fun donorMatches(source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
+                     targetHave: List<Boolean>, cancelled: () -> Boolean): java.util.BitSet? {
+        if (size > SEARCH_LIMIT || count > SEARCH_PIECES) return null
+        val matches = scan(source, sourceBytes, sourceHave, null, targetHave, cancelled) ?: return null
+        return java.util.BitSet(count).apply { matches.pieces.forEach { set(it) } }
+    }
+
+    private fun scan(
+        source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
+        targetBytes: ByteArray?, targetHave: List<Boolean>, cancelled: () -> Boolean
+    ): Evidence? {
+        if (source.size > LIMIT || source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
+            sourceHave.size != source.count || targetHave.size != count ||
             sourceHave.none { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
         for (i in sourceHave.indices) {
@@ -150,7 +166,7 @@ internal class StoppedPieceComparison private constructor(
         var compatible = 0
         val candidates = mutableListOf<Int>()
         for (i in targetHave.indices) {
-            if (cancelled() || targetHave[i] != matches(targetBytes, i, digest)) return null
+            if (cancelled() || targetBytes != null && targetHave[i] != matches(targetBytes, i, digest)) return null
             val from = start(i)
             val to = end(i)
             if (targetHave[i]) {

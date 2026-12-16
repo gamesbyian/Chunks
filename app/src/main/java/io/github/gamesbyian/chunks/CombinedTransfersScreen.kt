@@ -2573,9 +2573,10 @@ private fun ariaDetailsControls(
         return {
             AriaMetadataReceipt(profile, key.infoHash) { !listing.loading && ownerCurrent(profile) }
             val observed = listing.snapshot?.transfers?.singleOrNull { it.key == key }
-            if (observed != null && observed.metadataPending != true && started == false) {
-                androidx.compose.runtime.key(profile.identityWitness, key) {
-                    AriaHeldSelection(profile, key.infoHash, !listing.loading) { ownerCurrent(profile) }
+            if (observed != null && observed.metadataPending != true && started != null) {
+                androidx.compose.runtime.key(profile.identityWitness, key, started) {
+                    AriaHeldSelection(profile, key.infoHash, !listing.loading, started,
+                        { sources.reload(profile.environment) }) { ownerCurrent(profile) }
                 }
             } else Text("Check metadata in aria2. Chunks cannot start payload from this inventory.")
         }

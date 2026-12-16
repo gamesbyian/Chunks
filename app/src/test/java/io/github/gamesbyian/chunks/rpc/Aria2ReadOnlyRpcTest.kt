@@ -531,6 +531,70 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun linkedPayloadChangesOnlyAfterExactFileReviewAndStopsWithoutReusingStart() = runBlocking {
+        for (case in listOf("ok", "changed", "lost", "after", "busy", "journal", "restart",
+            "allow-overwrite", "bt-remove-unselected-file", "bt-seed-unverified", "check-integrity", "drift")) {
+            val parentId = "c123000000000001"
+            val files = JSONArray()
+            for (i in 1..2) files.put(JSONObject().put("index", i.toString()).put("path", "/fixture/$i")
+                .put("length", "10").put("completedLength", "0").put("selected", (i == 1).toString()))
+            val child = job(gid, "paused", true).put("following", parentId).put("files", files)
+            val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
+            parent.getJSONObject("bittorrent").remove("info")
+            val sibling = job("b123000000000001", "paused", true).put("infoHash", "d".repeat(40))
+            val f = Fixture(child, sibling, fileReply = files)
+            f.stopped.put(parent)
+            f.jobOptions = JSONObject().put("allow-overwrite", "false").put("bt-remove-unselected-file", "false")
+                .put("bt-seed-unverified", "false").put("check-integrity", "true")
+            if (case == "drift") f.afterJobRead = { f.jobOptions!!.put("bt-remove-unselected-file", "true") }
+            f.allocate = 20
+            f.lostReply = case == "lost"
+            val client = Aria2Rpc(endpoint, secret) { address, bytes ->
+                val method = JSONObject(bytes.decodeToString()).getString("method")
+                if (method == "aria2.pause") {
+                    f.allocate = null
+                    f.active = JSONArray()
+                }
+                val reply = f.wire.exchange(address, bytes)
+                if (case == "after" && method == "aria2.unpause") files.getJSONObject(1).put("selected", "true")
+                reply
+            }.AddClient("aria") { true }
+            val grant = requireNotNull(client.reviewHeldSelection(hash))
+            val shown = grant.files(hash)
+            when (case) {
+                "changed" -> files.getJSONObject(1).put("selected", "true")
+                "busy" -> sibling.put("status", "waiting")
+                "restart" -> f.session = "b".repeat(40)
+                "check-integrity" -> f.jobOptions!!.put(case, "false")
+                else -> if (f.jobOptions!!.has(case)) f.jobOptions!!.put(case, "true")
+            }
+            assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
+            kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (case == "journal") throw ClientRefusedException("journal")
+            }) {
+                val outcome = grant.changePayload(shown)
+                when (case) {
+                    "ok" -> {
+                        assertTrue(outcome is ClientOperationOutcome.Verified)
+                        assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
+                        val active = requireNotNull(client.reviewHeldSelection(hash, running = true))
+                        assertTrue(active.changePayload(null) is ClientOperationOutcome.Verified)
+                        assertEquals(listOf("aria2.unpause" to gid, "aria2.pause" to gid), f.writes)
+                    }
+                    "lost", "after" -> {
+                        assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                        assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
+                        assertEquals(listOf("aria2.unpause" to gid), f.writes)
+                    }
+                    else -> {
+                        assertTrue(case, outcome is ClientOperationOutcome.Refused)
+                        assertTrue(f.writes.isEmpty())
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun lostAddReplyBindsGidAndNeverAdoptsAnotherRegistration() = runBlocking {
         val source = ClientAddSource.TorrentFile(
             "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())

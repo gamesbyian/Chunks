@@ -1,6 +1,13 @@
 package io.github.gamesbyian.chunks
 
 import org.junit.Assert.assertNull
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -117,6 +124,30 @@ class NativeNetworkEditTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
         override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    @Test fun savedSlotsRequireReviewAndOneExplicitApply() {
+        val daemon = slots()
+        val editor = ClientNetworkEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeNetworkSettings("Box", "qBittorrent", editor) { daemon.nativeNetwork() }
+                }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Transfer peer limits")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Transfer peer limits").performScrollTo().performClick()
+        val saved = PortableNativeSettings.export(PortableNativeSettings.Client.QBITTORRENT_NETWORK,
+            mapOf("upload_slots_global" to 12L, "peers_global" to 200L))
+        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved overall upload-slot limit: 12").performScrollTo().performClick()
+        rule.onNodeWithText("Set overall upload-slot limit on Box", substring = true).assertExists()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        rule.waitUntil(10_000) { daemon.value.uploadSlotsGlobal?.count == 12L }
+        assertEquals(listOf(NetworkField.UPLOAD_SLOTS_GLOBAL to NetworkTarget.Count(12)), daemon.writes)
     }
 
     @Test fun aPresetShowsBeforeAndAfterAppliesOneVerifiedFieldAtATimeAndGoesBackExactly() {

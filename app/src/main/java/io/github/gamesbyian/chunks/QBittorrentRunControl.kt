@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -11,7 +12,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
-import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
@@ -93,6 +94,9 @@ internal fun QBittorrentRunControl(
             val client = create().client as? QBittorrentClient ?: return@OutlinedButton
             if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !active) }
         }) { Text("Verify and ${kind.label.lowercase()}") }
+        ReportedCapControl(profile, registration, enabled, { latest() }) { change ->
+            dispatch(ProtocolOperationKind.QBITTORRENT_CAP, change)
+        }
         if (!active) ReportedPriorityControl(profile, registration, enabled, { latest() }) { change ->
             dispatch(ProtocolOperationKind.QBITTORRENT_PRIORITY, change)
         }
@@ -117,7 +121,7 @@ private fun ReportedPriorityControl(
     val shown = review
     if (shown == null) {
         Text("Review file priorities on ${profile.label}. Chunks reads the private definition and file list twice. " +
-            "Every file must be Normal or High. Changing priority keeps the job stopped.")
+            "Every file must be selected. Changing priority keeps the job stopped.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!latest() || reading) return@OutlinedButton
             val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
@@ -136,25 +140,90 @@ private fun ReportedPriorityControl(
                 } finally { reading = false }
             }
         }) { Text(if (reading) "Checking files…" else "Review file priorities") }
-        if (failed) Text("Could not verify a stopped Normal or High file list. Check the job in qBittorrent.")
+        if (failed) Text("Could not verify a stopped transfer with all files selected. Check the job in qBittorrent.")
         return
     }
     var index by remember(shown) { mutableIntStateOf(0) }
     val file = shown.files[index]
-    val high = file.priority == ClientFilePriority.HIGH
+    val priority = shown.priority(index)
     Text("File ${index + 1} of ${shown.files.size} · ${file.path}")
-    Text("Current priority · ${if (high) "High" else "Normal"}")
+    Text("Current priority · ${priority.label}")
     OutlinedButton(enabled = index > 0, modifier = touch, onClick = { if (index > 0) index-- }) { Text("Previous file") }
     OutlinedButton(enabled = index < shown.files.lastIndex, modifier = touch,
         onClick = { if (index < shown.files.lastIndex) index++ }) { Text("Next file") }
-    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-        if (review !== shown || !latest() || !RemoteCredentialLock.current(credentials) ||
-            policy != TransferPrivacyPolicyStore.revision || lifecycle != TransferPrivacyRuntime.lifecycleRevision) {
+    for (target in WantedPriority.entries) {
+        if (target == priority) continue
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+            if (review !== shown || index != file.index || !latest() || !RemoteCredentialLock.current(credentials) ||
+                policy != TransferPrivacyPolicyStore.revision || lifecycle != TransferPrivacyRuntime.lifecycleRevision) {
+                review = null
+                return@OutlinedButton
+            }
             review = null
-            return@OutlinedButton
-        }
-        review = null
-        submit { shown.toggle(file.index) }
-    }) { Text("Set this file to ${if (high) "Normal" else "High"}") }
+            submit { shown.set(file.index, target) }
+        }) { Text("Set this file to ${target.label}") }
+    }
     OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Close file review") }
+}
+
+@Composable
+private fun ReportedCapControl(
+    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity,
+    enabled: Boolean, ownerCurrent: () -> Boolean,
+    submit: (suspend () -> ClientOperationOutcome) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(ownerCurrent)
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    val credentials = RemoteCredentialLock.capture()
+    var review by remember(profile, registration, enabled, policy, lifecycle, credentials) {
+        mutableStateOf<QBittorrentClient.CapReview?>(null)
+    }
+    var reading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val touch = Modifier.heightIn(min = 48.dp)
+    fun current() = latest() && RemoteCredentialLock.current(credentials) &&
+        policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    val shown = review
+    if (shown == null) {
+        Text("Review this transfer’s upload limit on ${profile.label}. Chunks reads its private definition to verify both the transfer and the limit.")
+        OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
+            if (!current() || reading) return@OutlinedButton
+            val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
+            if (!client.ownsProfile(profile.id)) return@OutlinedButton
+            reading = true
+            failed = false
+            scope.launch {
+                try {
+                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedCap(registration) }
+                    if (current()) {
+                        review = loaded
+                        failed = loaded == null
+                    }
+                } finally { reading = false }
+            }
+        }) { Text(if (reading) "Checking upload limit…" else "Review upload limit") }
+        if (failed) Text("Could not verify this upload limit. Check the transfer in qBittorrent.")
+        return
+    }
+    var input by remember(shown) { mutableStateOf("") }
+    val limit = input.toLongOrNull()?.takeIf { it in 1..2_097_151L }?.times(1024L)
+    fun apply(target: Long) {
+        if (review !== shown || !current()) return
+        review = null
+        submit { shown.apply(target) }
+    }
+    val value = if (shown.current == 0L) "Unlimited" else "${shown.current} B/s"
+    Text("Current upload limit · $value. This affects only this transfer on ${profile.label}. Chunks checks its private definition before and after applying the change.")
+    OutlinedTextField(input, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) input = it },
+        label = { Text("New upload limit (1–2097151 KiB/s)") }, singleLine = true)
+    OutlinedButton(enabled = enabled && limit != null && limit != shown.current, modifier = touch,
+        onClick = { if (limit != null) apply(limit) }) {
+        Text(if (limit == null) "Apply upload limit" else "Set upload limit to $input KiB/s")
+    }
+    if (shown.current > 0L) OutlinedButton(enabled = enabled, modifier = touch, onClick = { apply(0L) }) {
+        Text("Remove this transfer’s upload limit")
+    }
+    OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Close upload limit review") }
 }

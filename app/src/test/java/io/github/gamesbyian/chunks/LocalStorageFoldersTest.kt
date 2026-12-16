@@ -39,6 +39,15 @@ class LocalStorageFoldersTest {
         val missing = File(temp.root, "absent")
         val choices = LocalDownloadPlaces.existingStorageFolders(second, missing, listOf(first, second, link, first))
         assertEquals(listOf(second, first), choices.map { it.root })
+        for (invalid in listOf(link, missing)) {
+            assertNull(LocalVolumeSpace.read(invalid) { throw AssertionError("Unexpected volume probe") })
+        }
+        assertNull(LocalVolumeSpace.read(first) { LocalVolumeSpace(100, 101) })
+        assertNull(LocalVolumeSpace.read(second) {
+            check(it.renameTo(File(temp.root, "old")))
+            check(it.mkdir())
+            LocalVolumeSpace(100, 10)
+        })
         assertFalse(missing.exists())
         assertFalse(LocalCapPreferenceStore(rule.activity).set(link, 1L))
         assertTrue(first.listFiles()!!.isEmpty())
@@ -66,6 +75,7 @@ class LocalStorageFoldersTest {
                 MaterialTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         LocalStoragePanel(readSpace = { DeviceSpaceSnapshot(10000, 5000, false) },
+                            readVolume = { LocalVolumeSpace(65536, if (it == a) 32768 else 8192) },
                             readAllocated = { LocalAllocatedInventory(null, null, 0, 0, false, false) })
                     }
                 }
@@ -74,9 +84,12 @@ class LocalStorageFoldersTest {
         fun await(label: String) = rule.waitUntil(10000) {
             rule.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        await("Selected volume · 32.0 KiB available")
         await("1.0 KiB in 1 file")
         await("Current advisory limit: 1.0 GiB")
         rule.onNodeWithText("Review External app folder 1").performScrollTo().performClick()
+        await("Selected volume · 8.0 KiB available")
+        await("available volume space · 8.0 KiB")
         await("4.0 KiB in 1 file")
         await("Current advisory limit: 2.0 GiB")
         rule.onNodeWithText("Advanced local device storage").performScrollTo().performClick()

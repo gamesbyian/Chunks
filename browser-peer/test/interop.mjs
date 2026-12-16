@@ -128,7 +128,8 @@ async function exercise() {
         mimeType: 'application/octet-stream',
         buffer: bytes,
       })
-      await p.setInputFiles('#definition', {
+      if (role === 'create') await p.fill('#publicName', 'example.bin')
+      else await p.setInputFiles('#definition', {
         name: 'x.torrent',
         mimeType: 'application/x-bittorrent',
         buffer: def,
@@ -143,6 +144,18 @@ async function exercise() {
     console.log(role, await p.textContent('#status'))
     return p
   }
+  const creator = await page('create', data)
+  assert.equal(await creator.inputValue('#generated'), code)
+  assert.equal(await creator.isVisible('#start'), false)
+  assert.equal(await creator.isDisabled('#tracker'), true)
+  const [torrentDownload] = await Promise.all([creator.waitForEvent('download'), creator.click('#download')])
+  assert.deepEqual(fs.readFileSync(await torrentDownload.path()), def)
+  assert.deepEqual(await creator.evaluate(() => window.ice), [])
+  assert.equal(connects, 0)
+  await creator.click('#stop')
+  assert.equal(await creator.inputValue('#generated'), '')
+  assert.equal(await creator.getAttribute('#download', 'href'), null)
+  await creator.close()
   const offline = await page('verify', data)
   assert.match(await offline.textContent('#status'), /All pieces match/)
   assert.equal(await offline.isVisible('#start'), false)

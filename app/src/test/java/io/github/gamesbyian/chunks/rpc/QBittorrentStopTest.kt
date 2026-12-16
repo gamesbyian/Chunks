@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -10,6 +11,66 @@ import org.junit.Test
 import java.io.IOException
 
 class QBittorrentStopTest {
+    @Test fun uploadLimitRequiresExactRegistrationCapAndSingleDispatch() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
+        for (scenario in listOf("ok", "lost", "ignored", "stale", "changed", "relogin", "journal", "wrongKey")) {
+            var writes = 0
+            var reads = 0
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.3.1")
+                        "torrents/info" -> {
+                            val added = if (scenario == "changed" && reads == 2) 43 else 42
+                            ok("""[{"hash":"${job.locator}","infohash_v1":"","infohash_v2":"${id.v2}",
+                                "state":"stoppedDL","size":32768,"save_path":"/jobs","added_on":$added}]""")
+                        }
+                        "torrents/export" -> ok("").copy(raw = bytes)
+                        "torrents/uploadLimit" -> {
+                            reads++
+                            val value = when {
+                                scenario == "stale" && reads == 2 -> 123
+                                scenario == "ok" && writes > 0 -> 24576
+                                else -> -1
+                            }
+                            val key = if (scenario == "wrongKey" && reads == 2) "a".repeat(40) else job.locator
+                            if (scenario == "relogin" && reads == 2) QBittorrentReadOnlyRpc.Response(403, "")
+                            else ok("""{"$key":$value}""")
+                        }
+                        "torrents/setUploadLimit" -> {
+                            assertEquals("hashes=${job.locator}&limit=24576", requireNotNull(call.body).decodeToString())
+                            writes++
+                            if (scenario == "lost") throw IOException("lost")
+                            ok("")
+                        }
+                        else -> error("Unexpected request")
+                    }
+                })
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (scenario == "journal") throw ClientRefusedException("journal")
+            }) {
+                val review = requireNotNull(client.reviewReportedCap(job))
+                assertEquals(0L, review.current)
+                val result = review.apply(24576)
+                when (scenario) {
+                    "ok" -> assertTrue(result is ClientOperationOutcome.Verified)
+                    "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                    "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
+                    else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
+                }
+                assertTrue(review.apply(24576) is ClientOperationOutcome.Refused)
+            }
+            assertEquals(scenario, if (scenario in setOf("ok", "lost", "ignored")) 1 else 0, writes)
+        }
+    }
+
     @Test fun priorityChangeRechecksTheEntireStoppedRosterAndConsumesOneReview() = runBlocking {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
@@ -17,7 +78,7 @@ class QBittorrentStopTest {
         val id = TorrentMetainfoReader.inspectV2(bytes).identity
         val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
         val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs","download_path":"""""
-        for (scenario in listOf("ok", "lost", "ignored", "stale", "maximum", "journal", "running", "relogin")) {
+        for (scenario in listOf("ok", "lost", "ignored", "stale", "maximum", "wrongHigh", "unknown", "journal", "running", "relogin")) {
             var writes = 0
             var reads = 0
             var expired = false
@@ -42,7 +103,8 @@ class QBittorrentStopTest {
                         "torrents/files" -> {
                             reads++
                             val level = when {
-                                scenario == "maximum" -> 7
+                                scenario == "unknown" -> 3
+                                scenario in setOf("maximum", "wrongHigh") -> if (writes == 0 || scenario == "wrongHigh") 6 else 7
                                 scenario == "stale" && reads > 2 -> 6
                                 scenario == "ok" && writes > 0 -> 6
                                 else -> 1
@@ -52,7 +114,7 @@ class QBittorrentStopTest {
                         "torrents/filePrio" -> {
                             assertEquals(4, reads)
                             assertEquals("POST", call.method)
-                            assertEquals("hash=${job.locator}&id=0&priority=6", requireNotNull(call.body).decodeToString())
+                            assertEquals("hash=${job.locator}&id=0&priority=${if (scenario in setOf("maximum", "wrongHigh")) 7 else 6}", requireNotNull(call.body).decodeToString())
                             writes++
                             if (scenario == "lost") throw IOException("lost")
                             ok("")
@@ -64,19 +126,23 @@ class QBittorrentStopTest {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
                 val review = client.reviewReportedPriorities(job)
-                if (scenario == "maximum") assertNull(review)
+                if (scenario == "unknown") assertNull(review)
                 else {
-                    val result = requireNotNull(review).toggle(0)
+                    val max = scenario in setOf("maximum", "wrongHigh")
+                    val target = if (max) WantedPriority.MAXIMUM else WantedPriority.HIGH
+                    assertEquals(if (max) WantedPriority.HIGH else WantedPriority.NORMAL, requireNotNull(review).priority(0))
+                    assertTrue(review.set(0, review.priority(0)) is ClientOperationOutcome.Refused)
+                    val result = review.set(0, target)
                     when (scenario) {
-                        "ok" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "ok", "maximum" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
-                        "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
+                        "ignored", "wrongHigh" -> assertTrue(result is ClientOperationOutcome.Pending)
                         else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
                     }
-                    assertTrue(review.toggle(0) is ClientOperationOutcome.Refused)
+                    assertTrue(review.set(0, WantedPriority.NORMAL) is ClientOperationOutcome.Refused)
                 }
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "lost", "ignored")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "lost", "ignored", "maximum", "wrongHigh")) 1 else 0, writes)
         }
     }
 

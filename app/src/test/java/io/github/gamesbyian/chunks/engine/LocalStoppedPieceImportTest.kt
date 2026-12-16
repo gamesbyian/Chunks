@@ -115,6 +115,10 @@ class LocalStoppedPieceImportTest {
         val have = listOf(false, true)
         for (v2 in listOf(false, true)) {
             val target = plan(wanted, 32_768, v2)
+            val all = listOf(true, true)
+            assertEquals(java.util.BitSet().apply { set(0) }, target.donorMatches(donor, bytes, all, have) { false })
+            assertNull(target.donorMatches(donor, bytes, all, have) { true })
+            assertNull(target.donorMatches(donor, bytes, all, all) { false })
             val approved = requireNotNull(target.compare(donor, bytes, listOf(true, true), existing, have) { false })
             assertEquals(mapOf(0 to 65_536), approved.shiftedOffsets)
             assertArrayEquals(wanted, target.reconstruct(bytes, existing, have, approved) { false })
@@ -123,6 +127,8 @@ class LocalStoppedPieceImportTest {
                     approved.copy(shiftedOffsets = mapOf(0 to offset))) { false })
             val broken = bytes.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
             // The requested bytes still match, but the rest of the donor's native piece changed.
+            assertNull(target.donorMatches(donor, broken, all, have) { false })
+            assertTrue(requireNotNull(target.donorMatches(donor, broken, listOf(true, false), have) { false }).isEmpty)
             assertNull(target.compare(donor, broken, listOf(true, true), existing, have) { false })
             val missing = requireNotNull(target.compare(donor, broken, listOf(true, false), existing, have) { false })
             assertTrue(missing.pieces.isEmpty())

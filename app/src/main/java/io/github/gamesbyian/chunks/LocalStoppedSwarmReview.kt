@@ -72,7 +72,7 @@ internal object LocalStoppedSwarmReview {
 
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
-                          member: LocalTransferFile? = null, sourceHash: String? = null,
+                          member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null,
                           current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
@@ -86,12 +86,12 @@ internal object LocalStoppedSwarmReview {
             now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
-        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash)
+        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash, verify = verify)
     }
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
-                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null): List<Suggestion>? {
+                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null): List<Suggestion>? {
         val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit)
@@ -165,6 +165,32 @@ internal object LocalStoppedSwarmReview {
             }
             return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
+        fun summarize(results: List<Pair<Job, java.util.BitSet>>): List<Suggestion>? {
+            val ranked = destination.rank(results)
+            val latest = targetMap(true) ?: return null
+            if (latest.have != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
+            val active = latest.inProgress
+            val overlaps = if (active == null) emptyMap() else results.associate { (job, bits) ->
+                val busy = bits.clone() as java.util.BitSet
+                busy.and(active)
+                job to busy.cardinality()
+            }
+            return ranked.map { (job, bytes, additional) ->
+                Suggestion(job, bytes, additional, job.key in related, overlaps[job])
+            }
+        }
+        if (verify != null) {
+            if (!metadataOnly || sourceHash != null || verify.key == key ||
+                verify.size !in 1L..StoppedPieceComparison.LIMIT.toLong() || !valid()) return null
+            val before = sample(engine, verify) ?: return null
+            fun cancelled() = !valid()
+            val payload = LocalPinnedPayloadRead.captureForReview(
+                before.root, before.backing, before.physical, ::cancelled) {}
+            val bits = destination.donorMatches(before.plan, payload, before.have, targetHave, ::cancelled)
+                ?: return null
+            if (!valid() || !before.unchanged(sample(engine, verify))) return null
+            return summarize(listOf(verify to bits).filterNot { it.second.isEmpty })
+        }
         val rows = if (sourceHash == null) {
             engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
                 .filter { it.key != key }
@@ -187,18 +213,7 @@ internal object LocalStoppedSwarmReview {
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* A malformed source does not qualify. */ }
         }
-        val ranked = destination.rank(results)
-        val latest = targetMap(true) ?: return null
-        if (latest.have != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
-        val active = latest.inProgress
-        val overlaps = if (active == null) emptyMap() else results.associate { (job, bits) ->
-            val busy = bits.clone() as java.util.BitSet
-            busy.and(active)
-            job to busy.cardinality()
-        }
-        return ranked.map { (job, bytes, additional) ->
-            Suggestion(job, bytes, additional, job.key in related, overlaps[job])
-        }
+        return summarize(results)
     }
 
     /** Reduce a pasted magnet to supported topics immediately. Never retain trackers, names or peer hints. */
