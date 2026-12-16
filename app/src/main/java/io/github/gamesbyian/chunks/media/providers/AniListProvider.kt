@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -45,11 +46,17 @@ class AniListProvider : MediaMetadataProvider {
             val title = (english ?: romaji)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val cover = (m["coverImage"]?.get("extraLarge")?.string ?: m["coverImage"]?.get("large")?.string)
                 ?.takeIf { it.startsWith("https://s4.anilist.co/") }
+            val banner = m["bannerImage"]?.string?.takeIf { it.startsWith("https://s4.anilist.co/") }
             MediaCandidate(
                 ref = MediaMetadataCacheKey(ID, "anime", id.toString()), kind = MediaKind.TV_SERIES, title = title,
                 originalTitle = native, year = m["startDate"]?.get("year")?.int?.takeIf { it in 1900..2100 },
-                genres = listOfNotNull(m["format"]?.string),
-                artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, it, ArtworkRole.POSTER) }),
+                genres = m["genres"]?.array?.mapNotNull { it.string?.takeIf { g -> g.isNotBlank() && g.length <= 40 } }?.take(5)
+                    ?.ifEmpty { null } ?: listOfNotNull(m["format"]?.string),
+                creators = m["studios"]?.get("nodes")?.array.orEmpty().mapNotNull { it["name"]?.string?.takeIf { n -> n.isNotBlank() } }.take(2),
+                overview = ProviderHttp.plain(m["description"]?.string),
+                artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, it, ArtworkRole.POSTER) },
+                    banner?.let { ArtworkCandidate(ID, it, ArtworkRole.BANNER) }),
+                creatorRefs = writers(m),
                 attribution = MediaAttribution("AniList", info.license, "https://anilist.co/anime/$id"),
                 crossReferences = listOfNotNull(m["idMal"]?.long?.let { MediaMetadataCacheKey("myanimelist", "anime", it.toString()) }),
                 aliases = (listOfNotNull(romaji, native) + (m["synonyms"]?.array?.mapNotNull { it.string } ?: emptyList()))
@@ -58,9 +65,19 @@ class AniListProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    /** Series-level writing staff (original creator/story, series composition, script) by AniList staff id. */
+    private fun writers(m: Json): List<MediaCreatorRef> = m["staff"]?.get("edges")?.array.orEmpty().filter { e ->
+        val role = e["role"]?.string ?: return@filter false
+        WRITING_ROLES.any { role.startsWith(it, ignoreCase = true) }
+    }.mapNotNull { e -> val n = e["node"]; n?.get("id")?.long?.let { MediaCreatorRef.of("anilist:writer:$it", n["name"]?.get("full")?.string) } }
+        .distinctBy { it.id }.take(4)
+
     companion object {
         const val ID = "anilist"
+        private val WRITING_ROLES = listOf("Original Creator", "Original Story", "Series Composition", "Script", "Story")
         private const val QUERY = "query(\$s:String){Page(perPage:6){media(search:\$s,type:ANIME,isAdult:false,sort:SEARCH_MATCH)" +
-            "{id idMal title{romaji english native} synonyms startDate{year} format isAdult siteUrl coverImage{extraLarge large}}}}"
+            "{id idMal title{romaji english native} synonyms startDate{year} format isAdult siteUrl coverImage{extraLarge large} " +
+            "bannerImage genres description(asHtml:false) studios(isMain:true){nodes{id name}} " +
+            "staff(perPage:8){edges{role node{id name{full}}}}}}}"
     }
 }

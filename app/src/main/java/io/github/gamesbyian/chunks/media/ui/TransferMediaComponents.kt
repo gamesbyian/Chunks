@@ -251,8 +251,12 @@ internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
     m.franchise?.let { add("Part of: ${it.name}") }
     fun names(vararg prefixes: String) = m.creatorRefs.filter { r -> prefixes.any { r.id.startsWith(it) } }
         .map { it.name }.distinct()
-    names("tmdb:writer:", "tvmaze:person:", "wikidata:writer:").takeIf { it.isNotEmpty() }
-        ?.let { add((if (m.kind == MediaKind.TV_EPISODE) "Episode written by: " else "Written by: ") + it.take(3).joinToString(", ")) }
+    // TMDB/TVmaze writing credits on an episode belong to that episode; AniList/Wikidata ones to the whole work.
+    val episodeOnly = m.kind == MediaKind.TV_EPISODE
+    names("tmdb:writer:", "tvmaze:person:").takeIf { it.isNotEmpty() && episodeOnly }
+        ?.let { add("Episode written by: " + it.take(3).joinToString(", ")) }
+    (if (episodeOnly) names("wikidata:writer:", "anilist:writer:") else names("tmdb:writer:", "tvmaze:person:", "wikidata:writer:", "anilist:writer:"))
+        .takeIf { it.isNotEmpty() }?.let { add("Written by: " + it.take(3).joinToString(", ")) }
     names("openlibrary:author:").takeIf { it.isNotEmpty() }?.let { add("By: " + it.take(3).joinToString(", ")) }
     names("tmdb:cast:", "tvmaze:cast:", "wikidata:cast:").takeIf { it.isNotEmpty() }?.let { add("Starring: " + it.take(4).joinToString(", ")) }
     m.genres.takeIf { it.isNotEmpty() }?.let { add("Genres: " + it.take(4).joinToString(", ")) }
