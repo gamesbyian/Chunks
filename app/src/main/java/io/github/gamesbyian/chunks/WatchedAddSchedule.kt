@@ -131,6 +131,12 @@ internal class WatchedAddSchedule(
             } catch (_: SecurityException) { false }
         }
         if (!checked || unmet.isNotEmpty() || !live() || !current()) return false
+        // Main may have been busy while the final provider read completed.
+        if (!live()) return false
+        if (conditions.activityWindow?.allows(wallClock()) == false) {
+            unmet = listOf("the Local activity window")
+            return false
+        }
         submit()
         return true
     }

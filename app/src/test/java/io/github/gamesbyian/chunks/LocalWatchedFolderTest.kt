@@ -90,6 +90,11 @@ class LocalWatchedFolderTest {
             wallClock = { instant.also { instant = monday.plusSeconds(3660) } }) { device }
         refusal(closedDuringReview)
         assertEquals(listOf("the Local activity window"), closedDuringReview.unmet)
+        instant = monday
+        val closedOnMain = WatchedAddSchedule(draft, target, 100L, battery,
+            wallClock = { instant.also { instant = monday.plusSeconds(3660) } }) { device }
+        refusal(closedOnMain)
+        assertEquals(listOf("the Local activity window"), closedOnMain.unmet)
         var tick = 100L
         var samples = 0
         fun waiting(wait: (Long) -> Unit, read: () -> Int?) = WatchedAddSchedule(
