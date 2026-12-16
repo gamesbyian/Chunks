@@ -38,7 +38,8 @@ internal object LocalStoppedReconstruction {
     // Preserve existing v1 receipt keys. A hybrid must never inherit its v1-only history.
     private fun TorrentIdentity.receiptKey() = if (v2 == null) requireNotNull(v1) else encode()
 
-    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, receipt: LocalStoppedMergeReceipt): Boolean {
+    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, receipt: LocalStoppedMergeReceipt,
+                                checkpoint: Boolean = false): Boolean {
         val owner = receipt.target
         val bitmap = receipt.bitmap
         val hash = owner.legacyLocator()
@@ -65,7 +66,46 @@ internal object LocalStoppedReconstruction {
         val physical = LocalPinnedReadIdentity.from(Os.lstat(backing.absolutePath))
         val bytes = LocalPinnedPayloadRead.captureForReview(folder, backing, physical, { false }) {}
         return digest(bytes) == receipt.digest && plan.verifiedMap(bytes, pieces) { false } &&
-            matchesNative() && engine.independentStoppedBacking(row) && engine.readVerifiedInfohashes(hash)?.identity == owner
+            matchesNative() && (!checkpoint || engine.checkpointStoppedReconstruction(row, pieces)) &&
+            engine.independentStoppedBacking(row) && engine.readVerifiedInfohashes(hash)?.identity == owner
+    }
+
+    // Record a fresh independent checkpoint separately. Never reopen the interrupted
+    // journal for writing, infer whether its original command succeeded, or retry it.
+    private fun confirmation(lines: List<String>) = "CHECKPOINT " + digest(lines.joinToString("\n").toByteArray())
+
+    private fun confirmed(root: File, id: String, lines: List<String>): Boolean {
+        val directory = File(root, "stopped-merge-checkpoints")
+        if (!directory.isDirectory || directory.canonicalFile != directory) return false
+        return ExclusiveFsyncJournal.readCompleteLines(File(directory, "$id.log").toPath()) == listOf(confirmation(lines))
+    }
+
+    internal fun readyForNextMerge(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity,
+        token: String, place: String, cancelled: () -> Boolean): Boolean {
+        val directory = records(root)
+        if (directory.canonicalFile != directory || !directory.isDirectory) return false
+        val prior = directory.listFiles()?.takeIf { it.size < 256 } ?: return false
+        val unresolved = prior.mapNotNull { log ->
+            if (cancelled() || !log.name.endsWith(".log") || !idPattern.matches(log.nameWithoutExtension)) return false
+            val lines = ExclusiveFsyncJournal.readCompleteLines(log.toPath()) ?: return false
+            val record = LocalStoppedMergeReceipt.parse(lines) ?: return false
+            if (record.target == owner && record.stage == LocalStoppedMergeReceipt.Stage.SWITCH &&
+                !confirmed(root, log.nameWithoutExtension, lines)) Triple(log, lines, record) else null
+        }
+        if (unresolved.isEmpty()) return true
+        val (log, lines, record) = unresolved.singleOrNull() ?: return false
+        val id = log.nameWithoutExtension
+        val expected = destination(root, id)
+        fun current() = !cancelled() && token.isNotBlank() && place == expected.path &&
+            engine.status(owner.legacyLocator())?.let { it.nativeReviewToken == token && it.savePath == place } == true &&
+            ExclusiveFsyncJournal.readCompleteLines(log.toPath()) == lines
+        if (!current() || !confirmedOnDisk(expected, engine, record, checkpoint = true) ||
+            !current() || !confirmedOnDisk(expected, engine, record) || !current()) return false
+        val proofs = File(root, "stopped-merge-checkpoints")
+        if (proofs.mkdir()) sync(root)
+        if (proofs.canonicalFile != proofs || !proofs.isDirectory || !current()) return false
+        ExclusiveFsyncJournal.create(proofs.toPath(), id).use { it.append(confirmation(lines)) }
+        return current() && confirmed(root, id, lines)
     }
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
@@ -84,10 +124,11 @@ internal object LocalStoppedReconstruction {
         val entries = logs.sortedBy { it.name }.mapNotNull { log ->
             if (!log.name.endsWith(".log") || !idPattern.matches(log.nameWithoutExtension)) return@mapNotNull null
             // A damaged receipt cannot identify an owner. Keep it separate from every job's history.
-            val receipt = try {
-                ExclusiveFsyncJournal.readCompleteLines(log.toPath())?.let { LocalStoppedMergeReceipt.parse(it) }
+            val lines = try {
+                ExclusiveFsyncJournal.readCompleteLines(log.toPath())
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
+            val receipt = lines?.let(LocalStoppedMergeReceipt::parse)
             if (receipt == null) {
                 unreadable++
                 return@mapNotNull null
@@ -98,7 +139,9 @@ internal object LocalStoppedReconstruction {
             val stage = when (receipt.stage) {
                 LocalStoppedMergeReceipt.Stage.VERIFIED -> "Previously verified ${receipt.gained} recovered bytes.$remainder"
                 LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Both originals were kept."
-                LocalStoppedMergeReceipt.Stage.SWITCH -> if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt))
+                LocalStoppedMergeReceipt.Stage.SWITCH -> if (confirmed(root, log.nameWithoutExtension, requireNotNull(lines)))
+                    "Interrupted switch. A later stopped checkpoint was verified.$remainder"
+                else if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt))
                     "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
                 else "Folder switch unconfirmed. Recheck the current destination before starting."
                 LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."
@@ -135,12 +178,8 @@ internal object LocalStoppedReconstruction {
             val directory = records(root)
             if (directory.mkdir()) sync(root)
             if (directory.canonicalFile != directory || !directory.isDirectory || cancelled()) return blocked(REFUSED)
-            val prior = directory.listFiles() ?: return blocked(REFUSED)
-            if (prior.size >= 256 || prior.any { log ->
-                    val record = ExclusiveFsyncJournal.readCompleteLines(log.toPath())
-                        ?.let { LocalStoppedMergeReceipt.parse(it) }
-                    record == null || record.target == target.key.identity && record.stage == LocalStoppedMergeReceipt.Stage.SWITCH
-                }) return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
+            if (!readyForNextMerge(root, engine, target.key.identity, target.token, target.place, cancelled))
+                return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
                 val details = "${source.key.identity.encode()} $receipt ${review.evidence.compatible} ${bytes.size} ${digest(bytes)}"
                 val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }

@@ -187,3 +187,12 @@ internal data class LocalPieceDifference(
         }
     }
 }
+
+/** A decoded resume mask can include the unused low bits of its final byte.
+ * Only the declared piece count or that exact zero-padded width is meaningful. */
+internal fun savedPieceWidth(count: Int, width: Int, claimed: (Int) -> Boolean): Boolean {
+    if (count <= 0 || width < count) return false
+    if (width == count) return true
+    if (width.toLong() != (count.toLong() + 7) / 8 * 8) return false
+    return (count until width).none(claimed)
+}
