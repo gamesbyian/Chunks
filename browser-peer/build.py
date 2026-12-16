@@ -19,7 +19,9 @@ def bundle(name, version, digest, source, filename):
         raise ValueError(f'Unexpected {name} package digest')
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         code = archive.extractfile('package/' + source).read()
-        license_text = archive.extractfile('package/LICENSE').read()
+        # The QR encoder carries its copyright and MIT grant in the module header.
+        license_text = ((ROOT / 'site/qrcode-generator.LICENSE.txt').read_bytes()
+                        if name == 'qrcode-generator' else archive.extractfile('package/LICENSE').read())
     if name == 'memory-chunk-store':
         # Adapt the CommonJS export and use the browser-native microtask scheduler.
         code = code.replace(b'module.exports = Storage', b'export default Storage')
@@ -34,3 +36,6 @@ bundle('memory-chunk-store', '1.3.5', 'f64c68e0736c546929211a6f8ac03175a58abadad
        'index.js', 'memory.js')
 bundle('jsqr', '1.4.0', 'b5299b37917a1fe7a8cab9dd5cc6b8accf82663add80abe5bf7761a921cc6602',
        'dist/jsQR.js', 'jsqr.js')
+
+bundle('qrcode-generator', '2.0.4', '02e2e18a99a90b02dad940851f59b7c3c5fd1ab79cbdece8595cb06328878159',
+       'dist/qrcode.mjs', 'qrcode.mjs')

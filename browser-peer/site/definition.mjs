@@ -103,10 +103,12 @@ export async function testPeer() {
 }
 
 // Always build from payload bytes. No original path, timestamps or discovery endpoints.
-export async function createDefinition(data, name, active = () => true) {
+export async function createDefinition(data, name, active = () => true, compact = false) {
   requireValid(data.length > 0 && data.length <= limit)
   requireValid(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(name) && !name.endsWith('.'))
-  const chunk = 16384
+  // Leave room for the maximum public name within the Android QR budget.
+  let chunk = 16384
+  if (compact) while (data.length > 24 * chunk) chunk *= 2
   const count = Math.ceil(data.length / chunk)
   const prefix = new TextEncoder().encode(
     'd4:infod6:lengthi' + data.length + 'e4:name' + name.length + ':' + name +
