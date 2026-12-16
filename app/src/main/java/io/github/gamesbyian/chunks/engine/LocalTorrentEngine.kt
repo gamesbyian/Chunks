@@ -834,7 +834,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             val record = request.promotion ?: effectiveMaps[key]
                             val bytes = if (record == null) native else
                                 LocalRetainedFileMap.embed(native, record) ?: return@writeIfCurrent
-                            if (!currentMagnetRequest(key, handle)) return@writeIfCurrent
+                            if (!currentMagnetRequest(key, handle, alert.params())) return@writeIfCurrent
                             writeResume(key, bytes)
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
@@ -1020,13 +1020,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { false }
 
-    private fun currentMagnetRequest(key: String, handle: TorrentHandle): Boolean {
+    private fun currentMagnetRequest(key: String, handle: TorrentHandle, saved: AddTorrentParams? = null): Boolean {
         return try {
             // A restored resume has no live request witness. Only startup can reconcile
             // a matching pending record. A conflicting or unreadable record must survive.
             val witness = pendingRequestWitnesses[key] ?: return !pendingMagnets.present(key)
-            pendingMagnets.current(key, witness, File(handle.savePath()),
-                LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes))
+            // The status can still carry the proposed hashes. Require the accepted
+            // metadata itself and the exact save alert to agree before promotion.
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val place = File(handle.savePath())
+            val live = if (status.hasMetadata() || saved != null) {
+                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return false
+                LocalResumeIdentity.read(info)
+            } else null
+            if (saved != null && (File(saved.savePath) != place ||
+                saved.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) != live)) return false
+            pendingMagnets.current(key, witness, place, LocalResumeIdentity.read(status.infoHashes), live,
+                saved?.let { LocalResumeIdentity.read(it.infoHashes) })
         } catch (_: Exception) { false }
     }
 
