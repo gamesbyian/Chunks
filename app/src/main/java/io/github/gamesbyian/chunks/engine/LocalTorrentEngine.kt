@@ -2334,7 +2334,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
-    /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
     /** Withdraw only the current automatic Start request. The metadata alert consumes
      * the same flag under handles. A late withdrawal must never pause a payload job. */
     @Synchronized
@@ -2343,18 +2342,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         startWhenMetadataArrives.remove(key)
     }
 
-    private fun magnetIdentity(magnet: String): String? {
-        if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192 ||
-            magnet.any { it.isISOControl() }) return null
-        val identities = magnet.substringAfter('?').split('&').mapNotNull { part ->
-            val pair = part.split('=', limit = 2)
-            if (pair.size == 2 && pair[0].equals("xt", ignoreCase = true)) pair[1] else null
-        }
-        val btih = identities.filter { it.startsWith("urn:btih:", ignoreCase = true) }
-        if (btih.size != 1) return null
-        val hash = btih.single().substring(9)
-        return if (hash.matches(Regex("^[0-9a-fA-F]{40}$"))) hash.lowercase(Locale.ROOT) else null
-    }
+    // The pending record keeps the original URI. Admission separately requires
+    // libtorrent to parse exactly the same digest(s) before native registration.
+    private fun magnetIdentity(magnet: String): String? = try {
+        TorrentMagnetTopics.parse(magnet).btih
+    } catch (_: IllegalArgumentException) { null }
 
     /** Survey, consent and native Start share the metadata callback's handle fence. */
     fun resume(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
@@ -5336,6 +5328,49 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if ((observed != org.libtorrent4j.Priority.IGNORE) == wanted) return LocalCommandOutcome.VERIFIED
             if (System.nanoTime() >= deadline) return LocalCommandOutcome.UNCERTAIN
             Thread.sleep(25)
+        }
+    }
+
+    /** The shared client accepts only v1 keys. Commit one native vector including untouched padding. */
+    internal fun applyClientPriorities(
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>
+    ): LocalFileBatchOutcome {
+        val key = normal(infoHash)
+        val stale = LocalFileBatchOutcome.STALE_REVIEW
+        val owner = reviewed.firstOrNull()?.registration ?: return stale
+        if (owner.identity != TorrentIdentity(key, null)) return stale
+        val handle: TorrentHandle
+        val desired: Array<Priority>
+        synchronized(this) {
+            handle = handles[key]?.takeIf { it.isValid } ?: return LocalFileBatchOutcome.NOT_FOUND
+            val current = readNativeFilePriorities(key, handle, 10_000) ?: return stale
+            if (current.files != reviewed.map { it.copy(doneBytes = 0L) } ||
+                !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
+                checkedPayloadReservations.isRebinding(key)) return stale
+            if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
+            if (changes.values.any { it != 0 } && checkedPriorityMutationProblem(key, handle) != null) return stale
+            desired = current.values.copyOf()
+            for ((index, value) in changes) desired[index] = when (value) {
+                0 -> Priority.IGNORE
+                1 -> Priority.LOW
+                4 -> Priority.DEFAULT
+                7 -> Priority.TOP_PRIORITY
+                else -> return stale
+            }
+            if (reviewedPriorities(key, handle, owner)?.contentEquals(current.values) != true) return stale
+            try { handle.prioritizeFiles(desired) }
+            catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
+        }
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (true) {
+            val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
+            if (actual.contentEquals(desired)) return confirmManualPriorities(key, handle, owner, desired, true)
+            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
+            try { Thread.sleep(25) }
+            catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return LocalFileBatchOutcome.UNCERTAIN
+            }
         }
     }
 

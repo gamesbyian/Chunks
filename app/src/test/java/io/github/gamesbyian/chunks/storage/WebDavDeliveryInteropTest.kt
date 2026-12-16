@@ -3,6 +3,10 @@ package io.github.gamesbyian.chunks.storage
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.create.AtomDelivery
+import io.github.gamesbyian.chunks.create.HostedAtom
+import io.github.gamesbyian.chunks.create.publicSnapshotAddress
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
 import io.github.gamesbyian.chunks.create.PublicShareCollectionStore
 import io.github.gamesbyian.chunks.create.PublicShareExportFormat
 import io.github.gamesbyian.chunks.create.PublicShareManifest
@@ -124,5 +128,61 @@ class WebDavDeliveryInteropTest {
         assertArrayEquals(entry.bytes(PublicShareExportFormat.ATOM), Files.readAllBytes(Path.of(root).resolve(first.name)))
         assertArrayEquals(revised.bytes(PublicShareExportFormat.ATOM), Files.readAllBytes(Path.of(root).resolve(next.name)))
         assertEquals(listOf("PUT", "GET", "GET", "PUT", "GET"), requests)
+
+        // A separate, anonymous reader exposes only the two delivered snapshots over loopback.
+        val publicFolder = "https://public.interop.example/shares/"
+        val oldUrl = requireNotNull(publicSnapshotAddress(publicFolder, first.name))
+        val newUrl = requireNotNull(publicSnapshotAddress(publicFolder, next.name))
+        val substitute = java.util.concurrent.atomic.AtomicBoolean(false)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/shares/") { request ->
+            request.use {
+                val file = when (it.requestURI.path) {
+                    "/shares/" + first.name -> if (substitute.get()) next.name else first.name
+                    "/shares/" + next.name -> next.name
+                    else -> error("Unexpected publication path")
+                }
+                require(it.requestMethod == "GET" && it.requestURI.rawQuery == null &&
+                    it.requestHeaders.getFirst("Authorization") == null && it.requestHeaders.getFirst("Cookie") == null)
+                val body = Files.readAllBytes(Path.of(root).resolve(file))
+                it.sendResponseHeaders(200, body.size.toLong())
+                it.responseBody.write(body)
+            }
+        }
+        server.start()
+        try {
+            val reads = mutableListOf<String>()
+            val reader = HostedAtom({ listOf(pin) }, object : TorrentLinkTransport {
+                override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Missing headers")
+                override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                    headers: Map<String, String>): TorrentLinkHop {
+                    require(uri.toString() in setOf(oldUrl, newUrl) && addresses == listOf(pin))
+                    reads.add(uri.toString())
+                    val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:" + server.address.port + uri.rawPath))
+                        .timeout(Duration.ofSeconds(5))
+                    headers.forEach { (key, value) -> builder.header(key, value) }
+                    val result = http.send(builder.GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+                    return object : TorrentLinkHop {
+                        override val status = result.statusCode()
+                        override val contentLength = result.body().size.toLong()
+                        override fun header(name: String): String? = result.headers().firstValue(name).orElse(null)
+                        override fun body() = result.body().inputStream()
+                        override fun close() = Unit
+                    }
+                }
+            })
+            assertNull(reader.receive(oldUrl) { false })
+            assertTrue(reads.isEmpty())
+            assertEquals(HostedAtom.Check.Exact, reader.inspect(oldUrl, entry.bytes(PublicShareExportFormat.ATOM)) { true })
+            val received = requireNotNull(reader.receive(oldUrl) { true }).single()
+            assertEquals(entry.title, received.title)
+            assertEquals(entry.magnet, received.magnet)
+            assertEquals(revised.title, requireNotNull(reader.receive(newUrl) { true }).single().title)
+            substitute.set(true)
+            assertNull(reader.receive(oldUrl) { true })
+            assertEquals(listOf(oldUrl, oldUrl, newUrl, oldUrl), reads)
+        } finally {
+            server.stop(0)
+        }
     }
 }

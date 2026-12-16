@@ -44,7 +44,8 @@ class LocalTorrentClientTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { it.close() } }
 
-    private fun engine() = LocalTorrentEngine(LocalEngineConfig(
+    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(
+        stateDirectory = state,
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true
     )).also { it.start(); engines += it }
 
@@ -130,7 +131,10 @@ class LocalTorrentClientTest {
         assertTrue(ops.setStarted(p.hash, true) is ClientOperationOutcome.Refused)
         assertTrue(ops.setStarted(p.hash, false) is ClientOperationOutcome.Refused)
         assertTrue(ops.recheck(p.hash) is ClientOperationOutcome.Refused)
-        assertEquals(3, replacements)
+        assertTrue(ops.setFilePriorities(p.hash, mapOf(0 to ClientFilePriority.SKIP)) is ClientOperationOutcome.Refused)
+        assertTrue(ops.remove(p.hash, false) is ClientOperationOutcome.Refused)
+        assertTrue(ops.removeReviewedPayload(p.hash, place.path) is ClientOperationOutcome.Refused)
+        assertEquals(6, replacements)
         assertEquals(true, live.status(p.hash)?.stopped)
         assertTrue(place.listFiles().orEmpty().isEmpty())
     }
@@ -208,6 +212,25 @@ class LocalTorrentClientTest {
         d.client.setStarted(p.hash, false)
         assertEquals(true, d.engine.status(p.hash)?.stopped)
         assertEquals(3, checks)
+    }
+
+    @Test fun sharedPrioritiesCommitOneReviewedVectorAndRejectHybridLocators() = runBlocking {
+        val state = temp.newFolder("state")
+        val d = device(engine(state))
+        val p = payload("mixed")
+        assertTrue(d.engine.addStoppedChecked(p.torrent, d.place) is LocalAddResult.AddedStopped)
+        d.observe()
+        val before = requireNotNull(d.engine.files(p.hash))
+        val wanted = before.map { it.index }.zip(listOf(ClientFilePriority.HIGH,
+            ClientFilePriority.SKIP, ClientFilePriority.LOW)).toMap()
+        val result = d.ops.setFilePriorities(p.hash, wanted)
+        assertTrue("$result", result is ClientOperationOutcome.Verified)
+        assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.STALE_REVIEW,
+            d.engine.applyClientPriorities(p.hash, before, mapOf(before.first().index to 0)))
+        d.engine.close()
+        val reopened = engine(state)
+        val restored = requireNotNull(reopened.files(p.hash))
+        assertEquals(wanted, restored.associate { it.index to LocalTorrentClient.priorityOf(it) })
     }
 
     @Test fun stoppedAddLifecyclePrioritiesRecheckExportAndRemoveKeepingFiles() = runBlocking {

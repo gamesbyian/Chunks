@@ -338,7 +338,13 @@ internal class LocalTorrentClient(
             "The Local speed limits could not be verified. Review Speed limits before starting.")
     }
 
-    override suspend fun remove(hash: String, deleteData: Boolean) = removeChecked(hash, deleteData) {}
+    override suspend fun remove(hash: String, deleteData: Boolean) =
+        removeReviewed(hash, deleteData, torrent(hash)?.localRegistration)
+
+    override suspend fun removeReviewed(hash: String, deleteData: Boolean, registration: LocalJobRegistration?) {
+        if (registration == null) throw ClientRefusedException("Missing Local removal review")
+        removeChecked(hash, deleteData, reviewedOwner = registration) {}
+    }
 
     override suspend fun removeJob(hash: String, beforeWrite: () -> Unit) =
         removeChecked(hash, deleteData = false, beforeWrite = beforeWrite)
@@ -349,12 +355,15 @@ internal class LocalTorrentClient(
     }
 
     private suspend fun removeChecked(hash: String, deleteData: Boolean,
-        original: LocalJobRegistration? = null, beforeWrite: () -> Unit) {
+        original: LocalJobRegistration? = null, reviewedOwner: LocalJobRegistration? = null, beforeWrite: () -> Unit) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
             val reviewed = running.status(exact) ?: throw ClientRefusedException("Transfer is not in this client")
             if (reviewed.nativeReviewToken.isBlank() || !reviewed.savePath.startsWith("/"))
                 throw ClientRefusedException("This transfer's identity cannot be verified right now")
+            if (reviewedOwner != null && (reviewedOwner != torrentOf(reviewed).localRegistration ||
+                    reviewed.verifiedV2Identity != null || reviewed.metadataKnown && reviewed.identityUnresolved))
+                throw ClientRefusedException("Review this registration in Local Details before removing it")
             if (original != null && (original != torrentOf(reviewed).localRegistration ||
                     (reviewed.metadataKnown && reviewed.identityUnresolved) || reviewed.verifiedV2Identity != null ||
                     (!reviewed.metadataKnown && running.exportMagnetWithoutMetadata(exact) == null)))
@@ -389,11 +398,6 @@ internal class LocalTorrentClient(
         }
     }
 
-    /**
-     * Skips first (batch), then un-skips (batch), then explicit Low/Normal/
-     * High per file, each against the engine's fresh exact file identity.
-     * Any failure after the first native write is uncertain, never replayed.
-     */
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) =
         setFilePriorities(hash, priorities) { true }
 
@@ -404,36 +408,21 @@ internal class LocalTorrentClient(
     ) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
-            var wrote = false
-            fun fail(message: String): Nothing =
-                if (wrote) throw ClientWriteUncertainException("Some file priorities may have changed")
-                else throw ClientRefusedException(message)
-            fun fresh(): List<LocalTransferFile> = running.files(exact) ?: fail("This transfer's files are not available")
-            fun settle(outcome: LocalFileBatchOutcome) = when (outcome) {
-                LocalFileBatchOutcome.VERIFIED -> wrote = true
-                LocalFileBatchOutcome.UNCHANGED -> Unit
-                LocalFileBatchOutcome.STALE_REVIEW -> fail("File list changed or is not ready; refresh first")
-                LocalFileBatchOutcome.NOT_FOUND -> fail("Transfer is not in this client")
-                LocalFileBatchOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local file priority change not confirmed")
-            }
-            val current = fresh()
-            val expected = current.map(::fileOf)
-            if (!current.map { it.index }.toSet().containsAll(priorities.keys) || !validateSnapshot(expected))
-                fail("File list changed; refresh first")
-            fun sameFiles(): List<LocalTransferFile> = fresh().also { files ->
-                if (!ClientFileLayout.sameRoster(expected, files.map(::fileOf))) fail("File list changed; refresh first")
-            }
-            val skip = current.filter { priorities[it.index] == ClientFilePriority.SKIP && it.wanted }
-            if (skip.isNotEmpty()) settle(running.setFilesWantedBatch(exact, skip, false))
-            val unskip = sameFiles().filter { file ->
-                val wanted = priorities[file.index]
-                wanted != null && wanted != ClientFilePriority.SKIP && !file.wanted
-            }
-            if (unskip.isNotEmpty()) settle(running.setFilesWantedBatch(exact, unskip, true))
-            for (file in sameFiles().sortedBy { it.index }) {
-                val wanted = priorities[file.index] ?: continue
-                if (wanted == ClientFilePriority.SKIP || priorityOf(file) == wanted) continue
-                settle(running.setFilePriority(exact, file, nativePriority(wanted)))
+            val current = running.files(exact) ?: throw ClientRefusedException("Files are not available")
+            if (!current.map { it.index }.toSet().containsAll(priorities.keys) ||
+                !validateSnapshot(current.map(::fileOf)))
+                throw ClientRefusedException("File list changed; refresh first")
+            val changes = current.mapNotNull { file ->
+                val wanted = priorities[file.index] ?: return@mapNotNull null
+                if (priorityOf(file) == wanted) return@mapNotNull null
+                file.index to if (wanted == ClientFilePriority.SKIP) 0 else nativePriority(wanted)
+            }.toMap()
+            RemoteWriteOwnerFence.check()
+            when (running.applyClientPriorities(exact, current, changes)) {
+                LocalFileBatchOutcome.VERIFIED, LocalFileBatchOutcome.UNCHANGED -> Unit
+                LocalFileBatchOutcome.STALE_REVIEW -> throw ClientRefusedException("Review this transfer in Local Details")
+                LocalFileBatchOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
+                LocalFileBatchOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local file priorities or save not confirmed")
             }
         }
     }
@@ -516,7 +505,8 @@ internal class LocalTorrentClient(
         }
 
         fun fileOf(file: LocalTransferFile) =
-            ClientFile(file.index, file.path, file.sizeBytes, file.doneBytes, priorityOf(file))
+            ClientFile(file.index, file.path, file.sizeBytes, file.doneBytes, priorityOf(file),
+                file.registration?.let { LocalJobRegistration(it.token, it.place) })
 
         /**
          * The Local *payload* Start contract: metadata-only (upload mode),
