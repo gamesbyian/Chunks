@@ -59,10 +59,13 @@ const tracker = new Tracker({
   stats: false,
 })
 let connects = 0
+const sockets = new Set()
 server.on('upgrade', (req, socket, head) =>
   tracker.ws.handleUpgrade(req, socket, head, (ws) => {
     assert.equal(req.url, '/announce')
     connects++
+    sockets.add(ws)
+    ws.once('close', () => sockets.delete(ws))
     tracker.ws.emit('connection', ws, req)
   }),
 )
@@ -107,10 +110,12 @@ async function exercise() {
     p.on('pageerror', (err) => console.log(err.message))
     await p.addInitScript(() => {
       window.ice = []
+      window.connections = []
       window.RTCPeerConnection = class extends RTCPeerConnection {
         constructor(conf) {
           super(conf)
           window.ice.push(this.getConfiguration().iceServers)
+          window.connections.push(this)
         }
       }
     })
@@ -215,6 +220,8 @@ async function exercise() {
   assert.equal(connects, 0)
   assert.deepEqual(await seed.evaluate(() => window.ice), [])
   assert.deepEqual(await receive.evaluate(() => window.ice), [])
+  assert.equal(await receive.isVisible('#disconnect'), false)
+  assert.equal(await receive.getAttribute('#saveDefinition', 'href'), null)
   await seed.click('#start', { timeout: 3000 })
   if (checkBlocked) {
     await seed.waitForFunction(() => document.querySelector('#status').textContent.includes('No direct WebRTC address'))
@@ -236,6 +243,15 @@ async function exercise() {
     )
   }
   assert(await receive.isVisible('#save'))
+  assert.equal(sockets.size, 2)
+  assert.equal(await seed.isVisible('#disconnect'), false)
+  await receive.click('#disconnect')
+  await receive.waitForFunction(() => document.querySelector('#status').textContent.includes('Sharing stopped'))
+  await receive.waitForFunction(() => window.connections.every(pc => pc.signalingState === 'closed'))
+  for (let i = 0; i < 50 && sockets.size > 1; i++) await receive.waitForTimeout(100)
+  assert.equal(sockets.size, 1)
+  const [definition] = await Promise.all([receive.waitForEvent('download'), receive.click('#saveDefinition')])
+  assert.deepEqual(fs.readFileSync(await definition.path()), def)
   const downloading = receive.waitForEvent('download')
   await receive.click('#save')
   const download = await downloading
@@ -262,6 +278,8 @@ async function exercise() {
   await seed.click('#stop')
   await receive.click('#stop')
   assert(!(await receive.isVisible('#save')))
+  assert.equal(await receive.getAttribute('#saveDefinition', 'href'), null)
+  assert.equal(await receive.isVisible('#disconnect'), false)
   assert.equal(await receive.inputValue('#qr'), '')
   assert.equal(await receive.textContent('#digest'), '')
   assert.equal(await receive.inputValue('#otherDigest'), '')
