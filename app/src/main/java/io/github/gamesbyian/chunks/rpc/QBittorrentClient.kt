@@ -1381,19 +1381,40 @@ internal class QBittorrentClient(
             reauthenticate = reauthenticate, beforeWrite = beforeWrite)
     }
 
-    // Unlike lifecycle commands, file groups and per-job caps may arrive
-    // directly from background policy without an exact v1 pre-read.
-    private suspend fun requireV1Owner(hash: String) {
-        val row = try { exactProtocolRow(info(hash), hash) { it.hash } }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { null }
-        if (row == null) throw ClientRefusedException("Could not confirm the exact v1 registration")
+    // A previously managed hash can return as a pending magnet between policy and dispatch.
+    private class V1WriteOwner(val generation: Any, val added: Long, val place: String, val size: Long) {
+        override fun toString() = "qBittorrent registration (redacted)"
+    }
+
+    private suspend fun requireV1Owner(hash: String, prior: V1WriteOwner? = null): V1WriteOwner {
+        val owner = optionalRead {
+            lateinit var generation: Any
+            val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", reauthenticate = false) {
+                generation = loginGeneration
+            })
+            if (rows.length() != 1 || generation !== loginGeneration) return@optionalRead null
+            val row = v1PolicyRow(rows, hash) ?: return@optionalRead null
+            if (row.opt("hash") != hash || metadataPending(row) != false) return@optionalRead null
+            val size = row.exactFileInteger("total_size")?.takeIf { it > 0 } ?: return@optionalRead null
+            val added = row.exactFileInteger("added_on")?.takeIf { it > 0 } ?: return@optionalRead null
+            val place = (row.opt("save_path") as? String)?.takeIf { it.isNotBlank() } ?: return@optionalRead null
+            V1WriteOwner(generation, added, place, size)
+        } ?: throw ClientRefusedException("Could not confirm a resolved v1 registration")
+        if (prior != null && (prior.generation !== owner.generation || prior.added != owner.added ||
+                prior.place != owner.place || prior.size != owner.size))
+            throw ClientRefusedException("The qBittorrent registration changed")
+        return owner
+    }
+
+    private fun V1WriteOwner.requireCurrent() {
+        if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
     }
 
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) {
         val exact = ClientHashes.requireHash(hash)
         val groups = priorities.entries.groupBy({ it.value }, { it.key })
         var sent = 0
+        var registration: V1WriteOwner? = null
         for ((priority, indices) in groups) {
             val value = when (priority) {
                 ClientFilePriority.SKIP -> 0
@@ -1401,9 +1422,10 @@ internal class QBittorrentClient(
                 ClientFilePriority.HIGH -> 6
             }
             try {
-                requireV1Owner(exact)
+                val owner = requireV1Owner(exact, registration)
+                registration = owner
                 form("torrents/filePrio", "hash" to exact,
-                    "id" to indices.sorted().joinToString("|"), "priority" to value.toString(), reauthenticate = false)
+                    "id" to indices.sorted().joinToString("|"), "priority" to value.toString(), reauthenticate = false) { owner.requireCurrent() }
             } catch (e: ClientRefusedException) {
                 // A later group's refusal after an applied group is partial.
                 if (sent > 0) throw ClientWriteUncertainException("Some file priorities may have changed")
@@ -1572,8 +1594,8 @@ internal class QBittorrentClient(
     override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
         require(bytesPerSecond > 0)
         val exact = ClientHashes.requireHash(hash)
-        requireV1Owner(exact)
-        form("torrents/setUploadLimit", "hashes" to exact, "limit" to bytesPerSecond.toString(), reauthenticate = false)
+        val owner = requireV1Owner(exact)
+        form("torrents/setUploadLimit", "hashes" to exact, "limit" to bytesPerSecond.toString(), reauthenticate = false) { owner.requireCurrent() }
     }
 
     private suspend fun form(
