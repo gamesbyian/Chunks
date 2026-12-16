@@ -430,6 +430,54 @@ class TransferMediaControllerTest {
         assertNull(f2.value.assignment)
     }
 
+    @Test fun undoRestoresTheReplacedImportedImageAndDiscardsTheNewOne() {
+        val c = controller(); val flow = c.observe(local, name)
+        assertFalse(c.canUndo(local))
+        c.importUserImage(local, png(Color.RED))
+        val red = flow.value.userArtwork!!
+        c.importUserImage(local, png(Color.BLUE))
+        val blue = flow.value.userArtwork!!
+        assertTrue(red != blue); assertTrue(c.canUndo(local))
+        c.undo(local)
+        assertEquals("The replaced import was kept for Undo", red, flow.value.userArtwork)
+        assertEquals(Color.RED, flow.value.artwork!!.getPixel(100, 100))
+        assertFalse("One step only", c.canUndo(local))
+        // A new process sees the restored image; the undone import is gone from storage.
+        val restored = controller().observe(local, name).value
+        assertEquals(red, restored.userArtwork); assertNotNull(restored.artwork)
+        val repo = ArtworkRepository(http, ArtworkDiskCache(File(dir, "art")), hostPolicyFor = { null }, memoryBytes = 1_000)
+        assertFalse(repo.loadOne(blue, ArtworkRole.SQUARE, false) is io.github.gamesbyian.chunks.media.artwork.ArtworkLoadResult.Loaded)
+    }
+
+    @Test fun undoBringsBackRemovedImageAndResetChoicesButNeverAStaleState() {
+        val c = controller(); val flow = c.observe(local, name)
+        c.importUserImage(local, png(Color.GREEN))
+        val green = flow.value.userArtwork
+        c.removeUserImage(local)
+        assertNull(flow.value.assignment)
+        c.undo(local)
+        assertEquals(green, flow.value.userArtwork); assertEquals(Color.GREEN, flow.value.artwork!!.getPixel(100, 100))
+
+        c.useCategoryArt(local, MediaKind.MOVIE)
+        c.reset(local)
+        assertNull(flow.value.assignment)
+        c.undo(local)
+        assertEquals(MediaAssignmentState.CATEGORY_ART_BY_USER, flow.value.state)
+        assertEquals(MediaKind.MOVIE, flow.value.assignment?.categoryOverride)
+
+        // A change from a related transfer since then makes the earlier Undo stale: it refuses.
+        c.reset(local)
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val other = c.observe(server, name); c.lookup(server)
+        c.choose(server, other.value.match!!)
+        c.applyChoiceTo(server, listOf(local))
+        assertEquals("Applied from a related transfer", flow.value.assignment?.lastMessage)
+        assertFalse(c.canUndo(local))
+        c.undo(local)
+        assertEquals("Applied from a related transfer", flow.value.assignment?.lastMessage)
+        assertTrue(flow.value.message!!.contains("changed", ignoreCase = true))
+    }
+
     @Test fun rejectedImportsExplainWithoutChangingAssignment() {
         val c = controller(); val flow = c.observe(local, name)
         c.importUserImage(local, "<svg/>".padEnd(500).toByteArray())
