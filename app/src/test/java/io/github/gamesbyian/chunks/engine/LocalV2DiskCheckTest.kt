@@ -70,7 +70,8 @@ class LocalV2DiskCheckTest {
                 val report = requireNotNull(local.recoveryRecord(owner)).selection
                 assertTrue(report, report.contains("$count of 3 skipped. All match current priorities."))
             }
-            assertEquals(LocalFileBatchOutcome.VERIFIED, port.setFilePriority(hash, files().first(), 7))
+            val outcome = port.setFilePriority(hash, files().first(), 7)
+            assertEquals("kind=$kind ${local.recoveryRecord(owner)?.selection}", LocalFileBatchOutcome.VERIFIED, outcome)
             checkSaved(0)
             assertEquals(LocalFileBatchOutcome.VERIFIED, port.setFilesWantedBatch(hash, files().drop(1), false))
             checkSaved(2)

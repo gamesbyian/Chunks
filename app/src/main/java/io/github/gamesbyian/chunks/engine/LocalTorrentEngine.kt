@@ -5371,7 +5371,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 4 -> org.libtorrent4j.Priority.DEFAULT
                 else -> org.libtorrent4j.Priority.TOP_PRIORITY
             }
-            try { handle.filePriority(reviewed.index, priority) }
+            try {
+                if (checkpoint) {
+                    // set_file_priority can persist only a prefix ending at this index.
+                    // Submit the complete vector so every later default is explicit on disk.
+                    val values = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.STALE_REVIEW
+                    if (values.getOrNull(reviewed.index)?.swig()?.toInt() != actual.priority)
+                        return LocalFileBatchOutcome.STALE_REVIEW
+                    values[reviewed.index] = priority
+                    handle.prioritizeFiles(values)
+                } else handle.filePriority(reviewed.index, priority)
+            }
             catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
@@ -5970,6 +5980,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (checkedPriorityMutationProblem(key, handle) != null)
                 return LocalFileBatchOutcome.STALE_REVIEW
             try {
+                val values = if (checkpoint) reviewedPriorities(key, handle, owner)
+                    ?: return LocalFileBatchOutcome.STALE_REVIEW else null
                 changes.forEach { change ->
                     val priority = when (change.requestedPriority) {
                         1 -> org.libtorrent4j.Priority.LOW
@@ -5977,8 +5989,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         7 -> org.libtorrent4j.Priority.TOP_PRIORITY
                         else -> return LocalFileBatchOutcome.STALE_REVIEW
                     }
-                    handle.filePriority(change.reviewed.index, priority)
+                    if (values == null) handle.filePriority(change.reviewed.index, priority)
+                    else values[change.reviewed.index] = priority
                 }
+                if (values != null) handle.prioritizeFiles(values)
             } catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
@@ -6029,7 +6043,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val priority = if (wanted) org.libtorrent4j.Priority.DEFAULT
                 else org.libtorrent4j.Priority.IGNORE
             try {
-                for (index in selected) handle.filePriority(index, priority)
+                if (checkpoint) {
+                    val values = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.STALE_REVIEW
+                    for (index in selected) values[index] = priority
+                    handle.prioritizeFiles(values)
+                } else for (index in selected) handle.filePriority(index, priority)
             } catch (_: Exception) {
                 // A partial prefix may have applied. Do not roll back blindly.
                 return LocalFileBatchOutcome.UNCERTAIN
