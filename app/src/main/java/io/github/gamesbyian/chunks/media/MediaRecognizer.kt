@@ -142,6 +142,8 @@ object MediaRecognizer {
     private val gameGroupSuffixRx = Regex("(?i)-(?:rune|tenoke|flt|darksiders|razor1911|hoodlum|cpy|reloaded|prophet|tinyiso|dinobytes|kaos|simplex|doge|goldberg|skidrow|codex|plaza|empress|gog)\\s*$")
     /** A "year" after next year is a title number ("Cyberpunk 2077", "Blade Runner 2049" before 2049). */
     private fun plausibleYear(y: Int) = y <= java.time.Year.now().value + 1
+    // A compilation's "VA - Title": no single artist to search by.
+    private val variousArtistsRx = Regex("(?i)v\\.?\\s?a\\.?|various(?:\\s+artists)?")
     private val musicTitleTokensRx = Regex("(?i)\\s*[\\[(](?:flac|mp3|320|v0|24bit|16bit|web|cd|vinyl|lossless|[0-9]{2,3}\\s?kbps)[^\\])]*[\\])]")
 
     private data class Marker(val start: Int, val end: Int, val what: String)
@@ -326,7 +328,7 @@ object MediaRecognizer {
             val musicTitle = clean(stem.substring(0, cutoff).replace(musicTitleTokensRx, ""))
             val parts = musicTitle.split(Regex("\\s[-–—]\\s"), limit = 2)
             if (parts.size == 2 && parts.all { it.isNotBlank() }) {
-                artist = clean(parts[0]); title = clean(parts[1])
+                artist = clean(parts[0]).takeUnless { variousArtistsRx.matches(it) }; title = clean(parts[1])
                 evidence.add("Creator – title separator")
             } else title = musicTitle
         }

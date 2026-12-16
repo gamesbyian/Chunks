@@ -201,5 +201,9 @@ class MediaRecognizerTest {
         assertEquals(MediaKind.SOFTWARE, r("Microsoft Office 2021 Pro Plus x64 Multilanguage").kind)
         val album = r("Daft Punk - Random Access Memories (10th Anniversary Edition) (2023) [24Bit-88.2kHz] FLAC")
         assertEquals("Random Access Memories", album.title); assertEquals(listOf("10th Anniversary Edition"), album.editions)
+        val compilation = r("VA - Ministry of Sound Annual 2024 (3CD) FLAC")
+        assertNull(compilation.artist); assertEquals("Ministry of Sound Annual", compilation.title)
+        assertNull(r("Various Artists - Pure Jazz (2001) [FLAC]").artist)
+        assertEquals("Vangelis", r("Vangelis - Blade Runner (1994) [FLAC]").artist)
     }
 }
