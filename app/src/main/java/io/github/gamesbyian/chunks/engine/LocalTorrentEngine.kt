@@ -2303,6 +2303,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
+    /** Withdraw only the current automatic Start request. The metadata alert consumes
+     * the same flag under handles. A late withdrawal must never pause a payload job. */
+    @Synchronized
+    internal fun cancelPendingStart(key: String, token: String, place: String): Boolean = synchronized(handles) {
+        if (pendingRequest(key, token, place)?.startRequested != true) return@synchronized false
+        startWhenMetadataArrives.remove(key)
+    }
+
     private fun magnetIdentity(magnet: String): String? {
         if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192 ||
             magnet.any { it.isISOControl() }) return null
