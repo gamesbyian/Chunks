@@ -105,7 +105,13 @@ class DiskCacheWireTest {
         val wire = Wire(JSONObject().put("disk_cache", 64).put("memory_working_set_limit", 512))
         val c = client(wire)
         val disk = requireNotNull(c.nativeDiskCache())
-        c.setNativeDiskCache(disk, DiskCacheField.MEMORY_LIMIT, DiskCacheTarget.Value(1024 * 1024L))
+        assertEquals(false, ClientDiskCacheEditor.editable(disk, DiskCacheField.MEMORY_LIMIT))
+        wire.preferences.remove("disk_cache")
+        wire.engine = "2.0.11.0"
+        val modern = requireNotNull(c.nativeDiskCache())
+        c.setNativeDiskCache(modern, DiskCacheField.MEMORY_LIMIT, DiskCacheTarget.Value(1024 * 1024L))
+        wire.engine = "1.2.19.0"
+        wire.preferences.put("disk_cache", 64)
         c.setNativeDiskCache(disk, DiskCacheField.CACHE_SIZE, DiskCacheTarget.Auto)
         assertEquals(listOf("json={\"memory_working_set_limit\":1024}", "json={\"disk_cache\":-1}"), wire.writes)
     }

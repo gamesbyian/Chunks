@@ -511,11 +511,10 @@ internal class DelugeClientCore(
         val expiry = exactWireInteger(result.opt("cache_expiry"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
         val engine = if ("core.get_libtorrent_version" in daemonMethods.orEmpty())
             call("core.get_libtorrent_version", JSONArray()) as? String else null
-        val major = engine?.substringBefore('.')?.toIntOrNull()
-        val ignored = when {
-            major == null -> "Could not confirm whether this Deluge's libtorrent applies its cache settings"
-            major >= 2 -> "Deluge runs libtorrent $engine, which ignores these cache settings"
-            else -> null
+        val ignored = when (engine?.takeIf { it.matches(Regex("[12]([.][0-9]{1,6}){2,3}")) }?.first()) {
+            '1' -> null
+            '2' -> "Deluge runs libtorrent $engine, which ignores these cache settings"
+            else -> "Could not confirm whether this Deluge's libtorrent applies its cache settings"
         }
         return NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to blocks * 16, DiskCacheField.CACHE_EXPIRY to expiry),
             sizeStepKiB = 16, cacheIgnoredReason = ignored)
@@ -533,7 +532,7 @@ internal class DelugeClientCore(
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
             throw ClientRefusedException("Deluge cannot change its cache settings")
-        call("core.set_config", JSONArray().put(config), mutating = true)
+        call("core.set_config", JSONArray().put(config), mutating = true, reauthenticate = false)
     }
 
     /** One `core.set_config` of exactly one network key. */
