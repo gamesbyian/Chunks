@@ -1457,6 +1457,7 @@ class LocalArchiveInventoryInstrumentedTest {
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             val corrupt = reviewed.groups.single { it.files.size == 1 }
             assertEquals(null, port.verifySevenZipContents(context, reviewed, corrupt, CharArray(0)) { true })
+            Log.i("ChunksArchiveStages", "sevenzip_progress corrupt_refused")
             val members = requireNotNull(port.verifySevenZipContents(context, reviewed, group, CharArray(0)) { true })
             assertEquals(listOf("Show/Episode 1.mkv", "Show/Subs/Episode 1, en.srt"), members.map { it.path })
             assertEquals(digests, members.map { it.sha256 })

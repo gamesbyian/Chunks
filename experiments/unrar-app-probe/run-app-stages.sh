@@ -39,6 +39,7 @@ run_stage() {
   for result in "${statuses[@]}"; do
     if (( result != 0 )); then
       adb logcat -d -s 'ChunksArchiveStages:I' '*:S' | tail -n 40 || true
+      adb logcat -d -t 300 '*:I' | grep -iE 'chunks|sevenzip|archive|AndroidRuntime|ActivityManager|lowmemory|binder' | tail -n 120 || true
       return "$result"
     fi
   done
