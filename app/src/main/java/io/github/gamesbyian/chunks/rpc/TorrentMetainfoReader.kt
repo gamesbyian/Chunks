@@ -4,7 +4,7 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-/** Local Add alone accepts a definition without a v1 digest. Never fabricate one from a wire locator. */
+/** Reviewed metainfo may have no v1 digest. Never fabricate one from a wire locator. */
 sealed interface LocalMetainfoPreview {
     val name: String
     val infoHashV1: String?
@@ -115,8 +115,16 @@ object TorrentMetainfoReader {
 
     /** BEP 52 needs both original binary dictionaries. Never re-encode the info dictionary
      * or retain arbitrary outer fields from the tracker-bearing source. */
-    internal fun trackerlessV2Copy(bytes: ByteArray, expected: TorrentIdentity): ByteArray {
-        require(expected.v2 != null && inspectV2(bytes).identity == expected)
+    internal fun trackerlessV2Copy(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
+        checkedV2Copy(bytes, expected, forRegistration = false)
+
+    /** Keep original tracker tiers for registration. Never forward resume state or path overrides. */
+    internal fun checkedRemoteV2Document(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
+        checkedV2Copy(bytes, expected, forRegistration = true)
+
+    private fun checkedV2Copy(bytes: ByteArray, expected: TorrentIdentity, forRegistration: Boolean): ByteArray {
+        val definition = inspectV2(bytes)
+        require(expected.v2 != null && definition.identity == expected)
         val reader = Reader(bytes, canonicalBinaryKeys = true)
         val info = reader.readRoot()["info"] as Map<*, *>
         // An extension inside info cannot be stripped without changing the identity.
@@ -134,6 +142,13 @@ object TorrentMetainfoReader {
             }
         }
         checkLeaves(info["file tree"] as Map<*, *>)
+        if (forRegistration) {
+            require(reader.rootEntries.keys.all { it in setOf("announce", "announce-list", "created by",
+                "creation date", "comment", "encoding", "info", "piece layers") })
+            require(definition.files.size in 1..256 && definition.files.all { it.length > 0L })
+            require(definition.files.sumOf { 1L + (it.length - 1) / definition.pieceLength } <= ReportedPieceMap.MAX_PIECES)
+            return bytes.copyOf()
+        }
         val copy = java.io.ByteArrayOutputStream(bytes.size).apply {
             write('d'.code)
             for (key in listOf("info", "piece layers")) {

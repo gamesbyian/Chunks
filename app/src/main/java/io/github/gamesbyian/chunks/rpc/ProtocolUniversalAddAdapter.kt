@@ -179,8 +179,11 @@ internal class ProtocolAddObserver(
             else {
                 if (client !is QBittorrentClient || !client.ownsProfile(ticket.intent.target.environment.value) ||
                     ticket.intent.target !is UniversalAddTarget.ProtocolClient ||
+                    ticket.intent.source.kind == UniversalAddSource.Kind.MAGNET &&
                     ticket.intent.source.magnetForSubmission()?.let(QBittorrentMagnet::parse) != topics) return null
-                client.reportedMagnet(topics)
+                if (ticket.intent.source.kind == UniversalAddSource.Kind.TORRENT_METAINFO)
+                    client.reportedDocument(topics, ticket.intent.place.reviewedProtocolFolder() ?: return null)
+                else client.reportedMagnet(topics)
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -221,15 +224,15 @@ internal class QBittorrentMagnetExecutor(
     override suspend fun execute(ticket: UniversalAddCoordinator.Ticket, boundary: UniversalAddWriteBoundary):
         ClientOperationOutcome {
         val hash = reviewed.source.expectedInfoHash
-        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped magnet and its folder again")
-        val uri = reviewed.source.magnetForSubmission() ?: return refused()
+        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped Add and its folder again")
+        val uri = reviewed.source.magnetForSubmission()
         val topics = reviewed.source.reviewedIdentity ?: return refused()
         val folder = reviewed.place.reviewedProtocolFolder() ?: return refused()
         if (ticket.intent !== reviewed || reviewed.target !is UniversalAddTarget.ProtocolClient ||
             !client.ownsProfile(reviewed.target.environment.value) || reviewed.startWhenAdded || !ownerCurrent())
             return refused()
         return kotlinx.coroutines.withContext(RemoteWriteOwnerFence(ownerCurrent)) {
-            client.registerStoppedMagnet(uri, topics, folder, prepare = {
+            client.registerStoppedDefinition(uri, reviewed.source.metainfoForSubmission(), topics, folder, prepare = {
                 ownerCurrent() && (reviewed.place !is UniversalAddPlace.RemoteDefault ||
                     client.matchesMagnetDefault(folder)) &&
                     ownerCurrent() && (reviewed.allowArtwork || prepareArtwork())

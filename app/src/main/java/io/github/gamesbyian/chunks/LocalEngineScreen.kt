@@ -218,7 +218,7 @@ internal enum class LocalPane { TRANSFERS, ADD, OPTIONS }
 /** Local Add review of a verified hybrid: format, both exact digests and where it can be added. */
 internal fun hybridAddReviewText(v1: String, v2: String): String =
     "Hybrid BitTorrent v1 + v2 torrent. v1 infohash: $v1. v2 infohash: $v2. " +
-        "Chunks adds hybrid torrents on This device; remote clients are not offered for it yet."
+        "This device and supported qBittorrent clients can add hybrid documents."
 
 
 @Composable
