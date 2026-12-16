@@ -1147,7 +1147,7 @@ private fun WatchMatchFilter(checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = checked, role = Role.Switch, onValueChange = onChange
     ), verticalAlignment = Alignment.CenterVertically) {
-        Text("Only new matches from background checks", Modifier.weight(1f))
+        Text("Only matches from background checks", Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = null)
     }
     if (checked) Text("Matches stay with each feed’s latest results until the next refresh or app restart.",

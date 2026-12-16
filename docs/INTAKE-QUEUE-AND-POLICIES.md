@@ -41,7 +41,7 @@ A feed can supply a v2-only magnet for manual review on **This device**. Discove
 
 ### Review scheduled arrivals
 
-In Discover, **Only new matches from background checks** filters the latest results for each feed. It keeps the exact listing that matched, even if another provider offers the same magnet. The first successful check establishes a baseline. A manual refresh, a newer successful check or process loss replaces or clears these in-memory marks. The filter leaves indexer search unchanged.
+In Discover, **Only matches from background checks** filters the latest results for each feed. It keeps the exact listing that matched, even if another provider offers the same magnet. The first successful check establishes a baseline. Manual refresh and process loss clear visible marks. The next scheduled check can restore up to 100 unseen matches per feed from saved fingerprints when the same listing is still present and passes the current alert rule. A failed check keeps those fingerprints. Restoring matches sends no repeat notification. Feed links and titles are not saved in the watch history. The filter leaves indexer search unchanged.
 
 The watched folder has separate permission. Background checks inspect immediate names and document metadata only. Scan the folder to see new matches first. **Mark as seen** clears one pending match without opening or deleting the document. A same-name replacement with the same document ID and size can go undetected. Review reads the selected document under the current grant. Select **This device** before reviewing a pure-v2 file. Neither scheduled path authorizes automatic Add or Start.
 
