@@ -356,9 +356,10 @@ class LocalStoppedSwarmInstrumentedTest {
                 val interrupted = record.readText().removeSuffix("VERIFIED\n")
                 val invalid = interrupted.removeSuffix("SWITCH\n") + "VERIFIED\n"
                 record.writeText(invalid)
-                assertTrue(runCatching {
-                    LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
-                }.isFailure)
+                val damaged = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
+                assertTrue(damaged.none { it.contains("recovered bytes") || it.contains("independently verifies") })
+                assertTrue(damaged.any { it.contains("before switching") })
+                assertTrue(damaged.any { it.contains("history is incomplete") })
                 assertEquals(invalid, record.readText())
                 if (partial) {
                     val wrongCount = interrupted.replace(" 32768\nSWITCH\n", " 32767\nSWITCH\n")
