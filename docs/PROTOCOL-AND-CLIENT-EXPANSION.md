@@ -298,8 +298,12 @@ and overwrite, automatic removal of unselected files and unverified seeding off.
 Check existing files on the daemon first. Chunks verifies the reported paths and wanted
 flags before sending one child unpause and checks them again in active state.
 **Stop payload** pauses an active child after a fresh review when no other job is waiting.
-A paused partial or completed payload must be resumed in aria2. The daemon cannot exclude
-simultaneous external changes. An earlier uncertain request can only be checked for membership.
+For an incomplete paused payload, open **Review magnet payload** and **Files** again.
+**Resume reviewed files** keeps the selection fixed. It requires the same idle queue and
+safety options as Start. The wanted sizes and completed counts must agree with the job,
+and skipped files must report zero completed bytes. Check the files on the daemon before
+resuming. Reported counts cannot establish file integrity. A completed payload must be
+resumed in aria2. The daemon cannot exclude simultaneous external changes. An earlier uncertain request can only be checked for membership.
 
 ### O184 · Remembered BiglyBT inventory
 

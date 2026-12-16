@@ -559,13 +559,14 @@ internal class Aria2Rpc(
         override val kind = TorrentClientKind.ARIA2
         val directory get() = row.reportedDirectory
         val payloadGid get() = row.gid
+        val partial get() = !running && row.completedBytes > 0L
         val name get() = row.name
 
         override val waiting = false
         override fun supportsLimits(hash: String) = hash == row.infoHash && !stateRequested
         internal fun matchesPayload(reviewed: Torrent, status: JSONObject) =
             reviewed === row && status.opt("following") == parent && !status.has("followedBy") &&
-                (running || status.opt("completedLength") == "0") && !stateRequested && ownerCurrent()
+                (running || status.opt("completedLength") == row.completedBytes.toString()) && !stateRequested && ownerCurrent()
 
         override suspend fun transferLimits() = read.transferLimits(row, this)
 
@@ -577,27 +578,38 @@ internal class Aria2Rpc(
             if (!ownerCurrent() || sessionId() != process) unsupported()
             val fresh = readInventory(allowHandoff = true)
             val current = fresh.snapshot.torrents.singleOrNull { it.gid == row.gid }
-            if (fresh.parents[parent] != row.gid || current == null || !running && current.completedBytes != 0L ||
+            if (fresh.parents[parent] != row.gid || current == null || !running && current.completedBytes != row.completedBytes ||
                 current.stableRegistration() != row.stableRegistration() || sessionId() != process || !ownerCurrent())
                 unsupported()
             return fresh.snapshot
         }
 
         override suspend fun session() = ClientSessionInfo(kind, VERSION, null,
-            if (running) emptySet() else setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
+            if (running || partial) emptySet() else setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
 
         override suspend fun files(hash: String): List<ClientFile> = withTimeout(40_000) {
             if (hash != row.infoHash) unsupported()
             confirm()
             val files = read.selection(row)
-            if (files.any { it.completedBytes != 0L }) unsupported()
+            if (partial) {
+                var total = 0L
+                var done = 0L
+                for (file in files) {
+                    val bytes = file.completedBytes ?: unsupported()
+                    if (file.priority == ClientFilePriority.NORMAL) {
+                        total = Math.addExact(total, file.sizeBytes)
+                        done = Math.addExact(done, bytes)
+                    } else if (bytes != 0L) unsupported()
+                }
+                if (total != row.totalBytes || done != row.completedBytes) unsupported()
+            } else if (files.any { it.completedBytes != 0L }) unsupported()
             confirm()
             files
         }
 
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>,
             validateSnapshot: (List<ClientFile>) -> Boolean) {
-            if (hash != row.infoHash || currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+            if (partial || running || hash != row.infoHash || currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) unsupported()
             confirm()
             read.select(row, priorities, { files -> files.all { it.completedBytes == 0L } && validateSnapshot(files) },
@@ -612,10 +624,13 @@ internal class Aria2Rpc(
             val (state, status) = selectedStatus(row, fileStatusKeys)
             val facts = fileFacts(status.optJSONArray("files"), row.reportedDirectory + "/")
             if (state != desired || status.opt("following") != parent || status.has("followedBy") ||
-                desired == State.PAUSED && status.opt("completedLength") != "0" || facts.size != expected.size || facts.indices.any { i ->
+                desired == State.PAUSED && status.opt("completedLength") != row.completedBytes.toString() ||
+                partial && (status.exactCounter("totalLength") != row.totalBytes ||
+                    status.exactCounter("completedLength") < row.completedBytes) || facts.size != expected.size || facts.indices.any { i ->
                     val file = expected[i]
                     val seen = facts[i]
-                    file.path != seen.path || file.sizeBytes != seen.sizeBytes || desired == State.PAUSED && seen.completedBytes != 0L ||
+                    file.path != seen.path || file.sizeBytes != seen.sizeBytes || desired == State.PAUSED && seen.completedBytes != file.completedBytes ||
+                        partial && seen.completedBytes < requireNotNull(file.completedBytes) ||
                         seen.wanted != (file.priority == ClientFilePriority.NORMAL)
                 } || !ownerCurrent() || sessionId() != process) unsupported()
         }
@@ -803,7 +818,8 @@ internal class Aria2Rpc(
             val fresh = readInventory(allowHandoff = true)
             val row = fresh.snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return@withTimeout null
             val parent = fresh.parents.entries.singleOrNull { it.value == row.gid }?.key ?: return@withTimeout null
-            if (row.state != (if (running) State.ACTIVE else State.PAUSED) || !running && row.completedBytes != 0L || row.metadataPending ||
+            if (row.state != (if (running) State.ACTIVE else State.PAUSED) || row.metadataPending ||
+                !running && row.completedBytes > 0L && (row.seeder != false || row.completedBytes >= (row.totalBytes ?: 0L)) ||
                 !validAddFolder(row.reportedDirectory) || !canInspectFiles(row)) return@withTimeout null
             HeldSelection(profileId, id, parent, row, RegistrationRead(id, fresh.snapshot), ownerCurrent)
                 .also { it.confirm() }
