@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.discovery.FeedParse
 import io.github.gamesbyian.chunks.discovery.FeedParser
+import io.github.gamesbyian.chunks.storage.sha256
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 
@@ -77,7 +78,11 @@ internal class HostedAtom(
                     val count = input.read(buffer)
                     if (count == -1) {
                         if (response.contentLength >= 0 && response.contentLength != out.size().toLong()) return null
-                        return out.toByteArray()
+                        val bytes = out.toByteArray()
+                        // A different, well-formed export still cannot replace this immutable snapshot.
+                        val digest = snapshotDigest(address)
+                        if (digest != null && sha256(bytes) != digest) return null
+                        return bytes
                     }
                     if (count <= 0 || count > limit - out.size()) return null
                     out.write(buffer, 0, count)
@@ -97,9 +102,14 @@ internal fun publicAtomAddress(address: String): java.net.URI? {
     }
 }
 
+private val snapshotName = Regex("chunks-([a-f0-9]{64})[.]atom", RegexOption.IGNORE_CASE)
+
+internal fun snapshotDigest(address: String): String? =
+    snapshotName.matchEntire(address.substringAfterLast('/'))?.groupValues?.get(1)?.lowercase()
+
 /** Only a separately supplied public folder and an immutable snapshot filename are inputs. */
 internal fun publicSnapshotAddress(folder: String, filename: String): String? {
-    if (!filename.matches(Regex("chunks-[a-f0-9]{64}[.]atom")) || folder.length !in 1..4096) return null
+    if (!snapshotName.matches(filename) || filename != filename.lowercase() || folder.length !in 1..4096) return null
     val address = folder.removeSuffix("/") + "/" + filename
     return publicAtomAddress(address)?.toASCIIString()
 }

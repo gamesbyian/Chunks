@@ -20,6 +20,7 @@ import io.github.gamesbyian.chunks.PublicQr
 import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicShareManifest
 import io.github.gamesbyian.chunks.create.HostedAtom
+import io.github.gamesbyian.chunks.create.snapshotDigest
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -123,6 +124,10 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                 }
                 error?.let { Text(it) }
             } else {
+                if (hosted) snapshotDigest(text)?.let { digest ->
+                    Text("Snapshot matches the SHA-256 in the link. Compare it with the sender.")
+                    Text(digest)
+                }
                 Text("Sender, contents and availability are unverified. Confirm the complete hash with the sender before adding.")
                 entries.forEachIndexed { index, item ->
                     HorizontalDivider()
