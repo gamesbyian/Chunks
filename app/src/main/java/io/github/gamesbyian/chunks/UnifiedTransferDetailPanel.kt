@@ -121,6 +121,7 @@ internal fun UnifiedTransferDetailPanel(
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
                     originalName = transfer.originalName, requireEditOwner = true,
+                    mediaKey = io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key),
                         localRegistration = transfer.localRegistration?.takeIf {
                             transfer.key.environment == EnvironmentSnapshots.LOCAL && !transfer.localIdentityUnresolved &&
                                 transfer.metadataPending != true && detail.readState == TransferDetailReadState.CURRENT
