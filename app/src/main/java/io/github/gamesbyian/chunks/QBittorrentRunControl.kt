@@ -101,14 +101,18 @@ internal fun QBittorrentRunControl(
             if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup) }
         }) { Text(if (stopLookup) "Check and stop metadata lookup" else "Verify and ${kind.label.lowercase()}") }
         if (stopLookup) return
-        if (documentPicker != null) RunWithDocument(documentPicker, registration, stop, enabled, { latest() }) { document ->
+        val matched = if (documentPicker != null) RunWithDocument(documentPicker, registration, stop, enabled, { latest() }) { document ->
             val client = create().client as? QBittorrentClient
             if (client?.ownsProfile(profile.id) == true) dispatch(kind) {
                 client.setReportedStarted(registration, start = !stop, document = document)
             }
-        }
+        } else null
+        val selection = matched.takeUnless { stop }
+        val document = selection?.document
+        val latestDocument by rememberUpdatedState(document)
+        fun reviewCurrent() = latest() && latestDocument === document && selection?.current?.invoke() != false
         for (direction in QBittorrentClient.CapDirection.entries) {
-            ReportedCapControl(profile, registration, direction, enabled, { latest() }) { change ->
+            ReportedCapControl(profile, registration, direction, enabled, document, ::reviewCurrent) { change ->
                 val operation = when (direction) {
                     QBittorrentClient.CapDirection.UPLOAD -> ProtocolOperationKind.QBITTORRENT_CAP
                     QBittorrentClient.CapDirection.DOWNLOAD -> ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP
@@ -116,7 +120,7 @@ internal fun QBittorrentRunControl(
                 dispatch(operation, change)
             }
         }
-        if (!stop) ReportedPriorityControl(profile, registration, enabled, { latest() }) { change ->
+        if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent) { change ->
             dispatch(ProtocolOperationKind.QBITTORRENT_PRIORITY, change)
         }
     }
@@ -125,21 +129,22 @@ internal fun QBittorrentRunControl(
 @Composable
 private fun ReportedPriorityControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity,
-    enabled: Boolean, ownerCurrent: () -> Boolean,
+    enabled: Boolean, document: QBittorrentClient.RunDocument?, ownerCurrent: () -> Boolean,
     submit: (suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val latest by rememberUpdatedState(ownerCurrent)
+    val latest = remember(document, profile, registration) { ownerCurrent }
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credentials = RemoteCredentialLock.capture()
-    var review by remember(enabled, policy, lifecycle, credentials) { mutableStateOf<QBittorrentClient.PriorityReview?>(null) }
+    var review by remember(profile, registration, document, enabled, policy, lifecycle, credentials) { mutableStateOf<QBittorrentClient.PriorityReview?>(null) }
     var reading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     val shown = review
     if (shown == null) {
-        Text("Review file priorities on ${profile.label}. Chunks reads the private definition and file list twice. " +
+        val source = if (document == null) "the private export" else "the matching document"
+        Text("Review file priorities on ${profile.label}. Chunks checks the file list twice against $source. " +
             "Every file must be selected. Changing priority keeps the job stopped.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!latest() || reading) return@OutlinedButton
@@ -151,7 +156,7 @@ private fun ReportedPriorityControl(
             failed = false
             scope.launch {
                 try {
-                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedPriorities(registration) }
+                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedPriorities(registration, document) }
                     if (current()) {
                         review = loaded
                         failed = loaded == null
@@ -188,15 +193,15 @@ private fun ReportedPriorityControl(
 @Composable
 private fun ReportedCapControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity,
-    direction: QBittorrentClient.CapDirection, enabled: Boolean, ownerCurrent: () -> Boolean,
+    direction: QBittorrentClient.CapDirection, enabled: Boolean, document: QBittorrentClient.RunDocument?, ownerCurrent: () -> Boolean,
     submit: (suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val latest by rememberUpdatedState(ownerCurrent)
+    val latest = remember(document, profile, registration) { ownerCurrent }
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credentials = RemoteCredentialLock.capture()
-    var review by remember(profile, registration, direction, enabled, policy, lifecycle, credentials) {
+    var review by remember(profile, registration, direction, document, enabled, policy, lifecycle, credentials) {
         mutableStateOf<QBittorrentClient.CapReview?>(null)
     }
     var reading by remember { mutableStateOf(false) }
@@ -206,7 +211,8 @@ private fun ReportedCapControl(
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     val shown = review
     if (shown == null) {
-        Text("Review this transfer’s ${direction.label} limit on ${profile.label}. Chunks reads its private definition to verify both the transfer and the limit.")
+        val source = if (document == null) "the private export" else "the matching document and stopped file list"
+        Text("Review this transfer’s ${direction.label} limit on ${profile.label}. Chunks uses $source to verify the transfer before checking the limit.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!current() || reading) return@OutlinedButton
             val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
@@ -215,7 +221,7 @@ private fun ReportedCapControl(
             failed = false
             scope.launch {
                 try {
-                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedCap(registration, direction) }
+                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedCap(registration, direction, document) }
                     if (current()) {
                         review = loaded
                         failed = loaded == null
@@ -277,12 +283,14 @@ internal fun ReportedCapForm(
 }
 
 /** An independent definition can attest the layout when the WebUI cannot export piece layers. */
+internal class MatchedRunDocument(val document: QBittorrentClient.RunDocument, val current: () -> Boolean)
+
 @Composable
 internal fun RunWithDocument(
     picker: QBittorrentDocumentPicker,
     registration: QBittorrentReportedIdentity, stop: Boolean, enabled: Boolean,
     ownerCurrent: () -> Boolean, submit: (QBittorrentClient.RunDocument) -> Unit
-) {
+): MatchedRunDocument? {
     val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
     val latest by rememberUpdatedState(ownerCurrent)
     val available by rememberUpdatedState(enabled)
@@ -343,4 +351,5 @@ internal fun RunWithDocument(
         }) { Text(if (stop) "Verify and stop with document" else "Verify and start with document") }
         OutlinedButton(modifier = touch, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
     }
+    return chosen?.let { match -> MatchedRunDocument(match.second) { review === match && match.first.current() } }
 }
