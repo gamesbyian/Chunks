@@ -4285,6 +4285,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             else { handle.removeUrlSeed(url); current - url }
         }
 
+    /** A successful save alert alone does not establish which source list reached durable storage. */
+    private fun saveAndVerifySources(
+        handle: TorrentHandle, owner: LocalFolderOwner, verify: (AddTorrentParams) -> Boolean
+    ): Boolean {
+        val key = owner.identity.legacyLocator()
+        return try {
+            if (!saveResumeDataFor(key, 3_000, expectedHandle = handle)) return false
+            synchronized(this) {
+                if (fileRegistration(key, handle) != owner) return false
+                val record = readStoredResume(key) ?: return false
+                LocalResumeIdentity.read(record.infoHashes) == owner.identity &&
+                    File(record.savePath) == File(owner.place) && verify(record)
+            }
+        } catch (_: Exception) { false }
+    }
+
     /** [apply] makes one native change and returns the expected whole list, or a refusal before any change. */
     private fun editWebSeeds(
         infoHash: String, readbackTimeoutMs: Long, apply: (Set<String>, TorrentHandle) -> Any
@@ -4293,11 +4309,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val expected: Set<String>
         val handle: TorrentHandle
+        val owner: LocalFolderOwner
         try {
             synchronized(this) {
                 if (!started) return LocalWebSeedEditOutcome.NOT_FOUND
                 handle = handles[key]?.takeIf { it.isValid } ?: return LocalWebSeedEditOutcome.NOT_FOUND
                 if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalWebSeedEditOutcome.PRIVATE
+                owner = fileRegistration(key, handle) ?: return LocalWebSeedEditOutcome.CHANGED
                 @Suppress("UNCHECKED_CAST")
                 expected = when (val next = apply(handle.urlSeeds().toSet(), handle)) {
                     is LocalWebSeedEditOutcome -> return next
@@ -4316,7 +4334,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalWebSeedEditOutcome.APPLIED
-        return if (saveResumeDataFor(infoHash, 3_000, expectedHandle = handle)) LocalWebSeedEditOutcome.APPLIED
+        val confirmed = saveAndVerifySources(handle, owner) { record ->
+            val urls = record.swig().url_seeds
+            urls.size.toLong() == expected.size.toLong() &&
+                (0 until urls.size).map { urls.get(it) }.toSet() == expected && handle.urlSeeds().toSet() == expected
+        }
+        return if (confirmed) LocalWebSeedEditOutcome.APPLIED
         else LocalWebSeedEditOutcome.APPLIED_NOT_SAVED
     }
 
@@ -4469,12 +4492,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val proposed: List<Pair<String, Int>>
         val handle: TorrentHandle
+        val owner: LocalFolderOwner
         try {
             synchronized(this) {
                 if (!started) return LocalTrackerEditOutcome.NOT_FOUND
                 handle = handles[key]?.takeIf { it.isValid } ?: return LocalTrackerEditOutcome.NOT_FOUND
                 if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalTrackerEditOutcome.PRIVATE
                 val current = handle.trackers().map { it.url() to it.tier() }
+                owner = fileRegistration(key, handle) ?: return LocalTrackerEditOutcome.CHANGED
                 @Suppress("UNCHECKED_CAST")
                 proposed = when (val next = plan(current)) {
                     is LocalTrackerEditOutcome -> return next
@@ -4502,7 +4527,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalTrackerEditOutcome.APPLIED
-        return if (saveResumeDataFor(infoHash, 3_000, expectedHandle = handle)) LocalTrackerEditOutcome.APPLIED
+        val confirmed = saveAndVerifySources(handle, owner) { record ->
+            val urls = record.trackers
+            val tiers = record.trackerTiers
+            urls.size == tiers.size && sameTrackerGroups(proposed, urls.zip(tiers)) &&
+                handle.trackers().map { it.url() to it.tier() } == proposed
+        }
+        return if (confirmed) LocalTrackerEditOutcome.APPLIED
         else LocalTrackerEditOutcome.APPLIED_NOT_SAVED
     }
 
