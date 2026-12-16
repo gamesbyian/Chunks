@@ -3845,14 +3845,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Pin the post-Stop save to the handle and the stopped observation across any older save. */
-    internal fun saveReviewedStop(stopped: LocalTransferStatus, timeoutMs: Long = 3_000): Boolean {
+    internal fun saveReviewedStop(stopped: LocalTransferStatus, timeoutMs: Long = 3_000,
+                                  beforeSave: (() -> Boolean)? = null): Boolean {
         if (!stopped.stopped) return false
         val handle = synchronized(this) {
             val row = lifecycleStatus(stopped)
             if (!stopped.sameLifecycleOwner(row) || row?.stopped != true) return false
             handles[stopped.infoHash] ?: return false
         }
-        return saveResumeDataFor(stopped.infoHash, timeoutMs, handle, expectedStop = stopped)
+        return saveResumeDataFor(stopped.infoHash, timeoutMs, handle, expectedStop = stopped, beforeSave = beforeSave)
     }
 
     internal fun saveVerifiedStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
@@ -4571,10 +4572,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 else LocalPieceDifference.observe(count, have::get_bit, live::getBit)
             }
             val selection = LocalSavedSelection.describe(params, handle)
+            val rates = LocalRecoveryRates(
+                LocalRateLimits(params.downloadLimit.coerceAtLeast(0), params.uploadLimit.coerceAtLeast(0)),
+                LocalRateLimits(handle.downloadLimit.coerceAtLeast(0), handle.uploadLimit.coerceAtLeast(0)))
             if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
-                layout?.verified == false, layout?.prior != null, retained, selection, difference,
+                layout?.verified == false, layout?.prior != null, retained, selection, difference, rates,
                 LocalSavedBlocks.read(raw, info.totalSize(), info.pieceLength(), count))
         } catch (_: Exception) { null }
     }
@@ -6668,7 +6672,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun saveResumeDataFor(
         infoHash: String, timeoutMs: Long, expectedHandle: TorrentHandle?,
         promotion: LocalRetainedFileMap.Record? = null,
-        expectedStop: LocalTransferStatus? = null
+        expectedStop: LocalTransferStatus? = null,
+        beforeSave: (() -> Boolean)? = null
     ): Boolean {
         require(timeoutMs in 0L..30_000L)
         val key = normal(infoHash)
@@ -6698,6 +6703,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // asynchronous JNI alert while holding the engine or handles lock.
         val request = synchronized(this) {
             if (config.stateDirectory == null || !started) return false
+            // A prior save can settle while waiting outside the engine monitor.
+            if (beforeSave != null && !beforeSave()) return false
             synchronized(handles) {
                 if (handles[key] != handle ||
                     !runCatching { handle.isValid }.getOrDefault(false)) return false

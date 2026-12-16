@@ -11,6 +11,7 @@ internal data class LocalRecoveryRecord(
     val retainedV2: Boolean?,
     val selection: String,
     val difference: LocalPieceDifference?,
+    val rates: LocalRecoveryRates,
     val partial: LocalSavedBlocks?
 ) {
     fun report() = buildList {
@@ -24,6 +25,7 @@ internal data class LocalRecoveryRecord(
             else -> "Recorded layout · $mapped verified entries"
         })
         add(selection)
+        add(rates.describe())
         if (prior) add("An earlier layout snapshot is retained. Check file recovery before starting.")
         when (retainedV2) {
             true -> add("Retained v2 definition and required piece layers match the saved identity and layout.")
