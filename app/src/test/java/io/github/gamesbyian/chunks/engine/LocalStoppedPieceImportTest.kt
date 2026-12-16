@@ -35,6 +35,17 @@ class LocalStoppedPieceImportTest {
             assertEquals(Triple(33, 1, 1), ranked[1])
             assertEquals(Triple(1, 16384, 0), ranked[2])
             assertEquals(16385, ranked.sumOf { it.third })
+            val prefix = bytes.copyOf().apply { fill(0, 16384) }
+            val suffix = bytes.copyOf().apply { fill(0, 0, lastIndex) }
+            val prefixMap = listOf(true, false, false, false, false)
+            val suffixMap = listOf(false, false, false, false, true)
+            val lastSource = plan("last-$v2", bytes, !v2)
+            val extraSource = plan("copy-$v2", bytes, v2)
+            val confirmed = target.rank(listOf(
+                0 to requireNotNull(target.donorMatches(source, prefix, prefixMap, missing) { false }),
+                1 to requireNotNull(target.donorMatches(extraSource, prefix, prefixMap, missing) { false }),
+                2 to requireNotNull(target.donorMatches(lastSource, suffix, suffixMap, missing) { false })))
+            assertEquals(listOf(Triple(0, 16384, 16384), Triple(2, 1, 1), Triple(1, 16384, 0)), confirmed)
             assertEquals(16385, target.suggestedBytes(source, all, missing))
             assertEquals(1, target.suggestedBytes(source, listOf(false, true, true, true, true), missing))
             assertEquals(0, target.suggestedBytes(source, all, all))

@@ -748,6 +748,7 @@ internal class QBittorrentClient(
                 request("GET", "app/version", maxResponseBytes = 64).trim() != sessionVersion) return null
             val identity = TorrentIdentity.decode("1:$v1:$v2") ?: return null
             val bytes = exportDefinition(hash, generation) ?: return null
+            RemoteWriteOwnerFence.check()
             val checked = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes) }
             if (checked.identity != identity || checked.pieceLength != properties.exactFileInteger("piece_size") ||
                 1L + (size - 1L) / checked.pieceLength != pieces) return null
@@ -771,6 +772,7 @@ internal class QBittorrentClient(
                     row.exactFileInteger("size") != checked.files.sumOf { it.length }) return null
             }
             if (only == null || includeSingleFile) {
+                RemoteWriteOwnerFence.check()
                 val roster = ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=$hash",
                     maxResponseBytes = 256 * 1024))
                 if (roster.length() != checked.files.size) return null
@@ -895,35 +897,45 @@ internal class QBittorrentClient(
         }
 
     override suspend fun add(request: ClientAddRequest) {
+        val source = request.source
+        postAdd(source.infoHash, (source as? ClientAddSource.Magnet)?.uri,
+            (source as? ClientAddSource.TorrentFile)?.let { TorrentMetainfoReader.forNewRemoteAdd(it.bytes) },
+            request.directory, request.startNow)
+    }
+
+    private suspend fun postAdd(
+        expected: String, magnet: String?, document: ByteArray?, directory: String?, start: Boolean,
+        reauthenticate: Boolean = true, beforeWrite: () -> Unit = {}
+    ) {
+        require((magnet == null) != (document == null))
         val boundary = "chunks-" + UUID.randomUUID().toString().replace("-", "")
         val out = ByteArrayOutputStream()
         fun field(name: String, value: String) {
             out.write(("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n")
                 .toByteArray(Charsets.UTF_8))
         }
-        when (val source = request.source) {
-            is ClientAddSource.Magnet -> field("urls", source.uri)
-            is ClientAddSource.TorrentFile -> {
-                out.write(("--$boundary\r\nContent-Disposition: form-data; name=\"torrents\"; " +
-                    "filename=\"${source.infoHash}.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n")
-                    .toByteArray(Charsets.UTF_8))
-                out.write(TorrentMetainfoReader.forNewRemoteAdd(source.bytes))
-                out.write("\r\n".toByteArray())
-            }
+        if (magnet != null) field("urls", magnet)
+        else {
+            out.write(("--$boundary\r\nContent-Disposition: form-data; name=\"torrents\"; " +
+                "filename=\"$expected.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n")
+                .toByteArray(Charsets.UTF_8))
+            out.write(requireNotNull(document))
+            out.write("\r\n".toByteArray())
         }
-        request.directory?.let {
+        directory?.let {
             // An explicit folder must never be overridden by category/automatic
             // torrent management, which can relocate payload files.
             field("savepath", it)
             field("autoTMM", "false")
         }
         // 4.x reads "paused"; 5.x reads "stopped". Send both, consistently.
-        field("paused", (!request.startNow).toString())
-        field("stopped", (!request.startNow).toString())
+        field("paused", (!start).toString())
+        field("stopped", (!start).toString())
         out.write("--$boundary--\r\n".toByteArray())
         val reply = request("POST", "torrents/add", out.toByteArray(),
-            "multipart/form-data; boundary=$boundary", mutating = true).trim()
-        checkAddReply(reply, request.source.infoHash)
+            "multipart/form-data; boundary=$boundary", mutating = true, reauthenticate = reauthenticate,
+            beforeWrite = beforeWrite).trim()
+        checkAddReply(reply, expected)
     }
 
     private fun checkAddReply(reply: String, expected: String) {
@@ -946,9 +958,12 @@ internal class QBittorrentClient(
     }
 
     /** Full roster only. A hybrid's v1 topic is not necessarily an address on the WebUI. */
-    suspend fun reportedMagnet(identity: TorrentIdentity): ClientTorrent? {
+    suspend fun reportedMagnet(
+        identity: TorrentIdentity, afterAdd: Boolean = false, checking: QBittorrentReportedIdentity? = null
+    ): ClientTorrent? {
         val locator = requireNotNull(identity.v2).take(40)
         suspend fun read(): ClientTorrent? {
+            RemoteWriteOwnerFence.check()
             val rows = info(null).filter {
                 it.hash == locator || it.reportedBep52?.identity?.v1 == locator ||
                     identity.v1 != null && (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1)
@@ -957,58 +972,121 @@ internal class QBittorrentClient(
             return rows.singleOrNull()?.takeIf { it.reportedBep52?.identity == identity }
                 ?: throw IOException("Related qBittorrent registration")
         }
-        val first = read()
+        var prior = read()
+        if (checking != null && prior?.reportedBep52 != checking) throw IOException("Registration changed")
         val generation = loginGeneration
-        val second = read()
-        if (first?.reportedBep52 != second?.reportedBep52 || first?.runState != second?.runState ||
-            generation !== loginGeneration) throw IOException("The qBittorrent registration changed")
-        return second
+        // A newly acknowledged registration may appear between reads, then finish checking.
+        // Only those forward transitions allow another read. Never accept a single observation.
+        repeat(3) {
+            val current = read()
+            val previous = prior
+            if (generation !== loginGeneration) throw IOException("The qBittorrent session changed")
+            if (previous?.reportedBep52 == current?.reportedBep52 && previous?.runState == current?.runState)
+                return current
+            if (!afterAdd || current == null || previous != null &&
+                (previous.reportedBep52 != current.reportedBep52 || previous.runState != ClientRunState.CHECKING ||
+                    current.runState != ClientRunState.STOPPED)) throw IOException("The qBittorrent registration changed")
+            prior = current
+        }
+        throw IOException("The qBittorrent registration did not settle")
     }
 
     suspend fun matchesMagnetDefault(folder: String) = request("GET", "app/defaultSavePath") == folder
 
-    suspend fun registerStoppedMagnet(
-        uri: String, identity: TorrentIdentity, folder: String, prepare: suspend () -> Boolean, beforeWrite: () -> Unit
+    /** User-initiated readback only. A matching magnet alone cannot confirm a document. */
+    suspend fun reportedDocument(identity: TorrentIdentity, folder: String): ClientTorrent? {
+        require(kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] != null)
+        RemoteWriteOwnerFence.check()
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        require(version in setOf("v5.1.0", "v5.3.1"))
+        val generation = loginGeneration
+        val row = reportedMagnet(identity)
+        RemoteWriteOwnerFence.check()
+        require(generation === loginGeneration)
+        if (row == null) return null
+        require(row.runState == ClientRunState.STOPPED && ClientHashes.sameDirectory(folder, row.downloadDirectory) &&
+            confirmsDocument(row, folder, version, generation))
+        RemoteWriteOwnerFence.check()
+        return row
+    }
+
+    private suspend fun confirmsDocument(row: ClientTorrent, folder: String, version: String, generation: Any): Boolean {
+        val registration = requireNotNull(row.reportedBep52)
+        val report = stableFileReport(registration, version, pinnedGeneration = generation) ?: return false
+        RemoteWriteOwnerFence.check()
+        return report.nativePriorities.all { it == 1L } &&
+            report.contentPath?.startsWith(folder.trimEnd('/') + "/") == true
+    }
+
+    suspend fun registerStoppedDefinition(
+        uri: String?, bytes: ByteArray?, identity: TorrentIdentity, folder: String, prepare: suspend () -> Boolean, beforeWrite: () -> Unit
     ): ClientOperationOutcome {
         val locator = requireNotNull(identity.v2).take(40)
         val hash = requireNotNull(identity.v2)
-        fun refused() = ClientOperationOutcome.Refused(hash, "Check the magnet, client version, folder and existing jobs")
+        fun refused() = ClientOperationOutcome.Refused(hash, "Check the source, client version, folder and existing jobs")
         var sent = false
         return try {
             if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null ||
-                QBittorrentMagnet.parse(uri) != identity || !QBittorrentMagnet.validFolder(folder) ||
-                request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return refused()
+                !QBittorrentMagnet.validFolder(folder) || (uri == null) == (bytes == null)) return refused()
+            if (uri != null && QBittorrentMagnet.parse(uri) != identity) return refused()
+            val document = bytes?.let { withContext(Dispatchers.Default) {
+                TorrentMetainfoReader.checkedRemoteV2Document(it, identity)
+            } }
+            val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+            if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
             val generation = loginGeneration
             if (reportedMagnet(identity) != null || generation !== loginGeneration || !prepare() ||
                 reportedMagnet(identity) != null || generation !== loginGeneration) return refused()
-            val body = "urls=" + URLEncoder.encode(uri, "UTF-8") + "&savepath=" + URLEncoder.encode(folder, "UTF-8") +
-                "&autoTMM=false&stopped=true&paused=true"
-            try {
-                val reply = request("POST", "torrents/add", body.toByteArray(Charsets.UTF_8),
-                    mutating = true, reauthenticate = false, beforeWrite = {
-                        if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
-                        beforeWrite()
-                        sent = true
-                    }).trim()
-                checkAddReply(reply, locator)
-            } catch (_: ClientRefusedException) {
-                return ClientOperationOutcome.Refused(hash, "qBittorrent declined the magnet registration")
+            RemoteWriteOwnerFence.check()
+            if (document != null && ExactRpcJson.objectBody(request("GET", "app/preferences",
+                    maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false)).opt("temp_path_enabled") != false)
+                return ClientOperationOutcome.Refused(hash, "Use a client without a separate incomplete folder")
+            fun dispatch() {
+                if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                beforeWrite()
+                sent = true
             }
+            try {
+                if (document != null) postAdd(locator, null, document, folder, start = false,
+                    reauthenticate = false, beforeWrite = ::dispatch)
+                else {
+                    val body = "urls=" + URLEncoder.encode(requireNotNull(uri), "UTF-8") +
+                        "&savepath=" + URLEncoder.encode(folder, "UTF-8") + "&autoTMM=false&stopped=true&paused=true"
+                    val reply = request("POST", "torrents/add", body.toByteArray(Charsets.UTF_8),
+                        mutating = true, reauthenticate = false, beforeWrite = ::dispatch).trim()
+                    checkAddReply(reply, locator)
+                }
+            } catch (_: ClientRefusedException) {
+                return ClientOperationOutcome.Refused(hash, "qBittorrent declined the registration")
+            }
+            var checking: QBittorrentReportedIdentity? = null
             repeat(6) {
-                val row = reportedMagnet(identity)
+                val row = reportedMagnet(identity, afterAdd = true, checking = checking)
+                if (checking != null && checking != row?.reportedBep52) throw IOException("Registration changed")
+                if (row?.runState == ClientRunState.CHECKING &&
+                    ClientHashes.sameDirectory(folder, row.downloadDirectory) && it < 5) {
+                    checking = requireNotNull(row.reportedBep52)
+                    kotlinx.coroutines.delay(500)
+                    return@repeat
+                }
                 if (generation !== loginGeneration) throw IOException("Session changed")
                 if (row != null) {
-                    if (row.runState == ClientRunState.STOPPED && ClientHashes.sameDirectory(folder, row.downloadDirectory))
+                    if (row.runState == ClientRunState.STOPPED && ClientHashes.sameDirectory(folder, row.downloadDirectory)) {
+                        if (document != null) {
+                            if (!confirmsDocument(row, folder, version, generation))
+                                return ClientOperationOutcome.Pending(hash, row, "Check the definition and file choices")
+                        }
                         return ClientOperationOutcome.Verified(hash, row)
+                    }
                     return ClientOperationOutcome.Pending(hash, row, "Check the stopped state and folder")
                 }
                 if (it < 5) kotlinx.coroutines.delay(500)
             }
-            ClientOperationOutcome.Pending(hash, null, "The full magnet registration was not confirmed")
+            ClientOperationOutcome.Pending(hash, null, "The full registration was not confirmed")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the full magnet registration without retrying") else refused()
+            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the full registration without retrying") else refused()
         }
     }
 

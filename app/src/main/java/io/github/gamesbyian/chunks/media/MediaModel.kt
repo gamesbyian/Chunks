@@ -56,6 +56,17 @@ data class ArtworkCandidate(
 
 const val LOCAL_PROVIDER = "user"
 
+/** A creator the provider record itself identifies, e.g. `musicbrainz:artist:<mbid>`; names alone never join. */
+data class MediaCreatorRef(val id: String, val name: String) {
+    init {
+        require(id.length in 3..256 && id.matches(Regex("[a-z][a-z0-9-]*:[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9_.-]*")))
+        require(name.isNotBlank() && name.length <= 200)
+    }
+    companion object {
+        fun of(id: String, name: String?): MediaCreatorRef? = name?.trim()?.let { n -> runCatching { MediaCreatorRef(id, n) }.getOrNull() }
+    }
+}
+
 data class MediaAttribution(val providerName: String, val license: String, val pageUrl: String?)
 
 /** A typed provider record normalized into Chunks terms. [ref] is the provider-scoped identity. */
@@ -78,7 +89,9 @@ data class MediaCandidate(
     /** Other provider-scoped identifiers the record itself asserts (e.g. TVmaze → IMDb/TheTVDB). */
     val crossReferences: List<MediaMetadataCacheKey> = emptyList(),
     /** Alternative titles the record itself lists (romanized, translated, native script). */
-    val aliases: List<String> = emptyList()
+    val aliases: List<String> = emptyList(),
+    /** Provider-identified creators (artist, author); feeds exact Similar Transfers credits. */
+    val creatorRefs: List<MediaCreatorRef> = emptyList()
 ) {
     init { require(title.isNotBlank()) }
 }

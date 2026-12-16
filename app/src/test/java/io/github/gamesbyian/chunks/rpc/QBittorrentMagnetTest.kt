@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.*
 import kotlinx.coroutines.runBlocking
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -12,6 +14,78 @@ class QBittorrentMagnetTest {
     private val pure = "magnet:?xt=urn:btmh:1220$v2"
     private val hybrid = "$pure&xt=urn:btih:$v1&dn=a%20b&tr=https%3A%2F%2Fexample.invalid%2Fa"
     private val endpoint = "https://example.invalid/"
+    @Test fun aDocumentNeedsAnExactStoppedExportAndNormalFilesEvenDuringRecovery() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val locator = requireNotNull(id.v2).take(40)
+        val owner = RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, endpoint, "alice")
+        val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/data","download_path":"""""
+        for (scenario in listOf("ok", "temp", "extra", "lost", "wrongPath", "skip", "noMetadata")) {
+            val original = if (scenario == "extra") bytes.dropLast(1).toByteArray() +
+                "8:rtorrentdee".toByteArray() else bytes.copyOf()
+            val source = UniversalAddSource.protocolDefinition(original, id)
+            original.fill(0)
+            val intent = UniversalAddIntent(source, UniversalAddTarget.ProtocolClient(owner),
+                UniversalAddPlace.RemoteCustom("/data"), startWhenAdded = false, allowArtwork = true)
+            val coordinator = UniversalAddCoordinator()
+            val ticket = requireNotNull(UniversalAddAdmission.authorize(coordinator, intent,
+                EnvironmentCapabilities.unprobed(owner), EnvironmentAvailability.LIVE,
+                acquireMutationGate = { true }, submittedAtEpochMillis = 1000L).ticket)
+            var writes = 0
+            var exports = 0
+            val client = QBittorrentClient(RemoteCredentials(endpoint, "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.1.0")
+                        "app/preferences" -> ok("""{"temp_path_enabled":${scenario == "temp"}}""")
+                        "torrents/info" -> {
+                            val path = if (scenario == "wrongPath") "/other" else "/data"
+                            if (writes == 0) ok("[]") else ok("""[{"hash":"$locator",$claims,"state":"stoppedDL",
+                                "size":32768,"content_path":"$path/sample.bin","added_on":42}]""")
+                        }
+                        "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
+                        "torrents/export" -> {
+                            exports++
+                            if (scenario == "noMetadata") QBittorrentReadOnlyRpc.Response(409, "")
+                            else ok("").copy(raw = bytes)
+                        }
+                        "torrents/files" -> ok("""[{"index":0,"name":"sample.bin","size":32768,
+                            "piece_range":[0,1],"priority":${if (scenario == "skip") 0 else 1}}]""")
+                        "torrents/add" -> {
+                            val body = requireNotNull(call.body).toString(Charsets.ISO_8859_1)
+                            assertTrue(body.contains(bytes.toString(Charsets.ISO_8859_1)))
+                            assertTrue(body.contains("name=\"stopped\"\r\n\r\ntrue"))
+                            writes++
+                            if (scenario == "lost") throw IOException("lost")
+                            ok("Ok.")
+                        }
+                        else -> error("Unexpected call")
+                    }
+                })
+            UniversalAddLifecycle.run(coordinator, ticket, QBittorrentMagnetExecutor(client, intent, { true }) { true })
+            if (scenario == "ok") {
+                assertEquals(UniversalAddCoordinator.Phase.VERIFIED, coordinator.phase)
+                assertEquals(2, exports)
+            } else if (scenario in setOf("temp", "extra")) {
+                assertNull(coordinator.retainedTicket)
+            } else {
+                val observer = ProtocolAddObserver(client)
+                val prior = exports
+                assertNull(UniversalAddLifecycle.recheck(coordinator, observer))
+                assertEquals(prior, exports)
+                val read = withContext(RemoteWriteOwnerFence { true }) { UniversalAddLifecycle.recheck(coordinator, observer) }
+                if (scenario == "lost") assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED, read)
+                else assertNull(read)
+            }
+            assertEquals(scenario, if (scenario in setOf("temp", "extra")) 0 else 1, writes)
+        }
+    }
+
 
     @Test fun noExtraSourcesSelectionsLinesOrChangedFolderEncoding() {
         assertEquals(TorrentIdentity(null, v2), QBittorrentMagnet.parse(pure))
@@ -24,7 +98,7 @@ class QBittorrentMagnetTest {
     @Test fun fullTopicsBindAdmissionRegistrationAndReadOnlyRecovery() = runBlocking {
         val owner = RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, endpoint, "alice")
         val id = requireNotNull(QBittorrentMagnet.parse(hybrid))
-        for (scenario in listOf("ok", "lost", "duplicate", "alias", "refused", "forbidden", "postAuth", "folder", "start", "owner",
+        for (scenario in listOf("ok", "appearing", "disappeared", "lostChecking", "lost", "duplicate", "alias", "refused", "forbidden", "postAuth", "folder", "start", "owner",
                 "revoked", "artwork", "default", "changed", "wrongReply")) {
             val target = if (scenario == "owner") EnvironmentId("other") else owner
             val intent = UniversalAddIntent(UniversalAddSource.protocolMagnet(hybrid, id),
@@ -50,13 +124,17 @@ class QBittorrentMagnetTest {
                             reads++
                             if (scenario == "postAuth" && writes > 0) return@Wire QBittorrentReadOnlyRpc.Response(403, "")
                             if (scenario == "revoked" && reads == 4) current = false
+                            val state = if (scenario == "appearing" && reads == 6 || scenario == "lostChecking" && reads in 5..6) "checkingResumeData" else "stoppedDL"
                             val folder = if (scenario == "folder") "/elsewhere" else "/data"
                             val added = if (scenario == "changed" && reads == 6) 43 else 42
                             when {
+                                scenario == "appearing" && reads == 5 -> ok("[]")
+                                scenario == "disappeared" && reads == 6 -> ok("[]")
+                                scenario == "lostChecking" && reads == 7 -> ok("[]")
                                 scenario == "alias" -> ok("""[{"hash":"$v1","state":"stoppedDL"}]""")
                                 writes == 0 && scenario != "duplicate" -> ok("[]")
                                 else -> ok("""[{"hash":"${v2.take(40)}","infohash_v1":"$v1","infohash_v2":"$v2",
-                                    "state":"stoppedDL","save_path":"$folder","added_on":$added,"total_size":-1}]""")
+                                    "state":"$state","save_path":"$folder","added_on":$added,"total_size":-1}]""")
                             }
                         }
                         "torrents/add" -> {
@@ -80,20 +158,20 @@ class QBittorrentMagnetTest {
             val result = runCatching { UniversalAddLifecycle.run(coordinator, ticket, executor) }
             if (scenario != "revoked") result.getOrThrow()
             when (scenario) {
-                "ok" -> {
+                "ok", "appearing" -> {
                     assertEquals(UniversalAddCoordinator.Phase.VERIFIED, coordinator.phase)
                     assertEquals(id, coordinator.receiptIdentity)
                     assertEquals(v2, ticket.intent.source.expectedInfoHash)
                 }
-                "lost", "changed", "wrongReply" -> {
+                "lost", "changed", "wrongReply", "disappeared", "lostChecking" -> {
                     assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, coordinator.phase)
-                    assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
+                    assertEquals(scenario, UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
                         UniversalAddLifecycle.recheck(coordinator, ProtocolAddObserver(client)))
                 }
                 "folder", "postAuth" -> assertTrue(coordinator.phase in UniversalAddLifecycle.UNRESOLVED)
                 else -> assertNull(scenario, coordinator.retainedTicket)
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "lost", "refused", "forbidden", "postAuth", "folder", "changed", "wrongReply")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "appearing", "disappeared", "lostChecking", "lost", "refused", "forbidden", "postAuth", "folder", "changed", "wrongReply")) 1 else 0, writes)
         }
     }
 }

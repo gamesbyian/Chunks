@@ -204,9 +204,7 @@ internal fun ProtocolAddScreen(
     /** The app-owned Add lifecycle owner; a standalone screen uses its own. */
     attemptController: UniversalAddAttemptController? = null,
     /** HTTPS .torrent links are fetched and validated on this device, never by the client. */
-    fetchTorrentLink: suspend (TorrentLinkCheck.Fetchable) -> TorrentLinkResult = { link ->
-        withContext(Dispatchers.IO) { TorrentLinkFetcher().fetch(link) }
-    },
+    fetchTorrentLink: (suspend (TorrentLinkCheck.Fetchable) -> TorrentLinkResult)? = null,
     /** The shared Add draft's optional Chunks display name (the destination picker edits it). */
     aliasState: MutableState<String>? = null,
     externalSourceReading: Boolean = false,
@@ -236,6 +234,7 @@ internal fun ProtocolAddScreen(
     val currentOperations = rememberUpdatedState(operations)
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
     var customFolder by remember(operations) { mutableStateOf("") }
+    val qbit = operations.client as? QBittorrentClient
     val pausedBigly = operations.client is BiglyBtRpc.AddClient
     var useCustom by remember(operations) { mutableStateOf(pausedBigly) }
     val placeOwner = RemoteAddPlaceCopyOwner(operations) { isSourceOwnerCurrent() }
@@ -293,26 +292,32 @@ internal fun ProtocolAddScreen(
         if (uri == null || witness == null || !stillSelected(witness)) return@rememberLauncherForActivityResult
         readingTorrent = true
         sourceScope.launch {
-            val read = withContext(Dispatchers.IO) {
-                runCatching {
-                    val reviewed = SharedTorrentDocument.read(context.contentResolver, uri)
-                    PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
+            val read = try {
+                withContext(Dispatchers.IO) {
+                    if (qbit != null) SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
+                    else {
+                        val reviewed = SharedTorrentDocument.read(context.contentResolver, uri)
+                        PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
+                    }
                 }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (stillSelected(witness)) fileError = "This document could not be read as a supported .torrent file."
+                return@launch
+            } finally {
+                readingTorrent = false
             }
-            readingTorrent = false
             if (!stillSelected(witness)) return@launch
-            read.onSuccess {
-                if (it.preview.v2InfoHash != null) fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
-                else { reviewedTorrent.value = it; sourceDraft.value = ""; fileError = null }
-            }
-                .onFailure { fileError = "This document could not be read as a supported .torrent file." }
+            if (qbit == null && read.preview.v2InfoHash != null) fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
+            else { reviewedTorrent.value = read; sourceDraft.value = ""; fileError = null }
         }
     }
 
     val draft = sourceDraft.value.trim()
     val torrent = reviewedTorrent.value
-    val qbit = operations.client as? QBittorrentClient
-    val topics = remember(qbit, draft) { if (qbit == null) null else QBittorrentMagnet.parse(draft) }
+    val fullDocument = torrent?.takeIf { qbit != null && draft.isEmpty() && it.preview.v2InfoHash != null }
+    val topics = fullDocument?.preview?.identity ?: remember(qbit, draft) { if (qbit == null) null else QBittorrentMagnet.parse(draft) }
     val magnetCheck = remember(draft) { MagnetDraftCheck.inspect(draft) }
     val source: ClientAddSource? = remember(draft, torrent, magnetCheck, qbit) {
         when {
@@ -326,7 +331,7 @@ internal fun ProtocolAddScreen(
     }
     // Keep/Archive/Delete applies only to the person's own document behind the reviewed bytes.
     val pausedAria = operations.client is Aria2Rpc.AddClient
-    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() && !pausedAria && !pausedBigly }
+    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() && !pausedAria && !pausedBigly && fullDocument == null }
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
@@ -346,10 +351,12 @@ internal fun ProtocolAddScreen(
     val biglyPlan = biglyDocument?.invoke(folder)
     val sourceRefusal = when {
         topics != null -> when {
-            session?.version !in setOf("v5.1.0", "v5.3.1") -> "Use qBittorrent 5.1.0 or 5.3.1 for a v2 magnet."
+            fullDocument?.proposedFiles != null -> "Choose the document again without pending file choices."
+            session?.version !in setOf("v5.1.0", "v5.3.1") -> "Use qBittorrent 5.1.0 or 5.3.1 for this source."
+            fullDocument != null && startState.value -> "Turn off Start to add this document stopped."
             startState.value -> "Turn off Start to register this magnet stopped."
-            !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 magnet."
-            else -> capabilities.refusal(true, false, clientLabel)
+            !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 transfer."
+            else -> capabilities.refusal(fullDocument == null, false, clientLabel)
         }
         qbit != null && source == null && magnetCheck is MagnetDraftCheck.Valid ->
             "Use a v2 magnet with only exact topics, a display name and trackers."
@@ -375,7 +382,7 @@ internal fun ProtocolAddScreen(
         (torrent?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)?.let {
             runCatching { AddFileChoices.declared(it) }.getOrNull()
         }
-    }.takeIf { draft.isEmpty() }
+    }.takeIf { draft.isEmpty() && fullDocument == null }
     var skipped by remember(torrent?.preview?.infoHashV1) { mutableStateOf<Set<Int>>(emptySet()) }
     // Reviewed Low/High per wanted file, for exactly this reviewed identity.
     var levels by remember(torrent?.preview?.infoHashV1) {
@@ -408,7 +415,7 @@ internal fun ProtocolAddScreen(
             .verticalScroll(rememberScrollState()).padding(16.dp),
         source = {
         UniversalAddSourceSection(
-            text = sourceDraft.value, reportedTopics = topics,
+            text = sourceDraft.value, reportedTopics = topics.takeIf { fullDocument == null },
             onDiscover = onDiscover,
             // A complete magnet replaces a reviewed .torrent; a typed link keeps it until fetched.
             onTextChange = { value ->
@@ -432,13 +439,16 @@ internal fun ProtocolAddScreen(
                 sourceScope.launch {
                     try {
                         if (!stillSelected(witness)) return@launch
-                        when (val result = fetchTorrentLink(link)) {
-                            is TorrentLinkResult.Fetched -> if (stillSelected(witness) && result.preview.v2InfoHash != null) {
+                        val fetched = fetchTorrentLink?.invoke(link) ?: withContext(Dispatchers.IO) {
+                            TorrentLinkFetcher().fetch(link, qBittorrentDocument = qbit != null)
+                        }
+                        when (val result = fetched) {
+                            is TorrentLinkResult.Fetched -> if (stillSelected(witness) && qbit == null && result.preview.v2InfoHash != null) {
                                 fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
                             } else if (stillSelected(witness)) {
                                 // Downloaded and validated on this device; a fetched link has no
                                 // deletable or archivable original.
-                                reviewedTorrent.value = PendingLocalAdd(result.preview, result.bytes)
+                                reviewedTorrent.value = PendingLocalAdd(result.preview, result.bytes, proposedFiles = result.proposedFiles)
                                 sourceDraft.value = ""
                                 fileError = null
                             } else if (witness.isOwnerCurrent()) {
@@ -462,7 +472,7 @@ internal fun ProtocolAddScreen(
             Text("Using " + it.preview.name + " · " + it.preview.fileCount.coerceAtLeast(1) + " file(s)",
                 style = MaterialTheme.typography.bodyMedium)
         }
-        (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { torrent?.preview?.v2InfoHash != null })
+        (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { qbit == null && torrent?.preview?.v2InfoHash != null })
             ?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
         },
         destination = {
@@ -568,7 +578,14 @@ internal fun ProtocolAddScreen(
                     style = MaterialTheme.typography.bodySmall)
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
             }
-            if (topics != null) Text("Register stopped. qBittorrent receives the complete magnet including trackers. " +
+            if (fullDocument != null) {
+                Text("SHA-256 ${fullDocument.preview.v2InfoHash}")
+                fullDocument.preview.infoHashV1?.let { Text("SHA-1 $it") }
+                Text("Register stopped with all files selected at Normal priority. Chunks keeps your original. " +
+                    "qBittorrent receives the complete document including private tracker addresses and may check files in the displayed folder. " +
+                    "Automatic management is off. Chunks reads the private definition and file list back to verify registration. " +
+                    "Check the folder for existing files before adding.")
+            } else if (topics != null) Text("Register stopped. qBittorrent receives the complete magnet including trackers. " +
                 "This confirms the requested topics and folder only. Fetch metadata and check the files in qBittorrent before starting. " +
                 "Chunks sends the displayed path explicitly with automatic management off.")
             if (pausedAria && source is ClientAddSource.Magnet) Text(
@@ -613,7 +630,13 @@ internal fun ProtocolAddScreen(
                     }
                 val intent = if (topics != null) {
                     if (startState.value || !frozenAlias.isNullOrBlank() || !currentOwner.value()) return@submit
-                    UniversalAddIntent(UniversalAddSource.protocolMagnet(draft, topics),
+                    val fullSource = if (fullDocument == null) UniversalAddSource.protocolMagnet(draft, topics)
+                    else {
+                        val bytes = fullDocument.bytes.copyOf()
+                        if (!fullDocument.stillMatchesReviewedSource(bytes) || fullDocument.proposedFiles != null) return@submit
+                        UniversalAddSource.protocolDefinition(bytes, topics)
+                    }
+                    UniversalAddIntent(fullSource,
                         UniversalAddTarget.ProtocolClient(environment),
                         folder?.let { UniversalAddPlace.RemoteCustom(it) } ?: UniversalAddPlace.RemoteDefault(defaultFolder.orEmpty()),
                         startWhenAdded = false, allowArtwork = allowArtwork)
@@ -784,9 +807,25 @@ internal fun ProtocolAddScreen(
             // this client, never a second Add.
             if (result !is ClientOperationOutcome.Refused && phase in UniversalAddLifecycle.UNRESOLVED) {
                 val checkingNow = controller.isChecking(intentEnvironment(profileId))
+                val pendingSource = coordinatorNow.retainedTicket?.intent?.source
+                if (pendingSource?.reviewedIdentity != null && pendingSource.kind == UniversalAddSource.Kind.TORRENT_METAINFO)
+                    Text("Check status reads the private definition and file list again. It never resends the document.")
                 OutlinedButton(onClick = {
-                    controller.recheck(coordinatorNow,
-                        io.github.gamesbyian.chunks.rpc.ProtocolAddObserver(operations.client)) { readback ->
+                    val observer = io.github.gamesbyian.chunks.rpc.ProtocolAddObserver(operations.client)
+                    val credentials = RemoteCredentialLock.capture()
+                    val policy = TransferPrivacyPolicyStore.revision
+                    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+                    controller.recheck(coordinatorNow, io.github.gamesbyian.chunks.model.UniversalAddObserver { ticket ->
+                        val fence = io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence {
+                            currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value() &&
+                                policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
+                                RemoteCredentialLock.current(credentials)
+                        }
+                        withContext(fence) {
+                            fence.ensureCurrent()
+                            observer.observe(ticket).also { fence.ensureCurrent() }
+                        }
+                    }) { readback ->
                         attempt.checkNote = ProtocolAddCheckText.describe(readback, coordinatorNow.phase, clientLabel)
                     }
                 }, enabled = !checkingNow,

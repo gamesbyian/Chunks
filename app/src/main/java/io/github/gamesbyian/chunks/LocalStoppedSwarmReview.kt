@@ -37,6 +37,8 @@ internal object LocalStoppedSwarmReview {
             row.savePath, row.name, row.wantedBytes, complete = complete)
     }
 
+    const val MAX_BYTE_CHECKS = 4
+
     class Suggestion(val source: Job, val bytes: Int, val additional: Int, val related: Boolean = false,
                      val inProgressPieces: Int? = null) {
         fun summary() = if (bytes == 0) "No match from metadata alone"
@@ -73,7 +75,7 @@ internal object LocalStoppedSwarmReview {
 
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
-                          member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null, includeUnmatched: Boolean = false,
+                          member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null, includeUnmatched: Boolean = false,
                           current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
@@ -93,7 +95,7 @@ internal object LocalStoppedSwarmReview {
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
-                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null,
+                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null,
                        includeUnmatched: Boolean = false): List<Suggestion>? {
         val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
@@ -187,16 +189,29 @@ internal object LocalStoppedSwarmReview {
             }
         }
         if (verify != null) {
-            if (!metadataOnly || sourceHash != null || verify.key == key ||
-                verify.size !in 1L..StoppedPieceComparison.LIMIT.toLong() || !valid()) return null
-            val before = sample(engine, verify) ?: return null
+            if (!metadataOnly || sourceHash != null || verify.size !in 1..MAX_BYTE_CHECKS ||
+                verify.distinct().size != verify.size || verify.any {
+                    it.key == key || it.size !in 1L..StoppedPieceComparison.LIMIT.toLong()
+                }) return null
+            val samples = verify.map {
+                if (!valid()) return null
+                sample(engine, it) ?: return null
+            }
+            if (samples.distinctBy { it.physical.dev to it.physical.inode }.size != samples.size) return null
             fun cancelled() = !valid()
-            val payload = LocalPinnedPayloadRead.captureForReview(
-                before.root, before.backing, before.physical, ::cancelled) {}
-            val bits = destination.donorMatches(before.plan, payload, before.have, targetHave, ::cancelled)
-                ?: return null
-            if (!valid() || !before.unchanged(sample(engine, verify))) return null
-            return summarize(listOf(verify to bits))
+            // Only one payload buffer at a time. No partial ranking if any reviewed owner changes.
+            val checked = samples.map { before ->
+                if (!valid()) return null
+                val payload = LocalPinnedPayloadRead.captureForReview(
+                    before.root, before.backing, before.physical, ::cancelled) {}
+                val bits = destination.donorMatches(before.plan, payload, before.have, targetHave, ::cancelled)
+                    ?: return null
+                before.job to bits
+            }
+            for (before in samples) {
+                if (!valid() || !before.unchanged(sample(engine, before.job))) return null
+            }
+            return summarize(checked)
         }
         val rows = if (sourceHash == null) {
             engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }

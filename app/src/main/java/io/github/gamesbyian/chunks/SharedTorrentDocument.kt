@@ -101,8 +101,8 @@ internal object SharedTorrentDocument {
     }
 
     /** Remote clients keep their qualified v1 contract; a verified hybrid is refused before any request. */
-    const val REMOTE_HYBRID_REFUSED = "This is a BitTorrent v2 or hybrid torrent. Chunks adds hybrid " +
-        "torrents on This device only for now. Nothing was sent to this client."
+    const val REMOTE_HYBRID_REFUSED = "This client cannot add a BitTorrent v2 or hybrid document. " +
+        "Choose This device or a supported qBittorrent client. Nothing was sent."
 
     /** Bounded document read, with a defensive no-progress limit for providers. */
     fun read(resolver: ContentResolver, uri: Uri): Reviewed {
@@ -113,7 +113,10 @@ internal object SharedTorrentDocument {
     }
 
     /** An explicit Local document selection. No remote upload or handoff authority. */
-    fun readLocal(resolver: ContentResolver, uri: Uri): PendingLocalAdd {
+    fun readLocal(resolver: ContentResolver, uri: Uri): PendingLocalAdd = readForFullReview(resolver, uri)
+
+    /** Review only. Each target validates the frozen bytes again before admission. */
+    fun readForFullReview(resolver: ContentResolver, uri: Uri): PendingLocalAdd {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
         val bytes = boundedBytes(resolver.openInputStream(uri)
             ?: throw IOException("The source app did not grant access to the torrent document"))

@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.MediaContentMember
+import io.github.gamesbyian.chunks.model.MediaCreditRole
+import io.github.gamesbyian.chunks.model.MediaPersonCredit
 import io.github.gamesbyian.chunks.model.MediaTransferMembers
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 
@@ -23,10 +25,20 @@ object MediaRelationBridge {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode)
             m.kind.isTv -> MediaContentMember("media:series", seriesId = id)
-            else -> MediaContentMember("media:work", workId = id)
+            else -> MediaContentMember("media:work", workId = id, credits = credits(m))
         }
         return MediaTransferMembers(key, listOf(member))
     }
+
+    /** Only identities from providers whose role is known: MusicBrainz artists perform, Open Library authors write. */
+    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(4).mapNotNull { c ->
+        val role = when {
+            c.id.startsWith("musicbrainz:artist:") && m.kind == MediaKind.MUSIC_ALBUM -> MediaCreditRole.PERFORMER
+            c.id.startsWith("openlibrary:author:") && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> MediaCreditRole.WRITER
+            else -> return@mapNotNull null
+        }
+        runCatching { MediaPersonCredit(c.id, role, c.name) }.getOrNull()
+    }.toSet()
 
     /** Builds index input for the caller's already-authorized, visible inventory. */
     fun members(entries: Collection<Pair<UnifiedTransferKey, TransferMediaAssignment?>>): List<MediaTransferMembers> =

@@ -592,7 +592,7 @@ private fun ManualSearch(state: TransferMediaUiState, onSearch: (MediaKind, Stri
         Text("Search by title", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
         // Wraps so every kind stays reachable at 320dp/200%; 48dp targets.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.MUSIC_ALBUM, MediaKind.BOOK).forEach { k ->
+            listOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.MUSIC_ALBUM, MediaKind.BOOK, MediaKind.COMIC, MediaKind.GAME).forEach { k ->
                 val sel = kind == k
                 Text(k.label, Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
                     .border(BorderStroke(1.dp, if (sel) ChunksColors.Cyan else ChunksColors.Outline), RoundedCornerShape(10.dp))
@@ -617,6 +617,7 @@ private fun searchKindFor(k: MediaKind) = when {
     k.isTv -> MediaKind.TV_SERIES
     k == MediaKind.MUSIC_ALBUM || k == MediaKind.AUDIO -> MediaKind.MUSIC_ALBUM
     k == MediaKind.BOOK || k == MediaKind.AUDIOBOOK -> MediaKind.BOOK
+    k == MediaKind.COMIC || k == MediaKind.GAME -> k
     else -> MediaKind.MOVIE
 }
 
