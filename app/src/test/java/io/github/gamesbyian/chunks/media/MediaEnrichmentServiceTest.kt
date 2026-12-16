@@ -344,6 +344,34 @@ class MediaEnrichmentServiceTest {
         assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.SAME_WORK, related.single().strongestRelation)
     }
 
+    @Test fun wikidataBiopicSubjectRelatesToThatArtistsAlbumsAsAboutTheArtist() {
+        val search = """{"search":[{"id":"Q217010","label":"Walk the Line","description":"2005 film by James Mangold"}]}"""
+        fun snak(v: String, rank: String = "normal") = """{"rank":"$rank","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String) = snak("""{"entity-type":"item","id":"$q"}""")
+        val claims = """{"entities":{"Q217010":{"claims":{"P921":[${item("Q42775")},${item("Q1059")}]}}}}"""
+        val cash = """{"claims":{"P434":[${snak("\"d43d12a1-2dc9-4257-a2fd-0a3bb1081b86\"")}]}}"""
+        val labels = """{"entities":{"Q42775":{"labels":{"en":{"value":"Johnny Cash"}}}}}"""
+        val http = FakeMediaHttp().on("entity=Q42775&property=P434", body = cash).on("entity=Q1059&property=P434", body = """{"claims":{}}""")
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Walk the Line", year = 2005) as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash")), m.creatorRefs)
+        assertEquals(2, http.requests.count { it.contains("wbgetclaims") }) // one small request per subject, at most two
+        assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(m).contains("About: Johnny Cash"))
+
+        val film = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
+        val album = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "e".repeat(40))
+        val atFolsom = MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", "0c4a33c4-0e7d-3a7b-8c1a-0f1e5b8e2b11"), MediaKind.MUSIC_ALBUM,
+            "At Folsom Prison", 1968, attribution = MediaAttribution("MusicBrainz", "CC0", null),
+            creatorRefs = listOf(MediaCreatorRef("musicbrainz:artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash")))
+        val related = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            film to TransferMediaAssignment(MediaTransferKey.of(film), MediaAssignmentState.AUTOMATIC, m),
+            album to TransferMediaAssignment(MediaTransferKey.of(album), MediaAssignmentState.AUTOMATIC, atFolsom))))
+            .similar(film, setOf(film, album))
+        assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.BIOGRAPHICAL_SUBJECT_AND_ARTIST, related.single().strongestRelation)
+        assertEquals("About Johnny Cash", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+    }
+
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)

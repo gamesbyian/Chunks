@@ -86,16 +86,30 @@ class WikidataProvider : MediaMetadataProvider {
             else -> emptyList()
         }.take(4)
         val series = if (film || candidate.kind == MediaKind.GAME) items("P179").singleOrNull() else null
-        val ids = (writers + cast + listOfNotNull(series)).distinct()
+        // A film's main subject (P921) that is a MusicBrainz artist (P434): a biopic "about" that performer.
+        val aboutArtists = if (film) items("P921").take(2).mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
+        val ids = (writers + cast + listOfNotNull(series) + aboutArtists.map { it.first }).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
-        val credited = writers.mapNotNull { ref("writer", it) } + cast.mapNotNull { ref("cast", it) }
+        val credited = writers.mapNotNull { ref("writer", it) } + cast.mapNotNull { ref("cast", it) } +
+            aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } }
         if (xrefs.isEmpty() && credited.isEmpty() && series == null) return candidate
         return candidate.copy(
             crossReferences = (candidate.crossReferences + xrefs).distinct(),
             creatorRefs = (candidate.creatorRefs + credited).distinctBy { it.id },
             franchise = series?.let { ref("collection", it) } ?: candidate.franchise)
+    }
+
+    /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */
+    private fun musicBrainzArtist(qid: String, http: MediaHttp): String? {
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=P434")
+        if (failure != null || json == null) return null
+        return json["claims"]?.get("P434")?.array.orEmpty()
+            .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
+            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value")?.string?.takeIf { v -> v.matches(MB_ID) } }
+            .distinct().singleOrNull()
     }
 
     /** English labels for at most 12 items in one request; missing labels are simply absent. */
@@ -118,6 +132,7 @@ class WikidataProvider : MediaMetadataProvider {
         const val ID = "wikidata"
         private val QID = Regex("Q\\d{1,12}")
         private val DIGITS = Regex("\\d{1,12}")
+        private val MB_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private const val KIND_NOUN = "(?:film|television|tv|video ?game|computer game|game|comic(?: book)?|manga|manhwa|manhua|anime)"
         private val notAWork = Regex("(?i)\\b$KIND_NOUN\\s+(?:series of films|franchise|festival|character|award|studio|company|" +
             "director|actor|actress|producer|soundtrack|score|genre|episode list|developer|publisher|engine|console|artist|writer|" +
