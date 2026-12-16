@@ -39,6 +39,8 @@ class LocalPieceBlocksTest {
                     val map = receiver.readVerifiedPieceMap(row.infoHash, row.nativeReviewToken, row.savePath)
                     for (range in map?.ranges.orEmpty()) {
                         if (range.verified != 0 || range.missingWithOnePeer != 1) continue
+                        assertEquals(1, range.selectedWithOnePeer)
+                        assertEquals(0, range.selectedWithoutPeer)
                         requested = requested || (range.blocksRequested ?: 0L) > 0
                         received = received || (range.blocksFinished ?: 0L) > 0
                     }

@@ -6,6 +6,7 @@ internal class LocalPieceLayoutEvidence private constructor(
     private val owners: IntArray,
     private val wanted: IntArray
 ) {
+    fun selected(index: Int): Boolean = wanted[index] > 0
     fun shared(index: Int): Boolean = owners[index] > 1
     fun skippedOnly(index: Int): Boolean = owners[index] > 0 && wanted[index] == 0
 

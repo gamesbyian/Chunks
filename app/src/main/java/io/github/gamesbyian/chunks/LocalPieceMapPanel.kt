@@ -37,6 +37,8 @@ private enum class LocalPieceLayer(val label: String, val detail: String, val hi
     RECEIVED("Received blocks", "Unverified pieces with at least one block the engine reports received.", ChunksColors.Blue),
     REQUESTED("Requested blocks", "Unverified pieces with a block currently requested by the engine.", ChunksColors.Purple),
     AVAILABLE("Peer availability", "Pieces reported by at least one currently connected peer.", ChunksColors.Cyan),
+    ABSENT("Wanted with no peer", "Unverified pieces needed by selected files that no connected peer reported. This can change as peers connect.", ChunksColors.Orange),
+    RARE("Wanted with one peer", "Unverified pieces needed by selected files that just one connected peer reported. Shared boundaries count once.", ChunksColors.Purple),
     SKIPPED("Skipped file pieces", "Pieces belonging only to files currently marked Skip.", ChunksColors.Orange),
     SHARED("Shared boundaries", "Pieces shared by two or more real files, excluding padding.", ChunksColors.PurpleLight);
 
@@ -45,6 +47,8 @@ private enum class LocalPieceLayer(val label: String, val detail: String, val hi
         RECEIVED -> range.received
         REQUESTED -> range.requested
         AVAILABLE -> range.available
+        ABSENT -> range.selectedWithoutPeer
+        RARE -> range.selectedWithOnePeer
         SKIPPED -> range.skippedOnly
         SHARED -> range.shared
     }
@@ -56,7 +60,7 @@ private enum class LocalPieceLayer(val label: String, val detail: String, val hi
 internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> LocalDetailsPort?) {
     // A same-hash replacement or relocation must not inherit an old observation
     // or outstanding coroutine. Scope is disposed when the reviewed key changes.
-    androidx.compose.runtime.key(status.infoHash, status.nativeReviewToken, status.savePath) {
+    androidx.compose.runtime.key(status.infoHash, status.verifiedV2Identity, status.nativeReviewToken, status.savePath) {
         val scope = rememberCoroutineScope()
         var expanded by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
@@ -74,7 +78,7 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
             scope.launch {
                 try {
                     observed = runInterruptible(Dispatchers.IO) {
-                        engine()?.verifiedPieceMap(status.infoHash, status.nativeReviewToken, status.savePath)
+                        engine()?.verifiedPieceMap(status)
                     }
                     failed = observed == null
                 } finally { busy = false }
