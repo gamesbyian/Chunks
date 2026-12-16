@@ -112,7 +112,9 @@ internal class LocalCapacityStartReview(
             return refuse("Check the previous operation in Details before starting.")
         if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
         if (plan.counts().none { it.binding }) {
-            if (selected.identity.v2 != null) return recorded(plan.target, ProtocolOperationKind.START) {
+            // Pending topics do not yet identify a durable transfer. Every resolved
+            // registration, including v1 without a binding limit, uses the queue journal.
+            if (plan.target.metadataKnown) return recorded(plan.target, ProtocolOperationKind.START) {
                 resume(plan.target) { allowed() && read()?.let { plan.matches(it, emptyMap()) } == true }
             }
             return resume(plan.target) {

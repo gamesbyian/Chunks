@@ -1409,7 +1409,7 @@ internal fun CombinedTransfersScreen(
                         LocalVerifiedQueueOrder(focusedKey, localQueueRegistration, localSource,
                             details.observation, copyOwner, current && !localFrame.stale && localMoveReadable)
                     }
-                    if (focusedKey.identity.v2 != null && localSource != null && copyOwner != null) {
+                    if (localSource != null && copyOwner != null) {
                         LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
                             copyOwner, current && !localFrame.stale)
                     }
