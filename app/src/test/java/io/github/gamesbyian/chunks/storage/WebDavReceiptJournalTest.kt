@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
+import io.github.gamesbyian.chunks.LocalWebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -31,6 +32,15 @@ class WebDavReceiptJournalTest {
         }
         assertEquals(listOf(Readback.MATCH, Readback.DENIED, Readback.NOT_CHECKED), checked)
         assertEquals(page.take(2).map { it.name }, calls)
+        val report = page.zip(requireNotNull(checked)).map { (row, result) ->
+            LocalWebDavDelivery.comparisonLine(row, result, row.digest)
+        }
+        assertEquals("${page[0].name} · Local bytes match receipt · WebDAV · Verified against receipt", report.first())
+        assertTrue(report[1].endsWith(Readback.DENIED.description))
+        assertTrue(report[2].endsWith(Readback.NOT_CHECKED.description))
+        val changed = LocalWebDavDelivery.comparisonLine(page.first(), Readback.MATCH, "0".repeat(64))
+        assertTrue(changed.contains("Local bytes differ from receipt"))
+        assertTrue(changed.endsWith(Readback.MATCH.description))
         val interrupted = journal.compare(source, place, page, { true }) {
             if (it == page[1]) throw java.io.IOException("lost read")
             require(it == page.first())

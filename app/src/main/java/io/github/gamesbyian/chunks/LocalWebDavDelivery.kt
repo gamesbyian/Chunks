@@ -190,20 +190,33 @@ internal object LocalWebDavDelivery {
 
     /** One read per displayed receipt. Never follow a mismatch with a different request. */
     fun recheck(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-                records: List<LocalWebDavReceiptJournal.Pending>, current: () -> Boolean): Outcome {
+                records: List<LocalWebDavReceiptJournal.Pending>, compareLocal: Boolean, current: () -> Boolean): Outcome {
         val failure = Outcome.Refused("Could not confirm the reviewed history. No file was changed.")
         return try {
             val journal = LocalWebDavReceiptJournal(context)
             fun active() = current() && matches(source)
             if (!active() || records.isEmpty() || records.size > 5 || records.any { it.size != source.size }) return failure
+            val local = if (compareLocal) {
+                val captured = try { read(source, current) } catch (_: Exception) { null }
+                    ?: return Outcome.Refused("Could not verify the Local file. No WebDAV copy was requested.")
+                captured.sha256
+            } else null
             val results = journal.compare(source.scope, place.place.scope, records, ::active) { record ->
                 delivery.readback(place, record.name, record.size, record.digest, record.etag, current)
             } ?: return failure
-            if (records.size == 1 && results.single() == Readback.MATCH) Outcome.Verified(records.single().name)
+            if (local != null) Outcome.Comparison(records.zip(results).joinToString("\n") { (record, result) ->
+                comparisonLine(record, result, local)
+            })
+            else if (records.size == 1 && results.single() == Readback.MATCH) Outcome.Verified(records.single().name)
             else Outcome.Comparison(records.zip(results).joinToString("\n") { (record, result) ->
                 record.name + " · " + result.description
             })
         } catch (_: Exception) { failure }
+    }
+
+    internal fun comparisonLine(record: LocalWebDavReceiptJournal.Pending, result: Readback, local: String): String {
+        val localResult = if (record.digest == local) "Local bytes match receipt" else "Local bytes differ from receipt"
+        return "${record.name} · $localResult · WebDAV · ${result.description}"
     }
 
     private fun ready(status: LocalTransferStatus, expected: LocalTransferStatus): Boolean =
