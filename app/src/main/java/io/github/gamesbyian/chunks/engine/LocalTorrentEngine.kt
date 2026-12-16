@@ -4293,18 +4293,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             else { handle.removeUrlSeed(url); current - url }
         }
 
+    // Old native hybrid registrations may have no verified database binding. Preserve that
+    // distinction in the source readback, without granting them file or payload authority.
+    private data class SourceRegistration(val native: LocalFolderOwner, val bound: TorrentIdentity?)
+
+    private fun sourceRegistration(key: String, handle: TorrentHandle): SourceRegistration? {
+        if (!started || handles[key] !== handle || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores)
+            return null
+        val token = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+        val native = LocalResumeIdentity.read(info)
+        val bound = resumeEvents?.boundIdentity(key)
+        if (native.legacyLocator() != key || bound != null && bound != native ||
+            native.v1 == null && bound == null) return null
+        return SourceRegistration(LocalFolderOwner(native, token, handle.savePath()), bound)
+    }
+
     /** A successful save alert alone does not establish which source list reached durable storage. */
     private fun saveAndVerifySources(
-        handle: TorrentHandle, owner: LocalFolderOwner, verify: (AddTorrentParams) -> Boolean
+        handle: TorrentHandle, owner: SourceRegistration, verify: (AddTorrentParams) -> Boolean
     ): Boolean {
-        val key = owner.identity.legacyLocator()
+        val key = owner.native.identity.legacyLocator()
         return try {
             if (!saveResumeDataFor(key, 3_000, expectedHandle = handle)) return false
             synchronized(this) {
-                if (fileRegistration(key, handle) != owner) return false
+                if (sourceRegistration(key, handle) != owner) return false
                 val record = readStoredResume(key) ?: return false
-                LocalResumeIdentity.read(record.infoHashes) == owner.identity &&
-                    File(record.savePath) == File(owner.place) && verify(record)
+                LocalResumeIdentity.read(record.infoHashes) == owner.native.identity &&
+                    File(record.savePath) == File(owner.native.place) && verify(record)
             }
         } catch (_: Exception) { false }
     }
@@ -4317,13 +4333,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val expected: Set<String>
         val handle: TorrentHandle
-        val owner: LocalFolderOwner
+        val owner: SourceRegistration
         try {
             synchronized(this) {
                 if (!started) return LocalWebSeedEditOutcome.NOT_FOUND
                 handle = handles[key]?.takeIf { it.isValid } ?: return LocalWebSeedEditOutcome.NOT_FOUND
                 if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalWebSeedEditOutcome.PRIVATE
-                owner = fileRegistration(key, handle) ?: return LocalWebSeedEditOutcome.CHANGED
+                owner = sourceRegistration(key, handle) ?: return LocalWebSeedEditOutcome.CHANGED
                 @Suppress("UNCHECKED_CAST")
                 expected = when (val next = apply(handle.urlSeeds().toSet(), handle)) {
                     is LocalWebSeedEditOutcome -> return next
@@ -4511,14 +4527,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val proposed: List<Pair<String, Int>>
         val handle: TorrentHandle
-        val owner: LocalFolderOwner
+        val owner: SourceRegistration
         try {
             synchronized(this) {
                 if (!started) return LocalTrackerEditOutcome.NOT_FOUND
                 handle = handles[key]?.takeIf { it.isValid } ?: return LocalTrackerEditOutcome.NOT_FOUND
                 if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalTrackerEditOutcome.PRIVATE
                 val current = handle.trackers().map { it.url() to it.tier() }
-                owner = fileRegistration(key, handle) ?: return LocalTrackerEditOutcome.CHANGED
+                owner = sourceRegistration(key, handle) ?: return LocalTrackerEditOutcome.CHANGED
                 @Suppress("UNCHECKED_CAST")
                 proposed = when (val next = plan(current)) {
                     is LocalTrackerEditOutcome -> return next
