@@ -77,6 +77,18 @@ internal class LocalPendingMagnets(
         return read(file(dir, key))?.takeIf { it.topics(key) != null }
     }
 
+    /** Bind a live metadata fetch to its admitted request without retaining network addresses. */
+    internal fun witness(entry: Entry): ByteArray? {
+        val folder = LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null
+        return MessageDigest.getInstance("SHA-256").digest(encode(entry, VERSION, folder).toByteArray(Charsets.UTF_8))
+    }
+
+    internal fun current(key: String, expected: ByteArray, place: File, identity: TorrentIdentity): Boolean {
+        val entry = saved(key) ?: return false
+        return entry.saveDirectory == place && entry.topics(key)?.matches(identity) == true &&
+            witness(entry)?.contentEquals(expected) == true
+    }
+
     fun present(key: String): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return false
