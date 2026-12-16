@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PublicShareAtomDiscoveryTest {
     @Test fun recipientRequiresOneCompleteAnonymousSnapshotAndCurrentPermission() {
-        val address = "https://feeds.example/public/share.atom"
+        var address = "https://feeds.example/public/share.atom"
         val digest = "a".repeat(40)
         val magnet = "magnet:?xt=urn:btih:$digest"
         val bytes = PublicShareAtom.encode(listOf(PublicShareAtom.Entry("urn:chunks:share:1:$digest:",
@@ -60,9 +60,18 @@ class PublicShareAtomDiscoveryTest {
         payload = bytes.decodeToString().replace("magnet:?", "magnet:?tr=extra&amp;").encodeToByteArray()
         assertNull(reader.receive(address) { active })
         payload = bytes
+        val checksum = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        address = "https://feeds.example/public/chunks-$checksum.atom"
+        assertEquals(magnet, reader.receive(address) { active }?.single()?.magnet)
+        payload = bytes.decodeToString().replace("Example", "Revised").encodeToByteArray()
+        assertEquals(magnet, PublicShareManifest.previews(payload.decodeToString())?.single()?.magnet)
+        assertNull(reader.receive(address) { active })
+        assertEquals(HostedAtom.Check.Unconfirmed, reader.inspect(address, payload) { active })
+        payload = bytes
         afterRead = { active = false }
         assertNull(reader.receive(address) { active })
-        assertEquals(4, calls)
+        assertEquals(7, calls)
     }
 
     @Test fun createdPublicDefinitionsRoundTripThroughTheExistingDiscoveryReader() {
