@@ -19,7 +19,13 @@ import org.libtorrent4j.swig.torrent_flags_t
 
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
 internal class LocalPeerDefinition private constructor(private val topics: TorrentMagnetTopics, private val trackers: List<String>,
-    val selected: Set<Int>?) {
+    val selected: Set<Int>?, private val lookupTracker: Int? = null) {
+    val trackerOnly get() = lookupTracker != null
+
+    /** Narrow only the scratch lookup. Keep the original ordered tiers in the Add draft. */
+    fun lookupVia(index: Int): LocalPeerDefinition? = if (index in trackers.indices)
+        LocalPeerDefinition(topics, trackers, selected, index) else null
+
     val digest: String = requireNotNull(topics.btmh)
     val requiredV1: String? get() = topics.btih
     val trackerHosts: List<String> get() = trackers.map { URI(it).host }
@@ -74,11 +80,12 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         val params = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220$digest")
         val native = LocalResumeIdentity.read(params.infoHashes)
         if (native.v1 != null || native.v2 != digest) return null
-        if (trackers.isNotEmpty()) {
-            if (!trackers.all(engine::nativeTrackerUrlAdmitted)) return null
-            params.trackers = trackers
-            params.trackerTiers = trackers.indices.toList()
-            if (params.trackers != trackers || params.trackerTiers != trackers.indices.toList()) return null
+        val endpoints = lookupTracker?.let { listOf(trackers[it]) } ?: trackers
+        if (endpoints.isNotEmpty()) {
+            if (!endpoints.all(engine::nativeTrackerUrlAdmitted)) return null
+            params.trackers = endpoints
+            params.trackerTiers = endpoints.indices.toList()
+            if (params.trackers != endpoints || params.trackerTiers != endpoints.indices.toList()) return null
         }
         return params
     }
@@ -89,7 +96,8 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         params.setSavePath(place.path)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER))
-        if (binding) {
+        if (trackerOnly && peers.isNotEmpty()) return null
+        if (binding || trackerOnly) {
             params.setFlags(params.flags.or_(TorrentFlags.DISABLE_LSD).or_(TorrentFlags.DISABLE_PEX))
             if (trackers.isNotEmpty()) params.setFlags(params.flags.or_(TorrentFlags.DISABLE_DHT))
         }
@@ -189,7 +197,7 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
                     request.trackerHosts.size > 1 || layerSource != null ||
                     (request.trackerHosts.isNotEmpty() && peers.isNotEmpty())) return null
                 val native = engine.openPeerReviewSession(peers.isNotEmpty() || request.trackerHosts.isNotEmpty(),
-                    trackerOnly = binding != null && request.trackerHosts.isNotEmpty()) ?: return null
+                    trackerOnly = request.trackerOnly || binding != null && request.trackerHosts.isNotEmpty()) ?: return null
                 active = native
                 opened = native
                 token = ++generation
