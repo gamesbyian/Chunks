@@ -26,6 +26,14 @@ A **ServiceConnection** contains immutable Chunks ID, adapter type/version, auth
 
 **Authority and Discovery:** Source registry updates, scheduled sync, cross-seed provider searches and result refresh check the app-wide Discovery master gate **at dispatch**. Discovery off does not prevent opening a direct user-provided .torrent/magnet or ordinary local file watcher import. A Create & Share publisher profile is separately permissioned and cannot reuse a read-only search key to publish.
 
+When reviewing an existing Prowlarr connection, compare the saved endpoints against the current indexer response. A missing endpoint means it was absent from this response. Check the service and account before making changes. Comparison leaves names, sign-ins and saved links unchanged.
+
+## Review a WebDAV delivery
+
+For a supported completed Local transfer, choose **Deliver to WebDAV**. Enter the HTTPS collection address ending in a slash and its own sign-in. **Review destination** sends that sign-in to the collection. Check the file, account and destination before choosing **Create WebDAV copy**. Each copy has a unique suffix. The original remains available for seeding.
+
+If submission is uncertain, return to the same file, account and folder and choose **Check a prior delivery**. This checks for the saved copy without uploading again. For a previously verified delivery, choose **Show previously verified copies**. Recheck one file or up to five shown on the current page. The byte total shown is the download budget. A changed version or a missing response requires investigation. Rechecking cannot replace or delete anything.
+
 ## Storage copy and optional synchronization UX
 
 **Entry:** `Places → selected folder → More → Copy / Sync`, with **Copy once** first (opens [CROSS-SEED-AND-PAYLOAD-COPY](CROSS-SEED-AND-PAYLOAD-COPY.md)) and a secondary **Set up synchronization…** option. Also `Settings → Connections → Storage adapters` to manage credentials and authorized roots. No permanent global Sync tab, no server-management tile on Transfers and no default scan of remote homes.
