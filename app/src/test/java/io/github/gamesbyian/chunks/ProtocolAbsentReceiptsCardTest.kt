@@ -80,6 +80,32 @@ class ProtocolAbsentReceiptsCardTest {
     private fun source(probe: Probe, listedHashes: Set<String>, current: () -> Boolean = { true }) =
         ProtocolReceiptCheckSource(profile, "Seedbox T", listedHashes, { ClientOperations(probe, 3, 1) }, current)
 
+    @Test fun metadataOnlyReaderCannotReleaseEarlierRemovalOrAnotherProfile() = runBlocking {
+        val owner = ProtocolOperationReceiptOwner()
+        val removal = unknownRemove(owner, removed)
+        val key = ProtocolOperationReceiptOwner.Key(profile, listed)
+        val ticket = requireNotNull(owner.begin(key, "g", ProtocolOperationKind.ARIA_METADATA))
+        assertTrue(owner.possibleWrite(ticket))
+        owner.cancel(ticket)
+        val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(
+            org.json.JSONObject().put("gid", "1".repeat(16)).put("status", "paused"),
+            org.json.JSONObject().put("gid", "2".repeat(16)).put("status", "paused"))
+        val rpc = io.github.gamesbyian.chunks.rpc.Aria2Rpc("https://example.invalid/jsonrpc",
+            "fixture-test-secret", fixture.wire)
+        val source = ProtocolReceiptCheckSource(profile, "aria2", emptySet(), {
+            ClientOperations(rpc.AddClient(profile) { true })
+        }, { true }, metadataOnly = true)
+        val receipt = source.absent(owner).single()
+        assertEquals(key, receipt.ticket.key)
+        assertEquals(ProtocolReceiptCheck.NOT_CHECKABLE,
+            checkRetainedProtocolReceipt(owner, receipt, ClientOperations(rpc.AddClient("other") { true })) { true })
+        assertTrue(fixture.methods.isEmpty())
+        assertEquals(ProtocolReceiptCheck.RELEASED,
+            checkRetainedProtocolReceipt(owner, receipt, source.createOperations?.invoke()) { true })
+        assertTrue(owner.blocksWrite(removal))
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun onlyCheckableReceiptsOfAbsentJobsOfThatProfileAreOffered() {
         val owner = ProtocolOperationReceiptOwner()
         unknownRemove(owner, removed)
