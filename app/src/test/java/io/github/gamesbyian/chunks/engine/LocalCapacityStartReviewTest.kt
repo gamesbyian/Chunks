@@ -156,6 +156,48 @@ class LocalCapacityStartReviewTest {
         }
     }
 
+    @Test fun pendingTargetNeedsItsOwnDownloadSlotAndCannotDisplaceAnotherJob() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val state = temp.newFolder("pending")
+        LocalTorrentEngine(LocalEngineConfig(stateDirectory = state, listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            assertTrue(engine.setQueueLimit(requireNotNull(engine.queueActivity()), LocalSlot.DOWNLOADS, 1))
+            val active = "da".repeat(20)
+            val target = "ef".repeat(20)
+            val digest = "cb".repeat(32)
+            val folder = temp.newFolder("target")
+            val uri = "magnet:?xt=urn:btih:$target&xt=urn:btmh:1220$digest&so=1"
+            val pending = engine.addMagnet(uri, folder) as LocalAddResult.FetchingMetadata
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(target).outcome)
+            assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$active", temp.newFolder("active"))
+                is LocalAddResult.FetchingMetadata)
+            val review = LocalCapacityStartReview(engine, target, setOf(target), { true }, { true },
+                mutableListOf(), ProtocolOperationReceiptOwner(), generation = pending.status.nativeReviewToken)
+            var prompted = false
+            assertEquals(LocalCommandOutcome.REFUSED, review.start {
+                prompted = true
+                assertEquals(digest, it.pending?.proposedV2)
+                assertEquals("1", it.pending?.indices)
+                assertTrue(it.plan.eligible.isEmpty())
+                assertTrue(it.plan.counts().single { count ->
+                    count.slot == io.github.gamesbyian.chunks.LocalStartCapacity.Slot.DOWNLOAD
+                }.binding)
+                null
+            })
+            assertTrue(prompted)
+            assertEquals(LocalCommandOutcome.REFUSED, review.start {
+                LocalCapacityStartReview.Approval(mapOf(active to Action.HOLD), emptySet(), true)
+            })
+            assertTrue(requireNotNull(engine.status(target)).stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, review.start {
+                LocalCapacityStartReview.Approval(emptyMap(), emptySet(), true)
+            })
+            assertFalse(requireNotNull(engine.status(active)).stopped)
+            assertTrue(requireNotNull(engine.pendingRequest(target, pending.status.nativeReviewToken, folder.path)).startRequested)
+            assertEquals(0L, requireNotNull(engine.status(target)).payloadDownloadedBytes)
+        }
+    }
+
     @Test fun activeMagnetCountsWithoutBlockingAReviewedPauseOrBecomingEligible() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val payload = temp.newFolder("queue")
