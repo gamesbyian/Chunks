@@ -22,6 +22,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine.BindingTracker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,8 +44,14 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         var review by remember { mutableStateOf<LocalDefinitionBinding?>(null) }
         var problem by remember { mutableStateOf("") }
         var peerAvailable by remember { mutableStateOf(false) }
+        var endpoint by remember { mutableStateOf<BindingTracker?>(null) }
         var peerLookup by remember { mutableStateOf<Job?>(null) }
         LaunchedEffect(engine, row.nativeReviewToken, row.savePath) {
+            endpoint = withContext(Dispatchers.IO) {
+                try { engine.stoppedBindingTracker(row) } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) { null }
+            }
             peerAvailable = withContext(Dispatchers.IO) {
                 try { engine.canReviewStoppedPeerBinding(row) } catch (cancel: CancellationException) {
                     throw cancel
@@ -114,10 +121,8 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
             }
             if (peerLookup != null) {
                 OutlinedButton(onClick = { peerLookup?.cancel() }, modifier = touch) { Text("Cancel peer check") }
-            } else if (peerAvailable) {
-                Text("Check with DHT peers for up to 30 seconds. They can see your network address and this torrent’s hash. " +
-                    "The transfer stays stopped while Chunks checks the definition and piece hashes.")
-                OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = {
+            } else {
+                fun lookup(tracker: BindingTracker?) {
                     if (!choosing && !reading && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                         payload = true
                         reading = true
@@ -125,7 +130,8 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                         peerLookup = scope.launch {
                             try {
                                 val checked = withContext(Dispatchers.IO) {
-                                    engine.reviewStoppedPeerBinding(row, app.cacheDir) { isActive }
+                                    if (tracker != null) engine.reviewStoppedTrackerBinding(row, app.cacheDir, tracker) { isActive }
+                                    else engine.reviewStoppedPeerBinding(row, app.cacheDir) { isActive }
                                 }
                                 review = checked
                                 if (checked == null) problem = "Peers did not provide a complete definition for this stopped transfer."
@@ -139,7 +145,22 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                             }
                         }
                     }
-                }) { Text("Check definition with DHT peers") }
+                }
+                if (peerAvailable) {
+                    Text("Check with DHT peers for up to 30 seconds. They can see your network address and this torrent’s hash. " +
+                        "The transfer stays stopped while Chunks checks the definition and piece hashes.")
+                    OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { lookup(null) }) {
+                        Text("Check definition with DHT peers")
+                    }
+                }
+                endpoint?.let { tracker ->
+                    Text("Ask ${tracker.host} (${tracker.scheme}) for peers for up to 30 seconds. The tracker receives " +
+                        "your configured announce address including any passkey. The tracker and peers can see your network " +
+                        "address and torrent hash. DHT and local discovery stay off for this check. The transfer stays stopped.")
+                    OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { lookup(tracker) }) {
+                        Text("Check definition with tracker peers")
+                    }
+                }
             }
         } else {
             Text("Local · ${row.name}\n${row.savePath}")

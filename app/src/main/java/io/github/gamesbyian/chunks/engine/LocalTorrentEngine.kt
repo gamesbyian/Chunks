@@ -525,7 +525,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Snapshot the actual session policy while holding the engine monitor. The
      * lookup can keep an otherwise redundant seed connection for BEP 52 hashes. */
-    internal fun openPeerReviewSession(hasTrackerOrPeer: Boolean): org.libtorrent4j.swig.session? {
+    internal fun openPeerReviewSession(hasTrackerOrPeer: Boolean, trackerOnly: Boolean = false): org.libtorrent4j.swig.session? {
         if (!started || effectiveStartHold() != null || session.isPaused ||
             !hasTrackerOrPeer && !session.isDhtRunning) return null
         val native = session.swig() ?: return null
@@ -541,6 +541,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 it.replace(Regex(":\\d+(?=[a-z]*$)"), ":0")
             }
             pack.setString(listen, unoccupied)
+            if (trackerOnly) {
+                pack.setBoolean(settings_pack.bool_types.enable_dht.swigValue(), false)
+                pack.setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), false)
+            }
             pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
             pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
             pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), false)
@@ -6465,13 +6469,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalPeerLayers.capture(info, identity.v2 ?: return null, lengths)
     }
 
-    private fun stoppedPeerBindingIdentity(row: LocalTransferStatus): TorrentIdentity? {
+    private fun stoppedPeerBindingIdentity(row: LocalTransferStatus, viaTracker: Boolean = false): TorrentIdentity? {
         if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row) || effectiveStartHold() != null ||
             pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
         val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
         val live = snapshot(row.infoHash, handle) ?: return null
         if (!row.matchesRegistration(live) || !LocalDefinitionBinding.eligible(live) || row.name != live.name ||
-            handle.flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero()) return null
+            (!viaTracker && handle.flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero())) return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
         return LocalResumeIdentity.read(info).takeIf { it.v2 != null && it.legacyLocator() == row.infoHash }
     }
@@ -6479,6 +6483,40 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun canReviewStoppedPeerBinding(row: LocalTransferStatus): Boolean =
         started && session.isDhtRunning && stoppedPeerBindingIdentity(row) != null
+
+    internal data class BindingTracker(val scheme: String, val host: String, val token: String)
+
+    // Only a single, already configured endpoint. The address never leaves this engine.
+    private fun bindingTracker(row: LocalTransferStatus): Pair<BindingTracker, LocalPeerDefinition>? {
+        val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return null
+        val entry = handles[row.infoHash]?.trackers()?.singleOrNull() ?: return null
+        val url = entry.url()
+        if (!nativeTrackerUrlAdmitted(url)) return null
+        val (scheme, host) = redactedTracker(url)
+        if (scheme.isBlank()) return null
+        val address = "magnet:?xt=urn:btmh:1220${identity.v2}" + (identity.v1?.let { "&xt=urn:btih:$it" } ?: "") +
+            "&tr=" + java.net.URLEncoder.encode(url, "UTF-8")
+        val request = LocalPeerDefinition.forLocalReview(address) ?: return null
+        val token = trackerToken(0, entry.tier(), row.nativeReviewToken + "\u0000" + identity.encode() + "\u0000" + url)
+        return BindingTracker(scheme, host, token) to request
+    }
+
+    @Synchronized
+    internal fun stoppedBindingTracker(row: LocalTransferStatus) = bindingTracker(row)?.first
+
+    internal fun reviewStoppedTrackerBinding(row: LocalTransferStatus, cache: File, tracker: BindingTracker,
+                                            current: () -> Boolean): LocalDefinitionBinding? {
+        val (owner, request) = synchronized(this) {
+            val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return null
+            val selected = bindingTracker(row)?.takeIf { it.first == tracker } ?: return null
+            identity to selected.second
+        }
+        val bytes = peerReview.fetch(request, cache, emptyList(), null, binding = owner) {
+            current() && stoppedBindingTracker(row) == tracker
+        } ?: return null
+        if (!current() || stoppedBindingTracker(row) != tracker) return null
+        return LocalDefinitionBinding.review(this, row, bytes)
+    }
 
     /** Recover layer bytes against a stopped exact owner. The selectable review
      * still requires separate durable binding and never admits another job. */
