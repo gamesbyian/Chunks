@@ -39,7 +39,9 @@ data class MediaRecognition(
     /** Checksum-valid ISBN-13 found in a book's name or embedded metadata; a public edition identifier. */
     val isbn: String? = null,
     /** A periodical issue's date as the name writes it ("13 January 2024", "05.2024"). */
-    val issueDate: String? = null
+    val issueDate: String? = null,
+    /** The last season of a multi-season pack ("Season 1-5" → 5). */
+    val lastSeason: Int? = null
 ) {
     /** Online lookups must never be attempted for adult or private-category proposals by default. */
     val isSensitive: Boolean get() = kind == MediaKind.ADULT
@@ -344,6 +346,8 @@ object MediaRecognizer {
 
         val pack = !kind.isTv && kind != MediaKind.ADULT && multiWorkPackRx.containsMatchIn(stem)
         if (pack) { ambiguities.add("multi-work-pack"); evidence.add("Several works in one transfer") }
+        // " - 13" before "January 2024" or a track number is only an episode in video.
+        if (!video && absolute != null) { absolute = null; ambiguities.remove("absolute-episode-number") }
         // --- confidence ---
         val confidence = when {
             title.isEmpty() -> MediaConfidence.NONE
@@ -359,10 +363,10 @@ object MediaRecognizer {
         }
         if (ambiguities.isNotEmpty() && confidence == MediaConfidence.HIGH && "multiple-episode-markers" in ambiguities) {
             return finish(raw, interpretation, kind, MediaConfidence.MEDIUM, title, year, yearRange, season, episode, lastEpisode,
-                absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities).copy(issueDate = issueDate)
+                absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities).copy(issueDate = issueDate, lastSeason = seasonRangeEnd)
         }
         return finish(raw, interpretation, kind, confidence, title, year, yearRange, season, episode, lastEpisode,
-            absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities).copy(issueDate = issueDate)
+            absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities).copy(issueDate = issueDate, lastSeason = seasonRangeEnd)
     }
 
     fun recognize(name: String, files: List<MediaFileHint> = emptyList()) = recognize(MediaRecognitionInput(name, files))

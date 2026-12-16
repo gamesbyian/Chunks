@@ -122,9 +122,14 @@ internal fun recognizedFacts(state: TransferMediaUiState): String? {
     val parts = buildList {
         addAll(r.editions)
         if (r.season != null && r.episode != null && r.lastEpisode != null) add("S%02dE%02d–E%02d".format(r.season, r.episode, r.lastEpisode))
-        if (r.kind == MediaKind.TV_SEASON && r.season != null && r.episode == null) add("Season ${r.season} pack")
+        if (r.kind == MediaKind.TV_SEASON && r.season != null && r.episode == null)
+            add(r.lastSeason?.let { "Seasons ${r.season}–$it pack" } ?: "Season ${r.season} pack")
+        if (r.season == null) r.absoluteEpisode?.let { add("Episode $it") }
         r.yearRange?.let { add("${it.first}–${it.last} collection") }
+        if ("multi-work-pack" in r.ambiguities) add("Several works")
+        r.volume?.let { add("Volume $it") }
         r.issue?.let { add("Issue #$it") }
+        r.issueDate?.let { add("Issue of $it") }
     }
     return if (parts.isEmpty()) null else "From name: " + parts.joinToString(" · ")
 }

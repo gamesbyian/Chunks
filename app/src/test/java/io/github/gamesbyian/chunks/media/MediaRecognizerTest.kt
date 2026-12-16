@@ -206,4 +206,16 @@ class MediaRecognizerTest {
         assertNull(r("Various Artists - Pure Jazz (2001) [FLAC]").artist)
         assertEquals("Vangelis", r("Vangelis - Blade Runner (1994) [FLAC]").artist)
     }
+
+    @Test fun detailsFactsFromTheNameDescribePacksVolumesAndDatedIssues() {
+        fun facts(n: String) = io.github.gamesbyian.chunks.media.ui.recognizedFacts(
+            TransferMediaUiState(MediaTransferKey("local|" + "a".repeat(40)), r(n)))
+        assertEquals("From name: Seasons 1–5 pack", facts("Breaking Bad Season 1-5 Complete 1080p"))
+        assertEquals(5, r("Breaking Bad Season 1-5 Complete 1080p").lastSeason)
+        assertEquals("From name: Season 2 pack", facts("Breaking Bad Season 2 1080p"))
+        assertEquals("From name: Volume 1", facts("Saga v01 (2012) (Digital) (Zone-Empire)"))
+        assertEquals("From name: Issue of 13 January 2024", facts("The Economist - 13 January 2024"))
+        assertEquals("From name: Episode 5", facts("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv"))
+        assertTrue(facts("Pink Floyd - Discography (1967-2014) [FLAC]")!!.contains("Several works"))
+    }
 }
