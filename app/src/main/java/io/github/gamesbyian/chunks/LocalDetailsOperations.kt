@@ -447,11 +447,11 @@ internal fun LocalDetailsOperations(
             if (reviewedRegistration?.localIdentityUnresolved != true) {
                 androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                     reviewedRegistration?.reportedSaveFolder) {
-                    LocalDetailsTrackers(infoHash, locked, engine, ::change,
-                        reviewedRegistration?.takeIf { it.key.identity.v2 != null })
+                    val verified = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
+                    LocalDetailsTrackers(infoHash, locked, engine, ::change, verified)
+                    LocalDetailsWebSeeds(infoHash, locked, engine, ::change, verified)
                 }
             }
-            LocalDetailsWebSeeds(infoHash, locked, engine, ::change)
             LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
