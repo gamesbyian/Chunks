@@ -177,17 +177,25 @@ internal fun environmentScopeCount(source: EnvironmentTransferSnapshot?): String
 internal fun identifiedMediaNameSuggestions(
     assignment: io.github.gamesbyian.chunks.media.TransferMediaAssignment?
 ): List<io.github.gamesbyian.chunks.model.DisplayNameSuggestion> {
-    val confident = assignment?.takeIf {
+    val m = assignment?.takeIf {
         it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.AUTOMATIC ||
             it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER
     }?.match ?: return emptyList()
-    val title = confident.title.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
-    val episode = if (confident.season != null && confident.episode != null)
-        " S" + confident.season.toString().padStart(2, '0') + "E" + confident.episode.toString().padStart(2, '0')
-        else ""
-    val name = title + episode + (confident.year?.let { " ($it)" } ?: "")
-    return listOf(io.github.gamesbyian.chunks.model.DisplayNameSuggestion(name,
-        "Identified media (" + confident.attribution.providerName + ")"))
+    val title = m.title.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
+    val reason = "Identified media (" + m.attribution.providerName + ")"
+    val year = m.year?.let { " ($it)" } ?: ""
+    // Library-style names: "Show (Year) - S02E07 - Episode", "Show (Year) - Season 2", "Artist - Album (Year)".
+    val person = (m.creatorRefs.firstOrNull { it.id.startsWith("musicbrainz:artist:") || it.id.startsWith("openlibrary:author:") }?.name
+        ?: m.creators.firstOrNull())?.trim()?.takeIf { it.isNotEmpty() }
+    val styled = when {
+        m.kind.isTv && m.season != null && m.episode != null -> "$title$year - S" + m.season.toString().padStart(2, '0') +
+            "E" + m.episode.toString().padStart(2, '0') + (m.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { " - $it" } ?: "")
+        m.kind.isTv && m.season != null -> "$title$year - Season ${m.season}"
+        person != null && m.kind in setOf(io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM,
+            io.github.gamesbyian.chunks.media.MediaKind.BOOK, io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK) -> "$person - $title$year"
+        else -> "$title$year"
+    }.take(200)
+    return listOf(styled, "$title$year").distinct().map { io.github.gamesbyian.chunks.model.DisplayNameSuggestion(it, reason) }
 }
 
 /**
