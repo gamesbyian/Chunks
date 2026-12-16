@@ -5604,15 +5604,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewed: LocalTransferStatus? = null): LocalSuperSeedingOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
+        val owner: SourceRegistration
         val dispatched = try {
             synchronized(this) {
                 if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                owner = sourceRegistration(key, handle) ?: return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
                 if (reviewed != null) {
                     val current = snapshot(key, handle) ?: return LocalSuperSeedingOutcome.UNCONFIRMED
                     if (reviewed.infoHash != key || reviewed.nativeReviewToken.isBlank() ||
                         reviewed.nativeReviewToken != current.nativeReviewToken ||
-                        reviewed.verifiedV2Identity != current.verifiedV2Identity)
+                        reviewed.savePath != current.savePath || reviewed.identityUnresolved || current.identityUnresolved ||
+                        reviewed.verifiedV2Identity != current.verifiedV2Identity ||
+                        (reviewed.verifiedV2Identity ?: TorrentIdentity(key, null)) != owner.native.identity)
                         return LocalSuperSeedingOutcome.UNCONFIRMED
                 }
                 if (on) {
@@ -5629,7 +5633,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (!synchronized(this) {
-            if (handles[key] !== dispatched) return LocalSuperSeedingOutcome.UNCONFIRMED
+            if (sourceRegistration(key, dispatched) != owner) return LocalSuperSeedingOutcome.UNCONFIRMED
             superSeeding(key) == on
         }) {
             // A build without native super-seeding leaves the flag unchanged.
@@ -5637,7 +5641,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
-        return if (saveResumeDataFor(key, 3_000, dispatched)) LocalSuperSeedingOutcome.APPLIED
+        val confirmed = saveAndVerifySources(dispatched, owner) { saved ->
+            val info = saved.torrentInfo?.takeIf { it.isValid } ?: return@saveAndVerifySources false
+            LocalResumeIdentity.read(info) == owner.native.identity &&
+                saved.flags.and_(org.libtorrent4j.TorrentFlags.SUPER_SEEDING).non_zero() == on &&
+                superSeeding(key) == on
+        }
+        return if (confirmed) LocalSuperSeedingOutcome.APPLIED
         else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 
