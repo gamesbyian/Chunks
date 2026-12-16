@@ -907,7 +907,7 @@ internal fun ProtocolAddScreen(
 
 @Composable
 private fun QBittorrentMetadataChoice(checked: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled, Role.Checkbox, choose),
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = choose),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onCheckedChange = null, enabled = enabled)
         Text("Fetch metadata on Add, then stop")
