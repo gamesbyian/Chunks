@@ -5274,8 +5274,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         } catch (_: Exception) { null }
 
+    // Interactive edits settle once per gesture. Add and portable batches own
+    // their own boundaries, so a multi-file operation need not save per JNI call.
+    private fun confirmManualPriorities(key: String, handle: TorrentHandle, owner: LocalFolderOwner,
+                                        observed: Array<Priority>, checkpoint: Boolean): LocalFileBatchOutcome {
+        if (!checkpoint || config.stateDirectory == null) return LocalFileBatchOutcome.VERIFIED
+        fun unchanged() = reviewedPriorities(key, handle, owner)?.contentEquals(observed) == true
+        val durable = try {
+            if (!saveResumeDataFor(key, 3_000, handle, beforeSave = ::unchanged)) return LocalFileBatchOutcome.UNCERTAIN
+            val saved = readStoredResume(key) ?: return LocalFileBatchOutcome.UNCERTAIN
+            val info = saved.torrentInfo ?: return LocalFileBatchOutcome.UNCERTAIN
+            val files = info.files()
+            val priorities = saved.filePriorities()
+            LocalResumeIdentity.read(info) == owner.identity && LocalResumeIdentity.read(saved.infoHashes) == owner.identity &&
+                File(saved.savePath) == File(owner.place) && !saved.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero() &&
+                priorities.size == observed.size && files.numFiles() == observed.size &&
+                observed.indices.all { files.padFileAt(it) || priorities[it] == observed[it] } && unchanged()
+        } catch (_: Exception) { false }
+        return if (durable) LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
+    }
+
     internal fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean): LocalCommandOutcome =
-        when (setFilesWantedBatch(infoHash, listOf(reviewed), wanted)) {
+        when (setFilesWantedBatch(infoHash, listOf(reviewed), wanted, checkpoint = true)) {
             LocalFileBatchOutcome.VERIFIED, LocalFileBatchOutcome.UNCHANGED -> LocalCommandOutcome.VERIFIED
             LocalFileBatchOutcome.STALE_REVIEW -> LocalCommandOutcome.REFUSED
             LocalFileBatchOutcome.NOT_FOUND -> LocalCommandOutcome.NOT_FOUND
@@ -5319,7 +5339,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewed: LocalTransferFile,
         requestedPriority: Int,
         readbackTimeoutMs: Long = 5_000L,
-        registration: LocalTransferStatus? = null
+        registration: LocalTransferStatus? = null,
+        checkpoint: Boolean = false
     ): LocalFileBatchOutcome {
         require(requestedPriority in setOf(1, 4, 7)) {
             "Only explicit Low, Normal and High native priorities are supported"
@@ -5357,7 +5378,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         while (true) {
             val priorities = reviewedPriorities(key, dispatched, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
             val observed = priorities.getOrNull(reviewed.index)?.swig()?.toInt()
-            if (observed == requestedPriority) return LocalFileBatchOutcome.VERIFIED
+            if (observed == requestedPriority) return confirmManualPriorities(key, dispatched, owner, priorities, checkpoint)
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             Thread.sleep(25)
         }
@@ -5905,7 +5926,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String,
         reviewedPlan: LocalEpisodeFocusPlanner.Plan,
         readbackTimeoutMs: Long = 5_000L,
-        registration: LocalTransferStatus? = null
+        registration: LocalTransferStatus? = null,
+        checkpoint: Boolean = false
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -5965,7 +5987,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (changes.all { change ->
                     actual.getOrNull(change.reviewed.index)?.swig()?.toInt() ==
                         change.requestedPriority
-                }) return LocalFileBatchOutcome.VERIFIED
+                }) return confirmManualPriorities(key, handle, owner, actual, checkpoint)
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             Thread.sleep(25)
         }
@@ -5983,7 +6005,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewed: List<LocalTransferFile>,
         wanted: Boolean,
         readbackTimeoutMs: Long = 5_000L,
-        registration: LocalTransferStatus? = null
+        registration: LocalTransferStatus? = null,
+        checkpoint: Boolean = false
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -6018,7 +6041,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val matched = selected.all { index ->
                 priority.getOrNull(index)?.let { (it != org.libtorrent4j.Priority.IGNORE) == wanted } == true
             }
-            if (matched) return LocalFileBatchOutcome.VERIFIED
+            if (matched) return confirmManualPriorities(key, dispatched, owner, priority, checkpoint)
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             Thread.sleep(25)
         }
