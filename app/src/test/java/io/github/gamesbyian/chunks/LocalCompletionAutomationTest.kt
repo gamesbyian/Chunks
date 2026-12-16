@@ -42,7 +42,7 @@ class LocalCompletionAutomationTest {
         try {
             assertTrue(store.append(emptyList(), checkpoint = mark))
             compose.setContent {
-                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions() }
+                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
             }
             awaitText("Rules still waiting at the last saved check: 2", true)
             awaitText("No active completion rules.")
