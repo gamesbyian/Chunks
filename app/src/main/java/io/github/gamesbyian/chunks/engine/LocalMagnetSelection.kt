@@ -21,7 +21,7 @@ internal object LocalMagnetSelection {
     }
 
     /** Indices are native, before hiding virtual padding in the file picker. */
-    fun mismatch(selected: java.util.BitSet, wanted: BooleanArray): String {
+    fun mismatch(selected: java.util.BitSet, wanted: BooleanArray, restored: Boolean = false): String {
         val missing = selected.clone() as java.util.BitSet
         missing.clear(0, wanted.size)
         val padding = java.util.BitSet()
@@ -32,7 +32,7 @@ internal object LocalMagnetSelection {
             else add("Matched ${wanted.count { it }} of ${selected.cardinality()} requested indices.")
             describe(missing, 8)?.let { add("Missing indices · $it.") }
             describe(padding, 8)?.let { add("Padding indices · $it.") }
-            add("Review file choices in Details before starting.")
+            add(if (restored) "Review files in Details before starting." else "Review file choices in Details before starting.")
         }.joinToString(" ")
     }
 
@@ -67,7 +67,12 @@ internal object LocalMagnetSelection {
         return result
     }
 
-    private fun ranges(value: String, interactive: Boolean): java.util.BitSet? {
+    // Neighbouring input ranges may have coalesced beyond the per-item Add limit.
+    // Only accept our canonical rendering. These indices explain a hold, never apply priorities.
+    fun restoredRanges(text: String): java.util.BitSet? =
+        ranges(text, interactive = false, coalesced = true)?.takeIf { describe(it) == text }
+
+    private fun ranges(value: String, interactive: Boolean, coalesced: Boolean = false): java.util.BitSet? {
         val selected = java.util.BitSet()
         val items = value.split(',')
         if (items.size > 256) return null
@@ -77,7 +82,7 @@ internal object LocalMagnetSelection {
             val match = range.matchEntire(if (interactive) item else item.trim()) ?: return null
             val first = match.groupValues[1].toInt()
             val last = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: first
-            if (last < first || last - first > 100_000) return null
+            if (last < first || !coalesced && last - first > 100_000) return null
             if (interactive && (selected.nextSetBit(first) in first..last ||
                     selected.cardinality() + last - first + 1 > 300)) return null
             selected.set(first, last + 1)

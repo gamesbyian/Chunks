@@ -614,12 +614,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
     private val magnetSelectOnly = ConcurrentHashMap<String, java.util.BitSet>()
-    private class StartNotice(val message: String, val selection: Boolean)
+    private class StartNotice(val message: String, val selection: Boolean, val requested: java.util.BitSet? = null)
     private val deferredStartNotices = ConcurrentHashMap<String, StartNotice>()
 
-    private fun withSelectionReview(key: String, snapshot: ByteArray): ByteArray? =
-        if (deferredStartNotices[key]?.selection == true) LocalRetainedFileMap.withSelectionReview(snapshot)
-        else snapshot
+    private fun withSelectionReview(key: String, snapshot: ByteArray): ByteArray? {
+        val notice = deferredStartNotices[key]?.takeIf { it.selection } ?: return snapshot
+        return LocalRetainedFileMap.withSelectionReview(snapshot, notice.requested)
+    }
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
@@ -918,12 +919,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!started || handles[key] != handle || !handle.isValid || !awaitingMetadata.remove(key)) return
             rejectedMetadata.remove(key)
             val autoStart = startWhenMetadataArrives.remove(key)
-            val selectionHold = applyMagnetSelectOnly(key, handle)
+            val requested = magnetSelectOnly.remove(key)
+            val selectionHold = requested?.let { applyMagnetSelectOnly(it, handle) }
             val problem = inspectMagnetCollision(key, handle)
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
             val startHold = selectionHold ?: if (autoStart && problem == null) magnetQueueHold(key) else null
-            if (startHold != null) deferredStartNotices[key] = StartNotice(startHold, selectionHold != null)
+            if (startHold != null) deferredStartNotices[key] = StartNotice(startHold, selectionHold != null, requested)
             if (problem != null || !autoStart || startHold != null || effectiveStartHold() != null) {
                 // Don't clear UPLOAD_MODE while the native pause is still
                 // asynchronous. A paused magnet can persist and be revived
@@ -994,8 +996,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * selection with no match keeps the historical editable default, but never authorizes
      * automatic Start. Partial matches and uncertain native priorities also require review.
      */
-    private fun applyMagnetSelectOnly(key: String, handle: TorrentHandle): String? {
-        val selected = magnetSelectOnly.remove(key) ?: return null
+    private fun applyMagnetSelectOnly(selected: java.util.BitSet, handle: TorrentHandle): String? {
         val hold = "Payload Start held. The magnet’s file selection could not be confirmed. Review files in Details before starting."
         return try {
             val info = handle.torrentFile()?.takeIf { it.isValid } ?: return hold
@@ -7377,8 +7378,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         nativeReviewTokens[key] = mintReviewToken()
         if (record != null) effectiveMaps[key] = record else effectiveMaps.remove(key)
         if (LocalRetainedFileMap.needsSelectionReview(bytes)) {
-            deferredStartNotices[key] = StartNotice("The magnet’s file selection could not be confirmed. " +
-                "Starting could download all files. Review files in Details before starting.", selection = true)
+            val requested = LocalRetainedFileMap.heldSelection(bytes)
+            val detail = requested?.let { bits ->
+                runCatching {
+                    val info = requireNotNull(params.torrentInfo)
+                    val files = info.files()
+                    val count = files.numFiles()
+                    require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
+                    val wanted = BooleanArray(count) { bits[it] && !files.padFileAt(it) }
+                    if (wanted.count { it } == bits.cardinality()) null else LocalMagnetSelection.mismatch(bits, wanted, restored = true)
+                }.getOrNull()
+            }
+            deferredStartNotices[key] = StartNotice(detail ?: ("The magnet’s file selection could not be confirmed. " +
+                "Starting could download all files. Review files in Details before starting."), true, requested)
         }
         handles[key] = restored
         unresolvedVerifiedRestores.remove(key)

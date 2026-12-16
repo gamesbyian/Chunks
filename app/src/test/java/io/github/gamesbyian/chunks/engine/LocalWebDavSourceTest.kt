@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.LocalWebDavDelivery
 import io.github.gamesbyian.chunks.LocalPinnedPayloadRead
 import io.github.gamesbyian.chunks.storage.sha256
@@ -42,6 +43,37 @@ class LocalWebDavSourceTest {
     @Test fun localLabelsDoNotGrantPathOrUrlSyntax() {
         for (name in listOf("a/b", "../other", "a\\b", "a%2fb", ".hidden", "x\u202Ey", "a?b", "a#b", "a:1", "x\ny"))
             assertFalse(name, LocalWebDavDelivery.localName(name))
+    }
+
+    @Test fun v1MemberProofStartsAtItsOwnPieceAndNeverUsesAnotherFilesBytes() {
+        val device = engine()
+        fun review(label: String, sizes: List<Int>): List<LocalWebDavDelivery.Source> {
+            val save = temp.newFolder(label)
+            val root = File(save, label).apply { mkdir() }
+            val entries = sizes.mapIndexed { n, size ->
+                val file = File(root, "part$n.bin").apply {
+                    writeBytes(ByteArray(size).also { Random(n + 80L).nextBytes(it) })
+                }
+                TorrentMetainfoBuilder.Entry(listOf(file.name), size.toLong()) { file.inputStream() }
+            }
+            val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(label, entries, pieceLength = 16384)).torrent
+            val added = (device.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, device.recheckRegistration(added).outcome)
+            val row = requireNotNull(device.exactStatus(added.infoHash))
+            assertNull(LocalWebDavDelivery.reviewSource(device, row))
+            assertTrue(LocalWebDavDelivery.reviewSources(device, row.copy(identityUnresolved = true)).isEmpty())
+            return LocalWebDavDelivery.reviewSources(device, row)
+        }
+        val aligned = review("aligned", listOf(16384, 16384, 41))
+        assertEquals(listOf("part0.bin", "part1.bin", "part2.bin"), aligned.map { it.name })
+        fun capture(bytes: ByteArray) = LocalPinnedPayloadRead.Result(sha256(bytes), bytes)
+        for (source in aligned) assertTrue(LocalWebDavDelivery.verifyCapture(source,
+            capture(source.file.source.readBytes())) { true })
+        assertFalse(LocalWebDavDelivery.verifyCapture(aligned[1], capture(aligned.first().file.source.readBytes())) { true })
+        assertFalse(LocalWebDavDelivery.verifyCapture(aligned[1], capture(aligned[1].file.source.readBytes())) { false })
+        val partial = review("partial", listOf(16384, 11, 20000))
+        assertEquals(listOf("part0.bin"), partial.map { it.name })
+        assertTrue(review("shared", listOf(16383, 16385)).isEmpty())
     }
 
     @Test fun completedFolderMembersHaveIndependentProofAndReceiptScopes() {

@@ -31,6 +31,22 @@ import kotlinx.coroutines.withContext
 
 /** A cancellable review alongside the existing picker. Never submits an Add. */
 @Composable
+private fun MetadataTrackerChoice(request: LocalPeerDefinition, enabled: Boolean,
+                                  choice: Int?, choose: (Int?) -> Unit) {
+    if (request.trackerHosts.isEmpty()) return
+    Text("For this lookup only, you can use one tracker with DHT, local discovery and peer exchange off. " +
+        "Add still includes all listed trackers.")
+    request.trackerHosts.forEachIndexed { index, host ->
+        OutlinedButton(enabled = enabled && choice != index, onClick = { choose(index) }) {
+            Text(if (choice == index) "Selected · ${index + 1} · $host" else "Use only ${index + 1} · $host")
+        }
+    }
+    if (choice != null) OutlinedButton(enabled = enabled, onClick = { choose(null) }) {
+        Text("Use all tracker tiers and enabled discovery")
+    }
+}
+
+@Composable
 internal fun LocalPeerMetadataReview(
     request: LocalPeerDefinition, enabled: Boolean, dht: Boolean,
     begin: suspend () -> Job, finish: (Job) -> Unit,
@@ -90,6 +106,7 @@ internal fun LocalPeerMetadataReview(
         else problem = "Choose up to 32 files through the document picker."
     }
     fun canChoose() = enabled && !choosing && !choosingPayload && lookup == null
+    var tracker by remember(request) { mutableStateOf<Int?>(null) }
     val canDiscover = request.trackerHosts.isNotEmpty() || dht
     val discovery = when {
         request.trackerHosts.isNotEmpty() -> "Tracker tiers · " + request.trackerHosts.joinToString(" → ")
@@ -106,6 +123,7 @@ internal fun LocalPeerMetadataReview(
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
         "This checks metadata and piece hashes for up to 30 seconds without adding a transfer or downloading files. " +
         "If piece layers are missing, choose a .torrent or check matching files.")
+    MetadataTrackerChoice(request, canChoose(), tracker) { tracker = it }
     val touch = Modifier.heightIn(min = 48.dp)
     Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
         "The file’s trackers and web seeds are ignored. The original is kept.")
@@ -148,6 +166,8 @@ internal fun LocalPeerMetadataReview(
         enabled = canChoose() && canDiscover, modifier = touch,
         onClick = {
             if (canChoose() && canDiscover && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                val index = tracker
+                val discoveryRequest = if (index == null) request else request.lookupVia(index) ?: return@OutlinedButton
                 val selected = source
                 problem = ""
                 lookup = scope.launch(start = CoroutineStart.LAZY) {
@@ -159,7 +179,7 @@ internal fun LocalPeerMetadataReview(
                                     app.contentResolver.readLayerCopies(selected) ?: return@withContext null
                                 if (!read.isActive) return@withContext null
                                 val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
-                                val bytes = live.reviewPeerDefinition(request, app.cacheDir, layerSource = payload) { read.isActive }
+                                val bytes = live.reviewPeerDefinition(discoveryRequest, app.cacheDir, layerSource = payload) { read.isActive }
                                 bytes?.let { request.prepareDraft(it) }
                             } catch (cancel: CancellationException) {
                                 throw cancel

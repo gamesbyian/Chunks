@@ -221,7 +221,11 @@ class LocalV2DiskCheckTest {
         LoopbackTracker().use { checkTrackerRecovery(it) }
     }
 
-    private fun checkTrackerRecovery(other: LoopbackTracker?) {
+    @Test fun preAddHybridLooksUpOnlyTheSecondTrackerAndRetainsBothDraftTiers() {
+        LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true) }
+    }
+
+    private fun checkTrackerRecovery(other: LoopbackTracker?, beforeAdd: Boolean = false) {
         fun awaitState(label: String, check: () -> Boolean) {
             val end = System.nanoTime() + 30_000_000_000L
             while (!check()) {
@@ -248,6 +252,25 @@ class LocalV2DiskCheckTest {
             val uri = "magnet:?xt=urn:btih:$key&tr=" + java.net.URLEncoder.encode(tracker.announceUrl, "UTF-8")
             val extra = other?.let { "&tr=" + java.net.URLEncoder.encode(
                 it.announceUrl.replace("127.0.0.1", "localhost"), "UTF-8") }.orEmpty()
+            if (beforeAdd) {
+                val topic = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220${identity.v2}"
+                val proposal = requireNotNull(LocalPeerDefinition.forLocalDraft(
+                    topic + extra + "&tr=" + java.net.URLEncoder.encode(tracker.announceUrl, "UTF-8") + "&so=0"))
+                assertNull(proposal.lookupVia(-1))
+                assertNull(proposal.lookupVia(2))
+                val selected = requireNotNull(proposal.lookupVia(1))
+                assertEquals(setOf(0), selected.selected)
+                assertEquals(listOf(tracker.announceUrl), selected.reviewedParameters(receiver)?.trackers)
+                val before = tracker.starts.get()
+                val definition = requireNotNull(receiver.reviewPeerDefinition(selected, cache) { true })
+                assertTrue(tracker.starts.get() > before)
+                assertEquals(0, requireNotNull(other).starts.get())
+                assertEquals(identity, reader.inspectV2(definition).identity)
+                assertEquals(2, reader.reviewLocalFile(definition).trackerCount)
+                assertTrue(receiver.list().isEmpty())
+                assertTrue(cache.listFiles()?.isEmpty() == true)
+                return
+            }
             assertTrue(receiver.addMagnet(uri + extra, destination,
                 listOf(java.net.InetSocketAddress("127.0.0.1", seed.listenPort()))) is LocalAddResult.FetchingMetadata)
             awaitState("stopped metadata") { receiver.status(key)?.let { it.metadataKnown && it.stopped } == true }
