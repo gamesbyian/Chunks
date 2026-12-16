@@ -375,4 +375,45 @@ class SeedingControllerTest {
         assertEquals(capped, saved.policy)
         assertEquals(listOf("Also example"), saved.conflicts)
     }
+
+    @Test fun unconfirmedLimitSurvivesPauseAndRecreationUntilMatchingRead() {
+        val engine = FakeEngine()
+        val store = MemStore().apply { epochMs = 0 }
+        engine.facts["t"] = Facts("t", 10, emptyList(), false)
+        engine.observed["t"] = SeedingObservation(2_000, 1_000, 60, true)
+        var attempts = 0
+        val port = object : SeedingController.EnginePort by engine {
+            override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+                assertTrue(store.get(infoHash)!!.capPending)
+                attempts++
+                throw IllegalStateException("lost reply")
+            }
+        }
+        fun tick() = SeedingController(port, store).tick("local", emptyList(), capped, 100)
+        tick()
+        assertTrue(store.get("t")!!.capPending)
+        assertNotNull(store.get("t")!!.stoppedByRule)
+        engine.limits["t"] = 1024
+        tick()
+        assertTrue(store.get("t")!!.capPending)
+        engine.limits["t"] = 24576
+        tick()
+        assertFalse(store.get("t")!!.capPending)
+        assertEquals(1, attempts)
+        assertEquals(listOf("pause t"), engine.log)
+    }
+
+    @Test fun failedLimitJournalPreventsSetterButAllowsIndependentPause() {
+        val engine = FakeEngine()
+        val store = MemStore().apply { epochMs = 0 }
+        val journal = object : SeedingController.AssignmentStore by store {
+            override fun replace(infoHash: String, expected: Assignment?, next: Assignment): Boolean =
+                !next.capPending && store.replace(infoHash, expected, next)
+        }
+        engine.facts["t"] = Facts("t", 10, emptyList(), false)
+        engine.observed["t"] = SeedingObservation(2_000, 1_000, 60, true)
+        SeedingController(engine, journal).tick("local", emptyList(), capped, 100)
+        assertEquals(listOf("pause t"), engine.log)
+        assertNotNull(store.get("t")!!.stoppedByRule)
+    }
 }

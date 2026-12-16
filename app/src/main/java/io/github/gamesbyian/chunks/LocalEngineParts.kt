@@ -1166,7 +1166,10 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
         Text("Paused by this rule ($it). If you start it again, the rule will not pause it again.",
             style = MaterialTheme.typography.bodySmall)
     }
-    assignment.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    if (assignment.capPending) Text("Upload limit unconfirmed. Chunks will check it without resending it.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    assignment.note?.takeUnless { assignment.capPending && it == io.github.gamesbyian.chunks.seeding.CAP_UNCONFIRMED }
+        ?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     if (assignment.reasons.isNotEmpty()) {
         TextButton(onClick = { why = !why }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (why) "Hide why" else "Why this rule?")

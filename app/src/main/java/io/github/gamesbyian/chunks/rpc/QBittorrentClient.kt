@@ -1193,7 +1193,17 @@ internal class QBittorrentClient(
 
     override suspend fun uploadCapBytesPerSecond(hash: String): Long? {
         val exact = ClientHashes.requireHash(hash)
-        val body = request("POST", "torrents/uploadLimit", "hashes=$exact".toByteArray(Charsets.UTF_8))
+        // The scalar response is keyed only by a locator. Bind it to a stable v1 registration.
+        suspend fun owner() = v1PolicyRow(ExactRpcJson.arrayBody(
+            request("GET", "torrents/info?hashes=$exact")), exact)
+        val before = owner() ?: return null
+        val generation = loginGeneration
+        val body = request("POST", "torrents/uploadLimit", "hashes=$exact".toByteArray(Charsets.UTF_8),
+            reauthenticate = false)
+        val after = owner() ?: return null
+        if (generation != loginGeneration || before.has("infohash_v1") != after.has("infohash_v1") ||
+            before.opt("added_on") != after.opt("added_on") || before.opt("save_path") != after.opt("save_path"))
+            return null
         val limits = ExactRpcJson.objectBody(body)
         if (limits.length() != 1) return null
         val key = limits.keys().asSequence().singleOrNull { it.equals(exact, ignoreCase = true) } ?: return null

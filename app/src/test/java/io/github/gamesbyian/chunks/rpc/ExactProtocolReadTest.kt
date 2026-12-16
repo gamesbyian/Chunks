@@ -147,7 +147,9 @@ class ExactProtocolReadTest {
         val qb = TorrentClientKind.QBITTORRENT
         val deluge = TorrentClientKind.DELUGE
         suspend fun observe(kind: TorrentClientKind, body: String, units: String = """{"units":{"speed-bytes":1000}}"""): Long? {
-            val f = fixture(kind, emptyList(), sourceWire = { body }, sessionWire = units)
+            val f = fixture(kind, emptyList(), sourceWire = {
+                if (kind == qb && it == "torrents/info") """[{"hash":"$hash"}]""" else body
+            }, sessionWire = units)
             // A malformed exact envelope may throw IOException; the policy port
             // treats that as unknown, just as it treats a null observation.
             val observed = try { f.client.uploadCapBytesPerSecond(hash) }
@@ -163,6 +165,17 @@ class ExactProtocolReadTest {
         assertEquals(128000L, observe(trans, tr("true", "125"), """{"units":{"speed-bytes":1024}}"""))
         assertEquals(128000L, observe(qb, """{"$hash":128000}"""))
         assertEquals(0L, observe(qb, """{"$hash":0}"""))
+        var reads = 0
+        val changed = fixture(qb, emptyList(), sourceWire = {
+            when {
+                it == "torrents/uploadLimit" -> """{"$hash":128000}"""
+                ++reads == 1 -> """[{"hash":"$hash","infohash_v1":"$hash","infohash_v2":""}]"""
+                else -> """[{"hash":"$hash","infohash_v1":"","infohash_v2":"$hash${"a".repeat(24)}","added_on":1,"save_path":"/data"}]"""
+            }
+        })
+        assertNull(changed.client.uploadCapBytesPerSecond(hash))
+        assertEquals(2, reads)
+        assertEquals(0, changed.writes())
         assertEquals(128000L, observe(deluge, de("125.0")))
         assertEquals(1536L, observe(deluge, de("1.5")))
         assertEquals(1L, observe(deluge, de("0.0009765625")))

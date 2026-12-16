@@ -108,6 +108,7 @@ internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFac
         add(unsafe to (if (unsafe) "Warning: " else "Note: ") + finding.text)
     }
     assignment.reasons.forEach { add(false to "Why: $it") }
+    if (assignment.capPending) add(true to "Upload limit unconfirmed. Chunks will check it without resending it.")
     assignment.stoppedByRule?.let { add(false to "Stopped by its Chunks rule ($it).") }
     if (!facts.limitsSupported) add(false to "$clientLabel has no seeding limits of its own; only Chunks rules stop seeding here.")
     else if (facts.limits == null) add(false to "$clientLabel's own limits could not be read, so only Chunks' side is shown.")
