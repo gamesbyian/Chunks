@@ -548,7 +548,7 @@ internal fun ProtocolAddScreen(
             }
             if (pausedAria && source is ClientAddSource.Magnet) Text(
                 "Register this magnet paused. aria2 receives the full link including trackers and may retain it. " +
-                    "Chunks won’t fetch metadata or start files. Resume metadata in aria2, then review files there before starting the payload. " +
+                    "Fetch metadata separately after registration or in aria2. Review files there before starting the payload. " +
                     "While metadata is pending or linked, Transfers is read-only for this account.",
                 style = MaterialTheme.typography.bodySmall)
             else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
@@ -720,6 +720,14 @@ internal fun ProtocolAddScreen(
         outcome?.let { result ->
             val coordinatorNow = attempt.coordinator(profileId)
             val phase = coordinatorNow.phase
+            val aria = operations.client as? Aria2Rpc.AddClient
+            if (aria != null && aria.profileId == profileId && result is ClientOperationOutcome.Verified &&
+                phase == UniversalAddCoordinator.Phase.VERIFIED && attempt.submittedDraftStillSelected(sourceDraft.value, reviewedTorrent.value)) {
+                AriaMetadataControl(aria, result.hash, clientLabel) {
+                    currentOwner.value() && attempt.outcome === result && attempt.profileId == profileId &&
+                        attempt.submittedDraftStillSelected(sourceDraft.value, reviewedTorrent.value)
+                }
+            }
             if (phase == UniversalAddCoordinator.Phase.VERIFIED || phase == UniversalAddCoordinator.Phase.SESSION_CONFIRMED) {
                 UniversalAddContinuationAction(ChunksSemantics.ADD_VIEW_TRANSFER, "View transfer") {
                     onViewTransfer(result.hash)

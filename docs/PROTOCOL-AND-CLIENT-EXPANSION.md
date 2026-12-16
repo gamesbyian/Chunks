@@ -275,9 +275,14 @@ explicit folder, saved metadata loading and saving disabled, and the payload hol
 Confirm that same process, GID, hash, folder, zero pieces and metadata options.
 A failed settling read leaves the outcome pending. No raw URI goes into a receipt.
 Transfers distinguishes the paused parent from a resolved payload by checking
-both directions of the handoff in two inventories. Neither grants command authority.
-Resume metadata and review the new file list in aria2. Chunks does not start either stage
-or reconnect the original approval to a replacement child after restart.
+both directions of the handoff in two inventories. Neither grants payload command authority.
+After a verified Add, **Fetch metadata only** separately authorizes contacting peers and
+trackers. Require the same draft, paused parent GID, folder, daemon process, credentials,
+metadata options and idle queue. Record the possible write before one parent unpause.
+Confirm a separate paused child with reciprocal links and zero reported payload bytes.
+The daemon can keep looking for peers after Chunks stops checking. Check the registration
+in Transfers without repeating the request. A new session cannot use the original approval.
+Review the file list and start payload in aria2.
 
 ### O184 · Remembered BiglyBT inventory
 

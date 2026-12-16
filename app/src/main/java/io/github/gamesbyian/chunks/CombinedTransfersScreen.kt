@@ -2270,6 +2270,12 @@ internal fun CombinedTransfersScreen(
             val bigly = listing.biglyReports?.takeIf {
                 profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT
             }
+            if (aria == null && profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 &&
+                profile.addOnly != null && !listing.loading && !listing.failed && bigly == null) {
+                // A paired inventory has no lifecycle authority. Only metadata receipts can use its Add reader.
+                return@mapNotNull ProtocolReceiptCheckSource(profile.id, profile.label,
+                    listedHashes(snapshot.transfers), profile.addOnly, { protocolOwnerCurrent(profile) }, metadataOnly = true)
+            }
             if (profile.operations == null && (listing.loading || listing.failed || bigly == null &&
                     (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 || aria == null)))
                 return@mapNotNull null
@@ -2563,6 +2569,12 @@ private fun ariaDetailsControls(
         it.environment == key.environment && it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2
     } ?: return null
     val listing = sources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness } ?: return null
+    if (listing.ariaRegistration == null && current && !listing.loading && !listing.failed) {
+        return {
+            AriaMetadataReceipt(profile, key.infoHash) { ownerCurrent(profile) }
+            Text("Check metadata and review file selection in aria2. Chunks cannot start the payload from this inventory.")
+        }
+    }
     val registration = listing.ariaRegistration ?: return null
     val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
     return {

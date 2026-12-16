@@ -168,7 +168,7 @@ internal class Aria2Rpc(
 
     private suspend fun readInventory(allowHandoff: Boolean): Inventory {
         val before = counts()
-        val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
+        val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys, allowHandoff = allowHandoff)
         val waitingStates = setOf(State.WAITING, State.PAUSED)
         val waiting = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
         val stopped = jobs(Method.STOPPED, setOf(State.ERROR, State.COMPLETE, State.REMOVED), 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
@@ -547,7 +547,8 @@ internal class Aria2Rpc(
     }
 
     private class Submitted(
-        val hash: String, val gid: String, val directory: String, val name: String?, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>
+        val hash: String, val gid: String, val directory: String, val name: String?, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>,
+        val used: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean()
     )
 
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
@@ -599,15 +600,20 @@ internal class Aria2Rpc(
         override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
             ?: throw IOException("Review the submitted aria2 registration")
 
-        private suspend fun readRegistration(hash: String): Pair<ClientTorrent?, List<ClientFile>?> = withTimeout(40_000) {
-            val rows = current().torrents
+        private suspend fun readRegistration(hash: String, requireIdle: Boolean = false): Pair<ClientTorrent?, List<ClientFile>?> =
+            withTimeout(40_000) {
+            val inventory = current()
+            if (requireIdle && (inventory.nonTorrentCount != 0 || inventory.torrents.any {
+                    it.state == State.ACTIVE || it.state == State.WAITING
+                })) throw IOException("Review the aria2 queue")
+            val rows = inventory.torrents
             val row = rows.singleOrNull { it.infoHash == hash }
             val sent = submitted?.takeIf { it.hash == hash }
             if (sent != null && (row != null && row.gid != sent.gid ||
                     rows.any { it.gid == sent.gid && it.infoHash != hash }))
                 throw IOException("The aria2 registration changed")
             if (sent != null && sent.name == null) {
-                if (row == null || !row.metadataPending || row.reportedDirectory != sent.directory)
+                if (row == null || !row.metadataPending || row.state != State.PAUSED || row.reportedDirectory != sent.directory)
                     throw IOException("aria2 did not confirm the paused magnet")
                 val options = result(Method.JOB_OPTIONS, sent.gid) as? JSONObject
                 if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
@@ -632,6 +638,74 @@ internal class Aria2Rpc(
                 }
             } else null
             row?.asClientTorrent() to verifiedFiles
+        }
+
+        fun canResolve(hash: String) = submitted?.let { it.hash == hash && it.name == null && !it.used.get() } == true
+
+        /** One explicit continuation of this Add. Never unpause the linked payload or a restored GID. */
+        suspend fun resolveMetadata(hash: String): ClientOperationOutcome {
+            fun refused() = ClientOperationOutcome.Refused(hash, "Check the paused magnet in aria2")
+            val sent = submitted ?: return refused()
+            val context = currentCoroutineContext()
+            val boundary = context[ClientOperationWriteBoundary] ?: return refused()
+            if (!canResolve(hash) || context[RemoteWriteOwnerFence] == null) return refused()
+            var sentRequest = false
+            try {
+                return withTimeout(40_000) {
+                    session()
+                    // Recheck the original GID, folder, zero pieces, metadata hold and process.
+                    if (readRegistration(hash, requireIdle = true).first?.runState != ClientRunState.STOPPED ||
+                        submitted !== sent || !sent.used.compareAndSet(false, true)) return@withTimeout refused()
+                    RemoteWriteOwnerFence.check()
+                    checkOwner()
+                    boundary.beforeWrite()
+                    sentRequest = true
+                    if (result(Method.RESUME, sent.gid) != sent.gid) throw IOException("Unconfirmed metadata request")
+                    val fields = JSONArray(listOf("gid", "status", "infoHash", "dir"))
+                    repeat(24) {
+                        kotlinx.coroutines.delay(1_000)
+                        RemoteWriteOwnerFence.check()
+                        checkOwner()
+                        val parent = result(Method.STATUS, sent.gid, fields) as? JSONObject
+                        if (parent == null || parent.opt("gid") != sent.gid || parent.opt("infoHash") != hash ||
+                            parent.opt("dir") != sent.directory) throw IOException("The magnet registration changed")
+                        if (parent.opt("status") in setOf("active", "waiting", "paused")) return@repeat
+                        checkProcess()
+                        val fresh = readInventory(allowHandoff = true)
+                        checkProcess()
+                        val child = fresh.parents[sent.gid]
+                        if (child != null) {
+                            val row = fresh.snapshot.torrents.single { it.gid == child }
+                            if (row.infoHash != hash || row.state != State.PAUSED || row.metadataPending ||
+                                row.reportedDirectory != sent.directory || row.completedBytes != 0L)
+                                throw IOException("Review the payload in aria2")
+                            val again = readInventory(allowHandoff = true)
+                            checkProcess()
+                            val confirmed = again.snapshot.torrents.single { it.gid == child }
+                            if (again.parents[sent.gid] != child || confirmed.stableRegistration() != row.stableRegistration() ||
+                                confirmed.completedBytes != 0L)
+                                throw IOException("The payload registration changed")
+                            return@withTimeout ClientOperationOutcome.Verified(hash, row.asClientTorrent())
+                        }
+                        if (fresh.snapshot.torrents.none { it.gid == sent.gid && it.infoHash == hash &&
+                                it.metadataPending && it.reportedDirectory == sent.directory })
+                            throw IOException("The magnet registration changed")
+                    }
+                    ClientOperationOutcome.Pending(hash, null, "Check metadata in Transfers")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return if (sentRequest) ClientOperationOutcome.Uncertain(hash, "Check metadata in Transfers") else refused()
+            }
+        }
+
+        /** A new session can only report membership, never attest an earlier metadata request. */
+        suspend fun metadataMembership(hash: String): Boolean {
+            checkOwner()
+            val listed = inspectForCatalog().first.torrents.any { it.infoHash == hash }
+            checkOwner()
+            return listed
         }
 
         fun ownsAttempt(hash: String) = submitted?.hash == hash
@@ -940,7 +1014,7 @@ internal class Aria2Rpc(
             if (state != State.REMOVED && row.optJSONObject("bittorrent")?.has("info") == false) {
                 val hash = row.opt("infoHash") as? String
                 if (hash != null && INFOHASH.matches(hash)) {
-                    if (allowHandoff && state == State.PAUSED && !row.has("following") && !row.has("followedBy") &&
+                    if (allowHandoff && state in setOf(State.PAUSED, State.ACTIVE, State.WAITING, State.ERROR) && !row.has("following") && !row.has("followedBy") &&
                         row.opt("numPieces") == "0" && row.opt("totalLength") == "0" &&
                         row.opt("completedLength") == "0" && row.opt("seeder") == "false") {
                         val directory = row.exactFilePath("dir").takeIf(::validAddFolder) ?: throw MetadataUnavailable(gid, hash)

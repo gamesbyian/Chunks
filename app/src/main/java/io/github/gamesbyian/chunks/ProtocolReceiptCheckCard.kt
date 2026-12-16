@@ -40,8 +40,12 @@ internal class ProtocolReceiptCheckSource(
     val createOperations: (() -> ClientOperations)?,
     val isOwnerCurrent: () -> Boolean,
     val aria: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
-    val bigly: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null
-)
+    val bigly: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null,
+    val metadataOnly: Boolean = false
+) {
+    fun absent(owner: ProtocolOperationReceiptOwner) = absentJobReceipts(owner, profileId, listedHashes)
+        .filter { !metadataOnly || it.ticket.kind == ProtocolOperationKind.ARIA_METADATA }
+}
 
 /**
  * Retained receipts that Details can no longer reach because their job is not
@@ -69,7 +73,7 @@ internal fun showAbsentReceiptsCard(
     /** Privacy: a locked profile's outcomes stay retained but are not shown. */
     resultVisible: (ProtocolOperationReceiptOwner.Key) -> Boolean = { true }
 ): Boolean = owner.restoreBlocked || results.keys.any(resultVisible) ||
-    sources.any { absentJobReceipts(owner, it.profileId, it.listedHashes).isNotEmpty() }
+    sources.any { it.absent(owner).isNotEmpty() }
 
 internal fun listedHashes(transfers: List<UnifiedTransferObservation>): Set<String> =
     transfers.map {
@@ -123,7 +127,7 @@ internal fun ProtocolAbsentReceiptsCard(
     val busy = remember { mutableStateMapOf<ProtocolOperationReceiptOwner.Key, Boolean>() }
     val current by rememberUpdatedState(sources)
     val pending = sources.flatMap { source ->
-        absentJobReceipts(owner, source.profileId, source.listedHashes).map { source to it }
+        source.absent(owner).map { source to it }
     }
     val shownResults = results.filterKeys(resultVisible)
     if (pending.isEmpty() && shownResults.isEmpty()) return
@@ -145,7 +149,7 @@ internal fun ProtocolAbsentReceiptsCard(
                         scope.launch {
                             try {
                                 val live = current.singleOrNull {
-                                    it.profileId == source.profileId && it.bigly === source.bigly
+                                    it.profileId == source.profileId && it.bigly === source.bigly && it.metadataOnly == source.metadataOnly
                                 }
                                 val outcome = if (live == null) ProtocolReceiptCheck.OWNER_CHANGED else
                                     checkRetainedProtocolReceipt(owner, receipt, live.createOperations?.invoke(), live.aria, live.bigly) {
