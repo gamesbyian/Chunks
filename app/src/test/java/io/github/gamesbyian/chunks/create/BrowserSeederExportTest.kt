@@ -11,6 +11,41 @@ class BrowserSeederExportTest {
         trackerTiers = listOf(listOf("https://tracker.example/announce?passkey=hidden")),
         comment = "private comment", webSeeds = listOf("https://mirror.example/example.bin"))
 
+    @Test fun compactCreationMatchesBrowserQrAndNativeReader() {
+        val name = "shared.bin"
+        val bytes = ByteArray(1_048_577) { 37 }
+        val file = TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }
+        val entries = listOf(file)
+        val size = requireNotNull(BrowserSeederExport.compactPieceLength(name, entries))
+        assertEquals(65_536, size)
+        val draft = TorrentMetainfoBuilder.Request(name, entries, pieceLength = size)
+        val created = TorrentMetainfoBuilder.build(draft)
+        val code = requireNotNull(BrowserSeederExport.prepare(created, draft)?.peerCode())
+        assertEquals("2cf63544fc8343fb2e175ef1b45a9d9787984883", created.infoHashV1)
+        assertEquals(575, code.length)
+        assertNotNull(peerCodeModules(code))
+        assertEquals(created.infoHashV1, io.github.gamesbyian.chunks.browserPeerDraft(code)?.preview?.expectedHash)
+        io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
+        assertEquals(created.infoHashV1, org.libtorrent4j.TorrentInfo.bdecode(created.torrent).infoHash().toHex())
+        assertNull(BrowserSeederExport.compactPieceLength(name, entries + file))
+        assertNull(BrowserSeederExport.compactPieceLength(name, listOf(TorrentMetainfoBuilder.Entry(file.path, 67_108_865L, file.open))))
+        assertNull(BrowserSeederExport.compactPieceLength(name, listOf(TorrentMetainfoBuilder.Entry(file.path, 16_384L, file.open))))
+        assertNull(BrowserSeederExport.compactPieceLength("folder", entries))
+    }
+
+    @Test fun compactQrAllowsRoomForTheFullUtf8Name() {
+        val name = "雪".repeat(85)
+        val bytes = ByteArray(16 * 16_384 + 1)
+        val entries = listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() })
+        val size = requireNotNull(BrowserSeederExport.compactPieceLength(name, entries))
+        assertEquals(32_768, size)
+        val draft = TorrentMetainfoBuilder.Request(name, entries, pieceLength = size)
+        val created = TorrentMetainfoBuilder.build(draft)
+        val code = requireNotNull(BrowserSeederExport.prepare(created, draft)?.peerCode())
+        assertNotNull(peerCodeModules(code))
+        assertEquals(name, io.github.gamesbyian.chunks.browserPeerDraft(code)?.preview?.name)
+    }
+
     @Test fun supplementaryFormattingCharactersAreRejectedLikeTheBrowser() {
         val exact = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
         val bytes = java.util.Base64.getDecoder().decode(exact.substringAfter(':'))
