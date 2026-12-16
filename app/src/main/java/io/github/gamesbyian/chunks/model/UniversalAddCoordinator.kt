@@ -48,6 +48,12 @@ internal class UniversalAddSource private constructor(
             return UniversalAddSource(Kind.MAGNET, requireNotNull(topics.v2), uri, null, null, topics)
         }
 
+        fun protocolDefinition(bytes: ByteArray, identity: TorrentIdentity): UniversalAddSource {
+            require(bytes.isNotEmpty())
+            return UniversalAddSource(Kind.TORRENT_METAINFO, requireNotNull(identity.v2), null,
+                bytes.copyOf(), null, identity)
+        }
+
         fun localMagnet(validatedMagnet: String, expectedInfoHash: String): UniversalAddSource {
             val source = magnet(validatedMagnet, expectedInfoHash)
             val topics = TorrentMagnetTopics.parse(validatedMagnet)

@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -42,11 +43,15 @@ class MusicBrainzProvider : MediaMetadataProvider {
         val candidates = groups.items.mapNotNull { g ->
             val id = g["id"]?.string?.takeIf { it.matches(UUID) } ?: return@mapNotNull null
             val title = g["title"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val artists = g["artist-credit"]?.array?.mapNotNull { it["name"]?.string } ?: emptyList()
+            val credits = g["artist-credit"]?.array ?: emptyList()
+            val artists = credits.mapNotNull { it["name"]?.string }
+            // The "Various Artists" placeholder would relate every compilation to every other.
+            val artistRefs = credits.mapNotNull { c -> c["artist"]?.get("id")?.string?.takeIf { it.matches(UUID) && it != VARIOUS_ARTISTS }
+                ?.let { MediaCreatorRef.of("$ID:artist:$it", c["artist"]?.get("name")?.string ?: c["name"]?.string) } }.take(4)
             val secondary = g["secondary-types"]?.array?.mapNotNull { it.string } ?: emptyList()
             MediaCandidate(
                 ref = MediaMetadataCacheKey(ID, "release-group", id), kind = MediaKind.MUSIC_ALBUM, title = title,
-                year = ProviderHttp.year(g["first-release-date"]?.string), creators = artists,
+                year = ProviderHttp.year(g["first-release-date"]?.string), creators = artists, creatorRefs = artistRefs,
                 genres = listOfNotNull(g["primary-type"]?.string) + secondary,
                 artwork = listOf(ArtworkCandidate(ID, "https://coverartarchive.org/release-group/$id/front-500", ArtworkRole.SQUARE, 500, 500)),
                 attribution = MediaAttribution("MusicBrainz", "CC0", "https://musicbrainz.org/release-group/$id"),
@@ -58,6 +63,7 @@ class MusicBrainzProvider : MediaMetadataProvider {
     private fun luceneEscape(s: String) = s.replace(Regex("([+\\-!(){}\\[\\]^\"~*?:\\\\/]|&&|\\|\\|)"), "\\\\$1")
 
     companion object {
+        private const val VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
         const val ID = "musicbrainz"
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }

@@ -445,7 +445,10 @@ private fun SourceByteChecks(
 ) {
     val touch = Modifier.heightIn(min = 48.dp)
     val allowed by rememberUpdatedState(current)
-    var checking by remember { mutableStateOf<LocalStoppedSwarmReview.Job?>(null) }
+    val limit = LocalStoppedSwarmReview.MAX_BYTE_CHECKS
+    val canCombine = matches.count { it.source.size <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT } > 1
+    var group by remember { mutableStateOf(emptyList<LocalStoppedSwarmReview.Job>()) }
+    var checking by remember { mutableStateOf<List<LocalStoppedSwarmReview.Job>?>(null) }
     var report by remember { mutableStateOf<String?>(null) }
     val selected = checking
     if (selected != null) LaunchedEffect(selected) {
@@ -454,25 +457,49 @@ private fun SourceByteChecks(
             try {
                 LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, verify = selected) {
                     task.isActive && allowed()
-                }?.singleOrNull()
+                }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
         if (allowed() && checking == selected) {
-            report = if (confirmed == null) "Could not complete the byte check. Refresh the search and check both jobs."
-                else "Checked ${selected.member?.path ?: selected.name} (${selected.key.storedIdentity()}) · ${confirmed.bytes} bytes matched missing destination pieces at check time. No destination data was read or written."
+            report = if (confirmed == null || confirmed.size != selected.size)
+                "Could not complete the byte check. Refresh the search and check the selected transfers."
+            else buildList {
+                add("Distinct matching bytes at check time · ${confirmed.sumOf { it.additional }}")
+                for (match in confirmed) {
+                    val job = match.source
+                    add("${job.member?.path ?: job.name} · ${job.key.storedIdentity()}")
+                    add("${match.bytes} bytes matched missing pieces · ${match.additional} beyond earlier sources")
+                    match.inProgressPieces?.let { add("Matching pieces with block activity · $it") }
+                }
+                add("No destination data was read or written. Piece activity can change immediately.")
+            }.joinToString("\n")
             checking = null
         }
     }
     report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    if (canCombine) Text("Choose up to $limit source files to check together. Each missing destination piece counts once.")
+    if (selected != null) OutlinedButton({ checking = null }, touch) { Text("Cancel byte check") }
     matches.forEach { hint ->
         val source = hint.source
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.size <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
-            if (selected == source) OutlinedButton({ checking = null }, touch) { Text("Cancel byte check") }
-            else OutlinedButton({ report = null; checking = source }, touch, enabled = selected == null) {
+            if (canCombine) {
+                val picked = source in group
+                OutlinedButton({
+                    report = null
+                    group = if (picked) group - source else group + source
+                }, touch, enabled = selected == null && (picked || group.size < limit)) {
+                    Text(if (picked) "Exclude from byte check" else "Include ${source.readSize} bytes in check")
+                }
+            } else OutlinedButton({ report = null; checking = listOf(source) }, touch, enabled = selected == null) {
                 Text("Read and verify ${source.readSize} source bytes")
             }
         }
+    }
+    if (canCombine && group.isNotEmpty()) {
+        if (selected == null) OutlinedButton({ report = null; checking = group }, touch) {
+            Text("Read ${group.sumOf { it.readSize }} bytes and verify selected files (${group.size})")
+        } else OutlinedButton({ checking = null }, touch) { Text("Cancel selected file check") }
     }
 }
