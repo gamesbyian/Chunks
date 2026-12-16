@@ -28,6 +28,25 @@ class CombinedAliasProjectionTest {
             100L, 500_000, false, null, null, null))
     )
 
+    @Test fun pendingRemoteTopicsCannotReuseEvenACachedDocumentName() {
+        val identity = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "d".repeat(64))
+        val registration = io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity(
+            "d".repeat(40), identity, 1L, "/files")
+        val entry = source(alice)
+        val row = entry.transfers.single().copy(key = UnifiedTransferKey.verified(alice, identity),
+            qbittorrentRegistration = registration, metadataPending = true)
+        assertNull(row.aliasOwner)
+        assertNull(row.copy(metadataPending = null).aliasOwner)
+        assertEquals(row.key, row.copy(metadataPending = false).aliasOwner)
+        val pending = listOf(entry.copy(transfers = listOf(row)))
+        val scopes = mapOf(alice to ProtocolAliasScope.of(alice.value))
+        val cached = mapOf(CombinedAliasRequest(row.key, scopes.getValue(alice)) to "Prior")
+        assertTrue(CombinedAliasProjection.requests(pending, scopes).isEmpty())
+        assertEquals(pending, CombinedAliasProjection.apply(pending, scopes, cached))
+        val resolved = listOf(entry.copy(transfers = listOf(row.copy(metadataPending = false))))
+        assertEquals("Prior", CombinedAliasProjection.apply(resolved, scopes, cached).single().transfers.single().displayName)
+    }
+
     @Test fun sameHashNeverSharesAliasBetweenLocalOrSeparateAccounts() {
         val sources = listOf(source(local), source(alice), source(bob))
         val scopes = mapOf(local to localScope, alice to aliceScope, bob to bobScope)
