@@ -459,11 +459,14 @@ internal fun ProtocolClientOperationsPanel(
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
         val aria = operations.client as? Aria2LifecycleClient
-        if (!moveOnly && enabled && aria != null && aria.supportsLimits(hash)) {
-            key(aria, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
-                Aria2TransferLimitPanel(aria, clientLabel, isOwnerCurrent) { before, field, target ->
-                    run("Transfer limit · ${field.label} · ${field.display(target)}", ProtocolOperationKind.TRANSFER_LIMIT) {
-                        aria.changeLimit(hash, before, field, target)
+        val limits = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
+        if (!moveOnly && enabled && limits != null && limits.supportsLimits(hash)) {
+            key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+                Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent) { before, field, target ->
+                    val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
+                        ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT
+                    run("Transfer limit · ${field.label} · ${field.display(target)}", kind) {
+                        limits.changeLimit(hash, before, field, target)
                     }
                 }
             }

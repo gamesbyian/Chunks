@@ -12,7 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
+import io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
 import io.github.gamesbyian.chunks.rpc.Aria2TransferLimit
 import io.github.gamesbyian.chunks.rpc.Aria2TransferLimits
@@ -22,7 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun Aria2TransferLimitPanel(
-    client: Aria2LifecycleClient, label: String, current: () -> Boolean,
+    client: Aria2LimitOwner, label: String, current: () -> Boolean,
     submit: (Aria2TransferLimits, Aria2TransferLimit, Long) -> Unit
 ) {
     val scope = rememberCoroutineScope()

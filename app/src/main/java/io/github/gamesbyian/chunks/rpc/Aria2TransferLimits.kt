@@ -2,6 +2,13 @@ package io.github.gamesbyian.chunks.rpc
 
 import org.json.JSONObject
 
+internal interface Aria2LimitOwner {
+    val waiting: Boolean
+    fun supportsLimits(hash: String): Boolean
+    suspend fun transferLimits(): Aria2TransferLimits
+    suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long): ClientOperationOutcome
+}
+
 /** Native per-GID settings, separate from daemon-wide defaults and aggregate rate caps. */
 internal enum class Aria2TransferLimit(val key: String, val label: String, val maximum: Long) {
     DOWNLOAD("max-download-limit", "Download limit", Int.MAX_VALUE.toLong()),
