@@ -17,6 +17,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.create.PublicShareManifest
+import io.github.gamesbyian.chunks.create.HostedAtom
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
@@ -55,6 +57,7 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var text by remember(ticket) { mutableStateOf("") }
+    var hosted by remember(ticket) { mutableStateOf(false) }
     var reading by remember(ticket) { mutableStateOf(false) }
     var error by remember(ticket) { mutableStateOf<String?>(null) }
     var rows by remember(ticket) { mutableStateOf<List<PublicShareManifest.Preview>?>(null) }
@@ -74,22 +77,35 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     AlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (entries == null) {
-                Text("Choose an original Chunks JSON or Atom export up to 256 KiB, or paste it below. Chunks saves nothing. A cloud document provider may download the file.")
-                OutlinedButton(modifier = button, enabled = !reading && !choosing && text.isEmpty(), onClick = {
-                    if (!current()) return@OutlinedButton
-                    if (picked != null) picked = null else {
-                        choosing = true
-                        try { picker.launch(arrayOf("*/*")) } catch (_: RuntimeException) {
-                            choosing = false
-                            error = "The document picker is unavailable."
+                if (picked == null && text.isEmpty()) OutlinedButton(
+                    enabled = !reading && !choosing, modifier = button,
+                    onClick = { hosted = !hosted; error = null }
+                ) { Text(if (hosted) "Use file or paste instead" else "Read from a public Atom URL…") }
+                if (hosted) {
+                    Text("Use a public Chunks Atom export up to 256 KiB without tokens or sign-in. The server sees your IP address. Fetch once without subscribing or following redirects.")
+                    OutlinedTextField(text, {
+                        text = it.takeIf { value -> value.length <= 4096 }.orEmpty()
+                        error = if (it.length > 4096) "URL too long." else null
+                    }, enabled = !reading, singleLine = true, label = { Text("Public HTTPS Atom URL") },
+                        modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text("Choose an original Chunks JSON or Atom export up to 256 KiB, or paste it below. Chunks saves nothing. A cloud document provider may download the file.")
+                    OutlinedButton(modifier = button, enabled = !reading && !choosing && text.isEmpty(), onClick = {
+                        if (!current()) return@OutlinedButton
+                        if (picked != null) picked = null else {
+                            choosing = true
+                            try { picker.launch(arrayOf("*/*")) } catch (_: RuntimeException) {
+                                choosing = false
+                                error = "The document picker is unavailable."
+                            }
                         }
-                    }
-                }) { Text(if (picked == null) "Choose collection file" else "Clear selected file") }
-                if (picked == null) OutlinedTextField(text, {
-                    text = it.takeIf { value -> value.length <= PublicShareManifest.MAX_INPUT }.orEmpty()
-                    error = if (it.length > PublicShareManifest.MAX_INPUT) "Collection too large." else null
-                }, enabled = !reading && !choosing, maxLines = 5, label = { Text("Public share JSON or Atom") },
-                    modifier = Modifier.fillMaxWidth())
+                    }) { Text(if (picked == null) "Choose collection file" else "Clear selected file") }
+                    if (picked == null) OutlinedTextField(text, {
+                        text = it.takeIf { value -> value.length <= PublicShareManifest.MAX_INPUT }.orEmpty()
+                        error = if (it.length > PublicShareManifest.MAX_INPUT) "Collection too large." else null
+                    }, enabled = !reading && !choosing, maxLines = 5, label = { Text("Public share JSON or Atom") },
+                        modifier = Modifier.fillMaxWidth())
+                }
                 error?.let { Text(it) }
             } else {
                 Text("Sender, contents and availability are unverified. Confirm the complete hash with the sender before adding.")
@@ -115,28 +131,34 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
             if (!current() || reading) return@TextButton
             val input = text
             val file = picked
+            val remote = hosted
+            val revision = TransferPrivacyRuntime.lifecycleRevision
+            fun permitted() = current() && picked == file && text == input && remote == hosted &&
+                (!remote || revision == TransferPrivacyRuntime.lifecycleRevision)
             reading = true
             error = null
             scope.launch {
                 try {
                     val parsed = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        fun authorized() = job.isActive && current() && picked == file && text == input
+                        fun authorized() = job.isActive && permitted()
                         if (!authorized()) return@withContext null
-                        if (file == null) PublicShareManifest.previews(input)
+                        if (remote) HostedAtom().receive(input, ::authorized)
+                        else if (file == null) PublicShareManifest.previews(input)
                         else resolver.openInputStream(file)?.let { readPublicCollection(it, ::authorized) }
                     }
-                    if (current() && text == input) {
+                    if (permitted()) {
                         rows = parsed
                         if (parsed == null) error = "Could not read a complete Chunks collection. Check the original export."
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    if (current()) error = "Could not read this file. Choose the original export again."
+                    if (permitted()) error = if (remote) "Could not verify the public HTTPS export."
+                        else "Could not read this file. Choose the original export again."
                 } finally { reading = false }
             }
-        }) { Text(if (reading) "Reading…" else if (picked != null) "Read selected file" else "Read offline") }
+        }) { Text(if (reading) "Reading…" else if (hosted) "Fetch public Atom once" else if (picked != null) "Read selected file" else "Read offline") }
     }, dismissButton = {
         TextButton(modifier = button, onClick = { permission = null }) { Text("Close") }
     })

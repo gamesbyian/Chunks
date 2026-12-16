@@ -51,6 +51,15 @@ internal class HostedAtom(
             local.keys.count { it in remote && local[it] != remote[it] })
     }
 
+    /** Recipient preview only. A hosted JSON file or a generic Atom feed is not a Chunks snapshot. */
+    fun receive(address: String, current: () -> Boolean): List<PublicShareManifest.Preview>? {
+        val bytes = download(address, current) ?: return null
+        if (!current() || bytes.size > PublicShareManifest.MAX_INPUT) return null
+        val xml = bytes.decodeToString(throwOnInvalidSequence = true)
+        if (!xml.startsWith("<?xml")) return null
+        return PublicShareManifest.previews(xml)?.takeIf { current() }
+    }
+
     private fun download(address: String, current: () -> Boolean): ByteArray? {
         val uri = (TorrentLinkCheck.inspect(address) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
         if (uri.toASCIIString() != address || uri.rawQuery != null || uri.rawFragment != null ||
