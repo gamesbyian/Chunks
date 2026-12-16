@@ -8,6 +8,9 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * The ONE native Local `.torrent` Add sequence, shared by the device screen's
@@ -101,8 +104,13 @@ internal object LocalAddExecution {
             }
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
-        if (choicesConfirmed && changes.isNotEmpty() &&
-            !runCatching { engine.checkpointAddChoices(added.status, changes) }.getOrDefault(false)) {
+        val checkpoint = if (!choicesConfirmed || changes.isEmpty()) true else try {
+            engine.checkpointAddChoices(added.status, changes)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) { false }
+        currentCoroutineContext().ensureActive()
+        if (!checkpoint) {
             return TorrentResult(added, if (skipsRequested) LocalFileBatchOutcome.UNCERTAIN else null,
                 !skipsRequested, null, false, priorityOutcome?.let { LocalFileBatchOutcome.UNCERTAIN })
         }
