@@ -6530,21 +6530,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     @Synchronized
     internal fun readVerifiedPieceMap(infoHash: String, expectedToken: String,
-                                      expectedPlace: String): LocalVerifiedPieceMap? {
+                                      expectedPlace: String, expectedV2: TorrentIdentity? = null): LocalVerifiedPieceMap? {
         val key = normal(infoHash)
         if (expectedToken.isBlank() || expectedPlace.isBlank()) return null
         return try {
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
                 fun matches(status: LocalTransferStatus) =
-                    status.infoHash == key && status.nativeReviewToken == expectedToken &&
+                    !status.identityUnresolved && status.verifiedV2Identity == expectedV2 &&
+                        status.infoHash == key && status.nativeReviewToken == expectedToken &&
                         status.savePath == expectedPlace && status.metadataKnown &&
                         status.error == null && !status.stopsAfterCheck &&
                         status.state in setOf(LocalTransferState.DOWNLOADING,
                             LocalTransferState.FINISHED, LocalTransferState.SEEDING)
                 if (snapshot(key, handle)?.let(::matches) != true) return null
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
-                if (identity(info) != key) return null
+                val full = LocalResumeIdentity.read(info)
+                if (full.legacyLocator() != key || full.v2 != null && full != expectedV2) return null
                 val count = info.numPieces()
                 if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
                 val native = handle.status(TorrentHandle.QUERY_PIECES)

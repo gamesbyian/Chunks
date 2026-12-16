@@ -19,7 +19,9 @@ internal data class LocalVerifiedPieceMap(
         val blocksFinished: Long? = null,
         val blocksRequested: Long? = null,
         val missingWithoutPeer: Int? = null,
-        val missingWithOnePeer: Int? = null
+        val missingWithOnePeer: Int? = null,
+        val selectedWithoutPeer: Int? = null,
+        val selectedWithOnePeer: Int? = null
     )
     val verifiedPieces: Int get() = ranges.sumOf { it.verified }
 
@@ -55,14 +57,22 @@ internal data class LocalVerifiedPieceMap(
                 var pending = 0L
                 var absent = 0
                 var rare = 0
+                var selectedAbsent = 0
+                var selectedRare = 0
                 var skipped = 0
                 var shared = 0
                 for (index in start until end) {
                     if (hasPiece(index)) verified++
                     else {
                         when (availability?.get(index)) {
-                            0 -> absent++
-                            1 -> rare++
+                            0 -> {
+                                absent++
+                                if (layout?.selected(index) == true) selectedAbsent++
+                            }
+                            1 -> {
+                                rare++
+                                if (layout?.selected(index) == true) selectedRare++
+                            }
                         }
                         blockState?.get(index)?.let {
                             if (it.writing > 0 || it.finished > 0) received++
@@ -81,7 +91,9 @@ internal data class LocalVerifiedPieceMap(
                     skipped.takeIf { layout != null }, shared.takeIf { layout != null },
                     writing.takeIf { blockState != null }, finished.takeIf { blockState != null },
                     pending.takeIf { blockState != null }, absent.takeIf { availability != null },
-                    rare.takeIf { availability != null })
+                    rare.takeIf { availability != null },
+                    selectedAbsent.takeIf { availability != null && layout != null },
+                    selectedRare.takeIf { availability != null && layout != null })
                 start = end
             }
             return LocalVerifiedPieceMap(count, ranges)

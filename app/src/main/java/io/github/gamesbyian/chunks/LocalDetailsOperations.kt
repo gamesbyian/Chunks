@@ -143,7 +143,7 @@ internal interface LocalDetailsPort {
     fun wantedMagnet(reviewed: LocalVerifiedInfohashes): LocalWantedMagnet? = null
     fun recoveryRecord(reviewed: LocalVerifiedInfohashes): io.github.gamesbyian.chunks.engine.LocalRecoveryRecord? = null
     fun verifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = null
-    fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String):
+    fun verifiedPieceMap(reviewed: LocalTransferStatus):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
     /** F03.14 read-only: which files share a boundary piece, by native file index; null when not read. */
     fun sharedPieces(infoHash: String): Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
@@ -265,8 +265,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun recoveryRecord(reviewed: LocalVerifiedInfohashes) = engine.recoveryRecord(reviewed)
     override fun verifiedInfohashes(infoHash: String) = engine.readVerifiedInfohashes(infoHash)
     override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
-    override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
-        engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
+    override fun verifiedPieceMap(reviewed: LocalTransferStatus) =
+        engine.readVerifiedPieceMap(reviewed.infoHash, reviewed.nativeReviewToken, reviewed.savePath, reviewed.verifiedV2Identity)
     override fun checksumReview(infoHash: String) = LocalFileInspection.review(engine, infoHash)
     override fun archiveReview(infoHash: String) = LocalArchiveInventory.review(engine, infoHash)
     override fun sevenZipReview(infoHash: String) = LocalSevenZipInventory.review(engine, infoHash)
@@ -403,6 +403,7 @@ internal fun LocalDetailsOperations(
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
+                if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner, ::change)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
