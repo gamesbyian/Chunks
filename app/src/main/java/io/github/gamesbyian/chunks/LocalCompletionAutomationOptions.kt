@@ -233,6 +233,18 @@ private fun ActiveCompletionRuleDetails(
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var targets by remember(reviewed, policy, foreground) {
+        mutableStateOf<List<LocalCompletionWatches.ActiveReview>?>(null)
+    }
+    val choices = targets
+    if (choices != null) {
+        CopyCompletionSettings(reviewed, choices, current = {
+            targets === choices && policy == TransferPrivacyPolicyStore.revision &&
+                foreground == TransferPrivacyRuntime.lifecycleRevision &&
+                lifecycle.currentState == Lifecycle.State.RESUMED && isCurrent()
+        }, cancel = { targets = null }, done = close)
+        return
+    }
     var editing by remember(reviewed, policy, foreground) { mutableStateOf(false) }
     if (editing) {
         AlertDialog(onDismissRequest = close, title = { Text("Edit rule ${reviewed.id}") },
@@ -264,6 +276,9 @@ private fun ActiveCompletionRuleDetails(
                 OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Edit conditions and delivery preference")
                 }
+                OutlinedButton(onClick = {
+                    if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply settings to other active rules…") }
                 Text("Reuse just the conditions and delivery preference. The name and download stay out of the template.")
                 LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
             }

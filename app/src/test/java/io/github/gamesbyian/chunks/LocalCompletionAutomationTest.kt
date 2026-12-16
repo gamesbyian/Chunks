@@ -33,6 +33,67 @@ import org.robolectric.annotation.Config
 class LocalCompletionAutomationTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun applyingSettingsRequiresAnExactSelectionAndSeparateConfirmation() {
+        val watches = LocalCompletionWatches()
+        val sourceRule = LocalCompletionWatches.Rule("Weekend", requireWifi = true, offerHandoff = true)
+        assertTrue(watches.watch(row("one"), listOf(1), sourceRule))
+        assertTrue(watches.watch(row("two"), listOf(2, 3), LocalCompletionWatches.Rule("Films")))
+        assertTrue(watches.watch(row("three"), listOf(4), LocalCompletionWatches.Rule("Music")))
+        val source = requireNotNull(watches.reviewRule(1))
+        val targets = watches.copyTargets(source)
+        var saved = false
+        compose.setContent {
+            CopyCompletionSettings(source, targets, { true }, { error("cancelled") }, { saved = true }, watches)
+        }
+        compose.onNodeWithText("Rule 2 · Films").performScrollTo().performClick()
+        compose.onNodeWithText("Review selected rules").performClick()
+        assertFalse(saved)
+        assertEquals(targets, watches.copyTargets(source))
+        compose.onNodeWithText("Apply to 1 rule").performClick()
+        compose.waitForIdle()
+        assertTrue(saved)
+        assertEquals(source, watches.reviewRule(1))
+        assertNull(watches.reviewRule(2))
+        assertEquals(targets.last(), watches.reviewRule(3))
+        val updated = requireNotNull(watches.reviewRule(4))
+        assertEquals(sourceRule.copy(name = "Films"), updated.rule)
+        assertEquals(2, updated.selectedFiles)
+        assertEquals(listOf(targets.last()), watches.copyTargets(source))
+    }
+
+    @Test fun copyingSettingsIsAtomicAndRetiresInFlightObservations() {
+        val watches = LocalCompletionWatches()
+        val first = row("one")
+        val second = row("two")
+        val third = row("three")
+        val preset = LocalCompletionWatches.Rule("Weekend", requireCharging = true)
+        assertTrue(watches.watch(first, listOf(1), preset))
+        assertTrue(watches.watch(second, listOf(2)))
+        assertTrue(watches.watch(third, listOf(3)))
+        val source = requireNotNull(watches.reviewRule(1))
+        val targets = watches.copyTargets(source)
+        assertFalse(watches.copySettings(source, targets + targets.first()))
+        assertFalse(watches.copySettings(source, listOf(source)))
+        watches.cancelRule(3)
+        assertFalse(watches.copySettings(source, targets))
+        assertEquals(targets.first(), watches.reviewRule(2))
+        assertTrue(watches.watch(third, listOf(4)))
+        val current = watches.copyTargets(source)
+        assertEquals(2, current.size)
+        val done = second.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32)
+        watches.observe(listOf(first, done, third), readCompletion = {
+            assertTrue(watches.copySettings(source, current))
+            LocalCompletionObservation(done, listOf(2), true)
+        }, deliver = { error("Old evidence cannot deliver") })
+        assertEquals(0, watches.copyTargets(source).size)
+        assertFalse(watches.copySettings(source, current))
+        watches.observe(listOf(first, done, third), readCompletion = {
+            LocalCompletionObservation(done, listOf(2), true)
+        }, deliver = { error("Unconfirmed charging cannot deliver") })
+        assertEquals(LocalCompletionWatches.Outcome.CONDITION_UNMET,
+            watches.outcomes.value[LocalCompletionWatches.key(second)])
+    }
+
     @Test fun activeEditorLoadsAndComparesATemplateWithoutReplacingTheLiveRuleUntilApply() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preset = LocalCompletionWatches.Rule("Template", requireWifi = true,
