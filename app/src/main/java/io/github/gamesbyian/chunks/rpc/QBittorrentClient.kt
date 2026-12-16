@@ -923,6 +923,10 @@ internal class QBittorrentClient(
         out.write("--$boundary--\r\n".toByteArray())
         val reply = request("POST", "torrents/add", out.toByteArray(),
             "multipart/form-data; boundary=$boundary", mutating = true).trim()
+        checkAddReply(reply, request.source.infoHash)
+    }
+
+    private fun checkAddReply(reply: String, expected: String) {
         if (reply == "Ok.") return // The legacy single-source success response.
         if (reply == "Fails.") throw ClientRefusedException("qBittorrent declined the Add (duplicate or invalid)")
 
@@ -937,8 +941,69 @@ internal class QBittorrentClient(
             throw ClientRefusedException("qBittorrent declined the Add (duplicate or invalid)")
         }
         if (pending == 0L && successes == 1L && failures == 0L && added?.length() == 1 &&
-            (added.opt(0) as? String).equals(request.source.infoHash, ignoreCase = true)) return
+            (added.opt(0) as? String).equals(expected, ignoreCase = true)) return
         throw ClientWriteUncertainException("qBittorrent did not identify the Add result")
+    }
+
+    /** Full roster only. A hybrid's v1 topic is not necessarily an address on the WebUI. */
+    suspend fun reportedMagnet(identity: TorrentIdentity): ClientTorrent? {
+        val locator = requireNotNull(identity.v2).take(40)
+        suspend fun read(): ClientTorrent? {
+            val rows = info(null).filter {
+                it.hash == locator || it.reportedBep52?.identity?.v1 == locator ||
+                    identity.v1 != null && (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1)
+            }
+            if (rows.isEmpty()) return null
+            return rows.singleOrNull()?.takeIf { it.reportedBep52?.identity == identity }
+                ?: throw IOException("Related qBittorrent registration")
+        }
+        val first = read()
+        val generation = loginGeneration
+        val second = read()
+        if (first?.reportedBep52 != second?.reportedBep52 || first?.runState != second?.runState ||
+            generation !== loginGeneration) throw IOException("The qBittorrent registration changed")
+        return second
+    }
+
+    suspend fun registerStoppedMagnet(
+        uri: String, identity: TorrentIdentity, folder: String, prepare: suspend () -> Boolean, beforeWrite: () -> Unit
+    ): ClientOperationOutcome {
+        val locator = requireNotNull(identity.v2).take(40)
+        val hash = identity.v1 ?: requireNotNull(identity.v2)
+        fun refused() = ClientOperationOutcome.Refused(hash, "Check the magnet, client version, folder and existing jobs")
+        var sent = false
+        return try {
+            if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null ||
+                QBittorrentMagnet.parse(uri) != identity || ClientHashes.requireDirectory(folder) != folder ||
+                request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return refused()
+            val generation = loginGeneration
+            if (reportedMagnet(identity) != null || generation !== loginGeneration || !prepare() ||
+                reportedMagnet(identity) != null || generation !== loginGeneration) return refused()
+            val body = "urls=" + URLEncoder.encode(uri, "UTF-8") + "&savepath=" + URLEncoder.encode(folder, "UTF-8") +
+                "&autoTMM=false&stopped=true&paused=true"
+            val reply = request("POST", "torrents/add", body.toByteArray(Charsets.UTF_8),
+                mutating = true, reauthenticate = false, beforeWrite = {
+                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    beforeWrite()
+                    sent = true
+                }).trim()
+            checkAddReply(reply, locator)
+            repeat(6) {
+                val row = reportedMagnet(identity)
+                if (generation !== loginGeneration) throw IOException("Session changed")
+                if (row != null) {
+                    if (row.runState == ClientRunState.STOPPED && ClientHashes.sameDirectory(folder, row.downloadDirectory))
+                        return ClientOperationOutcome.Verified(hash, row)
+                    return ClientOperationOutcome.Pending(hash, row, "Check the stopped state and folder")
+                }
+                if (it < 5) kotlinx.coroutines.delay(500)
+            }
+            ClientOperationOutcome.Pending(hash, null, "The full magnet registration was not confirmed")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the full magnet registration without retrying") else refused()
+        }
     }
 
     fun ownsProfile(profileId: String) = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(

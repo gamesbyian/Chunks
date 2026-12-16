@@ -173,10 +173,19 @@ internal class ProtocolAddObserver(
         if (client is Aria2Rpc.AddClient && (ticket.intent.target.environment.value != client.profileId ||
                 !client.ownsAttempt(hash))) return null
         val observedAt = clock()
-        val torrent = try { client.torrent(hash) } catch (cancel: CancellationException) {
+        val topics = ticket.intent.source.reviewedIdentity
+        val torrent = try {
+            if (topics == null) client.torrent(hash)
+            else {
+                if (client !is QBittorrentClient || !client.ownsProfile(ticket.intent.target.environment.value) ||
+                    ticket.intent.target !is UniversalAddTarget.ProtocolClient ||
+                    ticket.intent.source.magnetForSubmission()?.let(QBittorrentMagnet::parse) != topics) return null
+                client.reportedMagnet(topics)
+            }
+        } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) { return null }
-        if (torrent != null && !torrent.hash.equals(hash, ignoreCase = true)) return null
+        if (topics == null && torrent != null && !torrent.hash.equals(hash, ignoreCase = true)) return null
         val reviewedFolder = ticket.intent.place.reviewedProtocolFolder()
         val started = torrent?.runState?.started
         return UniversalAddCoordinator.ExactSessionObservation(
@@ -188,6 +197,7 @@ internal class ProtocolAddObserver(
                 ClientHashes.sameDirectory(torrent.downloadDirectory, reviewedFolder),
             // A client that is still checking or queued has not proved either Start state.
             started = started,
+            verifiedV2Identity = torrent?.reportedBep52?.identity,
             newRegistrationVerified = false
         )
     }
@@ -197,4 +207,49 @@ private fun UniversalAddPlace.reviewedProtocolFolder(): String? = when (this) {
     is UniversalAddPlace.RemoteCustom -> absolutePath
     is UniversalAddPlace.RemoteDefault -> runCatching { ClientHashes.requireDirectory(observedDefaultPath) }.getOrNull()
     else -> null
+}
+
+/** Keep full topics out of the legacy v1-only ClientAddRequest path. */
+internal class QBittorrentMagnetExecutor(
+    private val client: QBittorrentClient,
+    private val reviewed: UniversalAddIntent,
+    private val ownerCurrent: () -> Boolean,
+    private val prepareArtwork: suspend () -> Boolean
+) : UniversalAddExecutor<ClientOperationOutcome> {
+    private var sentAt = -1L
+
+    override suspend fun execute(ticket: UniversalAddCoordinator.Ticket, boundary: UniversalAddWriteBoundary):
+        ClientOperationOutcome {
+        val hash = reviewed.source.expectedInfoHash
+        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped magnet and its folder again")
+        val uri = reviewed.source.magnetForSubmission() ?: return refused()
+        val topics = reviewed.source.reviewedIdentity ?: return refused()
+        val folder = reviewed.place.reviewedProtocolFolder() ?: return refused()
+        if (ticket.intent !== reviewed || reviewed.target !is UniversalAddTarget.ProtocolClient ||
+            !client.ownsProfile(reviewed.target.environment.value) || reviewed.startWhenAdded || !ownerCurrent())
+            return refused()
+        return kotlinx.coroutines.withContext(RemoteWriteOwnerFence(ownerCurrent)) {
+            client.registerStoppedMagnet(uri, topics, folder, prepare = {
+                ownerCurrent() && (reviewed.place !is UniversalAddPlace.RemoteDefault ||
+                    ClientHashes.sameDirectory(client.session().defaultDownloadDirectory, folder)) &&
+                    ownerCurrent() && (reviewed.allowArtwork || prepareArtwork())
+            }, beforeWrite = {
+                check(ownerCurrent())
+                sentAt = System.currentTimeMillis()
+                boundary.enter()
+            })
+        }
+    }
+
+    override suspend fun settle(ticket: UniversalAddCoordinator.Ticket, result: ClientOperationOutcome) = when (result) {
+        is ClientOperationOutcome.Verified -> UniversalAddSettlement.Observed(
+            UniversalAddCoordinator.ExactSessionObservation(
+                reviewed.target.environment, result.hash, sentAt, registered = true,
+                reviewedPlaceVerified = ClientHashes.sameDirectory(result.observed?.downloadDirectory,
+                    reviewed.place.reviewedProtocolFolder()),
+                started = result.observed?.runState?.started, newRegistrationVerified = true,
+                verifiedV2Identity = result.observed?.reportedBep52?.identity))
+        is ClientOperationOutcome.Refused -> UniversalAddSettlement.KnownNoWrite
+        else -> UniversalAddSettlement.ReadbackRequired
+    }
 }
