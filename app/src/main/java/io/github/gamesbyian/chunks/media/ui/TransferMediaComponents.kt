@@ -252,7 +252,7 @@ fun MediaIdentifyPanel(
     onUseEmbeddedArt: (() -> Unit)? = null,
     /** Preview of other transfers that could share this choice; empty hides the section. */
     related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate> = emptyList(),
-    onApplyToRelated: ((List<MediaTransferKey>) -> Unit)? = null,
+    onApplyToRelated: ((List<MediaTransferKey>, Boolean) -> Unit)? = null,
     /** "Also use this for future transfers named …" (saves a removable rule). */
     onSaveRule: (() -> Unit)? = null,
     /** A saved rule that matches this transfer, with its removal action. */
@@ -308,7 +308,8 @@ fun MediaIdentifyPanel(
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && related.isNotEmpty() && onApplyToRelated != null)
-            ApplyToRelated(related, state.recognition.season.takeIf { state.match?.kind?.isTv == true }, onApplyToRelated)
+            ApplyToRelated(related, state.recognition.season.takeIf { state.match?.kind?.isTv == true },
+                hasChosenPoster = state.assignment?.userPosterUrl != null, onApply = onApplyToRelated)
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && onSaveRule != null && ruleSummary == null)
@@ -480,7 +481,8 @@ private fun BannerChooser(
 @Composable
 private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>,
                            season: Int?,
-                           onApply: (List<MediaTransferKey>) -> Unit) {
+                           hasChosenPoster: Boolean = false,
+                           onApply: (List<MediaTransferKey>, Boolean) -> Unit) {
     // TV: offer "this season" (the narrower default) separately from the whole show when both differ.
     val sameSeason = remember(related, season) { season?.let { s -> related.filter { it.season == s } } }
     val offerScope = sameSeason != null && sameSeason.isNotEmpty() && sameSeason.size < related.size
@@ -489,6 +491,7 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
     // Default: every listed transfer selected; each can be excluded before applying.
     var excluded by remember(related) { mutableStateOf(emptySet<MediaTransferKey>()) }
     var done by remember(related) { mutableStateOf(false) }
+    var withPoster by rememberSaveable(related.size) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(ChunksColors.Surface, RoundedCornerShape(12.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (offerScope) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -516,7 +519,13 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
         if (scoped.size > shown.size) Text("${scoped.size - shown.size} more are not included; apply again after these to review them.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         val chosen = shown.map { it.key }.filter { it !in excluded }
-        Button(onClick = { onApply(chosen); done = true }, enabled = chosen.isNotEmpty() && !done,
+        if (hasChosenPoster) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(withPoster, role = Role.Checkbox) {
+            withPoster = it; done = false }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.Checkbox(checked = withPoster, onCheckedChange = null)
+            Text("Also use my chosen detail poster where it fits", style = MaterialTheme.typography.bodySmall,
+                color = ChunksColors.Text, modifier = Modifier.weight(1f))
+        }
+        Button(onClick = { onApply(chosen, withPoster); done = true }, enabled = chosen.isNotEmpty() && !done,
             modifier = Modifier.heightIn(min = 48.dp)) { Text(if (done) "Applied" else "Apply to ${chosen.size}") }
     }
 }

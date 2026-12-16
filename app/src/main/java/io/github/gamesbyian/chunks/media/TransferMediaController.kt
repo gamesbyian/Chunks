@@ -732,11 +732,14 @@ class TransferMediaController(
      * series identity plus their own recognized season/episode (no per-episode network calls); the
      * artwork is the shared series/album/work art. Presentation only, reversible per transfer.
      */
-    fun applyChoiceTo(source: MediaTransferKey, targets: Collection<MediaTransferKey>) {
+    fun applyChoiceTo(source: MediaTransferKey, targets: Collection<MediaTransferKey>, includePoster: Boolean = false) {
         scope.launch(lookupDispatcher) {
             // Only a match the user actually chose spreads; an automatic match under a user image does not.
-            val chosen = store.get(source)?.takeIf { it.state == MediaAssignmentState.CHOSEN_BY_USER &&
-                it.stateBeforeImage != MediaAssignmentState.AUTOMATIC }?.match ?: return@launch
+            val sourceAssignment = store.get(source)?.takeIf { it.state == MediaAssignmentState.CHOSEN_BY_USER &&
+                it.stateBeforeImage != MediaAssignmentState.AUTOMATIC } ?: return@launch
+            val chosen = sourceAssignment.match ?: return@launch
+            // The poster role travels only by explicit choice, and only where that exact image is valid for the target.
+            val posterUrl = sourceAssignment.userPosterUrl?.takeIf { includePoster }
             val series = chosen.copy(episodeTitle = null, overview = if (chosen.kind == MediaKind.TV_EPISODE) null else chosen.overview,
                 artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER })
             val batch = mutableListOf<Pair<MutableStateFlow<TransferMediaUiState>, TransferMediaAssignment>>()
@@ -750,8 +753,10 @@ class TransferMediaController(
                     season = r.season, episode = r.episode,
                     // Season-specific posters only ever go to transfers of that same season.
                     artwork = series.artwork.filter { a -> a.season == null || a.season == r.season }) else series
+                val poster = posterUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> posterCandidates(c).firstOrNull { it.url == u } }
+                poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
                 val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied from a related transfer",
-                    updatedAtMs = clock())
+                    userPosterUrl = poster?.url, updatedAtMs = clock())
                 batch.add(f to a)
             }
             store.putAll(batch.map { it.second })

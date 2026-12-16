@@ -451,7 +451,7 @@ class TransferRowArtworkTest {
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
                     onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
-                    related = related, onApplyToRelated = { applied = it })
+                    related = related, onApplyToRelated = { t, _ -> applied = t })
             } } }
         }
         rule.onNodeWithText("Season 1 (2)").performScrollTo().assertIsSelected()
