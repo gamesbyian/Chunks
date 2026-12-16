@@ -21,7 +21,9 @@ internal class LocalArchiveWorkerSession(
     private val service: Class<out Service>,
     private val descriptor: String,
     private val retireTransaction: Int,
-    private val cancelled: () -> Boolean
+    private val cancelled: () -> Boolean,
+    private val timeoutMs: Long = 20_000L,
+    private val onDispatch: (Long) -> Unit = {}
 ) {
     fun <T> attempt(use: (IBinder) -> T?): T? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() ||
@@ -41,11 +43,14 @@ internal class LocalArchiveWorkerSession(
             Thread(action, "Chunks archive binder").apply { isDaemon = true }
         }
         try {
-            val deadline = SystemClock.elapsedRealtime() + 20_000
-            val endpoint = await(deadline) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
+            val bound = SystemClock.elapsedRealtime() + BIND_TIMEOUT_MS
+            val endpoint = await(bound) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
+            // The (possibly size-derived) work allowance starts only once the worker is connected.
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
             val death = CountDownLatch(1)
             endpoint.linkToDeath({ death.countDown() }, 0)
             val reply = try {
+                onDispatch(deadline)
                 val request = thread.submit<T?> { use(endpoint) }
                 await(deadline) { wait ->
                     try { request.get(wait, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null }
@@ -64,6 +69,10 @@ internal class LocalArchiveWorkerSession(
             thread.shutdownNow()
             app.unbindService(connection)
         }
+    }
+
+    private companion object {
+        const val BIND_TIMEOUT_MS = 20_000L
     }
 
     private fun <T> await(deadline: Long, poll: (Long) -> T?): T? {

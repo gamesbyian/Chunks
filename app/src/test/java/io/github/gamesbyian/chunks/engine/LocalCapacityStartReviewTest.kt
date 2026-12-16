@@ -5,6 +5,8 @@ import io.github.gamesbyian.chunks.LocalStartCapacity.Action
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner.Persisted
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.checkLocalStartReceipt
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -17,6 +19,58 @@ import org.libtorrent4j.TorrentBuilder
 
 class LocalCapacityStartReviewTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun v1WithSpareCapacityNeedsADurableReceiptAndCanCheckPresenceWithoutReplay() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val state = temp.newFolder("state")
+        val file = temp.newFile("small.bin").apply { writeBytes(ByteArray(33000)) }
+        val bytes = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        var writable = false
+        var saved = emptyList<Persisted>()
+        var interrupted = emptyList<Persisted>()
+        val journal = object : ProtocolOperationReceiptOwner.Journal {
+            override fun load() = saved
+            override fun save(entries: List<Persisted>): Boolean {
+                if (!writable) return false
+                saved = entries.toList()
+                if (saved.isNotEmpty()) interrupted = saved
+                return true
+            }
+        }
+        val config = LocalEngineConfig(stateDirectory = state, listenInterfaces = "127.0.0.1:0")
+        val original = LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val row = (engine.addStoppedChecked(bytes, temp.newFolder("dest")) as LocalAddResult.AddedStopped).status
+            val hash = row.infoHash
+            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val review = LocalCapacityStartReview(engine, hash, setOf(hash), { true }, { true }, mutableListOf(),
+                owner, generation = row.nativeReviewToken)
+            assertEquals(LocalCommandOutcome.REFUSED, review.start { error("No limit") })
+            assertTrue(requireNotNull(engine.status(hash)).stopped)
+            writable = true
+            assertEquals(LocalCommandOutcome.VERIFIED, review.start { error("No limit") })
+            assertEquals("START", interrupted.single().kind)
+            assertEquals(hash, interrupted.single().hash)
+            assertTrue(saved.isEmpty())
+            assertTrue(engine.saveResumeDataFor(hash))
+            row
+        }
+        saved = interrupted
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val ticket = owner.checkable(EnvironmentSnapshots.LOCAL.value).single().ticket
+            val key = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, original.infoHash)
+            val row = requireNotNull(cold.status(original.infoHash))
+            assertFalse(checkLocalStartReceipt(owner, ticket, key, original.nativeReviewToken, cold) { true })
+            assertFalse(checkLocalStartReceipt(owner, ticket, key, row.nativeReviewToken, cold) { false })
+            assertTrue(owner.blocksWrite(ticket.key))
+            assertTrue(checkLocalStartReceipt(owner, ticket, key, row.nativeReviewToken, cold) { true })
+            assertFalse(owner.blocksWrite(ticket.key))
+            assertTrue(requireNotNull(cold.status(row.infoHash)).stopped)
+        }
+    }
 
     @Test fun fiveActiveCancelRejectUnapprovedDeleteThenExecuteEveryMixedChoice() = runBlocking {
         DesktopLibtorrent.ensureLoaded()

@@ -65,6 +65,7 @@ internal class LocalStartCapacity(
     fun canQueueNext() = queueNextBlock() == null
 
     fun queueNextBlock(): String? {
+        if (target.selectionHeld) return "Start the reviewed files directly or keep this magnet stopped."
         if (limits.sessionHeld) return "The whole session is paused."
         if (limits.ignoreSlow) return "Slow transfers may be exempt. Queue activity can count them at next engine start."
         if (limits.downloads <= 0 || limits.downloads != active.size)
@@ -201,6 +202,7 @@ internal class LocalStartCapacity(
                 old.identityUnresolved == row.identityUnresolved &&
                 old.verifiedV2Identity == row.verifiedV2Identity &&
                 old.name == row.name && old.savePath == row.savePath && old.state == row.state &&
+                old.selectionHeld == row.selectionHeld && old.deferredStartNotice == row.deferredStartNotice &&
                 old.metadataKnown == row.metadataKnown && old.uploadOnly == row.uploadOnly &&
                 old.error == row.error && old.stopsAfterCheck == row.stopsAfterCheck &&
                 row.stopped == (!enrolling && old.stopped || done[old.infoHash] == Action.HOLD)

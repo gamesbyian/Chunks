@@ -57,7 +57,7 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
         private fun validPayload(size: Long, sha256: String): Boolean =
-            size in 0..OwnedMediaStoreDocumentPublication.MAX_BYTES.toLong() &&
+            size in 0..OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES &&
                 SHA.matches(sha256) && (size != 0L || sha256 == EMPTY_SHA256)
 
         /** Caller-provided context must use internal app files, never external Downloads. */

@@ -77,7 +77,7 @@ After WebDAV verification, enter a separate **Public HTTPS folder** only if you 
 
 A recipient can open **Discover → Read a shared JSON or Atom collection** and choose a Chunks export up to 256 KiB or paste the original text. For a hosted file, choose **Read from a public Atom URL**, paste the address or read the feed QR, review the destination and choose **Fetch public Atom once**. Edited or reformatted Atom files fail the exact export check. Confirm the full magnet topics through a trusted channel before choosing an item for Add. Reading a collection grants no subscription, publishing or download authority.
 
-For a GitHub or Gitea release, open **Discover → Check a public Chunks release**. Scan or paste the release URL. Get the expected author login from a trusted source. **Check release** compares the public tag with the numeric release details. Confirm the magnet with the sender before opening Add.
+For a GitHub or Gitea release, open **Discover → Check a public Chunks release**. Scan or paste the release URL. Get the expected author login from a trusted source. The publisher can also copy the **Release SHA-256** after checking the listing. Enter it separately to require the same URL, author, title, body and magnet before Add. It cannot verify file bytes. **Check release** compares the public tag with the numeric release details. Confirm the magnet with the sender before opening Add.
 
 ### Try the browser peer
 

@@ -9,7 +9,6 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.openAnonymousDiskFile
-import java.io.Closeable
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
@@ -19,8 +18,8 @@ import java.util.concurrent.Semaphore
 
 /** Owns one private, independently re-read roster of anonymous read-only files. */
 internal class LocalArchiveDiskStage private constructor(
-    private val volumes: List<Volume>, val sha256: List<String>
-) : Closeable {
+    private val volumes: List<Volume>, override val sha256: List<String>
+) : LocalArchiveInputStage {
     private data class Volume(val descriptor: ParcelFileDescriptor, val size: Long)
     internal data class ReadOnlyVolume(val descriptor: ParcelFileDescriptor, val size: Long, val sha256: String)
     private data class Writer(val descriptor: ParcelFileDescriptor, val digest: MessageDigest)
@@ -43,7 +42,7 @@ internal class LocalArchiveDiskStage private constructor(
      * opens a new file description so seeking cannot change a retained offset.
      * The consumer must finish descriptor use before returning.
      */
-    fun <T> withReadOnlyVolumes(consume: (List<ReadOnlyVolume>) -> T): T? {
+    override fun <T> withReadOnlyVolumes(consume: (List<ReadOnlyVolume>) -> T): T? {
         synchronized(lifecycle) {
             if (closed || lending || Thread.currentThread().isInterrupted) return null
             lending = true

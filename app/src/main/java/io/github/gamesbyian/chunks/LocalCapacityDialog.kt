@@ -67,6 +67,10 @@ internal class LocalCapacityDialog {
 @Composable
 internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) {
     val plan = request.plan
+    if (request.heldFiles != null) {
+        HeldMagnetFilesPrompt(request, finish)
+        return
+    }
     if (request.pending != null) {
         PendingCapacityPrompt(request, finish)
         return
@@ -278,6 +282,34 @@ private fun PendingCapacityPrompt(request: Request, finish: (Approval?) -> Unit)
                     Button({ finish(Approval(emptyMap(), emptySet(), overrideLimit = true)) }, touch) {
                         Text("Fetch metadata and request Start")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeldMagnetFilesPrompt(request: Request, finish: (Approval?) -> Unit) {
+    val files = requireNotNull(request.heldFiles)
+    val target = request.plan.target
+    val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Dialog(onDismissRequest = { finish(null) }) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("Review magnet files", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    Text(target.name)
+                    Text(target.savePath)
+                    target.deferredStartNotice?.let { Text(it) }
+                    Text("Current selection · ${files.count { it.wanted }} of ${files.size} files")
+                    Text("Keep stopped to change files in Details. Queue limits are checked separately.")
+                    OutlinedButton({ finish(null) }, touch) { Text("Keep stopped") }
+                    Button({ finish(Approval(emptyMap(), emptySet(), false, confirmFiles = true)) }, touch) {
+                        Text("Continue with current selection")
+                    }
+                }
+                items(files, key = { it.index }) { file ->
+                    Text("${if (file.wanted) "Download" else "Skip"} · ${file.index} · ${file.path}")
                 }
             }
         }

@@ -164,6 +164,13 @@ internal interface LocalDetailsPort {
     ): LocalSevenZipDownloadsPublication.Outcome = LocalSevenZipDownloadsPublication.Outcome.Refused
     fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         SevenZipVolumeReview.Header.UNAVAILABLE
+    fun zipReview(infoHash: String): LocalZipTransferExtraction.Review? = null
+    fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
+        LocalZipTransferExtraction.Inspection.Refused("ZIP review is unavailable.")
+    fun saveZipMembers(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+        verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, authorized: () -> Boolean
+    ): LocalZipTransferExtraction.Outcome = LocalZipTransferExtraction.Outcome.Refused("ZIP extraction is unavailable.")
     fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate) =
         RarVolumeStructure.UNCONFIRMED
@@ -175,6 +182,9 @@ internal interface LocalDetailsPort {
     /** O054: read-only check for a verified extraction of exactly this archive group. */
     fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    /** O054: the same check for one complete ZIP whose every file was saved. */
+    fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     /** O054: the separately confirmed deletion of that exact archive group. */
     fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal? = null
@@ -287,6 +297,13 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     ) = LocalSevenZipDownloadsPublication.publish(context, engine, review, candidate, member, password, authorized)
     override fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         LocalSevenZipInventory.inspect(engine, review, candidate)
+    override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
+    override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean) =
+        LocalZipTransferExtraction.inspect(context, engine, review, file, authorized)
+    override fun saveZipMembers(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+        verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, authorized: () -> Boolean
+    ) = LocalZipTransferExtraction.save(context, engine, review, verified, chosen, authorized)
     override fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate) =
         LocalArchiveInventory.inspectHeaders(engine, review, candidate)
@@ -295,13 +312,16 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         if (LocalArchiveInventory.canReviewExactBytes(candidate)) {
             LocalArchiveInventory.captureExactBytes(engine, review, candidate)?.sizeBytes
         } else {
-            LocalArchiveInventory.captureExactDiskStage(engine, review, candidate, privateCache)?.use { stage ->
+            LocalArchiveInventory.captureExactInputStage(engine, review, candidate, privateCache)?.use { stage ->
                 stage.withReadOnlyVolumes { volumes -> volumes.sumOf { it.size } }
             }
         }
     override fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean) =
         LocalArchiveSourceCleanup.check(context, engine, review, candidate, cancelled)
+    override fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.checkZip(context, engine, review, file, cancelled)
     override fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean) = LocalArchiveSourceCleanup.remove(context, engine, eligible, cancelled)
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
@@ -417,6 +437,7 @@ internal fun LocalDetailsOperations(
                 LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
                     LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
                     LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
+                    LocalZipTransferPanel(row.infoHash, engine, reviewedRegistration)
                     LocalPreviewPanel(row.infoHash, engine, reviewedRegistration)
                     LocalPayloadAccessPanel(row.infoHash, engine, reviewedRegistration)
                     LocalFileInspectionPanel(row.infoHash, engine, owner, reviewedRegistration)
@@ -575,6 +596,7 @@ private fun LocalDetailsFiles(
         androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
             LocalArchiveInventoryPanel(infoHash, fileCopyOwner, expected, engine)
             LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner, expected)
+            LocalZipTransferPanel(infoHash, engine, expected)
             LocalPayloadAccessPanel(infoHash, engine, expected)
             LocalPreviewPanel(infoHash, engine, expected)
             LocalFileInspectionPanel(infoHash, engine, fileCopyOwner, expected)

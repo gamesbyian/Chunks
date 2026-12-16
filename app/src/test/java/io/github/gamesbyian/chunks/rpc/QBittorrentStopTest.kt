@@ -157,7 +157,13 @@ class QBittorrentStopTest {
         val bytes = TorrentMetainfoBuilder.buildForShare(source, v2Only = true).torrent
         val id = TorrentMetainfoReader.inspectV2(bytes).identity
         val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
-        for (scenario in listOf("ok", "older", "changed", "lost", "skipped", "wrong-path", "changed-folder", "queue", "relogin")) {
+        assertThrows(IllegalArgumentException::class.java) {
+            QBittorrentClient.RunDocument.check(job, bytes.copyOf(bytes.size - 1))
+        }
+        val other = job.copy(identity = io.github.gamesbyian.chunks.model.TorrentIdentity("af".repeat(20), id.v2))
+        assertThrows(IllegalArgumentException::class.java) { QBittorrentClient.RunDocument.check(other, bytes) }
+        for (offline in listOf(false, true))
+        for (scenario in listOf("ok", "older", "changed", "lost", "skipped", "metadata", "wrong-path", "changed-folder", "queue", "relogin")) {
             var writes = 0
             var expired = false
             var files = 0
@@ -179,10 +185,11 @@ class QBittorrentStopTest {
                                 return@Wire QBittorrentReadOnlyRpc.Response(403, "")
                             }
                             val state = if (writes == 0) "stoppedDL" else "stalledDL"
+                            val ready = scenario != "metadata" || files != 1
                             val added = if (scenario == "changed" && files == 2) 43 else 42
                             val path = if (scenario == "changed-folder" && files == 1) "/other" else "/jobs"
                             ok("""[{"hash":"${job.locator}",$claims,"state":"$state","size":32768,
-                                "content_path":"$path/sample.bin","added_on":$added}]""")
+                                "has_metadata":$ready,"content_path":"$path/sample.bin","added_on":$added}]""")
                         }
                         "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
                         "torrents/export" -> { exports++; ok("").copy(raw = bytes) }
@@ -193,7 +200,7 @@ class QBittorrentStopTest {
                             ok("""[{"index":0,"name":"$name","size":32768,"piece_range":[0,1],"priority":$priority}]""")
                         }
                         "torrents/start" -> {
-                            assertEquals(2, exports)
+                            assertEquals(if (offline) 0 else 2, exports)
                             assertEquals(2, files)
                             assertEquals("POST", call.method)
                             assertEquals("hashes=${job.locator}", requireNotNull(call.body).decodeToString())
@@ -205,7 +212,7 @@ class QBittorrentStopTest {
                     }
                 })
             val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
-                client.setReportedStarted(job, start = true)
+                client.setReportedStarted(job, start = true, document = if (offline) QBittorrentClient.RunDocument.check(job, bytes) else null)
             }
             if (scenario == "relogin") {
                 assertTrue(expired)

@@ -16,7 +16,7 @@ import java.io.IOException
  * Filename candidates do not establish archive identity, durable disk bytes,
  * final volume, or safe extraction. */
 internal object LocalArchiveInventory {
-    private const val MAX_HEADER_VOLUMES = 32
+    private const val MAX_HEADER_VOLUMES = LocalArchiveOutputManifest.MAX_RAR_VOLUMES
     private const val MAX_TOTAL_HEADER_BYTES = 8 * 1024 * 1024
 
     data class Review(
@@ -51,6 +51,10 @@ internal object LocalArchiveInventory {
     fun canStageExactBytes(candidate: RarVolumeCandidates.Candidate): Boolean =
         canCapture(candidate, LocalArchivePiecePlan.CaptureBudget.DISK)
 
+    /** Completed volumes too large to copy privately are verified and lent in place. */
+    fun canPinExactBytes(candidate: RarVolumeCandidates.Candidate): Boolean =
+        canCapture(candidate, LocalArchivePiecePlan.CaptureBudget.PINNED)
+
     private fun canCapture(candidate: RarVolumeCandidates.Candidate, budget: LocalArchivePiecePlan.CaptureBudget): Boolean =
         canInspectHeaders(candidate) && candidate.volumes.all { it.file.sizeBytes in 1L..budget.selectedBytes } &&
             candidate.volumes.sumOf { it.file.sizeBytes } <= budget.selectedBytes
@@ -70,6 +74,36 @@ internal object LocalArchiveInventory {
             LocalArchiveDiskStage::close, cancelled) { plan, source ->
             LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
         }
+
+    /** Small groups keep the private copied stage; larger groups are pinned in place. */
+    fun captureExactInputStage(engine: LocalTorrentEngine, reviewed: Review,
+                               candidate: RarVolumeCandidates.Candidate, privateCache: File,
+                               cancelled: () -> Boolean = ::interrupted): LocalArchiveInputStage? =
+        (if (canStageExactBytes(candidate)) captureExactDiskStage(engine, reviewed, candidate, privateCache, cancelled) else null)
+            // Also for small groups the copy path refuses, such as pieces over 8 MiB.
+            ?: if (!canPinExactBytes(candidate) || cancelled()) null
+            else capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.PINNED,
+                LocalArchivePinnedStage::close, cancelled) { plan, boundary ->
+                LocalArchivePinnedStage.stage(File(reviewed.savePath), plan, boundary, cancelled)
+            }
+
+    /** One complete file: copied privately up to 128 MiB, otherwise verified and lent in place. */
+    fun captureFileInputStage(engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+                              full: TorrentIdentity?, file: LocalTransferFile, privateCache: File,
+                              cancelled: () -> Boolean, current: () -> Boolean): LocalArchiveInputStage? {
+        val disk = LocalArchivePiecePlan.CaptureBudget.DISK
+        val pinned = LocalArchivePiecePlan.CaptureBudget.PINNED
+        if (file.sizeBytes in 1L..disk.selectedBytes) {
+            captureVerifiedGroup(engine, infoHash, nativeToken, savePath, listOf(file), disk, LocalArchiveDiskStage::close,
+                cancelled, full, current) { plan, source -> LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled) }
+                ?.let { return it }
+        }
+        if (file.sizeBytes !in 1L..pinned.selectedBytes || cancelled()) return null
+        return captureVerifiedGroup(engine, infoHash, nativeToken, savePath, listOf(file), pinned,
+            LocalArchivePinnedStage::close, cancelled, full, current) { plan, boundary ->
+            LocalArchivePinnedStage.stage(File(savePath), plan, boundary, cancelled)
+        }
+    }
 
     private fun <T : Any> capture(
         engine: LocalTorrentEngine, reviewed: Review, candidate: RarVolumeCandidates.Candidate,

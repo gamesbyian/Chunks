@@ -87,7 +87,10 @@ internal class PublicReleaseListing(
         }
     }
 
-    class Received(val title: String, val magnet: String)
+    class Received(val title: String, val magnet: String, val revision: String) {
+        fun accepts(expected: String): Boolean = expected.isEmpty() ||
+            (expected.matches(Regex("[0-9a-fA-F]{64}")) && expected.equals(revision, ignoreCase = true))
+    }
 
     /** Read only the literal Chunks release format. Never scrape links from rendered HTML. */
     fun receive(url: String, author: String, current: () -> Boolean): Received? {
@@ -107,7 +110,7 @@ internal class PublicReleaseListing(
         val detail = release("/$id") ?: return null
         if (!current() || exactWireInteger(detail.opt("id")) != id ||
             detail.opt("name") != title || detail.opt("body") != body) return null
-        return Received(title, magnet)
+        return Received(title, magnet, revision(url, author, title, body))
     }
 
     companion object {
@@ -141,8 +144,8 @@ internal class PublicReleaseListing(
         private const val HEADER = "Public share created in Chunks. Availability unverified.\n\n"
 
         internal fun topic(title: String, raw: String): String? {
-            if (title.isBlank() || title.length > 256 || title.any {
-                    it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()
+            if (title.isBlank() || title.length > 256 || title.codePoints().anyMatch {
+                    Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt()
                 } || raw.length > 8192) return null
             val body = raw.replace("\r\n", "\n")
             if (!body.startsWith(HEADER) || '\r' in body) return null
@@ -156,6 +159,11 @@ internal class PublicReleaseListing(
                 topics.btmh?.let { "xt=urn:btmh:1220$it" }).joinToString("&", prefix = "magnet:?")
             return magnet.takeIf { it == expected }
         }
+
+        /** A content revision, independent of API paging and CRLF conversion. Never sent to the service. */
+        fun revision(url: String, author: String, title: String, body: String): String =
+            io.github.gamesbyian.chunks.storage.sha256(listOf("chunks-release-v1", url, author, title,
+                body.replace("\r\n", "\n")).joinToString("\u0000").encodeToByteArray(throwOnInvalidSequence = true))
 
         fun body(entry: PublicShareManifest): String {
             // Indent each line as literal Markdown, including any user-provided HTML or image syntax.

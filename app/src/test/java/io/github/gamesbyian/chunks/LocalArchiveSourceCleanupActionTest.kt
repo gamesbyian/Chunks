@@ -36,7 +36,7 @@ class LocalArchiveSourceCleanupActionTest {
         files.mapIndexed { i, f -> RarVolumeCandidates.Volume(f, i + 1, 1) }, false, 0, null)
     private val review = LocalArchiveInventory.Review(hash, "token", "/storage/emulated/0/Download/Chunks Downloads",
         1_000_000, true, listOf(candidate))
-    private val eligible = LocalArchiveSourceCleanup.Check.Eligible(review, candidate, files.map {
+    private val eligible = LocalArchiveSourceCleanup.Check.Eligible(LocalArchiveSourceCleanup.Origin.Rar(review, candidate), files.map {
         LocalArchiveSourceCleanup.Volume(it.index, it.path, "0".repeat(64),
             LocalExclusiveRename.Identity(LocalBackingIdentity(1, it.index + 10L, it.sizeBytes), 5))
     }, "f".repeat(32), "Show.S01E01.mkv", 5L * 1024 * 1024)
@@ -78,7 +78,7 @@ class LocalArchiveSourceCleanupActionTest {
         show(eligible)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK).performClick()
         waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
-        rule.onNodeWithText("Show.S01E01.mkv (5.0 MiB) in Downloads/Chunks Exports was extracted from exactly these 2 volumes",
+        rule.onNodeWithText("Show.S01E01.mkv (5.0 MiB) in Downloads/Chunks Exports: extracted from exactly these 2 volumes",
             substring = true).assertExists()
         rule.onNodeWithText("can no longer seed them", substring = true).assertExists()
         assertEquals(listOf("check"), calls.toList())

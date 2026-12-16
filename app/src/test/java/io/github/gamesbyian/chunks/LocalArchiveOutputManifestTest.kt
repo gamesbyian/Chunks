@@ -91,4 +91,27 @@ class LocalArchiveOutputManifestTest {
         assertNull(LocalArchiveOutputManifest.parse(good + row("b.bin", b), 1))
         assertNull(LocalArchiveOutputManifest.parse(good, 0))
     }
+
+    @Test fun largeOutputsParseWithinTheirBudgetAndSpaceDerivedLimits() {
+        val sha = "0".repeat(64)
+        val big = 5L * 1024 * 1024 * 1024 + 3
+        val wire = "$big:Show/Episode.mkv:$sha\n"
+        assertEquals(big, LocalArchiveOutputManifest.parse(wire, big)?.size)
+        assertNull(LocalArchiveOutputManifest.parse(wire, big - 1))
+        assertNull(LocalArchiveOutputManifest.parse(wire, LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES + 1))
+        assertNull(LocalArchiveOutputManifest.parse("123456789012:a.bin:$sha\n", LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES))
+        // A private checked output plus its Downloads copy must both fit beyond the reserve.
+        val mib = 1024L * 1024
+        val phone = 64L * 1024 * mib
+        assertNull(LocalRarDownloadsExtraction.outputBudget(90 * mib, phone))
+        // Below the low-storage reserve only the earlier small budget remains.
+        assertEquals(16 * mib, LocalRarDownloadsExtraction.outputBudget(200 * mib, phone))
+        assertEquals(390 * mib, LocalRarDownloadsExtraction.outputBudget(1280 * mib, phone))
+        assertEquals(608 * mib, LocalRarDownloadsExtraction.outputBudget(1280 * mib, 256 * mib))
+        assertEquals(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES,
+            LocalRarDownloadsExtraction.outputBudget(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
+        assertEquals(10L, LocalArchiveOutputManifest.decodeSeconds(0, 1))
+        assertEquals(10L + 2048, LocalArchiveOutputManifest.decodeSeconds(2L shl 30, 2L shl 30))
+        assertEquals(86_400L, LocalArchiveOutputManifest.decodeSeconds(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
+    }
 }

@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalOriginalRemoval
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.io.File
@@ -31,10 +32,26 @@ import java.security.MessageDigest
 internal object LocalArchiveSourceCleanup {
     data class Volume(val index: Int, val path: String, val sha256: String, val identity: LocalExclusiveRename.Identity)
 
+    /** What was extracted: a multi-volume RAR group, or one complete ZIP. */
+    sealed interface Origin {
+        val infoHash: String
+        val nativeToken: String
+        val savePath: String
+        data class Rar(val review: LocalArchiveInventory.Review, val candidate: RarVolumeCandidates.Candidate) : Origin {
+            override val infoHash get() = review.infoHash
+            override val nativeToken get() = review.nativeToken
+            override val savePath get() = review.savePath
+        }
+        data class Zip(val review: LocalZipTransferExtraction.Review, val file: LocalTransferFile) : Origin {
+            override val infoHash get() = review.hash
+            override val nativeToken get() = review.token
+            override val savePath get() = review.place
+        }
+    }
+
     sealed interface Check {
         data class Eligible(
-            val review: LocalArchiveInventory.Review,
-            val candidate: RarVolumeCandidates.Candidate,
+            val origin: Origin,
             val volumes: List<Volume>,
             val operationId: String,
             val outputName: String,
@@ -53,65 +70,101 @@ internal object LocalArchiveSourceCleanup {
 
     private const val BUFFER_BYTES = 1 shl 20
 
+    private class Stop(val reason: String) : Exception()
+    private fun fail(reason: String): Nothing = throw Stop(reason)
+
     fun check(
         context: Context, engine: LocalTorrentEngine, review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
-    ): Check {
-        val now = LocalArchiveInventory.review(engine, review.infoHash)
-            ?: return Check.NotEligible("The transfer's files cannot be confirmed")
-        if (now.nativeToken != review.nativeToken || now.savePath != review.savePath || candidate !in now.candidates)
-            return Check.NotEligible("The transfer changed since review")
-        if (!LocalArchiveInventory.canInspectHeaders(candidate) || candidate.form == RarVolumeCandidates.Form.MIXED ||
-            candidate.volumes.size !in 2..32)
-            return Check.NotEligible("Only a complete, unambiguous RAR volume set can be checked")
-        val stopped = engine.readStoppedFilePriorities(review.infoHash)
-            ?: return Check.NotEligible("Stop the transfer to check its archive")
-        if (stopped.registration != review.nativeToken || stopped.place != canonicalPlace(review.savePath))
-            return Check.NotEligible("The transfer changed since review")
-        val root = File(review.savePath)
-        val volumes = candidate.volumes.map { volume ->
-            if (cancelled()) return Check.NotEligible("Check stopped")
-            val file = volume.file
-            val path = root.toPath().resolve(file.path)
-            val before = LocalExclusiveRename.observe(path)
-                ?: return Check.NotEligible("\"${file.path}\" cannot be found as a regular file")
-            if (before.links != 1)
-                return Check.NotEligible("\"${file.path}\" is linked elsewhere, so deleting it would not free its data")
-            if (before.identity.backing.size != file.sizeBytes)
-                return Check.NotEligible("\"${file.path}\" is not the transfer's complete file")
-            val digest = MessageDigest.getInstance("SHA-256")
-            try {
-                FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
-                    val buffer = ByteBuffer.allocate(BUFFER_BYTES)
-                    var read = 0L
-                    while (true) {
-                        if (cancelled()) return Check.NotEligible("Check stopped")
-                        buffer.clear()
-                        val count = channel.read(buffer)
-                        if (count < 0) break
-                        digest.update(buffer.array(), 0, count)
-                        read += count
-                    }
-                    if (read != file.sizeBytes) return Check.NotEligible("\"${file.path}\" changed while it was checked")
-                }
-            } catch (_: Exception) {
-                return Check.NotEligible("\"${file.path}\" could not be read")
-            }
-            if (LocalExclusiveRename.observe(path) != before)
-                return Check.NotEligible("\"${file.path}\" changed while it was checked")
-            Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity)
+    ): Check = try {
+        fun current() {
+            val now = LocalArchiveInventory.review(engine, review.infoHash) ?: fail("The transfer's files cannot be confirmed")
+            if (now.nativeToken != review.nativeToken || now.savePath != review.savePath || candidate !in now.candidates)
+                fail("The transfer changed since review")
         }
+        current()
+        if (!LocalArchiveInventory.canInspectHeaders(candidate) || candidate.form == RarVolumeCandidates.Form.MIXED ||
+            candidate.volumes.size !in 2..LocalArchiveOutputManifest.MAX_RAR_VOLUMES)
+            fail("Only a complete, unambiguous RAR volume set can be checked")
+        stopped(engine, review.infoHash, review.nativeToken, review.savePath)
+        val volumes = candidate.volumes.map { hashVolume(File(review.savePath), it.file, cancelled) }
         val key = LocalRarDownloadsExtraction.operationId(context, review, candidate, volumes.map { it.sha256 })
-        val assessed = OwnedMediaStorePublicationJournal.assess(context, key)
-        if (assessed.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED)
-            return Check.NotEligible("No verified extraction of exactly these volumes was found in Downloads/Chunks Exports")
-        val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, key)
-            ?: return Check.NotEligible("The extraction receipt could not be read")
-        val after = LocalArchiveInventory.review(engine, review.infoHash)
-        if (after == null || after.nativeToken != review.nativeToken || after.savePath != review.savePath ||
-            candidate !in after.candidates)
-            return Check.NotEligible("The transfer changed since review")
-        return Check.Eligible(review, candidate, volumes, key, evidence.requestedName, evidence.expectedSize)
+        val verified = OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED
+        val (outputName, outputBytes) = if (OwnedMediaStorePublicationJournal.assess(context, key).verdict == verified) {
+            val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, key)
+                ?: fail("The extraction receipt could not be read")
+            evidence.requestedName to evidence.expectedSize
+        } else groupOutputs(context, key, cancelled)
+        current()
+        Check.Eligible(Origin.Rar(review, candidate), volumes, key, outputName, outputBytes)
+    } catch (stop: Stop) { Check.NotEligible(stop.reason) }
+
+    /** One complete ZIP, after Extract all saved and verified every one of its files. */
+    fun checkZip(
+        context: Context, engine: LocalTorrentEngine, review: LocalZipTransferExtraction.Review, file: LocalTransferFile,
+        cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
+    ): Check = try {
+        fun current() {
+            val now = LocalZipTransferExtraction.review(engine, review.hash) ?: fail("The transfer's files cannot be confirmed")
+            if (now.token != review.token || now.place != review.place || now.full != review.full || file !in now.zips)
+                fail("The transfer changed since review")
+        }
+        current()
+        if (review.full != null || !LocalZipTransferExtraction.complete(file))
+            fail("Only a complete ZIP of a version 1 torrent can be checked")
+        stopped(engine, review.hash, review.token, review.place)
+        val volume = hashVolume(File(review.place), file, cancelled)
+        val key = LocalZipTransferExtraction.groupId(context, review, file, volume.sha256)
+        val (outputName, outputBytes) = groupOutputs(context, key, cancelled)
+        current()
+        Check.Eligible(Origin.Zip(review, file), listOf(volume), key, outputName, outputBytes)
+    } catch (stop: Stop) { Check.NotEligible(stop.reason) }
+
+    private fun stopped(engine: LocalTorrentEngine, infoHash: String, token: String, savePath: String) {
+        val stopped = engine.readStoppedFilePriorities(infoHash) ?: fail("Stop the transfer to check its archive")
+        if (stopped.registration != token || stopped.place != canonicalPlace(savePath)) fail("The transfer changed since review")
+    }
+
+    /** The whole file, read while it stays the same single-link regular file of the transfer. */
+    private fun hashVolume(root: File, file: LocalTransferFile, cancelled: () -> Boolean): Volume {
+        if (cancelled()) fail("Check stopped")
+        val path = root.toPath().resolve(file.path)
+        val before = LocalExclusiveRename.observe(path) ?: fail("\"${file.path}\" cannot be found as a regular file")
+        if (before.links != 1) fail("\"${file.path}\" is linked elsewhere, so deleting it would not free its data")
+        if (before.identity.backing.size != file.sizeBytes) fail("\"${file.path}\" is not the transfer's complete file")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val read = try {
+            FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+                var total = 0L
+                while (true) {
+                    if (cancelled()) fail("Check stopped")
+                    buffer.clear()
+                    val count = channel.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer.array(), 0, count)
+                    total += count
+                }
+                total
+            }
+        } catch (stop: Stop) { throw stop } catch (_: Exception) { fail("\"${file.path}\" could not be read") }
+        if (read != file.sizeBytes || LocalExclusiveRename.observe(path) != before) fail("\"${file.path}\" changed while it was checked")
+        return Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity)
+    }
+
+    /** Extract all: every member of the verified manifest, each under its own receipt. */
+    private fun groupOutputs(context: Context, key: String, cancelled: () -> Boolean): Pair<String, Long> {
+        val members = LocalRarGroupOutputs.read(context, key)
+            ?: fail("No verified extraction of exactly these bytes was found in Downloads/Chunks Exports")
+        var total = 0L
+        for (member in members) {
+            if (cancelled()) fail("Check stopped")
+            if (OwnedMediaStorePublicationJournal.assess(context, member).verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED)
+                fail("A file extracted from this archive is no longer verified in Downloads/Chunks Exports")
+            total += OwnedMediaStorePublicationJournal.readEvidence(context, member)?.expectedSize
+                ?: fail("An extraction receipt could not be read")
+        }
+        return (if (members.size == 1) "1 extracted file" else "${members.size} extracted files") to total
     }
 
     /**
@@ -127,13 +180,16 @@ internal object LocalArchiveSourceCleanup {
         context: Context, engine: LocalTorrentEngine, reviewed: Check.Eligible,
         cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
     ): Removal {
-        val fresh = check(context, engine, reviewed.review, reviewed.candidate, cancelled)
+        val origin = reviewed.origin
+        val fresh = when (origin) {
+            is Origin.Rar -> check(context, engine, origin.review, origin.candidate, cancelled)
+            is Origin.Zip -> checkZip(context, engine, origin.review, origin.file, cancelled)
+        }
         if (fresh !is Check.Eligible) return Removal.Refused((fresh as Check.NotEligible).reason + "; nothing was deleted")
         if (fresh != reviewed) return Removal.Refused("The archive changed since it was checked; nothing was deleted")
-        val priorities = engine.readStoppedFilePriorities(reviewed.review.infoHash)
+        val priorities = engine.readStoppedFilePriorities(origin.infoHash)
             ?: return Removal.Refused("Stop the transfer to delete its archive; nothing was deleted")
-        if (priorities.registration != reviewed.review.nativeToken ||
-            priorities.place != canonicalPlace(reviewed.review.savePath))
+        if (priorities.registration != origin.nativeToken || priorities.place != canonicalPlace(origin.savePath))
             return Removal.Refused("The transfer changed since review; nothing was deleted")
         val skipped = reviewed.volumes.map { it.index }.toSet()
         val desired = priorities.files.associate { it.index to if (it.index in skipped) 0 else it.priority }
@@ -145,7 +201,7 @@ internal object LocalArchiveSourceCleanup {
         }
         // Skipping can create libtorrent's part file for shared pieces, after which the priority
         // review is no longer offered; the engine re-checks the same registration itself.
-        return when (val done = engine.removeSkippedStoppedFiles(reviewed.review.infoHash, priorities.registration,
+        return when (val done = engine.removeSkippedStoppedFiles(origin.infoHash, priorities.registration,
             priorities.place, reviewed.volumes.associate { it.index to it.identity })) {
             is LocalOriginalRemoval.Removed -> Removal.Removed(done.files, done.bytes)
             is LocalOriginalRemoval.Partial -> Removal.Partial(done.removed, done.total, done.reason)

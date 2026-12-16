@@ -26,7 +26,7 @@ internal object LocalArchiveOutputStage {
         decodeAndRetire: (ParcelFileDescriptor, Long) -> String?,
         consume: (LocalArchiveOutputManifest.Manifest, InputStream) -> T?
     ): T? {
-        if (budget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES || cancelled() ||
+        if (budget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES || cancelled() ||
             Thread.currentThread().isInterrupted || !active.tryAcquire()) return null
         var retained: FileDescriptor? = null
         try {

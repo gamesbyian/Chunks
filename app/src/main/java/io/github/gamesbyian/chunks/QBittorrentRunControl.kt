@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun QBittorrentRunControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean?,
-    refresh: () -> Unit, ownerCurrent: () -> Boolean, stopLookup: Boolean = false
+    refresh: () -> Unit, ownerCurrent: () -> Boolean, documentPicker: QBittorrentDocumentPicker?, stopLookup: Boolean = false
 ) {
     val create = profile.operations ?: return
     val owner = ProtocolOperationReceipts.owner
@@ -101,6 +101,12 @@ internal fun QBittorrentRunControl(
             if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup) }
         }) { Text(if (stopLookup) "Check and stop metadata lookup" else "Verify and ${kind.label.lowercase()}") }
         if (stopLookup) return
+        if (documentPicker != null) RunWithDocument(documentPicker, registration, stop, enabled, { latest() }) { document ->
+            val client = create().client as? QBittorrentClient
+            if (client?.ownsProfile(profile.id) == true) dispatch(kind) {
+                client.setReportedStarted(registration, start = !stop, document = document)
+            }
+        }
         for (direction in QBittorrentClient.CapDirection.entries) {
             ReportedCapControl(profile, registration, direction, enabled, { latest() }) { change ->
                 val operation = when (direction) {
@@ -268,4 +274,73 @@ internal fun ReportedCapForm(
         Text("Remove this transfer’s ${direction.label} limit")
     }
     OutlinedButton(modifier = touch, onClick = close) { Text("Close ${direction.label} limit review") }
+}
+
+/** An independent definition can attest the layout when the WebUI cannot export piece layers. */
+@Composable
+internal fun RunWithDocument(
+    picker: QBittorrentDocumentPicker,
+    registration: QBittorrentReportedIdentity, stop: Boolean, enabled: Boolean,
+    ownerCurrent: () -> Boolean, submit: (QBittorrentClient.RunDocument) -> Unit
+) {
+    val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
+    val latest by rememberUpdatedState(ownerCurrent)
+    val available by rememberUpdatedState(enabled)
+    val guard = rememberGuardedSettingApply(registration to stop) { latest() && available }
+    var reading by remember(guard) { mutableStateOf(false) }
+    var error by remember(guard) { mutableStateOf(false) }
+    var review by remember(guard) { mutableStateOf<Pair<GuardedSettingApply.Witness, QBittorrentClient.RunDocument>?>(null) }
+    val selected = picker.selected
+    LaunchedEffect(selected, guard, enabled) {
+        if (selected == null || !enabled) return@LaunchedEffect
+        val (request, uri) = selected
+        if (request.registration != registration || request.stop != stop || !request.current()) {
+            picker.clear()
+            return@LaunchedEffect
+        }
+        val witness = guard.capture()
+        if (!witness.current()) return@LaunchedEffect
+        reading = true
+        try {
+            val document = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val read = SharedTorrentDocument.readForFullReview(resolver, uri)
+                QBittorrentClient.RunDocument.check(registration, read.bytes)
+            }
+            if (witness.current() && picker.selected === selected) review = witness to document
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (witness.current()) error = true
+        } finally {
+            reading = false
+        }
+        if (picker.selected === selected) picker.clear()
+    }
+    val touch = Modifier.heightIn(min = 48.dp)
+    val chosen = review?.takeIf { it.first.current() }
+    if (chosen == null) {
+        Text("If qBittorrent cannot export metadata, choose a matching .torrent to check on this device. Chunks keeps the original and never uploads it.")
+        OutlinedButton(enabled = enabled && !picker.busy && picker.selected == null && !reading, modifier = touch, onClick = {
+            if (!picker.busy && picker.selected == null && !reading && guard.capture().current()) {
+                error = false
+                try {
+                    picker.choose(registration, stop)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    error = true
+                }
+            }
+        }) { Text(if (reading) "Checking document…" else "Choose matching .torrent") }
+        if (error) Text("Could not verify a complete supported document against all reported hashes.")
+    } else {
+        val definition = chosen.second.definition
+        Text("Hashes match ${definition.name} · ${definition.files.size} files. Chunks will check all remote paths, sizes and file choices twice. " +
+            if (stop) "Stop keeps the files." else "Start uses the client's trackers and can download and share all files in ${registration.place}.")
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+            if (review === chosen && chosen.first.current()) {
+                review = null
+                submit(chosen.second)
+            }
+        }) { Text(if (stop) "Verify and stop with document" else "Verify and start with document") }
+        OutlinedButton(modifier = touch, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
+    }
 }

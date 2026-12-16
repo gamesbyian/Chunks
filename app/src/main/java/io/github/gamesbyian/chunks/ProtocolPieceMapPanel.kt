@@ -41,7 +41,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun QBittorrentRegistrationPanel(
     profile: CombinedReadOnlyProtocolProfile,
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
-    active: Boolean?, metadataPending: Boolean, lookupActive: Boolean, refresh: () -> Unit,
+    active: Boolean?, documentPicker: QBittorrentDocumentPicker?, metadataPending: Boolean, lookupActive: Boolean, refresh: () -> Unit,
     ownerCurrent: () -> Boolean
 ) {
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
@@ -50,7 +50,7 @@ internal fun QBittorrentRegistrationPanel(
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
         QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent,
-            stopLookup = metadataPending && lookupActive)
+            documentPicker = documentPicker, stopLookup = metadataPending && lookupActive)
         if (metadataPending) {
             Text("Waiting for metadata. qBittorrent reports the magnet topics only. Fetch metadata and review files in qBittorrent, then refresh.")
             OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {

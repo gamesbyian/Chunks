@@ -28,11 +28,12 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Boolean, current: () -> Boolean) {
     val scope = rememberCoroutineScope()
+    val latestEntry by rememberUpdatedState(entry)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var matched by remember { mutableStateOf<Result?>(null) }
+    var matched by remember(entry) { mutableStateOf<Result?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     var expanded by remember { mutableStateOf(false) }
     var author by remember { mutableStateOf("") }
@@ -47,6 +48,8 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     val draft = PublicReleaseListing.body(entry)
     val copy = rememberInformationClipboard(entry, sensitive = true) { authorized() }
     Text(entry.title)
+    val readable = PublicReleaseListing.topic(entry.title, draft) == entry.magnet
+    if (!readable) Text("Discovery cannot read this release. Remove extra magnet links from the description and hidden formatting from the title before sharing.")
     Text(draft)
     OutlinedButton(onClick = { copy.copy(entry.title) }, enabled = enabled, modifier = button) {
         Text("Copy release title")
@@ -84,7 +87,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         val login = author
         val releaseTag = tag
         val selectedPage = page
-        fun unchanged() = authorized() && address == target && author == login && tag == releaseTag &&
+        fun unchanged() = authorized() && latestEntry === entry && address == target && author == login && tag == releaseTag &&
             page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
         checking = true
         matched = null
@@ -107,14 +110,23 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     }
     matched?.let { outcome ->
         Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (outcome == Result.MATCH) {
+        if (outcome == Result.MATCH && readable) {
             val verified = "$address/releases/tag/$tag"
+            val login = author
+            val digest = remember(verified, login, entry) {
+                PublicReleaseListing.revision(verified, login, entry.title, draft)
+            }
             val stillChecked: () -> Boolean = {
-                authorized() && matched == Result.MATCH && "$address/releases/tag/$tag" == verified
+                authorized() && latestEntry === entry && author == login && matched == Result.MATCH && "$address/releases/tag/$tag" == verified
             }
             val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
                 Text("Copy checked release URL")
+            }
+            Text("Release SHA-256 · $digest")
+            Text("Send this separately over a trusted channel to check the URL, author, title, text and magnet. It does not verify file bytes.")
+            OutlinedButton(onClick = { clipboard.copy(digest) }, enabled = enabled, modifier = button) {
+                Text("Copy release SHA-256")
             }
             if (enabled) CheckedLinkQr(verified, "release", stillChecked)
         }

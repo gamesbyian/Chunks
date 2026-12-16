@@ -72,7 +72,7 @@
         <label>Expected file SHA-256 (optional)
           <input id="expected" autocomplete="off" autocapitalize="none" spellcheck="false" />
         </label>
-        <p>Get all 64 characters from the sender over a trusted channel. A mismatch blocks both downloads. Pieces may already have been shared before this final check.</p>
+        <p>Get all 64 characters from the sender over a trusted channel. Seed and Verify check before connecting or exporting. Receive checks before both downloads, after peers may have received pieces.</p>
       </div>
       <label id="pick" hidden
         >File to check<input id="payload" type="file"

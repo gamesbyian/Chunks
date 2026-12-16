@@ -245,7 +245,8 @@ data class LocalTransferStatus(
     /** No verified metadata, mismatched digests or an unbound BEP 52 locator. */
     val identityUnresolved: Boolean = false,
     /** Selection review survives restart. Queue capacity notices are session-only. */
-    val deferredStartNotice: String? = null
+    val deferredStartNotice: String? = null,
+    val selectionHeld: Boolean = false
 )
 
 /**
@@ -2398,7 +2399,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (review != null) {
                 val current = snapshot(key, handle) ?: return@command false
-                if (!review.matchesRegistration(current) || current.identityUnresolved || !registrationCurrent(current) ||
+                if (current.selectionHeld || !review.matchesRegistration(current) || current.identityUnresolved || !registrationCurrent(current) ||
                     !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
                     return@command false
             }
@@ -4033,7 +4034,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
             val row = snapshot(key, handle) ?: return@command false
             if (!row.stopped || row.automaticallyManaged || row.error != null || row.stopsAfterCheck ||
-                row.uploadOnly || !row.metadataKnown || row.state != LocalTransferState.DOWNLOADING ||
+                row.selectionHeld || row.uploadOnly || !row.metadataKnown || row.state != LocalTransferState.DOWNLOADING ||
                 row.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
                 row.verifiedV2Identity != reviewed.verifiedV2Identity || !authorize()) return@command false
             if (!currentMagnetRequest(key, handle)) return@command false
@@ -4980,7 +4981,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                                       selected: List<LocalTransferFile>,
                                       budget: LocalArchivePiecePlan.CaptureBudget =
                                           LocalArchivePiecePlan.CaptureBudget.MEMORY): LocalArchivePiecePlan? {
-        if (token.isBlank() || place.isBlank() || selected.size !in 1..32) return null
+        if (token.isBlank() || place.isBlank() || selected.size !in 1..LocalArchivePiecePlan.MAX_SELECTED) return null
         return try {
             synchronized(handles) {
                 val key = normal(infoHash)
@@ -7689,6 +7690,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
             identityUnresolved = observed == null,
             deferredStartNotice = deferredStartNotices[hash]?.message,
+            selectionHeld = deferredStartNotices[hash]?.selection == true,
             name = status.name(),
             state = if (completionHold == null) transferState(status.state()) else LocalTransferState.UNKNOWN,
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),

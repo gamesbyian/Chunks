@@ -14,12 +14,18 @@ internal fun checkLocalStartReceipt(
     engine: LocalTorrentEngine,
     current: () -> Boolean
 ): Boolean {
-    if (selected.environment != EnvironmentSnapshots.LOCAL || selected.identity.v2 == null ||
+    if (selected.environment != EnvironmentSnapshots.LOCAL ||
         ticket.key != ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity()) ||
         !ticket.kind.localQueueReadback || registration.isBlank() || !current()) return false
     return synchronized(engine) {
-        val row = try { engine.exactStatus(selected.identity) } catch (_: java.io.IOException) { null }
-        row != null && row.nativeReviewToken == registration && row.verifiedV2Identity == selected.identity &&
+        val identity = selected.identity
+        val row = try {
+            if (identity.v2 == null) engine.exactStatus(requireNotNull(identity.v1)) else engine.exactStatus(identity)
+        } catch (_: java.io.IOException) { null } ?: return false
+        if (!row.metadataKnown || row.identityUnresolved || row.nativeReviewToken != registration ||
+            row.verifiedV2Identity != identity.takeIf { it.v2 != null }) return false
+        val native = engine.readVerifiedInfohashes(row.infoHash) ?: return false
+        native.identity == identity && native.nativeRegistration == registration &&
             current() && owner.reconcile(ticket, present = true)
     }
 }

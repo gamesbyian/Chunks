@@ -23,6 +23,18 @@
 
 using WriteDecoded = bool (*)(void *, const unsigned char *, size_t);
 
+// Shared with the app worker. A supported Android ABI has a 64-bit size_t.
+static constexpr size_t reviewedMaxVolumes = 256;
+static constexpr uint64_t reviewedMaxOutput = 64ull * 1024u * 1024u * 1024u;
+static_assert(sizeof(size_t) >= 8, "archive limits need 64-bit sizes");
+
+// Wall-clock allowance for one bounded decode: fixed setup plus a slow-device throughput floor.
+static unsigned reviewedRuntimeSeconds(uint64_t inputBytes, uint64_t outputBytes) {
+    const uint64_t seconds = 10 + (inputBytes + outputBytes) / (2u * 1024u * 1024u);
+    return static_cast<unsigned>(seconds > 86400 ? 86400 : seconds);
+}
+
+
 struct Witness {
     std::vector<std::string> next;
     std::vector<std::wstring> nextWide;
@@ -73,7 +85,7 @@ static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
         return 1;
     case UCM_NEEDPASSWORDW: {
         if (w.refused || !p1 || !w.password || !w.passwordLength || w.passwordLength > 64 ||
-            p2 <= 0 || static_cast<size_t>(p2) <= w.passwordLength || ++w.requests > 32)
+            p2 <= 0 || static_cast<size_t>(p2) <= w.passwordLength || ++w.requests > 2 * reviewedMaxVolumes + 8)
             return refuse();
         auto *target = reinterpret_cast<wchar_t *>(p1);
         for (size_t i = 0; i < w.passwordLength; ++i) {
@@ -168,10 +180,10 @@ static bool regularMember(const RARHeaderDataEx &header) {
 // No real paths, extraction mode, persistent password or fixture-specific output.
 static int decodeReviewedRoster(const std::vector<std::string> &names, size_t limit,
                                 WriteDecoded output, void *context, std::string &manifest,
-                                const signed char *password, size_t length) {
+                                const signed char *password, size_t length, unsigned runtime = 10) {
     manifest.clear();
-    if (names.empty() || names.size() > 32 || limit == 0 ||
-        limit > 16u * 1024u * 1024u || !output) return 3;
+    if (names.empty() || names.size() > reviewedMaxVolumes || limit == 0 ||
+        limit > reviewedMaxOutput || !output || runtime == 0) return 3;
     Witness w;
     w.limit = limit;
     w.password = password;
@@ -188,7 +200,7 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
     open.Callback = receive;
     open.UserData = reinterpret_cast<LPARAM>(&w);
     open.MaxAllocate = 128;
-    open.MaxRuntime = 10;
+    open.MaxRuntime = runtime;
     open.MaxDiskWrite = 1;
     auto handle = RAROpenArchiveEx(&open);
     if (!handle || open.OpenResult != ERAR_SUCCESS) {
@@ -214,18 +226,20 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
         if (status == ERAR_END_ARCHIVE) break;
         if (status != ERAR_SUCCESS || w.refused ||
             (!length && (h.Flags & RHDF_ENCRYPTED)) || (h.Flags & (RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
-            h.RedirType != 0 || h.UnpSizeHigh != 0 || h.UnpSize > limit - w.written ||
-            !regularMember(h) ||
-            !members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
+            h.RedirType != 0 || !regularMember(h))
+            return finish(3);
+        const uint64_t unpacked = (static_cast<uint64_t>(h.UnpSizeHigh) << 32) | h.UnpSize;
+        if (unpacked > limit - w.written ||
+            !members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), static_cast<size_t>(unpacked)))
             return finish(3);
         sha256_context memberDigest{};
         sha256_init(&memberDigest);
         w.memberDigest = &memberDigest;
         const size_t before = w.written;
-        w.limit = before + h.UnpSize;
+        w.limit = before + static_cast<size_t>(unpacked);
         const int decoded = RARProcessFile(handle, RAR_TEST, nullptr, nullptr);
         w.memberDigest = nullptr;
-        if (decoded != ERAR_SUCCESS || w.refused || w.written - before != h.UnpSize)
+        if (decoded != ERAR_SUCCESS || w.refused || w.written - before != unpacked)
             return finish(3);
         BoundedMemberManifest::Digest digest{};
         sha256_done(&memberDigest, digest.data());
