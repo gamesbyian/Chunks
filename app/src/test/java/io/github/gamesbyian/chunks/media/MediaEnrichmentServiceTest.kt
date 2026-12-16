@@ -244,7 +244,7 @@ class MediaEnrichmentServiceTest {
 
     @Test fun tmdbMovieMatchGainsBilledCastAndWritersForSimilarTransfers() {
         val tmdb = """{"results":[{"id":78,"title":"Blade Runner","release_date":"1982-06-25","popularity":50.0}]}"""
-        val credits = """{"id":78,"belongs_to_collection":{"id":422837,"name":"Blade Runner Collection"},"credits":{"cast":[
+        val credits = """{"id":78,"imdb_id":"tt0083658","belongs_to_collection":{"id":422837,"name":"Blade Runner Collection"},"credits":{"cast":[
             {"id":3,"name":"Harrison Ford","order":0},{"id":585,"name":"Rutger Hauer","order":1},
             {"id":9,"name":"Extra","order":40}],
             "crew":[{"id":578,"name":"Ridley Scott","department":"Directing","job":"Director"},
@@ -266,6 +266,7 @@ class MediaEnrichmentServiceTest {
         assertTrue("Directors are not credited", member.credits.none { it.personId.endsWith(":578") })
         assertEquals(MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), m.franchise)
         assertEquals("tmdb:collection:422837", member.seriesId)
+        assertEquals(setOf("imdb:title:tt0083658"), member.equivalentIds)
         assertEquals(m, MediaCodec.candidate(MediaCodec.candidate(m)))
         // A failed credits request leaves the match itself intact.
         val down = FakeMediaHttp().on("api.themoviedb.org/3/search/movie", body = tmdb).on("/movie/78?", status = 500)
@@ -280,9 +281,10 @@ class MediaEnrichmentServiceTest {
         val ep = """{"id":1,"name":"Half Loop","season_number":1,"episode_number":2,"overview":"Mark is invited.",
             "still_path":"/still.jpg","crew":[{"id":77,"name":"Dan Erickson","department":"Writing","job":"Writer"},
             {"id":78,"name":"Ben Stiller","department":"Directing","job":"Director"}]}"""
-        val credits = """{"cast":[{"id":5,"name":"Adam Scott","order":0},{"id":6,"name":"Britt Lower","order":1}]}"""
+        val credits = """{"credits":{"cast":[{"id":5,"name":"Adam Scott","order":0},{"id":6,"name":"Britt Lower","order":1}]},
+            "external_ids":{"imdb_id":"tt11280740","tvdb_id":371980}}"""
         val http = FakeMediaHttp().on("search/tv", body = search)
-            .on("/tv/95396/season/1/episode/2", body = ep).on("/tv/95396/credits", body = credits)
+            .on("/tv/95396/season/1/episode/2", body = ep).on("/tv/95396?append_to_response=credits,external_ids", body = credits)
         val m = service(http, TmdbProvider { key }).lookup(rec("Severance.S01E02.1080p.WEB.mkv"), consent, online).match!!
         assertEquals(MediaKind.TV_EPISODE, m.kind); assertEquals("Half Loop", m.episodeTitle); assertEquals(2, m.episode)
         assertEquals("Mark is invited.", m.overview)
@@ -292,9 +294,10 @@ class MediaEnrichmentServiceTest {
         val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:77" }.role)
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:5" }.role)
+        assertEquals(setOf("imdb:title:tt11280740", "thetvdb:series:371980"), member.equivalentIds)
 
         // A season pack gets that season's poster first.
-        val seasonHttp = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396/credits", body = credits)
+        val seasonHttp = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396?", body = credits)
             .on("/tv/95396/season/2", body = """{"season_number":2,"poster_path":"/s2.jpg"}""")
         val s2 = service(seasonHttp, TmdbProvider { key }).lookup(rec("Severance.S02.1080p.WEB"), consent, online).match!!
         assertEquals(MediaKind.TV_SEASON, s2.kind)
@@ -302,10 +305,10 @@ class MediaEnrichmentServiceTest {
 
         // An episode TMDB does not know adds nothing and asks for nothing more.
         val missing = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396/season/9/episode/9", status = 404)
-            .on("/tv/95396/credits", body = credits)
+            .on("/tv/95396?", body = credits)
         val none = service(missing, TmdbProvider { key }).lookup(rec("Severance.S09E09.mkv"), consent, online).match!!
         assertNull(none.episodeTitle); assertTrue(none.creatorRefs.isEmpty())
-        assertTrue(missing.requests.none { it.contains("/credits") })
+        assertTrue(missing.requests.none { it.contains("credits") })
     }
 
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {

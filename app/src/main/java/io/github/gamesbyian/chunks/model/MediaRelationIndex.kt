@@ -24,7 +24,12 @@ data class MediaContentMember(
     val episode: Int? = null,
     val credits: Set<MediaPersonCredit> = emptySet(),
     /** Only high-specificity, verified, namespaced topic IDs belong here. */
-    val specificTopics: Set<String> = emptySet()
+    val specificTopics: Set<String> = emptySet(),
+    /**
+     * The same identity in other sources' namespaces, as the provider record itself states it
+     * (e.g. `imdb:title:tt0105946`). They join exactly like [workId], or [seriesId] when there is no work.
+     */
+    val equivalentIds: Set<String> = emptySet()
 ) {
     init {
         require(memberId.isNotBlank())
@@ -33,6 +38,7 @@ data class MediaContentMember(
         require((season == null) == (episode == null))
         require(season == null || (season >= 0 && episode!! >= 0))
         require(specificTopics.all(::validMediaFacetId))
+        require(equivalentIds.size <= 4 && equivalentIds.all(::validMediaFacetId))
     }
 }
 
@@ -98,6 +104,8 @@ class MediaRelationIndex private constructor(
         private fun terms(member: MediaContentMember): Set<String> = buildSet {
             member.workId?.let { add("work:" + it) }
             member.seriesId?.let { add("series:" + it) }
+            val equivalentType = when { member.workId != null -> "work:"; member.seriesId != null -> "series:"; else -> null }
+            if (equivalentType != null) for (id in member.equivalentIds) add(equivalentType + id)
             for (credit in member.credits) when (credit.role) {
                 MediaCreditRole.WRITER -> add("writer:" + credit.personId)
                 MediaCreditRole.ACTOR -> add("actor:" + credit.personId)
