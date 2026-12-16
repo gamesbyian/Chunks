@@ -126,6 +126,9 @@ internal fun UnifiedTransferDetailPanel(
             SelectableDetailText(copyOwner, transfer) {
                 TransferDetailFacts(transfer)
             }
+            if (detail.readState == TransferDetailReadState.CURRENT && copyOwner != null &&
+                transfer.metadataPending == true && transfer.key.environment == EnvironmentSnapshots.LOCAL)
+                LocalPendingRequestReview(transfer, copyOwner)
             TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
             TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
             transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
