@@ -82,7 +82,7 @@ internal suspend fun runProtocolPolicyLoop(
                     val read = profile.inspect()
                     if (!ownerCurrent() || switch.ariaActivation(aria) != activation) return@withContext
                     val inventory = CombinedReadOnlyProtocolAdmission.accept(profile, read, System.currentTimeMillis())
-                    val registration = read.ariaRegistration ?: return@withContext
+                    val registration = read.ariaRuleCaps ?: return@withContext
                     if (read.biglyReports != null || inventory.transfers.map { it.key.infoHash }.sorted() !=
                         registration.snapshot.torrents.map { it.infoHash }.sorted()) return@withContext
                     ProtocolOperationReceipts.install(context)
@@ -105,4 +105,4 @@ internal suspend fun runProtocolPolicyLoop(
 
 internal val CombinedReadOnlyProtocolProfile.ariaCapAuthority: String?
     get() = if (backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2)
-        "aria2-rule-caps:$identityWitness" else null
+        "aria2-rule-caps-v2:$identityWitness" else null

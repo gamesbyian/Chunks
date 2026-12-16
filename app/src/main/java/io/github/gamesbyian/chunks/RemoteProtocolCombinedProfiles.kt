@@ -45,7 +45,7 @@ internal object RemoteProtocolCombinedProfiles {
                     throw IOException("A saved remote client response belonged to another profile")
                 }
                 CombinedReadOnlyProtocolReceipt(
-                    result.backend, result.snapshot, result.capabilities, result.registration
+                    result.backend, result.snapshot, result.capabilities, result.registration, ariaRuleCaps = result.ariaRuleCaps
                 )
             },
             addOnly = if (profile.backend == RemoteBackendKind.ARIA2) ariaAdd(exactId, profile.credentials.endpoint, profile.credentials.password) else null,
@@ -80,7 +80,7 @@ internal object RemoteProtocolCombinedProfiles {
                     throw IOException("A transient client response changed its identity")
                 }
                 CombinedReadOnlyProtocolReceipt(
-                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration, fresh.biglyReports
+                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration, fresh.biglyReports, fresh.ariaRuleCaps
                 )
             },
             addOnly = when {

@@ -69,7 +69,8 @@ internal data class CombinedReadOnlyProtocolReceipt(
     val snapshot: EnvironmentTransferSnapshot,
     val capabilities: EnvironmentCapabilitySnapshot,
     val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
-    val biglyReports: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null
+    val biglyReports: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null,
+    val ariaRuleCaps: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RuleCaps? = null
 )
 
 internal object CombinedReadOnlyProtocolAdmission {

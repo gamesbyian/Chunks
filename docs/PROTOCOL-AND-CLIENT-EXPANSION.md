@@ -165,7 +165,7 @@ can restore the job from an old session file on restart. Chunks does not
 rewrite that file or offer payload deletion. Transfers can reconcile an
 absent job by re-reading current membership without constructing a new
 writer. A replacement registration invalidates open file and removal
-reviews even when the v1 hash matches. Smart Seeding can now set opted-in upload caps on new ordinary registrations. Keep O184 open for BiglyBT and
+reviews even when the v1 hash matches. With fresh opt-in, Smart Seeding can set upload caps on new ordinary registrations and verified magnet payloads. The completed metadata parent receives no change. Keep O184 open for BiglyBT and
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
 

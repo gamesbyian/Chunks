@@ -146,8 +146,14 @@ internal class Aria2Rpc(
 
     private class Inventory(val snapshot: Snapshot, val parents: Map<String, String>)
 
-    /** A resolved magnet can populate Transfers, but cannot grant a command or receipt capability. */
-    suspend fun inspectForCatalog(): Pair<Snapshot, RegistrationRead?> = withTimeout(40_000) {
+    data class Catalog(
+        val snapshot: Snapshot,
+        val registration: RegistrationRead?,
+        val ruleCaps: RuleCaps?
+    )
+
+    /** A linked inventory never escapes as a general command or receipt capability. */
+    suspend fun inspectForCatalog(): Catalog = withTimeout(40_000) {
         verifyEndpoint()
         val process = sessionId()
         val first = readInventory(allowHandoff = true)
@@ -161,7 +167,23 @@ internal class Aria2Rpc(
             fresh
         }
         if (sessionId() != process) throw IOException("aria2 restarted during inventory")
-        catalog.snapshot to if (ordinary) RegistrationRead(process, catalog.snapshot) else null
+        val registration = if (ordinary) RegistrationRead(process, catalog.snapshot) else null
+        val caps = if (catalog.snapshot.torrents.any { it.metadataPending }) null else
+            RuleCaps(registration ?: RegistrationRead(process, catalog.snapshot, catalog.parents), catalog.parents)
+        Catalog(catalog.snapshot, registration, caps)
+    }
+
+    /** Only a positive upload cap can be requested. Never publish lifecycle operations for a pair. */
+    class RuleCaps internal constructor(private val read: RegistrationRead, parents: Map<String, String>) {
+        private val parentByChild = parents.entries.associate { it.value to it.key }
+        val snapshot get() = read.snapshot
+        fun policyScope(profileId: String) = read.policyScope(profileId)
+        fun registration(row: Torrent) = parentByChild[row.gid]?.let { "$it:${row.gid}" } ?: row.gid
+        suspend fun transferLimits(row: Torrent) = read.transferLimits(row)
+        suspend fun setUpload(row: Torrent, before: Aria2TransferLimits, target: Long): ClientOperationOutcome {
+            require(target > 0)
+            return read.changeTransferLimit(row, before, Aria2TransferLimit.UPLOAD, target)
+        }
     }
 
     private suspend fun inventory(): Snapshot = readInventory(false).snapshot
@@ -201,7 +223,9 @@ internal class Aria2Rpc(
     }
 
     /** Ephemeral capability bound to one challenged daemon process and one exact inventory. */
-    inner class RegistrationRead internal constructor(private val session: String, val snapshot: Snapshot) {
+    inner class RegistrationRead internal constructor(
+        private val session: String, val snapshot: Snapshot, private val policyParents: Map<String, String>? = null
+    ) {
         private val limitsBinding = Any()
 
         /** A restarted daemon needs a new baseline. Never expose its session ID. */
@@ -252,7 +276,15 @@ internal class Aria2Rpc(
                 (row.state == State.WAITING && row.waitingPosition != null))
             verifyReviewedTorrent(row)
             fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
-            val current = (linked?.confirm() ?: inventory()).torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
+            suspend fun confirmed(): Snapshot {
+                if (policyParents == null) return linked?.confirm() ?: inventory()
+                val fresh = readInventory(allowHandoff = true)
+                if (fresh.parents != policyParents || fresh.snapshot.torrents.any { it.metadataPending } ||
+                    fresh.snapshot.torrents.singleOrNull { it.gid == row.gid }?.stableRegistration() != row.stableRegistration())
+                    changed()
+                return fresh.snapshot
+            }
+            val current = confirmed().torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
             if (current.gid != row.gid || current.state != row.state || current.name != row.name ||
                 current.ruleHosts != row.ruleHosts ||
                 current.reportedDirectory != row.reportedDirectory || current.totalBytes != row.totalBytes) changed()
@@ -264,11 +296,15 @@ internal class Aria2Rpc(
             }
             val before = sample()
             // Bracket the multi-call parent/child inventory with both option samples.
-            linked?.confirm()
+            if (linked != null || policyParents != null) confirmed()
             if (before != sample()) changed()
             val (state, status) = selectedStatus(row, keys)
             if (torrent(status, row.gid, state).ruleHosts != row.ruleHosts) changed()
             if (linked != null && !linked.matchesPayload(row, status)) changed()
+            if (linked == null) {
+                val parent = policyParents?.entries?.singleOrNull { it.value == row.gid }?.key
+                if (status.has("followedBy") || status.opt("following") != parent) changed()
+            }
             if (state != row.state || status.exactCounter("totalLength") != (row.totalBytes ?: 0L)) changed()
             before
         }
@@ -994,7 +1030,7 @@ internal class Aria2Rpc(
         /** A new session can only report membership, never attest an earlier metadata request. */
         suspend fun metadataMembership(hash: String): Boolean {
             checkOwner()
-            val listed = inspectForCatalog().first.torrents.any { it.infoHash == hash }
+            val listed = inspectForCatalog().snapshot.torrents.any { it.infoHash == hash }
             checkOwner()
             return listed
         }

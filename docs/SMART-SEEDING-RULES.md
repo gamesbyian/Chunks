@@ -239,7 +239,7 @@ The gate and persistence are covered by `RemoteSeedingTickTest` (Robolectric, fa
 
 ### aria2 foreground upload limits
 
-Under Review defaults, enable upload limits separately for the verified aria2 profile. Each activation and each new daemon process excludes the initial inventory. Later transfers use the first matching rule on reported tracker hosts. Assignments bind the hash and GID. An incomplete inventory, metadata lookup or linked payload holds the poll. A rule needing an unavailable privacy flag waits.
+Under Review defaults, enable upload limits separately for the verified aria2 profile. Each activation and each new daemon process excludes the initial inventory. Later transfers use the first matching rule on reported tracker hosts. Assignments bind the hash and GID. An incomplete inventory or pending metadata lookup holds the poll. For a resolved magnet, both the completed metadata parent and the payload must name each other and the same hash. The rule applies only to the payload. Enable this expanded scope again even if ordinary transfers were already opted in. A rule needing an unavailable privacy flag waits.
 
 Chunks can set one positive per-job upload cap per poll. A verified cap can be enforced again after manual changes. An uncertain attempt must first reconcile through exact readback. Turning enforcement off leaves limits in place. This grant excludes global limits, automatic Stop, deletion and retroactive application.
 

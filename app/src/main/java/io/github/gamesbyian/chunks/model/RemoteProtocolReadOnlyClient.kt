@@ -28,7 +28,8 @@ internal class RemoteProtocolReadOnlyClient(
 
     internal sealed interface ProtocolResponse {
         data class Bigly(val value: BiglyBtRpc.Snapshot, val reports: BiglyBtRpc.Reports? = null) : ProtocolResponse
-        data class Aria2(val value: Aria2Rpc.Snapshot, val registration: Aria2Rpc.RegistrationRead? = null) : ProtocolResponse
+        data class Aria2(val value: Aria2Rpc.Snapshot, val registration: Aria2Rpc.RegistrationRead? = null,
+            val ruleCaps: Aria2Rpc.RuleCaps? = null) : ProtocolResponse
         data class Transmission(val value: TransmissionReadOnlyRpc.Snapshot) : ProtocolResponse
         data class QBittorrent(val value: QBittorrentReadOnlyRpc.Snapshot) : ProtocolResponse
         data class Deluge(val value: DelugeReadOnlyRpc.Snapshot) : ProtocolResponse
@@ -45,7 +46,8 @@ internal class RemoteProtocolReadOnlyClient(
         val capabilities: EnvironmentCapabilitySnapshot,
         val reportedVersion: String,
         val registration: Aria2Rpc.RegistrationRead? = null,
-        val biglyReports: BiglyBtRpc.Reports? = null
+        val biglyReports: BiglyBtRpc.Reports? = null,
+        val ariaRuleCaps: Aria2Rpc.RuleCaps? = null
     ) {
         init {
             require(environment == snapshot.environment && environment == capabilities.environment)
@@ -133,6 +135,9 @@ internal class RemoteProtocolReadOnlyClient(
                 configuration.backend, identity, observedAt
             ),
             reportedVersion = version, registration = (result as? ProtocolResponse.Aria2)?.registration,
+            ariaRuleCaps = (result as? ProtocolResponse.Aria2)?.let { read ->
+                read.ruleCaps?.also { require(it.snapshot === read.value) }
+            },
             biglyReports = (result as? ProtocolResponse.Bigly)?.let { read ->
                 read.reports?.also { require(it.snapshot === read.value) }
             }
@@ -143,7 +148,7 @@ internal class RemoteProtocolReadOnlyClient(
         override suspend fun inspect(configuration: Configuration): ProtocolResponse =
             when (configuration.backend) {
                 RemoteBackendKind.ARIA2 -> Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password)
-                    .inspectForCatalog().let { (snapshot, registration) -> ProtocolResponse.Aria2(snapshot, registration) }
+                    .inspectForCatalog().let { ProtocolResponse.Aria2(it.snapshot, it.registration, it.ruleCaps) }
                 RemoteBackendKind.TRANSMISSION ->
                     ProtocolResponse.Transmission(
                         TransmissionReadOnlyRpc(configuration.credentials).inspect()
