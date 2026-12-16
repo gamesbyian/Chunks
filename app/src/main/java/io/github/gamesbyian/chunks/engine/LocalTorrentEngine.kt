@@ -399,7 +399,9 @@ data class LocalTransferDiscovery(
     val fallbackOnly: Boolean? = false,
     val lsdAllowed: Boolean = true, val engineLsd: Boolean? = null,
     val engineBlocksPex: Boolean = false,
-    internal val registration: String? = null
+    internal val registration: String? = null,
+    internal val identity: TorrentIdentity? = null,
+    internal val place: String? = null
 ) {
     val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
     val pexInForce: Boolean get() = !engineBlocksPex && pexAllowed && privateTorrent == false
@@ -4144,11 +4146,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * metadata exists the faithful .torrent export is the only path, so a
      * magnet never stands in for a metainfo identity problem.
      */
+    @Synchronized
     fun exportMagnetWithoutMetadata(infoHash: String): String? {
-        val handle = handles[normal(infoHash)]?.takeIf { it.isValid } ?: return null
-        if (handle.torrentFile()?.isValid == true || handle.status().hasMetadata()) return null
-        val magnet = runCatching { handle.makeMagnetUri() }.getOrNull() ?: return null
-        return magnet.takeIf { magnetIdentity(it) == normal(infoHash) }
+        val key = normal(infoHash)
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        // The shared Copy workflow verifies one v1 digest. It cannot require
+        // the target to honor an additional topic or a pending file subset.
+        if (key !in awaitingMetadata || magnetSelectOnly.containsKey(key) || !currentMagnetRequest(key, handle))
+            return null
+        return try {
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val topics = LocalResumeIdentity.read(status.infoHashes)
+            if (status.hasMetadata() || topics.v1 != key || topics.v2 != null) return null
+            val magnet = handle.makeMagnetUri()
+            val emitted = TorrentMagnetTopics.parse(magnet)
+            magnet.takeIf {
+                emitted.btih == key && emitted.btmh == null &&
+                    LocalMagnetSelection.parse(it)?.isEmpty == true && !handle.status().hasMetadata() &&
+                    key in awaitingMetadata && currentMagnetRequest(key, handle)
+            }
+        } catch (_: Exception) { null }
     }
 
     /**
@@ -5634,7 +5651,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
                 lsdAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero(),
                 engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
-                registration = nativeReviewTokens[key])
+                registration = nativeReviewTokens[key], place = handle.savePath(),
+                identity = handle.torrentFile()?.takeIf { it.isValid }?.let { LocalResumeIdentity.read(it) })
         }
     } catch (_: Exception) { null }
 
@@ -5655,6 +5673,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalDiscoveryOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
+        val owner: SourceRegistration?
         val applied = try {
             synchronized(this) {
                 if (!started) return LocalDiscoveryOutcome.NOT_FOUND
@@ -5668,6 +5687,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (current.privateTorrent != false &&
                     ((dht && expected?.dhtAllowed != true) || (pex && expected?.pexAllowed != true) ||
                         (lsd == true && expected?.lsdAllowed != true))) return LocalDiscoveryOutcome.PRIVATE
+                owner = sourceRegistration(key, handle)
+                if ((current.identity != null && owner == null) || !currentMagnetRequest(key, handle))
+                    return LocalDiscoveryOutcome.UNCONFIRMED
                 var mask = org.libtorrent4j.swig.torrent_flags_t()
                 var disabled = org.libtorrent4j.swig.torrent_flags_t()
                 fun change(flag: org.libtorrent4j.swig.torrent_flags_t, old: Boolean, next: Boolean) {
@@ -5692,7 +5714,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
-        return if (saveResumeDataFor(key, 3_000L, expectedHandle = applied.first)) LocalDiscoveryOutcome.APPLIED
+        // A pending request can be narrowed live, but has no metadata checkpoint yet.
+        val verified = owner != null && saveAndVerifySources(applied.first, owner) { record ->
+            val flags = record.flags
+            val wanted = applied.second
+            val info = record.torrentInfo?.takeIf { it.isValid } ?: return@saveAndVerifySources false
+            LocalResumeIdentity.read(info) == wanted.identity &&
+                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero() == wanted.dhtAllowed &&
+                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero() == wanted.pexAllowed &&
+                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero() == wanted.lsdAllowed &&
+                discovery(key) == wanted
+        }
+        return if (verified) LocalDiscoveryOutcome.APPLIED
         else LocalDiscoveryOutcome.APPLIED_NOT_SAVED
     }
 

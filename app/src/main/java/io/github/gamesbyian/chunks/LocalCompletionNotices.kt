@@ -350,6 +350,7 @@ internal object LocalCompletionNotices {
     private val historyChanges = MutableStateFlow(0L)
     val historyRevision = historyChanges.asStateFlow()
     private var recordedEntries: List<LocalCompletionWatches.Entry> = emptyList()
+    private var recordedActive = emptyList<Long>()
     private var retryHistoryAt = 0L
 
     private fun liveEntry(receipt: LocalCompletionHistoryStore.Receipt) = watches.centre.value.firstOrNull {
@@ -398,15 +399,20 @@ internal object LocalCompletionNotices {
         }
 
     fun publishHistory(context: Context) = synchronized(historyLock) {
-        val entries = watches.centre.value.filter { it.recordedAt > 0 }
-        if (entries.isEmpty() || (entries == recordedEntries && retryHistoryAt == 0L) || SystemClock.elapsedRealtime() < retryHistoryAt)
+        val snapshot = watches.centre.value
+        val entries = snapshot.filter { it.recordedAt > 0 }
+        val active = snapshot.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }.map { it.id }
+        if ((entries == recordedEntries && active == recordedActive && retryHistoryAt == 0L) ||
+            SystemClock.elapsedRealtime() < retryHistoryAt)
             return@synchronized
         try {
             val receipts = entries.map {
                 LocalCompletionHistoryStore.Receipt("$sessionId.${it.id}", it.recordedAt, it.outcome)
             }
             val saved = LocalCompletionHistoryStore(context).append(receipts,
-                retryUnconfirmedWrite = retryHistoryAt != 0L)
+                retryUnconfirmedWrite = retryHistoryAt != 0L,
+                checkpoint = LocalCompletionHistoryStore.Checkpoint(sessionId, System.currentTimeMillis(), active.size))
+            recordedActive = active
             recordedEntries = entries
             retryHistoryAt = 0L
             if (saved) historyChanges.value++
@@ -417,11 +423,17 @@ internal object LocalCompletionNotices {
         }
     }
 
+    fun earlierWatches(context: Context): List<LocalCompletionHistoryStore.Checkpoint> = synchronized(historyLock) {
+        if (!activityVisible(context) || retryHistoryAt != 0L) return@synchronized emptyList()
+        try { LocalCompletionHistoryStore(context).earlierWatches(sessionId) } catch (_: Exception) { emptyList() }
+    }
+
     fun clearHistory(context: Context): Boolean = synchronized(historyLock) {
         if (!activityVisible(context)) return@synchronized false
         if (!LocalCompletionHistoryStore(context).clear()) return@synchronized false
         watches.clearHistory()
         recordedEntries = emptyList()
+        recordedActive = emptyList()
         retryHistoryAt = 0L
         historyChanges.value++
         true
@@ -579,6 +591,7 @@ internal fun LocalCompletionNoticePanel(
                             rule != null && LocalCompletionNotices.watches.watch(
                                 selection.status, selection.selectedFiles, rule) -> {
                                 review = null
+                                withContext(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
                                 null
                             }
                             else -> "Could not watch this download."

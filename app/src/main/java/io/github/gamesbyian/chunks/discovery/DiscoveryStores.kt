@@ -379,12 +379,14 @@ class DiscoverySeenStore(context: Context) {
     fun isSeen(key: String): Boolean = digest(key) in load()
 
     @Synchronized fun markSeen(keys: Collection<String>) {
-        val set = load()
         if (keys.isEmpty()) return
+        // Compose can be reading the prior snapshot while the IO lane records a review.
+        val set = LinkedHashSet(load())
         // Re-inserting moves a mark to the newest end, so eviction drops the oldest.
         keys.forEach { val d = digest(it); set.remove(d); set.add(d) }
         while (set.size > MAX) set.remove(set.first())
         prefs.edit().putString(K, set.joinToString(",")).apply()
+        cache = set
     }
 
     @Synchronized fun clear() { cache = LinkedHashSet(); prefs.edit().remove(K).commit() }

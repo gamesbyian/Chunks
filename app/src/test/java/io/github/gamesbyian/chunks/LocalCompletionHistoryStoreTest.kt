@@ -46,6 +46,33 @@ class LocalCompletionHistoryStoreTest {
         assertTrue(LocalCompletionHistoryStore(context).read(now).isEmpty())
     }
 
+    @Test fun interruptedCountsAreSeparateFromReceiptsAndCannotAuthorizeHandoffs() {
+        val now = 1_800_000_000_000L
+        val store = LocalCompletionHistoryStore(context)
+        val a = java.util.UUID.randomUUID().toString()
+        val b = java.util.UUID.randomUUID().toString()
+        val c = java.util.UUID.randomUUID().toString()
+        val waiting = LocalCompletionHistoryStore.Checkpoint(a, now, 3)
+        assertTrue(store.clear())
+        assertTrue(store.append(emptyList(), now, checkpoint = waiting))
+        assertTrue(store.earlierWatches(a, now).isEmpty())
+        val reopened = LocalCompletionHistoryStore(context)
+        assertEquals(listOf(waiting), reopened.earlierWatches(b, now))
+        assertTrue(reopened.read(now).isEmpty())
+        assertTrue(reopened.earlierWatches(b, now - 1).isEmpty())
+        assertTrue(reopened.earlierWatches(b, now + LocalCompletionHistoryStore.RETENTION_MS + 1).isEmpty())
+        val next = LocalCompletionHistoryStore.Checkpoint(b, now + 1, 1)
+        assertTrue(reopened.append(emptyList(), now + 1, checkpoint = next))
+        assertEquals(listOf(waiting), reopened.earlierWatches(b, now + 1))
+        assertEquals(listOf(next), reopened.earlierWatches(c, now + 1))
+        val done = receipt(2, now + 2, LocalCompletionWatches.Outcome.CANCELLED)
+        assertTrue(reopened.append(listOf(done), now + 2, checkpoint = next.copy(count = 0)))
+        assertEquals(listOf(done), reopened.read(now + 2))
+        assertEquals(listOf(waiting), reopened.earlierWatches(c, now + 2))
+        assertTrue(reopened.clear())
+        assertTrue(store.earlierWatches(c, now + 3).isEmpty())
+    }
+
     @Test fun protectedLocalActivityCannotRevealOrClearPersistedReceipts() {
         val store = LocalCompletionHistoryStore(context)
         val now = System.currentTimeMillis()
@@ -54,10 +81,13 @@ class LocalCompletionHistoryStoreTest {
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         try {
             assertTrue(store.clear())
-            assertTrue(store.append(listOf(item), now))
+            val mark = LocalCompletionHistoryStore.Checkpoint(java.util.UUID.randomUUID().toString(), now, 1)
+            assertTrue(store.append(listOf(item), now, checkpoint = mark))
+            assertEquals(listOf(mark), LocalCompletionNotices.earlierWatches(context))
             assertEquals(listOf(item), LocalCompletionNotices.readHistory(context))
             assertTrue(privacy.setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
             assertNull(LocalCompletionNotices.readHistory(context))
+            assertTrue(LocalCompletionNotices.earlierWatches(context).isEmpty())
             assertFalse(LocalCompletionNotices.clearHistory(context))
             assertTrue(privacy.setMode(scope, TransferLockMode.NEVER, authenticatedForChange = true))
             assertEquals(listOf(item), LocalCompletionNotices.readHistory(context))
