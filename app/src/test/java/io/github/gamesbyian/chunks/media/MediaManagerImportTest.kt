@@ -154,6 +154,11 @@ class MediaManagerImportTest {
             .joinToString("") { "%02x".format(it) }
         val marker = java.io.File(dir, "$digest.claim")
         marker.writeText(oldKey)
+        val id = java.io.File(dir, "$digest.id")
+        for (untrusted in listOf("41", "ack-v1:41", "ack-v1:0\n", "ack-v1:41\nextra")) {
+            id.writeText(untrusted)
+            assertEquals(true to null, MediaManagerImport.Receipts(dir).lookup(oldKey))
+        }
         val store = MediaManagerImport.Receipts(dir)
         assertFalse(store.claim(oldKey))
         assertTrue(store.claim("$oldKey-other"))

@@ -70,7 +70,7 @@ internal class MediaManagerImport(
             // An unrecorded claim must not be sent: refuse rather than risk an unguarded write.
             // Existence under the exact digest is the fence. Never persist the address or
             // folder in the marker. Previous versions also identify claims by filename alone.
-            if (directory != null && !createRecord(claimFile(record), "1")) return false
+            if (directory != null && (idFile(record).exists() || !createRecord(claimFile(record), "1"))) return false
             sent[record] = null
             return true
         }
@@ -78,7 +78,7 @@ internal class MediaManagerImport(
             load()
             val record = digest(key)
             if (directory != null && record in sent && sent[record] == null)
-                createRecord(idFile(record), commandId.toString())
+                createRecord(idFile(record), "ack-v1:$commandId\n")
             sent[record] = commandId
         }
         @Synchronized fun lookup(key: String): Pair<Boolean, Long?> {
@@ -115,9 +115,14 @@ internal class MediaManagerImport(
             dir.mkdirs()
             dir.listFiles()?.filter { it.name.endsWith(CLAIM) }?.forEach { claim ->
                 val record = claim.name.removeSuffix(CLAIM)
-                // An unreadable or partial ID leaves the claim uncertain.
-                val id = try { java.io.File(dir, record + ID).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() }
-                    catch (_: IOException) { null }
+                // Old numeric IDs could have been inferred from an unrelated folder match.
+                // Require a complete, explicitly acknowledged ID including the end marker.
+                val id = try {
+                    val file = idFile(record)
+                    if (file.isFile && file.length() in 9L..27L)
+                        ACK.matchEntire(file.readText())?.groupValues?.get(1)?.toLongOrNull()
+                    else null
+                } catch (_: IOException) { null }
                 sent[record] = id
             }
         }
@@ -142,6 +147,7 @@ internal class MediaManagerImport(
         companion object {
             private const val CLAIM = ".claim"
             private const val ID = ".id"
+            private val ACK = Regex("ack-v1:([1-9][0-9]{0,18})\n")
             private fun digest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
