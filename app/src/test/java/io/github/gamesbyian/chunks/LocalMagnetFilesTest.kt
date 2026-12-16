@@ -61,6 +61,46 @@ class LocalMagnetFilesTest {
         assertEquals(files.map { it.index }.toSet() - middle, requireNotNull(draft.proposedFiles).skipped)
     }
 
+    @Test fun sparseAddEditsKeepAllLaterDefaultsInTheCheckpoint() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val expected = mutableMapOf<String, List<Int>>()
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            for (version in 1..3) for (skip in listOf(true, false)) {
+                val root = temp.newFolder("src-$version-$skip")
+                for (i in 0..2) File(root, "$i.bin").writeBytes(ByteArray(32769) { (i + it).toByte() })
+                val bytes = TorrentBuilder().path(root).pieceSize(16384).apply {
+                    if (version == 1) flags(TorrentBuilder.V1_ONLY)
+                    if (version == 2) flags(TorrentBuilder.V2_ONLY)
+                }.generate().entry().bencode()
+                val id = TorrentMetainfoReader.reviewLocalFile(bytes).identity
+                var policy = false
+                val result = LocalAddExecution.torrent(engine, bytes, temp.newFolder("dest-$version-$skip"),
+                    skip, { listOf(it.first()) }, false, beforeStart = { policy = true }, reviewedFileIdentity = id,
+                    reviewedPriorities = if (skip) null else { files -> mapOf(files.first().index to 7) })
+                assertEquals("version=$version skip=$skip", LocalFileBatchOutcome.VERIFIED,
+                    if (skip) result.skipOutcome else result.priorityOutcome)
+                assertTrue(policy)
+                val hash = id.legacyLocator()
+                expected[hash] = listOf(if (skip) 0 else 7, 4, 4)
+                val row = (result.added as LocalAddResult.AddedStopped).status
+                val files = requireNotNull(engine.files(hash))
+                assertEquals(LocalFileBatchOutcome.STALE_REVIEW, engine.applyAddedPriorities(row, files,
+                    mapOf(files[1].index to 1, 999 to 7)))
+                assertEquals(expected[hash], engine.files(hash)?.map { it.priority })
+            }
+        }
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            assertEquals(6, cold.list().size)
+            for ((hash, values) in expected) {
+                assertTrue(requireNotNull(cold.status(hash)).stopped)
+                assertEquals(values, cold.files(hash)?.map { it.priority })
+            }
+        }
+    }
+
     @Test fun documentReviewUsesNativeIndicesAndRegistersOnlyTheReviewedChoices() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
