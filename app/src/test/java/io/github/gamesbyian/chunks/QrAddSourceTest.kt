@@ -10,6 +10,17 @@ class QrAddSourceTest {
     private val edge = 240
     private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
 
+    @Test fun onlyAnExplicitLocalScanCanStageTheExactBrowserDefinition() {
+        val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
+        val pixels = image(code)
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(pixels, edge, edge))
+        val decoded = QrAddDecoder.read(pixels, edge, edge, localDraft = true) as QrAddSource.BrowserDefinition
+        assertEquals("01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58", decoded.draft.preview.expectedHash)
+        assertEquals(null, decoded.draft.originalDocument)
+        assertFalse(decoded.toString().contains("example.bin"))
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(code.dropLast(9)), edge, edge, true))
+    }
+
     @Test fun aRealQrBitmapSuppliesTheExactValidatedMagnetAndSignedLink() {
         val magnetWithTracker = "$magnet&tr=https%3A%2F%2Ftracker.example%2Fa%3Fsecret%3Dtoken"
         val magnetSource = QrAddDecoder.read(image(magnetWithTracker), edge, edge) as QrAddSource.Link

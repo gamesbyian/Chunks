@@ -19,6 +19,8 @@ internal sealed interface QrAddSource {
         override fun toString() = "QrAddSource.Link(private)"
     }
 
+    class BrowserDefinition(val draft: PendingLocalAdd) : QrAddSource
+
     data object UnreadableImage : QrAddSource
     data object NoCode : QrAddSource
     data object MultipleCodes : QrAddSource
@@ -92,6 +94,10 @@ internal object QrAddDecoder {
         if (codes.size != 1) return QrAddSource.MultipleCodes
 
         val text = codes.single().text.trim()
+        if (localDraft && text.startsWith("chunks-peer-v1:")) {
+            val draft = browserPeerDraft(text) ?: return QrAddSource.UnsupportedLink
+            return QrAddSource.BrowserDefinition(draft)
+        }
         val magnet = MagnetDraftCheck.inspect(text)
         if (magnet is MagnetDraftCheck.Valid) return QrAddSource.Link(magnet.normalized)
         // Only the interactive Local form can carry a v2 selection into file review.

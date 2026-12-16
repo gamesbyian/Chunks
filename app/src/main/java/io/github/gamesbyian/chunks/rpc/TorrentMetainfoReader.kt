@@ -223,7 +223,8 @@ object TorrentMetainfoReader {
         require(plan.sizeBytes in 1L..67_108_864L && plan.pieceLength in 16_384L..16_777_216L &&
             (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
         require(plan.name.length <= 255 && plan.name.isNotBlank() &&
-            plan.name.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() })
+            plan.name.indices.none { plan.name[it].isISOControl() ||
+                Character.getType(plan.name.codePointAt(it)) == Character.FORMAT.toInt() })
         return plan
     }
 

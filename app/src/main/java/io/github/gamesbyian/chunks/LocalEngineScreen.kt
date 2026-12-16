@@ -1510,9 +1510,21 @@ internal fun LocalEngineScreen(
             UniversalAddForm(
                 capabilities = UniversalAddClientCapabilities.LOCAL,
                 source = {
+                    val browserReview: ((PendingLocalAdd) -> Unit)? =
+                        if (add != null || magnet.isNotBlank() || !sourceEnabled || sourceReading || linkFetching) null
+                        else { reviewed ->
+                            if (isQrSourceOwnerCurrent() && pending == null && magnet.isBlank() && !busy &&
+                                sourceReadJob == null && !linkFetching && localAddAttemptSession?.attemptedTicket == null) {
+                                initialTorrentUri?.let(onTorrentConsumed)
+                                clipboardFilled = null
+                                pending = reviewed
+                                message = "Compare the V1 hash with the sender. Local needs native peers and cannot connect to WebRTC browsers. Nothing has been added."
+                            }
+                        }
                     // The one shared source-first intake (as rTorrent and the protocol clients).
                     UniversalAddSourceSection(
                         localDraft = true,
+                        onBrowserDefinition = browserReview,
                         text = magnet,
                         sourceLink = sourceLink,
                         textIsSelectedSource = peerSource == null || peerSource.requiredV1 != null,
@@ -1569,17 +1581,7 @@ internal fun LocalEngineScreen(
                         },
                         modifier = Modifier.bringIntoViewRequester(addRequester)
                     ) {
-                        if (add == null && magnet.isBlank() && sourceEnabled && !sourceReading && !linkFetching) {
-                            PasteBrowserDefinition { reviewed ->
-                                if (isQrSourceOwnerCurrent() && pending == null && magnet.isBlank() && !busy &&
-                                    sourceReadJob == null && !linkFetching && localAddAttemptSession?.attemptedTicket == null) {
-                                    initialTorrentUri?.let(onTorrentConsumed)
-                                    clipboardFilled = null
-                                    pending = reviewed
-                                    message = "Compare the V1 hash with the sender. Local needs native peers and cannot connect to WebRTC browsers. Nothing has been added."
-                                }
-                            }
-                        }
+                        if (browserReview != null) PasteBrowserDefinition(browserReview)
                         if (peerSource == null) LocalPendingSelectionNote(magnetCheck)
                         if (peerSource != null) {
                             val candidate = magnet

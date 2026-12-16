@@ -20,7 +20,7 @@ internal class BrowserSeederExport private constructor(val bytes: ByteArray, val
     // The browser companion holds a single small file in memory. No URL or tracker is encoded.
     fun peerCode(): String? {
         if (size !in 1L..67_108_864L || bytes.size > 100_000 || name.length > 255 ||
-            name.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
+            name.indices.any { name[it].isISOControl() || Character.getType(name.codePointAt(it)) == Character.FORMAT.toInt() }) return null
         return "chunks-peer-v1:" + java.util.Base64.getEncoder().encodeToString(bytes)
     }
 
