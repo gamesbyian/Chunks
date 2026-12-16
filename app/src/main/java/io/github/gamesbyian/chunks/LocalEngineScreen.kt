@@ -1182,7 +1182,7 @@ internal fun LocalEngineScreen(
                     }
                 }
             }
-            val addTorrent: () -> Unit = confirm@{
+            val addTorrent: (File?) -> Unit = confirm@{ scheduledDestination ->
                 localTorrentAddWitness("click-received")
                 val add = add ?: return@confirm
                 if (!localReviewedMetainfoIsCurrent(magnet, sourceReading) || pending !== add) {
@@ -1317,6 +1317,10 @@ internal fun LocalEngineScreen(
                                             "Partial files were not reused: " + adoption.problem +
                                                 ". Nothing was added. Review the folder and try again.") to null
                                     }
+                                    if (scheduledDestination != null && !WatchedAddSchedule.destinationClear(
+                                            scheduledDestination, preflight.folder, add.preview.name))
+                                        return@withContext LocalAddResult.Refused(
+                                            "Scheduled location changed or is in use. Nothing added.") to null
                                     boundary.enter()
                                     localTorrentAddWitness("native-boundary-entered")
                                     submittedBytes = authorizedBytes
@@ -1830,7 +1834,7 @@ internal fun LocalEngineScreen(
                 submit = when {
                     hasMagnetDraft -> UniversalAddAction(magnetUnavailable == null,
                         onSubmit = addMagnet, unavailableReason = magnetUnavailable)
-                    add != null && magnet.isBlank() -> UniversalAddAction(canAddTorrent, onSubmit = addTorrent)
+                    add != null && magnet.isBlank() -> UniversalAddAction(canAddTorrent, onSubmit = { addTorrent(null) })
                     else -> UniversalAddAction(false, onSubmit = {}, unavailableReason = disabledReason)
                 },
                 guidance = {

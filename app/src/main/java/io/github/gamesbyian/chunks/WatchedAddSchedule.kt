@@ -27,11 +27,32 @@ import kotlinx.coroutines.withContext
 
 internal class WatchedOrigin private constructor(val folder: Uri, val entry: LocalWatchedFolder.Entry) {
     companion object {
+        private val portable = Regex("[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}")
+        private fun portableName(name: String) = portable.matches(name) && !name.endsWith('.') && !name.endsWith(' ')
+
         // Called on the document reader's IO lane. Exclude tracker, web seed and DHT node lists.
         fun eligible(folder: Uri, entry: LocalWatchedFolder.Entry, read: PendingLocalAdd): WatchedOrigin? {
             val p = read.preview
-            if (p.isPrivate || p.trackerCount != 0 || (p.infoHashV1 != null && p.files.isNotEmpty()) ||
-                p.fileCount != 1 || LocalOwnedAddFolder.normalizedName(p.name) != p.name || p.name.isBlank()) return null
+            if (p.isPrivate || p.trackerCount != 0 || p.name.isBlank() ||
+                LocalOwnedAddFolder.normalizedName(p.name) != p.name) return null
+            val members = p.files.filterNot { it.padding }
+            val directory = members.size > 1
+            if (directory) {
+                if (members.size > 32 || !portableName(p.name) ||
+                    (p.v2InfoHash == null && members.size != p.files.size)) return null
+                // Only validated hybrid alignment padding may be absent from the reviewed payload list.
+                for (file in p.files.filter { it.padding }) {
+                    val prefix = p.name + "/.pad/"
+                    if (!file.path.startsWith(prefix) ||
+                        !Regex("(?:[0-9]+-)?${file.sizeBytes}").matches(file.path.removePrefix(prefix))) return null
+                }
+                val names = mutableSetOf<String>()
+                for (file in members) {
+                    val leaf = file.path.removePrefix(p.name + "/")
+                    if (leaf == file.path || !portableName(leaf) || file.sizeBytes <= 0 ||
+                        !names.add(leaf.lowercase())) return null
+                }
+            } else if (p.fileCount != 1 || (p.infoHashV1 != null && p.files.isNotEmpty())) return null
             if (TorrentMetainfoReader.publicLinks(read.bytes, p.identity) == null) return null
             if (p.v2InfoHash != null) {
                 return runCatching {
@@ -39,7 +60,10 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
                     WatchedOrigin(folder, entry)
                 }.getOrNull()
             }
-            val copy = runCatching { TorrentMetainfoReader.infoOnlyCopy(read.bytes) }.getOrNull() ?: return null
+            val copy = runCatching {
+                if (directory) TorrentMetainfoReader.checkScheduledV1Folder(read.bytes)
+                TorrentMetainfoReader.infoOnlyCopy(read.bytes)
+            }.getOrNull() ?: return null
             if (copy.namesSource || copy.droppedKeys.any { it !in setOf("created by", "creation date", "comment", "encoding") })
                 return null
             return WatchedOrigin(folder, entry)
@@ -67,6 +91,15 @@ internal class WatchedAddSchedule(
 
     fun cancel() { cancelled.set(true) }
 
+    companion object {
+        /** Check again on the materialized Place, after Add admission and immediately before the native boundary. */
+        fun destinationClear(expected: File, actual: File, name: String): Boolean = try {
+            expected.absoluteFile == actual.absoluteFile && actual.absoluteFile == actual.canonicalFile &&
+                Files.notExists(File(actual, name).toPath(), LinkOption.NOFOLLOW_LINKS)
+        } catch (_: java.io.IOException) { false }
+          catch (_: SecurityException) { false }
+    }
+
     suspend fun dispatch(store: LocalWatchedFolder, now: () -> Long, current: () -> Boolean, mayRead: () -> Boolean, submit: () -> Unit): Boolean {
         val expires = due + if (waitForConditions) 300_000L else 30_000L
         fun live() = !cancelled.get() && now() in due..expires
@@ -89,7 +122,7 @@ internal class WatchedAddSchedule(
                 val fresh = store.review(origin.folder, origin.entry) { live() && mayRead() }?.readOnlyReview
                 val verified = fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
                     draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
-                    Files.notExists(File(destination, draft.preview.name).toPath(), LinkOption.NOFOLLOW_LINKS)
+                    destinationClear(destination, destination, draft.preview.name)
                 if (verified && conditions.enabled) unmet = conditions.unmet(readDevice())
                 verified
             } catch (_: SecurityException) { false }
@@ -103,7 +136,7 @@ internal class WatchedAddSchedule(
 @Composable
 internal fun WatchedAddTimer(
     draft: PendingLocalAdd, place: LocalDownloadPlace, destination: File, start: Boolean, artwork: Boolean,
-    current: () -> Boolean, submit: () -> Unit
+    current: () -> Boolean, submit: (File) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -145,7 +178,7 @@ internal fun WatchedAddTimer(
             delay(minOf(remaining, 1000L))
         }
         if (scheduled.dispatch(LocalWatchedFolder(context), SystemClock::elapsedRealtime, ::active,
-                { currentFolderDisclosure(context, disclosure) }, latestSubmit))
+                { currentFolderDisclosure(context, disclosure) }, { latestSubmit(destination) }))
             close()
         else refused = true
     }
@@ -159,6 +192,11 @@ internal fun WatchedAddTimer(
                 draft.preview.v2InfoHash?.let { Text("V2 · $it") }
                 Text("This device · " + place.title)
                 Text(File(destination, draft.preview.name).path)
+                val members = draft.preview.files.filterNot { it.padding }
+                if (members.size > 1) {
+                    Text("All ${members.size} files in a new folder. Chunks checks that the folder is absent before Add. Keep this location unused.")
+                    members.forEach { file -> Text("${file.path} · ${file.sizeBytes} bytes") }
+                }
                 Text(if (start) "Start after adding. Download and upload may use data." else "Keep stopped.")
                 Text(if (artwork) "Automatic artwork on." else "Automatic artwork off.")
                 val scheduled = timer
