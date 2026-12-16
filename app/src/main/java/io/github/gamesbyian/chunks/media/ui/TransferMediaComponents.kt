@@ -233,6 +233,13 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
     }
 }
 
+/** What the user chose for this transfer's look, in words ("detail poster, banner and tile crop"); null when nothing. */
+internal fun chosenImageNames(a: io.github.gamesbyian.chunks.media.TransferMediaAssignment?): String? {
+    val parts = listOfNotNull("detail poster".takeIf { a?.userPosterUrl != null }, "banner".takeIf { a?.userBannerUrl != null },
+        "tile crop".takeIf { a?.squareCrop != null })
+    return when (parts.size) { 0 -> null; 1 -> parts[0]; else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last() }
+}
+
 /** Provider-stated facts about a confirmed match, as short labelled lines (no inference from names). */
 internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
     m.franchise?.let { add("Part of: ${it.name}") }
@@ -367,7 +374,7 @@ fun MediaIdentifyPanel(
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && related.isNotEmpty() && onApplyToRelated != null)
             ApplyToRelated(related, state.recognition.season.takeIf { state.match?.kind?.isTv == true },
-                hasChosenPoster = state.assignment?.userPosterUrl != null, onApply = onApplyToRelated)
+                chosenImages = chosenImageNames(state.assignment), onApply = onApplyToRelated)
 
         if (appliedUndoCount > 0 && onUndoApplied != null)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -633,7 +640,7 @@ private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
 @Composable
 private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>,
                            season: Int?,
-                           hasChosenPoster: Boolean = false,
+                           chosenImages: String? = null,
                            onApply: (List<MediaTransferKey>, Boolean) -> Unit) {
     // TV: offer "this season" (the narrower default) separately from the whole show when both differ.
     val sameSeason = remember(related, season) { season?.let { s -> related.filter { it.season == s } } }
@@ -671,10 +678,10 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
         if (scoped.size > shown.size) Text("${scoped.size - shown.size} more are not included; apply again after these to review them.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         val chosen = shown.map { it.key }.filter { it !in excluded }
-        if (hasChosenPoster) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(withPoster, role = Role.Checkbox) {
+        if (chosenImages != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(withPoster, role = Role.Checkbox) {
             withPoster = it; done = false }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.Checkbox(checked = withPoster, onCheckedChange = null)
-            Text("Also use my chosen detail poster where it fits", style = MaterialTheme.typography.bodySmall,
+            Text("Also use my chosen $chosenImages where " + (if (" and " in chosenImages) "they fit" else "it fits"), style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.Text, modifier = Modifier.weight(1f))
         }
         Button(onClick = { onApply(chosen, withPoster); done = true }, enabled = chosen.isNotEmpty() && !done,

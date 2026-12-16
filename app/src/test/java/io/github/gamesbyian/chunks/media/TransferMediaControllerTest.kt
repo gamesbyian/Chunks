@@ -652,12 +652,39 @@ class TransferMediaControllerTest {
         c.applyChoiceTo(k(1), listOf(k(2)))
         assertNull(e2.value.assignment!!.userPosterUrl) // not without the explicit option
         assertTrue(e2.value.match!!.creatorRefs.isEmpty()) // an episode's writers stay with that episode
-        c.applyChoiceTo(k(1), listOf(k(3)), includePoster = true)
+        c.applyChoiceTo(k(1), listOf(k(3)), includeImages = true)
         assertEquals(alt.url, e3.value.assignment!!.userPosterUrl)
         c.choosePoster(k(1), s1)
-        c.applyChoiceTo(k(1), listOf(k(4)), includePoster = true)
+        c.applyChoiceTo(k(1), listOf(k(4)), includeImages = true)
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, s2.value.state)
         assertNull(s2.value.assignment!!.userPosterUrl) // a season-1 poster never lands on season 2
+    }
+
+    @Test fun chosenBannerAndTileCropSpreadOnlyWhenAskedAndNeverFromAnEpisode() {
+        val c = controller()
+        val k = { n: Int -> MediaTransferKey("local|" + "%040x".format(n)) }
+        c.observe(k(1), "Blade.Runner.1982.Final.Cut.mkv"); val plain = c.observe(k(2), "Blade.Runner.1982.720p.mkv")
+        val asked = c.observe(k(3), "Blade Runner (1982) 2160p.mkv")
+        val wide = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/back.jpg", ArtworkRole.BANNER)
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
+            artwork = listOf(ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/p.jpg", ArtworkRole.POSTER), wide))
+        c.choose(k(1), film); c.chooseBanner(k(1), wide); c.setSquareCrop(k(1), -1)
+        c.applyChoiceTo(k(1), listOf(k(2)))
+        assertNull(plain.value.assignment!!.userBannerUrl); assertNull(plain.value.assignment!!.squareCrop)
+        c.applyChoiceTo(k(1), listOf(k(3)), includeImages = true)
+        assertEquals(wide.url, asked.value.assignment!!.userBannerUrl); assertEquals(-1, asked.value.assignment!!.squareCrop)
+        // Undo on the target returns it to unidentified.
+        c.undo(k(3)); assertNull(asked.value.assignment?.match)
+
+        // An episode's wide image may be its own still: it never reaches another episode.
+        val still = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/still.jpg", ArtworkRole.BANNER)
+        c.observe(k(4), "Babylon.5.S01E01.mkv"); val e2 = c.observe(k(5), "Babylon.5.S01E02.mkv")
+        val ep = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC", null), artwork = listOf(still))
+        c.choose(k(4), ep); c.chooseBanner(k(4), still)
+        c.applyChoiceTo(k(4), listOf(k(5)), includeImages = true)
+        assertNull(e2.value.assignment!!.userBannerUrl); assertTrue(e2.value.match!!.artwork.none { it.role == ArtworkRole.BANNER })
     }
 
     @Test fun manualArtOnExcludedTransferRespectsConsentButNotAutomaticExclusion() {

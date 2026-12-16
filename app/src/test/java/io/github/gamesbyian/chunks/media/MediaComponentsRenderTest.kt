@@ -51,6 +51,7 @@ import io.github.gamesbyian.chunks.media.ui.MediaPrivacySettingsPanel
 import io.github.gamesbyian.chunks.media.ui.TransferMediaArtwork
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -186,6 +187,14 @@ class MediaComponentsRenderTest {
         val clip = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
             .getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
         assertTrue(clip, clip.contains("Genres: Drama") && clip.contains("Deckard hunts replicants."))
+    }
+
+    @Test fun chosenImageNamesListOnlyWhatWasChosen() {
+        val a = TransferMediaAssignment(key(1), MediaAssignmentState.CHOSEN_BY_USER, b5)
+        assertNull(io.github.gamesbyian.chunks.media.ui.chosenImageNames(a))
+        assertEquals("detail poster", io.github.gamesbyian.chunks.media.ui.chosenImageNames(a.copy(userPosterUrl = "https://x/p.jpg")))
+        assertEquals("detail poster, banner and tile crop", io.github.gamesbyian.chunks.media.ui.chosenImageNames(
+            a.copy(userPosterUrl = "https://x/p.jpg", userBannerUrl = "https://x/b.jpg", squareCrop = 0)))
     }
 
     @Test fun matchFactsComeOnlyFromProviderIdentities() {
