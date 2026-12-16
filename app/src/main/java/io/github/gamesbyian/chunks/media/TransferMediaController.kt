@@ -743,11 +743,12 @@ class TransferMediaController(
     /**
      * The user asked to refresh the current match's details (credits, series, IDs, episode facts) from its
      * own provider. Identity, images already chosen and the match's state are kept; only provider facts are
-     * added or updated. Returns true when anything changed.
+     * added or updated. Returns true when anything changed, false when the provider answered with nothing new,
+     * and null when it was not asked or did not answer (offline, paused, refused), so the action stays available.
      */
-    suspend fun refreshDetails(key: MediaTransferKey): Boolean = kotlinx.coroutines.withContext(lookupDispatcher) {
-        val before = store.get(key) ?: return@withContext false
-        val c = before.displayMatch?.takeIf { it.kind != MediaKind.ADULT } ?: return@withContext false
+    suspend fun refreshDetails(key: MediaTransferKey): Boolean? = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext null
+        val c = before.displayMatch?.takeIf { it.kind != MediaKind.ADULT } ?: return@withContext null
         val rec = flow(key)?.value?.recognition
         val q = MediaLookupQuery.create(c.kind, c.title, c.year, c.season ?: rec?.season, c.episode ?: rec?.episode, null, null, manual = true)
         val providerRevision = providerConfigurationRevision.get()
@@ -755,14 +756,16 @@ class TransferMediaController(
         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
             mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
-        val refined = try { service.complete(c, q, settings(), network(), allowed) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { c }
+        val result = try { service.refreshDetails(c, q, settings(), network(), allowed) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        if (result == null || !result.answered) return@withContext null
+        val refined = result.value
         // Same record only; images keep their order and flags, without duplicates.
         val merged = refined.takeIf { it.ref == c.ref }?.copy(artwork = (c.artwork + refined.artwork).distinctBy { it.url },
             title = c.title, year = c.year) ?: return@withContext false
         if (merged == c) return@withContext false
         val next = before.copy(match = merged)
-        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext false
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext null
         synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
         flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
         true
@@ -788,22 +791,25 @@ class TransferMediaController(
      * The user asked for more images of the current match: one request to its own provider. New images
      * join the match as gallery images, which the poster, banner and tile galleries offer but automatic
      * selection never prefers, so nothing on screen changes until the user picks one. Returns how many
-     * images were added; zero when none were found, the request was refused or the match changed.
+     * images were added (zero when the provider answered with none new), or null when it was not asked or
+     * did not answer, or the match changed meanwhile.
      */
-    suspend fun findMoreImages(key: MediaTransferKey): Int = kotlinx.coroutines.withContext(lookupDispatcher) {
-        val before = store.get(key) ?: return@withContext 0
-        val match = before.displayMatch ?: return@withContext 0
-        if (!canFindMoreImages(key)) return@withContext 0
+    suspend fun findMoreImages(key: MediaTransferKey): Int? = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext null
+        val match = before.displayMatch ?: return@withContext null
+        if (!canFindMoreImages(key)) return@withContext null
         val providerRevision = providerConfigurationRevision.get()
         val dataGeneration = mediaDataGeneration.get()
         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
             mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
         val known = match.artwork.map { it.url }.toSet()
-        val found = service.moreArtwork(match, settings(), network(), allowed).filter { it.url !in known }
+        val result = service.moreArtwork(match, settings(), network(), allowed)
+        if (!result.answered) return@withContext null
+        val found = result.value.filter { it.url !in known }
         if (found.isEmpty()) return@withContext 0
         val next = before.copy(match = match.copy(artwork = match.artwork + found))
-        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext 0
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext null
         synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
         flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
         found.size

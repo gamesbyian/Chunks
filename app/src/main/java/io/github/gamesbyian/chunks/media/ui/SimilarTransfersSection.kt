@@ -56,6 +56,7 @@ fun similarRelationLabel(c: RelatedTransferCandidate, targetEnvironmentName: Str
         MediaRelationKind.SAME_TORRENT -> "Also on $targetEnvironmentName"
         MediaRelationKind.SAME_WORK -> "Same work"
         MediaRelationKind.ADJACENT_EPISODE -> "Nearby episode"
+        MediaRelationKind.ADAPTATION -> "Adaptation of the same work"
         MediaRelationKind.SAME_SERIES -> "Same series"
         MediaRelationKind.SHARED_WRITER -> first.name?.let { "Same writer: $it" } ?: "Same writer"
         MediaRelationKind.BIOGRAPHICAL_SUBJECT_AND_ARTIST -> first.name?.let { "About $it" } ?: "About the artist"
