@@ -118,6 +118,85 @@ class DiscoverScreenTest {
         assertEquals(DiscoveryWatchPolicy.filterIdentity("distro -beta"), watch.settings().alertFilters[feed.id])
     }
 
+    @Test fun replacingCredentialsRetiresOnlyTheReviewedScheduleAndInvalidatesTheReview() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val watch = DiscoveryWatchStore(context)
+        val query = DiscoveryWatchPolicy.filterIdentity("reviewed query")
+        for (host in listOf("first.example", "second.example")) {
+            val source = (sources.add(host, "https://$host/api", kind = FeedSubscription.Kind.TORZNAB,
+                apiKey = "old-fixture-key") as FeedSubscriptionStore.Saved.Persisted).subscription
+            assertTrue(watch.setSearchWatch(source.id, query) { true })
+        }
+        val original = sources.list().single { it.label == "first.example" }
+        val other = sources.list().single { it.label == "second.example" }
+        val owner = requireNotNull(sources.ticket(original))
+        val before = watch.beginWatch().first
+        assertTrue(watch.replaceIndexerKey(sources, original, "new-fixture-key") is FeedSubscriptionStore.Saved.Persisted)
+        assertFalse(owner.current)
+        assertFalse(watch.currentWatch(before))
+        assertEquals(mapOf(other.id to query), watch.settings().searches)
+        assertFalse(watch.setSearchWatch(original.id, query) { owner.current })
+        assertTrue(watch.replaceIndexerKey(sources, original, "stale-key") is FeedSubscriptionStore.Saved.Refused)
+        assertEquals("new-fixture-key", sources.list().single { it.id == original.id }.apiKey)
+    }
+
+    @Test fun reviewingASavedIndexerSearchUsesTheExactSourceForBackgroundAndManualChecks() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val saved = DiscoverySavedFilterStore(context, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search")
+        val query = "distro release"
+        assertEquals(DiscoverySavedFilterStore.Saved.Persisted, saved.add(query))
+        val source = (sources.add("Exact indexer", "https://saved-indexer.example/api", kind = FeedSubscription.Kind.TORZNAB,
+            apiKey = "only-fixture-key") as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        val requests = java.util.concurrent.CopyOnWriteArrayList<URI>()
+        val publicAddress = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = feed.byteInputStream()
+                override fun close() = Unit
+            }
+        }
+        val fetcher = { gate: DiscoveryGate -> DiscoveryFeedFetcher(gate, { listOf(publicAddress) }, transport, { 1_000L }) }
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("Background results cannot enter Add without a listing review") },
+                fetcherFactory = fetcher, storeFactory = { sources }, searchStoreFactory = { saved }, syncWatch = {})
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        val queryField = "chunks.discover.query"
+        LazyComposeActions.replaceText(rule, hasTestTag(queryField), query)
+        fun activate(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
+        activate("Review scheduling on Exact indexer")
+        activate("Schedule this saved search")
+        val watch = DiscoveryWatchStore(context)
+        rule.waitUntil(5_000) { watch.settings().searches[source.id] == DiscoveryWatchPolicy.filterIdentity(query) }
+        assertTrue(!watch.settings().enabled)
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
+        rule.waitUntil(5_000) { watch.settings().enabled }
+
+        assertTrue("Watch setup is not a request", requests.isEmpty())
+        assertEquals(0, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
+            fetcher = fetcher))
+        assertEquals("t=search&q=distro%20release&apikey=only-fixture-key", requests.single().rawQuery)
+        assertTrue(DiscoveryResults.searchQuery.value == null)
+        activate("View checked results from Exact indexer")
+        list.performScrollToNode(hasText("Distro 1.0"))
+        rule.onNodeWithText("Distro 1.0").assertExists()
+        assertEquals(1, requests.size)
+        rule.runOnIdle { DiscoveryResults.clear() }
+        activate("Check this search on Exact indexer now")
+        rule.waitUntil(5_000) { DiscoveryResults.searchStates[source.id] is FeedRefreshState.Updated }
+        assertEquals(2, requests.size)
+        assertEquals(requests[0], requests[1])
+        activate("Stop scheduled search on Exact indexer")
+        rule.waitUntil(5_000) { watch.settings().searches.isEmpty() }
+        assertEquals(query, DiscoveryResults.searchQuery.value)
+        assertEquals(2, requests.size)
+    }
+
     @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {
         val feedKeys = TestFeedSignInKeys()
         val sources = FeedSubscriptionStore(context, Keys(), feedKeys::forSource)
