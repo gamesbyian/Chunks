@@ -112,6 +112,8 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onChooseBanner = { controller.chooseBanner(key, it) },
         onRemoveBanner = { controller.removeBanner(key) },
         onSquareCrop = { controller.setSquareCrop(key, it) },
+        appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(rev, state.assignment) { controller.appliedUndoCount(key) } },
+        onUndoApplied = { controller.undoApplied(key) },
         onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null,
         onUseLocalCover = localCover?.takeIf { readLocalFile != null }?.let { cover -> {
             scope.launch {

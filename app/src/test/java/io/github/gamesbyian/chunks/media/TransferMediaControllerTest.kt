@@ -493,17 +493,16 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.CATEGORY_ART_BY_USER, flow.value.state)
         assertEquals(MediaKind.MOVIE, flow.value.assignment?.categoryOverride)
 
-        // A change from a related transfer since then makes the earlier Undo stale: it refuses.
+        // A change applied from a related transfer is itself undoable on this transfer.
         c.reset(local)
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val other = c.observe(server, name); c.lookup(server)
         c.choose(server, other.value.match!!)
         c.applyChoiceTo(server, listOf(local))
         assertEquals("Applied from a related transfer", flow.value.assignment?.lastMessage)
-        assertFalse(c.canUndo(local))
+        assertTrue(c.canUndo(local))
         c.undo(local)
-        assertEquals("Applied from a related transfer", flow.value.assignment?.lastMessage)
-        assertTrue(flow.value.message!!.contains("changed", ignoreCase = true))
+        assertNull(flow.value.assignment)
     }
 
     @Test fun rejectedImportsExplainWithoutChangingAssignment() {
@@ -1339,6 +1338,25 @@ class TransferMediaControllerTest {
         c.saveRuleFrom(key)
         assertTrue("An undated chosen film must not seed a title-only rule", c.rules().isEmpty())
     }
+    @Test fun applyToRelatedCanBeUndoneExceptWhereChangedSince() {
+        val c = controller()
+        val k = { n: Int -> MediaTransferKey("local|" + "%040x".format(n)) }
+        c.observe(k(1), "Babylon.5.S01E01.mkv"); val e2 = c.observe(k(2), "Babylon.5.S01E02.mkv"); val e3 = c.observe(k(3), "Babylon.5.S01E03.mkv")
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(k(1), show)
+        assertEquals(0, c.appliedUndoCount(k(1)))
+        c.applyChoiceTo(k(1), listOf(k(2), k(3)))
+        assertEquals(2, c.appliedUndoCount(k(1)))
+        c.useCategoryArt(k(3), MediaKind.DOCUMENT) // a later explicit change wins
+        assertEquals(1, c.appliedUndoCount(k(1)))
+        c.undoApplied(k(1))
+        assertNull(e2.value.assignment)
+        assertEquals(MediaAssignmentState.CATEGORY_ART_BY_USER, e3.value.state)
+        assertEquals(0, c.appliedUndoCount(k(1)))
+        assertEquals("The source keeps its own choice", MediaAssignmentState.CHOSEN_BY_USER, c.observe(k(1), "Babylon.5.S01E01.mkv").value.state)
+    }
+
     @Test fun seasonRulesWinOverShowRulesAndCarryOnlyAValidChosenPoster() {
         val rules = File(dir, "season-rules.json")
         fun ctl() = TransferMediaController(
