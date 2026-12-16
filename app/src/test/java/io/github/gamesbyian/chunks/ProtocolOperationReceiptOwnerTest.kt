@@ -8,7 +8,7 @@ class ProtocolOperationReceiptOwnerTest {
     @Test fun remoteStopRestoresUnderFullIdentityAndFencesBothTopicsOnOnlyOneAccount() {
         val profile = "cd".repeat(32)
         val v2 = "ef".repeat(32)
-        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP))
+        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP, ProtocolOperationKind.QBITTORRENT_PRIORITY))
         for (hash in listOf(v2, "1:${key.hash}:$v2")) {
             val exact = key.copy(profileId = profile, hash = hash)
             val journal = MemoryJournal()

@@ -10,12 +10,16 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 
 /** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
 internal enum class ProtocolOperationKind(val label: String) {
-    QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
+    QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit")
 }
+
+internal val ProtocolOperationKind.reportedQBittorrent: Boolean
+    get() = this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
+        this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
@@ -91,7 +95,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     }
 
     private fun valid(key: Key, kind: ProtocolOperationKind) = when {
-        kind == ProtocolOperationKind.QBITTORRENT_STOP || kind == ProtocolOperationKind.QBITTORRENT_START ->
+        kind.reportedQBittorrent ->
             remoteId.matches(key.profileId) && key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
         else -> key.profileId == EnvironmentSnapshots.LOCAL.value && key.fullIdentity() != null && kind.localQueueReadback
