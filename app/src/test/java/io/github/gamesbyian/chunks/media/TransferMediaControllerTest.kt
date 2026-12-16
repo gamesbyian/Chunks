@@ -1342,7 +1342,7 @@ class TransferMediaControllerTest {
         assertEquals("OK Computer", flow.value.recognition.title); assertTrue(flow.value.embeddedTags!!.picture != null)
         c.lookup(local)
         assertEquals(MediaAssignmentState.AUTOMATIC, flow.value.state)
-        assertTrue(mbHttp.requests.single().contains("artist%3A%22Radiohead%22"))
+        assertTrue(mbHttp.requests.single { !it.contains("inc=genres") }.contains("artist%3A%22Radiohead%22"))
         c.importUserImage(local, flow.value.embeddedTags!!.picture!!) // "Use album art from the files"
         assertEquals(LOCAL_PROVIDER, flow.value.artworkSource!!.provider)
     }
