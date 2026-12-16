@@ -5386,7 +5386,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + 5_000_000_000L
         while (true) {
             val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
-            if (actual.contentEquals(desired)) return confirmManualPriorities(key, handle, owner, desired, checkpoint = added == null)
+            // libtorrent normalizes virtual pad priorities on first submission.
+            if (actual.size == desired.size && reviewed.all { actual[it.index] == desired[it.index] })
+                return confirmManualPriorities(key, handle, owner, actual, checkpoint = added == null)
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             try { Thread.sleep(25) }
             catch (_: InterruptedException) {
