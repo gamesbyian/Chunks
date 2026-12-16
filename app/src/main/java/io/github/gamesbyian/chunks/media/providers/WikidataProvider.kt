@@ -93,10 +93,13 @@ class WikidataProvider : MediaMetadataProvider {
             else -> emptyList()
         }.take(4)
         val series = if (film || candidate.kind == MediaKind.GAME) items("P179").singleOrNull() else null
-        // A film's main subject (P921) that is a MusicBrainz artist (P434): a biopic "about" that performer.
-        val aboutArtists = if (film) items("P921").take(2).mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
-        // Subjects first: the labels request and the stored credits are both bounded.
-        val ids = (aboutArtists.map { it.first } + writers + cast + listOfNotNull(series)).distinct()
+        // Main subjects (P921): shared themes ("artificial intelligence") relate works; one that is a
+        // MusicBrainz artist (P434) makes a film a biopic "about" that performer.
+        val subjects = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC)
+            items("P921").take(2) else emptyList()
+        val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
+        // Subjects first: the labels request (12 ids) and the stored credits are both bounded; cast comes last.
+        val ids = (subjects + writers + listOfNotNull(series) + cast).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
@@ -108,7 +111,8 @@ class WikidataProvider : MediaMetadataProvider {
                 singleClaim(q, "P648", OL_AUTHOR, http)?.let { MediaCreatorRef.of("wikidata:ol-author:$it", names[q]) })
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
-            writers.mapNotNull { ref("writer", it) } + bridged + cast.mapNotNull { ref("cast", it) }
+            writers.mapNotNull { ref("writer", it) } + bridged + subjects.mapNotNull { ref("topic", it) } +
+            cast.mapNotNull { ref("cast", it) }
         val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(

@@ -331,7 +331,7 @@ class MediaEnrichmentServiceTest {
         assertEquals(MediaCreatorRef("wikidata:collection:Q21156542", "Blade Runner"), m.franchise)
         // A TV-only id on a film is not taken; the deprecated cast statement is ignored.
         assertEquals(listOf(MediaMetadataCacheKey("imdb", "title", "tt0083658"), MediaMetadataCacheKey("tmdb", "movie", "78")), m.crossReferences)
-        assertTrue(http.requests.single { it.contains("props=labels") }.contains("Q1351436%7CQ81328%7CQ213574%7CQ21156542"))
+        assertTrue(http.requests.single { it.contains("props=labels") }.contains("Q1351436%7CQ21156542%7CQ81328%7CQ213574")) // the series before cast, so a long cast never drops it
 
         val wikiKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
         val tmdbKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "e".repeat(40))
@@ -355,7 +355,8 @@ class MediaEnrichmentServiceTest {
             .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Walk the Line", year = 2005) as MediaQueryDecision.Allowed).query
         val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
-        assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash")), m.creatorRefs)
+        assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash"),
+            MediaCreatorRef("wikidata:topic:Q42775", "Johnny Cash")), m.creatorRefs)
         assertEquals(2, http.requests.count { it.contains("wbgetclaims") }) // one small request per subject, at most two
         assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(m).contains("About: Johnny Cash"))
 
@@ -457,6 +458,34 @@ class MediaEnrichmentServiceTest {
                 "programming language", "free software license", "file format",
                 "video game console", "1982 film based on the novel", "Wikimedia disambiguation page"))
             assertNull(notWork, d(notWork))
+    }
+
+    @Test fun wikidataMainSubjectsRelateWorksAboutTheSameTheme() {
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String) = snak("""{"entity-type":"item","id":"$q"}""")
+        fun film(qid: String, title: String, year: Int, subject: String): MediaCandidate {
+            val search = """{"search":[{"id":"$qid","label":"$title","description":"$year film by Someone"}]}"""
+            val claims = """{"entities":{"$qid":{"claims":{"P921":[${item(subject)}]}}}}"""
+            val labels = """{"entities":{"Q11660":{"labels":{"en":{"value":"artificial intelligence"}}},"Q8436":{"labels":{"en":{"value":"family"}}}}}"""
+            val http = FakeMediaHttp().on("property=P434", body = """{"claims":{}}""")
+                .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+            val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, title, year = year) as MediaQueryDecision.Allowed).query
+            return service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        }
+        val stealth = film("Q862358", "Stealth", 2005, "Q11660")
+        val her = film("Q1294817", "Her", 2013, "Q11660")
+        val other = film("Q1", "Other", 2001, "Q8436")
+        assertEquals(listOf(MediaCreatorRef("wikidata:topic:Q11660", "artificial intelligence")), stealth.creatorRefs)
+        assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(stealth).contains("Subjects: artificial intelligence"))
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, stealth),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, her),
+            key('c') to TransferMediaAssignment(MediaTransferKey.of(key('c')), MediaAssignmentState.AUTOMATIC, other))))
+        val related = index.similar(key('a'), setOf(key('a'), key('b'), key('c')))
+        assertEquals(listOf(key('b')), related.map { it.key })
+        assertEquals("Also about artificial intelligence", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
     }
 
     @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {

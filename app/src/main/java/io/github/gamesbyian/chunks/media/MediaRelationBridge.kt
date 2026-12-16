@@ -24,11 +24,11 @@ object MediaRelationBridge {
         val member = when {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
-                    equivalentIds = equivalents(m), storyIds = stories(m, id))
+                    equivalentIds = equivalents(m), storyIds = stories(m, id), specificTopics = topics(m))
             m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m),
-                storyIds = stories(m, id))
+                storyIds = stories(m, id), specificTopics = topics(m))
             else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
-                storyIds = stories(m, id),
+                storyIds = stories(m, id), specificTopics = topics(m),
                 // A provider-identified film series joins its films ("Same series"); a name alone never does.
                 seriesId = m.franchise?.id?.takeIf { (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) &&
                     it.startsWith("${m.ref.provider}:collection:") })
@@ -74,7 +74,7 @@ object MediaRelationBridge {
      * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show,
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
-    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(14).mapNotNull { c ->
+    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(20).mapNotNull { c ->
         // Wikidata states the film's main subject is this MusicBrainz artist: the same person/group ID albums use.
         if (c.id.startsWith("wikidata:about-artist:") && m.kind == MediaKind.MOVIE && m.ref.provider == "wikidata")
             return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:about-artist:"),
@@ -104,6 +104,10 @@ object MediaRelationBridge {
         }
         runCatching { MediaPersonCredit(c.id, role, c.name) }.getOrNull()
     }.toSet()
+
+    /** A Wikidata work's stated main subjects (P921), by item, with their English names. */
+    private fun topics(m: MediaCandidate): Map<String, String> = if (m.ref.provider != "wikidata") emptyMap() else
+        m.creatorRefs.filter { it.id.startsWith("wikidata:topic:") }.take(2).associate { it.id to it.name }
 
     /** Builds index input for the caller's already-authorized, visible inventory. */
     fun members(entries: Collection<Pair<UnifiedTransferKey, TransferMediaAssignment?>>): List<MediaTransferMembers> =

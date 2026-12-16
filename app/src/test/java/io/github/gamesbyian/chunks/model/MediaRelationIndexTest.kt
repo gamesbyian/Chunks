@@ -11,7 +11,7 @@ class MediaRelationIndexTest {
         id: String, work: String? = null, series: String? = null,
         season: Int? = null, episode: Int? = null,
         credits: Set<MediaPersonCredit> = emptySet(), topics: Set<String> = emptySet()
-    ) = MediaContentMember(id, work, series, season, episode, credits, topics)
+    ) = MediaContentMember(id, work, series, season, episode, credits, topics.associateWith { it.substringAfter(":") })
     private fun credit(id: String, role: MediaCreditRole, label: String) =
         MediaPersonCredit(id, role, label)
 

@@ -25,7 +25,7 @@ object MediaCodec {
         "score" to Json.num(c.providerScore),
         "xref" to Json.arr(c.crossReferences.map { key(it) }),
         "alias" to Json.arr(c.aliases.take(12).map { Json.Str(it) }),
-        "cref" to Json.arr(c.creatorRefs.take(14).map { Json.obj("i" to Json.Str(it.id), "n" to Json.Str(it.name)) }),
+        "cref" to Json.arr(c.creatorRefs.take(20).map { Json.obj("i" to Json.Str(it.id), "n" to Json.Str(it.name)) }),
         "fr" to (c.franchise?.let { Json.obj("i" to Json.Str(it.id), "n" to Json.Str(it.name)) } ?: Json.Null))
 
     fun candidate(j: Json?): MediaCandidate? = runCatching {
@@ -45,7 +45,7 @@ object MediaCodec {
             providerScore = j["score"]?.double,
             crossReferences = j["xref"]?.array?.mapNotNull { key(it) } ?: emptyList(),
             aliases = j["alias"]?.array?.mapNotNull { it.string } ?: emptyList(),
-            creatorRefs = j["cref"]?.array?.mapNotNull { r -> r["i"]?.string?.let { MediaCreatorRef.of(it, r["n"]?.string) } }?.take(14) ?: emptyList(),
+            creatorRefs = j["cref"]?.array?.mapNotNull { r -> r["i"]?.string?.let { MediaCreatorRef.of(it, r["n"]?.string) } }?.take(20) ?: emptyList(),
             franchise = j["fr"]?.let { r -> r["i"]?.string?.let { MediaCreatorRef.of(it, r["n"]?.string) } })
     }.getOrNull()
 

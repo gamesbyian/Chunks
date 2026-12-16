@@ -23,8 +23,8 @@ data class MediaContentMember(
     val season: Int? = null,
     val episode: Int? = null,
     val credits: Set<MediaPersonCredit> = emptySet(),
-    /** Only high-specificity, verified, namespaced topic IDs belong here. */
-    val specificTopics: Set<String> = emptySet(),
+    /** Only high-specificity, verified, namespaced topic IDs belong here, with their display names. */
+    val specificTopics: Map<String, String> = emptyMap(),
     /**
      * The same identity in other sources' namespaces, as the provider record itself states it
      * (e.g. `imdb:title:tt0105946`). They join exactly like [workId], or [seriesId] when there is no work.
@@ -42,7 +42,7 @@ data class MediaContentMember(
         require(seriesId == null || validMediaFacetId(seriesId))
         require((season == null) == (episode == null))
         require(season == null || (season >= 0 && episode!! >= 0))
-        require(specificTopics.all(::validMediaFacetId))
+        require(specificTopics.size <= 4 && specificTopics.keys.all(::validMediaFacetId) && specificTopics.values.all { it.isNotBlank() })
         require(equivalentIds.size <= 4 && equivalentIds.all(::validMediaFacetId))
         require(storyIds.size <= 2 && storyIds.all(::validMediaFacetId))
     }
@@ -118,7 +118,7 @@ class MediaRelationIndex private constructor(
                 MediaCreditRole.BIOGRAPHICAL_SUBJECT, MediaCreditRole.PERFORMER ->
                     add("subject-artist:" + credit.personId)
             }
-            for (topic in member.specificTopics) add("topic:" + topic)
+            for (topic in member.specificTopics.keys) add("topic:" + topic)
             for (story in member.storyIds) add("story:" + story)
         }
     }
@@ -234,8 +234,11 @@ class MediaRelationIndex private constructor(
             }
             else -> return null
         }
-        val humanName = if (type == "writer" || type == "actor" || type == "subject-artist")
-            source.credits.firstOrNull { it.personId == identifier }?.displayName else null
+        val humanName = when (type) {
+            "writer", "actor", "subject-artist" -> source.credits.firstOrNull { it.personId == identifier }?.displayName
+            "topic" -> source.specificTopics[identifier]
+            else -> null
+        }
         return MediaRelationEvidence(relation, identifier, humanName, source.memberId, candidate.memberId)
     }
 }
