@@ -66,6 +66,8 @@ internal fun DetailsCollections(
             CollectionSuggestionControls(scope, originalName, registry, revision,
                 DetailCopyOwner(editOwner.generation, canEdit)) { name -> suggested = name }
         }
+        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && localRegistration != null && editOwner != null)
+            EarlierLocalMemberships(infoHash, localRegistration, store, canEdit)
         TransferCollectionEditor(infoHash, displayName, scope, store, known, title = "Collections",
             suggestedName = suggested, onSuggestionOpened = { suggested = null }, canEdit = canEdit) {
             coroutines.launch {

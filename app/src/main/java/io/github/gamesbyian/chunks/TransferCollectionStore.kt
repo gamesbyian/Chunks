@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 
 /**
@@ -56,6 +57,30 @@ internal class TransferCollectionStore(context: Context) {
         if (!authorized()) return@synchronized false
         if (updated == original) return@synchronized true
         commit(mapOf(key to updated))
+    }
+
+    internal data class EarlierMemberships(
+        val owner: LocalVerifiedInfohashes, val earlier: List<String>, val existing: List<String>
+    ) {
+        val available = earlier.filterNot { name -> existing.any { it.equals(name, ignoreCase = true) } }
+        override fun toString() = "Earlier Local collections"
+    }
+
+    fun earlierMemberships(owner: LocalVerifiedInfohashes): EarlierMemberships? = synchronized(editLock) {
+        val v1 = owner.identity.v1 ?: return@synchronized null
+        if (owner.identity.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val prior = observeForEdit(LOCAL_ENGINE_SCOPE, v1)
+        val active = observeForEdit(LOCAL_ENGINE_SCOPE, owner.identity.encode())
+        if (prior.writeUnverified || active.writeUnverified ||
+            active.names.size >= CollectionMembershipRules.MAX_PER_TRANSFER) return@synchronized null
+        EarlierMemberships(owner, prior.names, active.names).takeIf { it.available.isNotEmpty() }
+    }
+
+    fun copyMembership(review: EarlierMemberships, owner: LocalVerifiedInfohashes, name: String,
+                       authorized: () -> Boolean): Boolean = synchronized(editLock) {
+        if (owner != review.owner || name !in review.available || earlierMemberships(owner) != review)
+            return@synchronized false
+        placeAfterCompletion(owner.identity.encode(), name, authorized)
     }
 
     /** Keep manual edits ordered with this one locally reviewed, additive membership change. */
