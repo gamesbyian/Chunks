@@ -83,7 +83,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
 
     var includeName by remember(review) { mutableStateOf(review?.first?.canIncludeName == true) }
 
-    fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null) {
+    fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false) {
         val (source, destination) = review ?: return
         if (busy || !startCurrent()) return
         if (earlier != null && history?.drop(page * 5)?.take(5)?.containsAll(earlier) != true) return
@@ -100,7 +100,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         (earlier == null || foreground == TransferPrivacyRuntime.lifecycleRevision) &&
                         LocalMutationFence.revision.isCurrent(revision)
                     if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
-                    else if (earlier != null) LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, ::active)
+                    else if (earlier != null) LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, compareLocal, ::active)
                     else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, sendName, ::active)
                     else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
                 }
@@ -232,6 +232,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     DeliveryChecksums(displayed, !busy) {
                         startCurrent() && history === records && engine() === source.engine &&
                             records.drop(page * 5).take(5) == displayed
+                    }
+                    if (displayed.isNotEmpty()) {
+                        Text("Check the Local file against the torrent first, then compare that reading and each shown WebDAV copy with its receipt. Downloads up to ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
+                        OutlinedButton(onClick = { run(false, displayed, compareLocal = true) }, enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare Local with WebDAV history on this page") }
                     }
                     if (displayed.size > 1) {
                         Text("Check each shown copy once against its receipt. Downloads up to ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
