@@ -1049,8 +1049,8 @@ class TransferMediaController(
         val f = flow(key) ?: return
         val shallowFirst = compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }
         val audio = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }.minWithOrNull(shallowFirst)
-        // A comic archive, then an EPUB, then a Matroska video's attached cover, only when there is no audio to read.
-        val candidate = audio ?: listOf("cbz", "epub", "mkv").firstNotNullOfOrNull { ext ->
+        // A comic archive, then an EPUB, then a video's attached cover (Matroska, then M4V), only when there is no audio to read.
+        val candidate = audio ?: listOf("cbz", "epub", "mkv", "m4v").firstNotNullOfOrNull { ext ->
             files.filter { it.path.substringAfterLast('.').lowercase() == ext }.minWithOrNull(shallowFirst) } ?: return
         val ext = candidate.path.substringAfterLast('.').lowercase()
         scope.launch(lookupDispatcher) {
@@ -1059,6 +1059,10 @@ class TransferMediaController(
                     audio != null -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)
                     ext == "cbz" -> io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
                     ext == "epub" -> io.github.gamesbyian.chunks.media.inspection.EpubReader.read(it)
+                    // A video's tags are not an album identity: keep only its title and cover.
+                    ext == "m4v" -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)?.takeIf { t -> t.picture != null }
+                        ?.let { t -> io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags(t.format, title = t.title,
+                            picture = t.picture, pictureMime = t.pictureMime, video = true) }
                     else -> io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader.read(it)
                 } } }.getOrNull()
                 ?: return@launch

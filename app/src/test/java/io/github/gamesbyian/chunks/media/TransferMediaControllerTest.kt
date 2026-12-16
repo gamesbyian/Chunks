@@ -1394,6 +1394,22 @@ class TransferMediaControllerTest {
         assertEquals(LOCAL_PROVIDER, flow.value.artworkSource!!.provider)
     }
 
+    /** ffmpeg-generated M4V (H.264 + PNG `attached_pic`, written as an iTunes `covr` atom, title "Proof Movie"). */
+    @Test fun m4vVideoOffersItsCoverButNeverAnAlbumIdentity() {
+        val bytes = javaClass.classLoader!!.getResource("media-fixtures/embedded/attached-cover.m4v")!!.readBytes()
+        val c = controller()
+        val files = listOf(MediaFileHint("Some.Movie.2008/Some.Movie.2008.m4v", 2_000_000_000))
+        val flow = c.observe(local, "Some.Movie.2008", files)
+        val before = flow.value.recognition
+        c.inspectLocalAudio(local, files) { io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes) }
+        val tags = flow.value.embeddedTags!!
+        assertTrue(tags.video); assertFalse(tags.hasIdentity)
+        assertEquals("image/png", tags.pictureMime)
+        assertEquals("Proof Movie", tags.title)
+        assertEquals("Recognition is unchanged by a video's tags", before.title, flow.value.recognition.title)
+        assertEquals(before.kind, flow.value.recognition.kind)
+    }
+
     @Test fun chosenMovieRuleRequiresKnownYearAndRejectsRemakeAndUndatedTransfer() {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val c = controller()

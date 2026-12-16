@@ -496,7 +496,7 @@ fun MediaIdentifyPanel(
             }
             if (state.embeddedTags?.picture != null && onUseEmbeddedArt != null)
                 OutlinedButton(onClick = onUseEmbeddedArt, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(when (state.embeddedTags?.format) {
+                    Text(if (state.embeddedTags?.video == true) "Use the video's attached cover" else when (state.embeddedTags?.format) {
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO -> "Use the comic's cover page"
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB -> "Use the book's cover"
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MATROSKA -> "Use the video's attached cover"
