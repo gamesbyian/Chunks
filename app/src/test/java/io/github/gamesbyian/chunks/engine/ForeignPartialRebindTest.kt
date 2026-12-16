@@ -14,6 +14,39 @@ class ForeignPartialRebindTest {
     private fun found(root: File, vararg declared: String) =
         (S.scan(root, declared.toList()) as S.Result.Found).candidates
 
+    @Test fun cancellationRestoresEverySafeNameThroughTheLastRename() {
+        for (stopAt in 0..2) {
+            val root = tmp.newFolder()
+            put(root, "a.part", "AAA")
+            put(root, "b.part", "BBB")
+            val result = R.adopt(root, found(root, "a", "b")) {
+                listOf("a", "b").count { File(root, it).exists() } == stopAt
+            } as R.Result.Refused
+            assertTrue(result.problem.contains("cancelled"))
+            assertTrue(result.rolledBack)
+            assertEquals("AAA", File(root, "a.part").readText())
+            assertEquals("BBB", File(root, "b.part").readText())
+            assertEquals(setOf("a.part", "b.part"), root.list()!!.toSet())
+        }
+    }
+
+    @Test fun lateCancellationLeavesAnOccupiedNameIntactAndReportsIncompleteRollback() {
+        val root = tmp.newFolder()
+        put(root, "a.part", "AAA")
+        put(root, "b.part", "BBB")
+        val result = R.adopt(root, found(root, "a", "b")) {
+            if (File(root, "a").exists() && File(root, "b").exists()) {
+                put(root, "a.part", "someone else")
+                true
+            } else false
+        } as R.Result.Refused
+        assertFalse(result.rolledBack)
+        assertEquals("someone else", File(root, "a.part").readText())
+        assertEquals("AAA", File(root, "a").readText())
+        assertEquals("BBB", File(root, "b.part").readText())
+        assertFalse(File(root, "b").exists())
+    }
+
     @Test fun sameSizeReplacementCannotInheritReviewOrUndo() {
         val root = tmp.newFolder()
         val partial = File(root, "a.bin.part")

@@ -73,6 +73,8 @@ rTorrent 0.9.8 exposes getters only for `protocol.pex`, `throttle.max_peers.norm
 
 **Download defaults (Transmission, qBittorrent, Deluge; 2026-12-02).** This is the fifth family on `ClientSettingEdit`. The editable switches are paused start for new transfers, whole-transfer disk reservation and the unfinished-file suffix. The default folder and the secondary folder (incomplete or move-on-completion) are shown read-only, because writing a folder needs a reviewed Place check first. Chunks sends an explicit Start choice with every Add, so the client's paused-start default affects only transfers added from elsewhere, and the screen says so.
 
+**Transfer download defaults** copies only reported switches for the same client family. Compare paused start, disk reservation, unfinished-file suffix and queue placement where supported. Review and apply one difference at a time. Neither folder, the account nor its credentials enter the portable format. The [qBittorrent suffix switch](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/base/bittorrent/sessionimpl.cpp#L769-L778) can immediately rename existing incomplete files across the client. The confirmation discloses this before either a manual or imported change.
+
 | Client | Native keys |
 | --- | --- |
 | Transmission 4.0.5 | `start-added-torrents` (inverted), `rename-partial-files`; folders `download-dir`, `incomplete-dir(-enabled)`. Preallocation is not offered. |

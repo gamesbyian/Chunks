@@ -29,6 +29,9 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
         ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
+        TRANSMISSION_DOWNLOADS("transmission-downloads", "Transmission download defaults"),
+        QBITTORRENT_DOWNLOADS("qbittorrent-downloads", "qBittorrent download defaults"),
+        DELUGE_DOWNLOADS("deluge-downloads", "Deluge download defaults"),
         TRANSMISSION_SCHEDULE("transmission-schedule", "Transmission speed schedule"),
         QBITTORRENT_SCHEDULE("qbittorrent-schedule", "qBittorrent speed schedule"),
         TRANSMISSION_DISK("transmission-disk", "Transmission disk and cache"),
@@ -57,6 +60,11 @@ internal object PortableNativeSettings {
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
     private fun fields(client: Client): Map<String, Field> = when (client) {
+        Client.TRANSMISSION_DOWNLOADS, Client.QBITTORRENT_DOWNLOADS, Client.DELUGE_DOWNLOADS ->
+            PortableDownloadSettings.fields(client).associate { field ->
+                field.name.lowercase() to Field(downloadsFieldName(field),
+                    { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
+            }
         Client.TRANSMISSION_SCHEDULE, Client.QBITTORRENT_SCHEDULE -> mapOf(
             "enabled" to Field("Speed schedule", { it in 0L..1L }, { if (it == 1L) "On" else "Off" }),
             "start" to Field("Start time", { it in 0L..1439L }, { scheduleTime(it.toInt()) }),

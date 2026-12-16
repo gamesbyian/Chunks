@@ -120,9 +120,7 @@ internal fun QBittorrentRunControl(
                 dispatch(operation, change)
             }
         }
-        if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent) { change ->
-            dispatch(ProtocolOperationKind.QBITTORRENT_PRIORITY, change)
-        }
+        if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
     }
 }
 
@@ -130,7 +128,7 @@ internal fun QBittorrentRunControl(
 private fun ReportedPriorityControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity,
     enabled: Boolean, document: QBittorrentClient.RunDocument?, ownerCurrent: () -> Boolean,
-    submit: (suspend () -> ClientOperationOutcome) -> Unit
+    submit: (ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val latest = remember(document, profile, registration) { ownerCurrent }
@@ -145,7 +143,7 @@ private fun ReportedPriorityControl(
     if (shown == null) {
         val source = if (document == null) "the private export" else "the matching document"
         Text("Review file priorities on ${profile.label}. Chunks checks the file list twice against $source. " +
-            "Every file must be selected. Changing priority keeps the job stopped.")
+            "Priority edits keep the job stopped. To start with some files skipped, review the selection here.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!latest() || reading) return@OutlinedButton
             val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
@@ -164,7 +162,7 @@ private fun ReportedPriorityControl(
                 } finally { reading = false }
             }
         }) { Text(if (reading) "Checking files…" else "Review file priorities") }
-        if (failed) Text("Could not verify a stopped transfer with all files selected. Check the job in qBittorrent.")
+        if (failed) Text("Could not verify the stopped file list. Check the job in qBittorrent.")
         return
     }
     var index by remember(shown) { mutableIntStateOf(0) }
@@ -175,19 +173,65 @@ private fun ReportedPriorityControl(
     OutlinedButton(enabled = index > 0, modifier = touch, onClick = { if (index > 0) index-- }) { Text("Previous file") }
     OutlinedButton(enabled = index < shown.files.lastIndex, modifier = touch,
         onClick = { if (index < shown.files.lastIndex) index++ }) { Text("Next file") }
+    fun valid() = enabled && review === shown && latest() && RemoteCredentialLock.current(credentials) &&
+        policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    val wanted = shown.files.count { shown.priority(it.index) != WantedPriority.SKIP }
+    if (shown.canSelect) Text("Keep at least one file selected. Skip changes the file priority. " +
+        "On Start, qBittorrent can still allocate space for skipped files.")
+    else if (shown.startSelected != null) Text("Resume keeps these file choices. You can still change the priority of wanted files.")
+    else if (shown.files.size > 1) Text("Changing which files download requires a stopped job before the first download. " +
+        "Preallocation, the incomplete suffix and separate incomplete and unwanted folders must be off. " +
+        "If the selection cannot be verified, check it in qBittorrent.")
     for (target in WantedPriority.entries) {
-        if (target == priority) continue
+        if (target == priority || target == WantedPriority.SKIP && (wanted <= 1 || !shown.canSelect) ||
+            priority == WantedPriority.SKIP && !shown.canSelect) continue
         OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-            if (review !== shown || index != file.index || !latest() || !RemoteCredentialLock.current(credentials) ||
-                policy != TransferPrivacyPolicyStore.revision || lifecycle != TransferPrivacyRuntime.lifecycleRevision) {
+            if (!valid() || index != file.index) {
                 review = null
                 return@OutlinedButton
             }
             review = null
-            submit { shown.set(file.index, target) }
-        }) { Text("Set this file to ${target.label}") }
+            submit(ProtocolOperationKind.QBITTORRENT_PRIORITY) { shown.set(file.index, target) }
+        }) { Text(if (target == WantedPriority.SKIP) "Skip this file" else "Set this file to ${target.label}") }
+    }
+    val start = shown.startSelected
+    if (start != null) SelectedFileStart(shown, profile.label, registration.place, enabled) {
+        if (valid()) {
+            review = null
+            submit(ProtocolOperationKind.QBITTORRENT_START, start)
+        }
     }
     OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Close file review") }
+}
+
+@Composable
+internal fun SelectedFileStart(
+    review: QBittorrentClient.PriorityReview, label: String, place: String, enabled: Boolean, confirm: () -> Unit
+) {
+    val action = if (review.partialBytes != null) "Resume" else "Start"
+    var expanded by remember(review) { mutableStateOf(false) }
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (!expanded) {
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = { expanded = true }) {
+            Text("Review selected files before $action")
+        }
+        return
+    }
+    Text("$action on $label · $place")
+    review.partialBytes?.let { Text("qBittorrent reports $it bytes completed. Check the existing files on that client first.") }
+    for (file in review.files) {
+        val choice = if (review.priority(file.index) == WantedPriority.SKIP) "Skip" else "Download"
+        Text("$choice · ${file.path} · ${file.sizeBytes} bytes")
+    }
+    Text("$action can download and share data. Skipped files can still appear on disk at full size. " +
+        "Check the destination first. Queueing must be off.")
+    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+        if (expanded) {
+            expanded = false
+            confirm()
+        }
+    }) { Text("$action with this selection") }
+    OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel selection review") }
 }
 
 @Composable

@@ -70,6 +70,7 @@ internal fun UniversalAddSourceSection(
     // A web link is a different source: fetched only on request, then reviewed as a .torrent.
     val linkCheck = sourceLink ?: remember(text) { TorrentLinkCheck.inspect(text) }
     val isLink = linkCheck !is TorrentLinkCheck.NotALink
+    val browserInput = localDraft && onBrowserDefinition != null && isBrowserPeerInput(text)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(UniversalAddSourceText.HEADING, style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
@@ -79,7 +80,7 @@ internal fun UniversalAddSourceSection(
             enabled = enabled,
             label = { Text(UniversalAddSourceText.FIELD_LABEL) },
             singleLine = true,
-            isError = textIsSelectedSource && (if (isLink) linkCheck is TorrentLinkCheck.Problem
+            isError = textIsSelectedSource && !browserInput && (if (isLink) linkCheck is TorrentLinkCheck.Problem
                 else reportedTopics == null && magnetCheck is MagnetDraftCheck.Problem),
             // Autocorrect must never rewrite a magnet's hash or trackers.
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -97,12 +98,12 @@ internal fun UniversalAddSourceSection(
                 .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
             icon = R.drawable.chunks_ic_add_torrent, stacked = false)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PasteMagnetButton(enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
+            PasteMagnetButton(localDraft = localDraft, enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
             QrAddSourceButton(
                 enabled = enabled && !readingTorrent && !linkFetching,
                 captureSource = captureQrSource,
                 localDraft = localDraft,
-                onBrowserDefinition = onBrowserDefinition,
+                onBrowserDefinition = onBrowserDefinition.takeIf { text.isBlank() },
                 onUseLink = onTextChange
             )
             if (onDiscover != null) OutlinedButton(onClick = onDiscover,
@@ -111,8 +112,11 @@ internal fun UniversalAddSourceSection(
                 Text("Discover torrents")
             }
         }
+        if (localDraft && onBrowserDefinition != null && (browserInput || text.isBlank())) {
+            androidx.compose.runtime.key(text) { PasteBrowserDefinition(text, onBrowserDefinition) }
+        }
         belowField()
-        if (textIsSelectedSource) {
+        if (textIsSelectedSource && !browserInput) {
             if (isLink) TorrentLinkPanel(linkCheck, fetching = linkFetching, enabled = enabled,
                 onFetch = onFetchLink)
             else if (reportedTopics != null) {
