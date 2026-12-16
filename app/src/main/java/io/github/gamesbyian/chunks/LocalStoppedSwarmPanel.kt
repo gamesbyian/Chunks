@@ -391,7 +391,7 @@ private fun MetadataSourceSearch(
                 val files = if (target == null) LocalStoppedSwarmReview.metadataChoices(engine, observation, ::valid)
                     ?: return@withContext null else emptyList()
                 if (files.isNotEmpty()) files to null
-                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, source.takeIf { it.isNotEmpty() }, ::valid)
+                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, source.takeIf { it.isNotEmpty() }, current = ::valid)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -427,9 +427,50 @@ private fun MetadataSourceSearch(
         Text(if (matches.first().inProgressPieces == null) "Current block activity is unavailable."
             else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
     }
-    matches.orEmpty().forEach { hint ->
-        val source = hint.source
-        Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
+    if (!matches.isNullOrEmpty()) key(matches, request, member) {
+        SourceByteChecks(matches, observation, engine, target, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
+}
+
+@Composable
+private fun SourceByteChecks(
+    matches: List<LocalStoppedSwarmReview.Suggestion>,
+    observation: UnifiedTransferObservation,
+    engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    target: LocalTransferFile?,
+    current: () -> Boolean
+) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    val allowed by rememberUpdatedState(current)
+    var checking by remember { mutableStateOf<LocalStoppedSwarmReview.Job?>(null) }
+    var report by remember { mutableStateOf<String?>(null) }
+    val selected = checking
+    if (selected != null) LaunchedEffect(selected) {
+        val confirmed = withContext(Dispatchers.IO) {
+            val task = currentCoroutineContext()
+            try {
+                LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, verify = selected) {
+                    task.isActive && allowed()
+                }?.singleOrNull()
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        if (allowed() && checking == selected) {
+            report = if (confirmed == null) "Could not confirm matching bytes. Refresh the search and check both jobs."
+                else "Checked ${selected.member?.path ?: selected.name} (${selected.key.storedIdentity()}) · ${confirmed.bytes} bytes matched missing destination pieces at check time. No destination data was read or written."
+            checking = null
+        }
+    }
+    report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    matches.forEach { hint ->
+        val source = hint.source
+        Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
+        if (source.size <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+            if (selected == source) OutlinedButton({ checking = null }, touch) { Text("Cancel byte check") }
+            else OutlinedButton({ report = null; checking = source }, touch, enabled = selected == null) {
+                Text("Read and verify ${source.readSize} source bytes")
+            }
+        }
+    }
 }
