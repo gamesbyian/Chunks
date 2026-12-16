@@ -34,6 +34,8 @@ In Discover, select the indexers allowed to receive your search words. **Remembe
 
 For a supported completed Local transfer, choose **Deliver to WebDAV**. Enter the HTTPS collection address ending in a slash and its own sign-in. **Review destination** sends that sign-in to the collection. Check the file, account and destination before choosing **Create WebDAV copy**. Each copy has a unique suffix. The original remains available for seeding.
 
+For a folder, choose one eligible direct file up to 8 MiB. Chunks checks the selected file against its own v2 or hybrid hashes. For a v1 folder, every file must be wanted and complete, with at most 32 direct files and no padding. The chosen file must start at a piece boundary and end on a boundary or at the end of the torrent. Files sharing a piece with a neighbor stay unavailable.
+
 If submission is uncertain, return to the same file, account and folder and choose **Check a prior delivery**. This checks for the saved copy without uploading again. For a previously verified delivery, choose **Show previously verified copies**. Recheck one file or up to five shown on the current page. The byte total shown is the download budget. A changed version or a missing response requires investigation. Rechecking cannot replace or delete anything.
 
 ## Storage copy and optional synchronization UX

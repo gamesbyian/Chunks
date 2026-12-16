@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.LibraryCopyFile
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
@@ -84,15 +85,48 @@ internal object LocalWebDavDelivery {
                 Source(engine, current, root, it, null, pieces, source.files)
             }
         }
-        if (root != save) return emptyList()
-        val file = source.files.singleOrNull()?.takeIf(::eligible) ?: return emptyList()
         val definition = engine.exportTorrentFile(current.infoHash) ?: return emptyList()
         val proof = TorrentMetainfoReader.infoOnlyCopy(definition).bytes
         val definitionPreview = TorrentMetainfoReader.preview(proof)
-        if (definitionPreview.infoHashV1 != current.infoHash || definitionPreview.files.isNotEmpty() ||
-            definitionPreview.name != file.outputPath || definitionPreview.sizeBytes != file.sizeBytes) return emptyList()
+        if (definitionPreview.infoHashV1 != current.infoHash || !engine.registrationCurrent(current)) return emptyList()
+        if (root != save) {
+            if (!safeFolder(save, root) || !v1Roster(definitionPreview, root, source.files)) return emptyList()
+            return source.files.filter { eligible(it) && firstPiece(definitionPreview, it, root) != null }.map {
+                Source(engine, current, root, it, proof, inventory = source.files)
+            }
+        }
+        val file = source.files.singleOrNull()?.takeIf(::eligible) ?: return emptyList()
+        if (definitionPreview.files.isNotEmpty() || definitionPreview.name != file.outputPath ||
+            definitionPreview.sizeBytes != file.sizeBytes) return emptyList()
         listOf(Source(engine, current, root, file, proof))
     }.getOrDefault(emptyList())
+
+    /** V1 file offsets include every preceding byte. Require the entire non-padded wanted layout in order. */
+    private fun v1Roster(preview: TorrentMetainfoPreview, root: File, files: List<LibraryCopyFile>): Boolean =
+        preview.name == root.name && files.size in 1..32 && preview.files.size == files.size &&
+            files.map { it.outputPath.lowercase() }.distinct().size == files.size &&
+            files.indices.all { index ->
+                val declared = preview.files[index]
+                val file = files[index]
+                !declared.padding && declared.sizeBytes > 0 && declared.sizeBytes == file.sizeBytes &&
+                    localName(file.outputPath) && file.source == File(root, file.outputPath) &&
+                    declared.path == root.name + "/" + file.outputPath
+            }
+
+    /** Never read adjacent files to fill a shared piece. Only the final torrent piece may be short. */
+    private fun firstPiece(preview: TorrentMetainfoPreview, file: LibraryCopyFile, root: File): Int? {
+        var offset = 0L
+        for (declared in preview.files) {
+            if (declared.path == root.name + "/" + file.outputPath) {
+                val end = offset + declared.sizeBytes
+                if (offset % preview.pieceLength != 0L ||
+                    (end != preview.sizeBytes && end % preview.pieceLength != 0L)) return null
+                return (offset / preview.pieceLength).toInt()
+            }
+            offset += declared.sizeBytes
+        }
+        return null
+    }
 
     private fun safeFolder(save: File, root: File) = root.parentFile == save && localName(root.name) &&
         Files.isDirectory(save.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -173,7 +207,7 @@ internal object LocalWebDavDelivery {
     }
 
     private fun ready(status: LocalTransferStatus, expected: LocalTransferStatus): Boolean =
-        expected.nativeReviewToken.isNotBlank() && status.infoHash == expected.infoHash &&
+        !expected.identityUnresolved && !status.identityUnresolved && expected.nativeReviewToken.isNotBlank() && status.infoHash == expected.infoHash &&
             status.nativeReviewToken == expected.nativeReviewToken && status.savePath == expected.savePath &&
             status.verifiedV2Identity == expected.verifiedV2Identity &&
             status.metadataKnown && status.error == null && status.progressPpm == 1_000_000 &&
@@ -186,7 +220,8 @@ internal object LocalWebDavDelivery {
         val save = File(latest.savePath)
         return observed.sourceRoot == source.root && observed.files == source.inventory &&
             source.file in observed.files && (source.root == save ||
-                safeFolder(save, source.root) && observed.proof?.member(source.file.source) != null)
+                safeFolder(save, source.root) && (if (latest.verifiedV2Identity == null) source.proof != null
+                    else observed.proof?.member(source.file.source) != null))
     }
 
     private fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {
@@ -210,10 +245,21 @@ internal object LocalWebDavDelivery {
         val proof = source.proof ?: return false
         val pieceHashes = TorrentMetainfoReader.v1PieceHashes(proof)
         val preview = TorrentMetainfoReader.preview(proof)
+        if (preview.infoHashV1 != source.transfer.infoHash || sha256(captured.captured) != captured.sha256) return false
+        val first = if (preview.files.isEmpty()) {
+            if (source.memberPath != preview.name || source.size != preview.sizeBytes) return false
+            0
+        } else {
+            if (source.file !in source.inventory || !v1Roster(preview, source.root, source.inventory)) return false
+            firstPiece(preview, source.file, source.root) ?: return false
+        }
         val sha = MessageDigest.getInstance("SHA-1")
-        for (index in 0 until pieceHashes.size / 20) {
+        val countPieces = (1 + (source.size - 1) / preview.pieceLength).toInt()
+        if (first < 0 || countPieces > pieceHashes.size / 20 - first) return false
+        for (relative in 0 until countPieces) {
             if (!current()) return false
-            val from = index.toLong() * preview.pieceLength
+            val index = first + relative
+            val from = relative.toLong() * preview.pieceLength
             val count = minOf(preview.pieceLength, source.size - from).toInt()
             sha.update(captured.captured, from.toInt(), count)
             if (!MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(index * 20, (index + 1) * 20))) return false
