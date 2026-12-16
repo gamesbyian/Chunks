@@ -5328,6 +5328,49 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** The shared client accepts only v1 keys. Commit one native vector including untouched padding. */
+    internal fun applyClientPriorities(
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>
+    ): LocalFileBatchOutcome {
+        val key = normal(infoHash)
+        val stale = LocalFileBatchOutcome.STALE_REVIEW
+        val owner = reviewed.firstOrNull()?.registration ?: return stale
+        if (owner.identity != TorrentIdentity(key, null)) return stale
+        val handle: TorrentHandle
+        val desired: Array<Priority>
+        synchronized(this) {
+            handle = handles[key]?.takeIf { it.isValid } ?: return LocalFileBatchOutcome.NOT_FOUND
+            val current = readNativeFilePriorities(key, handle, 10_000) ?: return stale
+            if (current.files != reviewed.map { it.copy(doneBytes = 0L) } ||
+                !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
+                checkedPayloadReservations.isRebinding(key)) return stale
+            if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
+            if (changes.values.any { it != 0 } && checkedPriorityMutationProblem(key, handle) != null) return stale
+            desired = current.values.copyOf()
+            for ((index, value) in changes) desired[index] = when (value) {
+                0 -> Priority.IGNORE
+                1 -> Priority.LOW
+                4 -> Priority.DEFAULT
+                7 -> Priority.TOP_PRIORITY
+                else -> return stale
+            }
+            if (reviewedPriorities(key, handle, owner)?.contentEquals(current.values) != true) return stale
+            try { handle.prioritizeFiles(desired) }
+            catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
+        }
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (true) {
+            val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
+            if (actual.contentEquals(desired)) return confirmManualPriorities(key, handle, owner, desired, true)
+            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
+            try { Thread.sleep(25) }
+            catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return LocalFileBatchOutcome.UNCERTAIN
+            }
+        }
+    }
+
     /**
      * Change one already-selected file's native piece scheduling priority.
      * The full reviewed file identity, existing priority and enabled selection
