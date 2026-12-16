@@ -123,7 +123,11 @@ export async function createDefinition(data, name, active = () => true, compact 
   }
   bytes.set([101, 101], bytes.length - 2)
   const plan = await parse(bytes)
+  return { plan, code: toCode(plan) }
+}
+
+export function toCode({ bytes }) {
   let binary = ''
   for (const byte of bytes) binary += String.fromCharCode(byte)
-  return { plan, code: 'chunks-peer-v1:' + btoa(binary) }
+  return 'chunks-peer-v1:' + btoa(binary)
 }

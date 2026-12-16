@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -53,8 +54,15 @@ internal object LocalBep52Restore {
         return SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, archive.metainfoByHash))
     }
 
-    private fun scope(id: TorrentIdentity, target: String, archive: String, folder: File, bytes: ByteArray): String {
-        val place = LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + folder.path)
+    // The key stays stable across Place changes and legacy path-only receipts. Neither
+    // can authorize another Add, and only an exact directory can verify a new receipt.
+    private fun place(folder: File): String? {
+        if (folder.canonicalFile != folder) return null
+        val owner = LocalExclusiveRename.folder(folder.toPath()) ?: return null
+        return LocalSnapshotRestoreFingerprint.of("chunks-place-v2:${owner.device}:${owner.inode}:${folder.path}")
+    }
+
+    private fun scope(id: TorrentIdentity, target: String, archive: String, place: String, bytes: ByteArray): String {
         return "${id.encode()} $target $archive $place ${SnapshotArchiveV1.digest(bytes)}"
     }
 
@@ -82,12 +90,13 @@ internal object LocalBep52Restore {
                      target: String, folder: File, current: () -> Boolean): List<Finding>? {
         if (!group.canInspect || !current() || !target.matches(Regex("[0-9a-f]{64}")) ||
             folder.canonicalFile != folder || !folder.isDirectory) return null
+        val pinned = place(folder) ?: return null
         val digest = archiveDigest(group.archive)
         val checks = group.definitions.map { row ->
             if (!current()) return null
             val bytes = group.archive.originalDefinition(row)
             val key = receiptKey(target, row.identity)
-            val expected = scope(row.identity, target, digest, folder, bytes)
+            val expected = scope(row.identity, target, digest, pinned, bytes)
             val saved = read(key)
             val finding = when (saved) {
                 null -> Finding.ABSENT
@@ -110,7 +119,7 @@ internal object LocalBep52Restore {
             if (inventory(engine) != expected || !current()) return null
             results
         }.takeIf {
-            checks.all { read(it.key) == it.saved } && current()
+            checks.all { read(it.key) == it.saved } && current() && place(folder) == pinned
         }
     }
 
@@ -127,6 +136,7 @@ internal object LocalBep52Restore {
             // Freeze and validate even the last definition before asking for any native registration.
             val frozen = group.archive.metainfoByHash.toMutableMap()
             for (row in rows) frozen[requireNotNull(row.identity.v2)] = group.archive.originalDefinition(row)
+            val pinned = place(folder) ?: return stopped()
             val archive = group.archive.copy(metainfoByHash = frozen)
             val paths = mutableListOf<String>()
             for ((index, row) in rows.withIndex()) {
@@ -144,7 +154,8 @@ internal object LocalBep52Restore {
                 if (!current()) return stopped()
                 val review = Review(archive, row, expected.toList(), group.generation)
                 sending = true
-                val outcome = execute(review, engine, store, target, folder, checkOnly = false, current = current,
+                val outcome = execute(review, engine, store, target, folder, checkOnly = false,
+                    current = { current() && place(folder) == pinned },
                     confirmed = { expected += it })
                 if (outcome != Outcome.VERIFIED) {
                     sending = outcome == Outcome.UNKNOWN
@@ -204,12 +215,13 @@ internal object LocalBep52Restore {
         return try {
             if (!review.eligible || !target.matches(Regex("[0-9a-f]{64}")) ||
                 folder.canonicalFile != folder || !folder.isDirectory) return Outcome.BLOCKED
+            val pinned = place(folder) ?: return Outcome.BLOCKED
             val id = review.row.identity
             val frozen = review.archive.originalDefinition(review.row)
             val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
             if (preview.identity != id || preview.name != review.row.originalName) return Outcome.BLOCKED
             val key = receiptKey(target, id)
-            val scope = scope(id, target, archiveDigest(review.archive), folder, frozen)
+            val scope = scope(id, target, archiveDigest(review.archive), pinned, frozen)
             val pending = "PENDING $scope"
             val settled = "VERIFIED $scope"
             val observed = store.read(key)
@@ -221,6 +233,8 @@ internal object LocalBep52Restore {
                 val added = if (checkOnly) null else {
                     if (!current() || before.any { it.identity?.conflictsWithLocal(id) != false } || !store.compareAndCommit(key, null, pending))
                         return Outcome.BLOCKED
+                    if (store.read(key) != pending || inventory(engine) != before ||
+                        !current() || place(folder) != pinned) return Outcome.UNKNOWN
                     dispatched = true
                     val response = engine.addStoppedChecked(frozen, folder, id)
                     if (response !is LocalAddResult.AddedStopped) return Outcome.UNKNOWN
@@ -231,8 +245,11 @@ internal object LocalBep52Restore {
                 val after = inventory(engine) ?: return Outcome.UNKNOWN
                 if (added != null && observedRow.registration != added ||
                     after != before + observedRow || !engine.registrationStillStopped(row) ||
-                    checkOnly && !current()) return Outcome.UNKNOWN
+                    place(folder) != pinned || checkOnly && !current()) return Outcome.UNKNOWN
                 if (!checkOnly && !store.compareAndCommit(key, pending, settled)) return Outcome.UNKNOWN
+                if (store.read(key) != (if (checkOnly) observed else settled) ||
+                    !engine.registrationStillStopped(row) || inventory(engine) != after ||
+                    checkOnly && !current() || place(folder) != pinned) return Outcome.UNKNOWN
                 confirmed(observedRow)
                 Outcome.VERIFIED
             }

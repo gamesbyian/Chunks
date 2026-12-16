@@ -427,6 +427,11 @@ internal object LocalCompletionNotices {
         true
     }
 
+    fun withdraw(context: Context) {
+        try { context.getSystemService(NotificationManager::class.java).cancel(NOTICE_ID) }
+        catch (_: RuntimeException) { /* Withdrawal failure cannot prevent locking. */ }
+    }
+
     fun allowed(context: Context): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
@@ -452,15 +457,16 @@ internal object LocalCompletionNotices {
                 val open = PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                context.getSystemService(NotificationManager::class.java).notify(NOTICE_ID,
-                    Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+                val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
                         .setContentTitle("Chunks download finished")
                         .setContentText(if (count == 1) "The selected files finished downloading."
                             else "$count watched downloads finished.")
                         .setSmallIcon(android.R.drawable.stat_sys_download_done)
                         .setVisibility(Notification.VISIBILITY_SECRET)
-                        .setContentIntent(open).setAutoCancel(true).build())
-                true
+                        .setContentIntent(open).setAutoCancel(true).build()
+                TransferPrivacyPolicyStore(context).postIfLocalVisible {
+                    context.getSystemService(NotificationManager::class.java).notify(NOTICE_ID, notification)
+                }
             } catch (_: RuntimeException) { false }
         }
         publishHistory(context)
@@ -509,6 +515,7 @@ internal fun LocalCompletionNoticePanel(
     var checkedConditions by remember(view, review, requireCharging, requireUnmetered, requireWifi, batteryText, effectiveMatch) {
         mutableStateOf<List<String>?>(null)
     }
+    var blocked by remember(view) { mutableStateOf(false) }
     var notice by remember(view) { mutableStateOf<String?>(null) }
     val outcome = outcomes[key]
     if (outcome == null && !canWatch) return
@@ -529,6 +536,7 @@ internal fun LocalCompletionNoticePanel(
             ) {
                 if (pending) return
                 pending = true
+                blocked = false
                 notice = null
                 checkedConditions = null
                 scope.launch {
@@ -545,6 +553,7 @@ internal fun LocalCompletionNoticePanel(
                             !allowed || TransferPrivacyPolicyStore.revision != privacyRevision ||
                                 !LocalCompletionNotices.allowed(context) -> {
                                 review = null
+                                blocked = LocalCompletionNotices.activityVisible(context)
                                 "Completion notices need Android notifications and visible transfer activity."
                             }
                             !latestWatchable || latestView !== view || selection == null ||
@@ -681,6 +690,17 @@ internal fun LocalCompletionNoticePanel(
         }
     }
     notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (blocked && canWatch && outcome != LocalCompletionWatches.Outcome.WATCHING) {
+        val host = LocalContext.current
+        OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            val channel = runCatching {
+                val manager = host.getSystemService(NotificationManager::class.java)
+                LocalEngineService.CHANNEL_ID.takeIf { manager.areNotificationsEnabled() &&
+                    manager.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE }
+            }.getOrNull()
+            notice = openNotificationSettings(host, channel) ?: "Review this download again after checking Android settings."
+        }) { Text("Open completion notification settings") }
+    }
 }
 
 internal val LocalCompletionWatches.Outcome.description get() = when (this) {
