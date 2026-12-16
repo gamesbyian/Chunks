@@ -18,9 +18,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal fun browserPeerDraft(text: String): PendingLocalAdd? {
-    if (text.length !in 16..140_000 || !text.startsWith("chunks-peer-v1:")) return null
+    if (text.length !in 16..140_000) return null
     return try {
-        val encoded = text.substringAfter(':')
+        // A browser link is an envelope only. Never fetch it or keep the host with the draft.
+        val code = if (text.startsWith("https://") && text.length <= 2048) {
+            val link = java.net.URI.create(text)
+            val host = link.host ?: return null
+            if (host != host.lowercase() || '%' in host) return null
+            val port = when (link.port) {
+                -1 -> ""
+                443 -> return null
+                in 1..65535 -> ":${link.port}"
+                else -> return null
+            }
+            val fragment = link.rawFragment ?: return null
+            if (text != "https://$host$port/#$fragment") return null
+            fragment
+        } else text
+        if (!code.startsWith("chunks-peer-v1:")) return null
+        val encoded = code.substringAfter(':')
         val bytes = Base64.getDecoder().decode(encoded)
         if (Base64.getEncoder().encodeToString(bytes) != encoded) return null
         PendingLocalAdd(TorrentMetainfoReader.browserDefinition(bytes), bytes)
@@ -59,6 +75,6 @@ internal fun PasteBrowserDefinition(onReview: (PendingLocalAdd) -> Unit) {
                 if (draft == null) failed = true else latest(draft)
             }
         }
-    }) { Text(if (busy) "Checking browser code…" else "Paste browser peer code") }
-    if (failed) Text("Copy one complete public browser peer code for a single file up to 64 MiB.")
+    }) { Text(if (busy) "Checking browser code…" else "Paste browser peer code or link") }
+    if (failed) Text("Copy one public browser code or definition link for a single file up to 64 MiB. The site is never opened.")
 }

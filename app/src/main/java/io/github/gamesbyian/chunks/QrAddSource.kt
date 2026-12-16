@@ -94,7 +94,8 @@ internal object QrAddDecoder {
         if (codes.size != 1) return QrAddSource.MultipleCodes
 
         val text = codes.single().text.trim()
-        if (localDraft && text.startsWith("chunks-peer-v1:")) {
+        if (text.startsWith("chunks-peer-v1:") || text.substringAfter('#', "").startsWith("chunks-peer-v1:")) {
+            if (!localDraft) return QrAddSource.UnsupportedLink
             val draft = browserPeerDraft(text) ?: return QrAddSource.UnsupportedLink
             return QrAddSource.BrowserDefinition(draft)
         }

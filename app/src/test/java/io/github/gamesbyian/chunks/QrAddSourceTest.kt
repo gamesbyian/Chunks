@@ -36,6 +36,10 @@ class QrAddSourceTest {
 
     @Test fun onlyAnExplicitLocalScanCanStageTheExactBrowserDefinition() {
         val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
+        val link = image("https://peer.example/#$code")
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(link, edge, edge))
+        val linked = QrAddDecoder.read(link, edge, edge, true) as QrAddSource.BrowserDefinition
+        assertEquals("01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58", linked.draft.preview.expectedHash)
         val pixels = image(code)
         assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(pixels, edge, edge))
         val decoded = QrAddDecoder.read(pixels, edge, edge, localDraft = true) as QrAddSource.BrowserDefinition
