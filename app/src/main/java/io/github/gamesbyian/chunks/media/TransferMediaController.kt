@@ -741,7 +741,7 @@ class TransferMediaController(
             // The poster role travels only by explicit choice, and only where that exact image is valid for the target.
             val posterUrl = sourceAssignment.userPosterUrl?.takeIf { includePoster }
             val series = chosen.copy(episodeTitle = null, overview = if (chosen.kind == MediaKind.TV_EPISODE) null else chosen.overview,
-                artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER })
+                artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER }, creatorRefs = showLevelCreators(chosen))
             val batch = mutableListOf<Pair<MutableStateFlow<TransferMediaUiState>, TransferMediaAssignment>>()
             for (t in targets.distinct()) {
                 if (t == source) continue
@@ -805,13 +805,17 @@ class TransferMediaController(
             val ruleYear = if (family == "movie") m.year else r.year
             val season = r.season?.takeIf { seasonOnly && family == "tv" }
             if (seasonOnly && season == null) return@launch
-            val series = m.copy(episodeTitle = null, episode = null,
+            val series = m.copy(episodeTitle = null, episode = null, creatorRefs = showLevelCreators(m),
                 artwork = m.artwork.filter { it.role != ArtworkRole.BANNER && (it.season == null || (season != null && it.season == season)) })
             val poster = a.userPosterUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.POSTER && it.url == u } }
             val id = "$family|$title|${ruleYear ?: ""}" + (season?.let { "|s$it" } ?: "")
             ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster))
         }
     }
+
+    /** Episode-specific credits never travel to other episodes, seasons or future arrivals. */
+    private fun showLevelCreators(m: MediaCandidate) =
+        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") } else m.creatorRefs
 
     fun rules(): List<MediaAssignmentRule> = ruleStore.all()
     fun removeRule(id: String) { scope.launch(lookupDispatcher) { ruleStore.remove(id) } }

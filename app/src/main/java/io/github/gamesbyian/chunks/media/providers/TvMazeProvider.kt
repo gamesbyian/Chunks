@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -46,7 +47,9 @@ class TvMazeProvider : MediaMetadataProvider {
             if (failure != null || json == null) return candidate
             val name = json["name"]?.string ?: return candidate
             val still = image(json["image"], ArtworkRole.BANNER)
-            return candidate.copy(kind = MediaKind.TV_EPISODE, season = json["season"]?.int ?: season,
+            val writers = json["id"]?.long?.let { writers(it, http) } ?: emptyList()
+            return candidate.copy(creatorRefs = (writers + candidate.creatorRefs).distinctBy { it.id },
+                kind = MediaKind.TV_EPISODE, season = json["season"]?.int ?: season,
                 episode = json["number"]?.int ?: episode, episodeTitle = name,
                 overview = ProviderHttp.plain(json["summary"]?.string) ?: candidate.overview,
                 artwork = candidate.artwork + listOfNotNull(still),
@@ -81,11 +84,23 @@ class TvMazeProvider : MediaMetadataProvider {
             providerScore = score, crossReferences = cross)
     }
 
+    /** Episode-specific writing credits (Writer/Story/Teleplay); absent or failed lookups add nothing. */
+    private fun writers(episodeId: Long, http: MediaHttp): List<MediaCreatorRef> {
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/episodes/$episodeId/guestcrew")
+        if (failure != null || json !is Json.Arr) return emptyList()
+        return json.items.filter { it["guestCrewType"]?.string?.lowercase()?.let { t -> WRITING.any { w -> t.contains(w) } } == true }
+            .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:person:$it", p["name"]?.string) } }
+            .distinctBy { it.id }.take(4)
+    }
+
     private fun image(img: Json?, role: ArtworkRole): ArtworkCandidate? {
         val url = img?.get("original")?.string ?: img?.get("medium")?.string ?: return null
         if (!url.startsWith("https://static.tvmaze.com/")) return null
         return ArtworkCandidate(ID, url, role)
     }
 
-    companion object { const val ID = "tvmaze" }
+    companion object {
+        const val ID = "tvmaze"
+        private val WRITING = listOf("writer", "written", "story", "teleplay")
+    }
 }
