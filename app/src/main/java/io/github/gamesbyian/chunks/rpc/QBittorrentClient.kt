@@ -649,27 +649,27 @@ internal class QBittorrentClient(
         return qBittorrentTrackerStatus(body)
     }
 
-    private data class PartialSelection(val completed: Long, val downloaded: Long, val progress: List<Double>)
+    private data class SelectionProgress(val completed: Long, val downloaded: Long, val progress: List<Double>)
 
     private data class PieceMapIdentity(
         val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
         val definition: TorrentIdentity?, val contentPath: String?, val files: List<ClientFile>,
         val nativePriorities: List<Long>,
-        val partial: PartialSelection? = null
+        val selectionProgress: SelectionProgress? = null
     )
 
     /** Two independently checked exports and complete file rosters. A reported
      * fraction is not a completed byte count. No legacy file endpoint fallback. */
     suspend fun reportedSearchFiles(
         expected: QBittorrentReportedIdentity, sessionVersion: String
-    ): List<ClientFile>? = stableFileReport(expected, sessionVersion)?.files
+    ): List<ClientFile>? = stableFileReport(expected, sessionVersion, allowSkipped = true)?.files
 
     /** Separate consent from search. No raw export leaves this adapter. */
     suspend fun trackerlessShareCopy(
         expected: QBittorrentReportedIdentity, sessionVersion: String
     ): ByteArray? = optionalRead {
         var first: ByteArray? = null
-        val report = stableFileReport(expected, sessionVersion) { bytes ->
+        val report = stableFileReport(expected, sessionVersion, allowSkipped = true) { bytes ->
             val stripped = TorrentMetainfoReader.trackerlessV2Copy(bytes, expected.identity)
             first?.let { require(it.contentEquals(stripped)) }
             first = stripped
@@ -700,7 +700,7 @@ internal class QBittorrentClient(
         if (sessionVersion !in pieceMapVersions) return@optionalRead null
         val v1Only = sessionVersion != PIECE_MAP_VERSION && expected == null
         val exact = ClientHashes.requireHash(hash)
-        val reviewed = pieceMapIdentity(exact, sessionVersion, expected, null, v1Only = v1Only) ?: return@optionalRead null
+        val reviewed = pieceMapIdentity(exact, sessionVersion, expected, null, v1Only = v1Only, allowSkipped = expected != null) ?: return@optionalRead null
         val generation = loginGeneration
         if (expected != null && (expected.locator != exact || expected.identity != reviewed.definition ||
                 expected.addedSeconds != reviewed.registeredAt || expected.place != reviewed.place)) return@optionalRead null
@@ -712,7 +712,7 @@ internal class QBittorrentClient(
             // Code 1 intentionally combines requested and downloading.
             exactWireInteger(states.opt(index))?.takeIf { it in 0L..2L }?.toInt() ?: -1
         }
-        if (reviewed == pieceMapIdentity(exact, sessionVersion, expected, generation, v1Only = v1Only) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
+        if (reviewed == pieceMapIdentity(exact, sessionVersion, expected, generation, v1Only = v1Only, allowSkipped = expected != null) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
     }
 
     private suspend fun pieceMapIdentity(
@@ -748,7 +748,7 @@ internal class QBittorrentClient(
             (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
         var observedFiles = emptyList<ClientFile>()
         val nativePriorities = mutableListOf<Long>()
-        var partial: PartialSelection? = null
+        var selectionProgress: SelectionProgress? = null
         val definition = if (v2.isEmpty()) null else {
             if ((document == null || !allowActiveDocument) && state !in setOf("stoppedDL", "stoppedUP")) return null
             if (metadataPending(row) != false) return null
@@ -811,20 +811,22 @@ internal class QBittorrentClient(
                 val wanted = observedFiles.filter { it.priority != ClientFilePriority.SKIP }
                 if (next != pieces || wanted.isEmpty() || row.exactFileInteger("size") != wanted.sumOf { it.sizeBytes })
                     return null
-                if (allowSkipped && state == "stoppedDL" && wanted.size < observedFiles.size) {
+                if (allowSkipped && state in setOf("stoppedDL", "stoppedUP") && wanted.size < observedFiles.size) {
                     val completed = row.exactFileInteger("completed") ?: return null
                     val downloaded = row.exactFileInteger("downloaded") ?: return null
-                    if (completed != 0L) {
-                        if (completed !in 1L until wanted.sumOf { it.sizeBytes } || downloaded <= 0L) return null
+                    val complete = state == "stoppedUP"
+                    val total = wanted.sumOf { it.sizeBytes }
+                    if (complete || completed != 0L) {
+                        if (completed !in 1L..total || complete != (completed == total) || downloaded <= 0L) return null
                         val progress = observedFiles.map { file ->
                             val value = exactProgressFraction(roster.getJSONObject(file.index).opt("progress")) ?: return null
                             if (file.priority == ClientFilePriority.SKIP && value != 0.0) return null
                             value
                         }
                         // A fraction cannot establish possession. Reject reports that contradict the byte counter.
-                        if (wanted.none { progress[it.index] > 0.0 } || wanted.all { progress[it.index] == 1.0 } ||
+                        if (wanted.none { progress[it.index] > 0.0 } || complete != wanted.all { progress[it.index] == 1.0 } ||
                             kotlin.math.abs(wanted.sumOf { it.sizeBytes * progress[it.index] } - completed) > 0.5) return null
-                        partial = PartialSelection(completed, downloaded, progress)
+                        selectionProgress = SelectionProgress(completed, downloaded, progress)
                     }
                 }
                 if (inspectExport != null) withContext(Dispatchers.Default) { inspectExport(requireNotNull(bytes)) }
@@ -832,7 +834,7 @@ internal class QBittorrentClient(
             identity
         }
         if (loginGeneration !== generation) return null
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities, partial)
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities, selectionProgress)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)
@@ -1193,9 +1195,15 @@ internal class QBittorrentClient(
         if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
         val generation = loginGeneration
         val locator = expected.locator
+        var reviewedState: ClientRunState? = null
         suspend fun registered(): Boolean {
             val job = info(null).singleOrNull { it.reportedBep52 == expected } ?: return false
-            return generation === loginGeneration && (document == null || job.runState == ClientRunState.STOPPED)
+            if (document != null) {
+                if (job.runState !in setOf(ClientRunState.STOPPED, ClientRunState.DOWNLOADING, ClientRunState.SEEDING) ||
+                    reviewedState != null && job.runState != reviewedState) return false
+                reviewedState = job.runState
+            }
+            return generation === loginGeneration
         }
         var reviewedFiles: PieceMapIdentity? = null
         suspend fun read(): Long? {
@@ -1205,9 +1213,10 @@ internal class QBittorrentClient(
                 if (withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity } != expected.identity)
                     return null
             } else {
-                val files = stableFileReport(expected, version, pinnedGeneration = generation, document = document)
+                val files = stableFileReport(expected, version, pinnedGeneration = generation, document = document,
+                    allowActiveDocument = true, allowSkipped = true)
                     ?: return null
-                if (reviewedFiles != null && reviewedFiles != files) return null
+                if (stateOf(files.state) != reviewedState || reviewedFiles != null && reviewedFiles != files) return null
                 reviewedFiles = files
             }
             if (!registered()) return null
@@ -1251,7 +1260,7 @@ internal class QBittorrentClient(
         private val levels: List<WantedPriority>,
         val canSelect: Boolean,
         val startSelected: (suspend () -> ClientOperationOutcome)?,
-        val partialBytes: Long? = null,
+        val completedBytes: Long? = null,
         private val change: suspend (Int, WantedPriority) -> ClientOperationOutcome
     ) {
         fun priority(index: Int) = levels[index]
@@ -1273,8 +1282,8 @@ internal class QBittorrentClient(
         val row = rows.optJSONObject(0) ?: return false
         return rows.length() == 1 && row.opt("hash") == job.locator &&
             QBittorrentReportedIdentity.read(row, job.locator) == job && row.opt("download_path") == "" &&
-            row.opt("state") == "stoppedDL" && row.exactFileInteger("completed") == (report.partial?.completed ?: 0L) &&
-            row.exactFileInteger("downloaded") == (report.partial?.downloaded ?: 0L) && row.opt("content_path") == report.contentPath &&
+            row.opt("state") == report.state && row.exactFileInteger("completed") == (report.selectionProgress?.completed ?: 0L) &&
+            row.exactFileInteger("downloaded") == (report.selectionProgress?.downloaded ?: 0L) && row.opt("content_path") == report.contentPath &&
             row.exactFileInteger("total_size") == report.size && metadataPending(row) == false &&
             row.exactFileInteger("size") == report.files.filter { it.priority != ClientFilePriority.SKIP }.sumOf { it.sizeBytes } &&
             generation === loginGeneration && sameFileChoices(job, report) && generation === loginGeneration
@@ -1290,9 +1299,10 @@ internal class QBittorrentClient(
             WantedPriority.entries.singleOrNull { it.wire == raw } ?: return@optionalRead null
         }
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        val ready = before.files.size > 1 && before.state == "stoppedDL" &&
+        val ready = before.files.size > 1 &&
+            (before.state == "stoppedDL" || before.state == "stoppedUP" && before.selectionProgress != null) &&
             optionalRead { selectionReady(expected, generation, before) } == true
-        val selectable = ready && before.partial == null
+        val selectable = ready && before.selectionProgress == null
         val start: (suspend () -> ClientOperationOutcome)? = if (!ready || WantedPriority.SKIP !in levels) null else {
             {
                 if (generation !== loginGeneration || !used.compareAndSet(false, true))
@@ -1300,7 +1310,7 @@ internal class QBittorrentClient(
                 else setReviewedStarted(expected, true, false, document, before, generation)
             }
         }
-        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.partial?.completed) change@{ index, target ->
+        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.selectionProgress?.completed) change@{ index, target ->
             val key = expected.receiptHash
             fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
             val context = kotlinx.coroutines.currentCoroutineContext()
@@ -1386,7 +1396,7 @@ internal class QBittorrentClient(
             rows.getJSONObject(i).exactFileInteger("index") == i.toLong() &&
                 rows.getJSONObject(i).exactFileInteger("priority") == reviewed.nativePriorities[i] &&
                 (running && reviewed.files[i].priority != ClientFilePriority.SKIP ||
-                    exactProgressFraction(rows.getJSONObject(i).opt("progress")) == (reviewed.partial?.progress?.get(i) ?: 0.0))
+                    exactProgressFraction(rows.getJSONObject(i).opt("progress")) == (reviewed.selectionProgress?.progress?.get(i) ?: 0.0))
         }
     }
 
@@ -1394,8 +1404,11 @@ internal class QBittorrentClient(
         job: QBittorrentReportedIdentity, reviewed: PieceMapIdentity, generation: Any
     ): Boolean {
         // Progress can advance after Start. Recheck the exact selection, not its old fractions.
-        return sameFileChoices(job, reviewed, running = true) && info(null).singleOrNull { it.reportedBep52 == job }?.runState in
-            setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING) && generation === loginGeneration
+        val complete = reviewed.state == "stoppedUP"
+        if (!sameFileChoices(job, reviewed, running = !complete)) return false
+        val state = info(null).singleOrNull { it.reportedBep52 == job }?.runState
+        return generation === loginGeneration && (state == ClientRunState.SEEDING ||
+            !complete && state == ClientRunState.DOWNLOADING)
     }
 
     private suspend fun setReviewedStarted(

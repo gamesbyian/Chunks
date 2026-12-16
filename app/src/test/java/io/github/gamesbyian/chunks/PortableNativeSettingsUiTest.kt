@@ -56,7 +56,7 @@ class PortableNativeSettingsUiTest {
             ClientFile(0, "two/a.bin", 24777, null, ClientFilePriority.NORMAL),
             ClientFile(1, "two/b.bin", 7377, null, ClientFilePriority.SKIP)
         ), listOf(WantedPriority.NORMAL, WantedPriority.SKIP), false, { error("Unexpected RPC") },
-            partialBytes = 16384L) { _, _ -> error("Unexpected edit") }
+            completedBytes = 16384L) { _, _ -> error("Unexpected edit") }
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectedFileStart(review, "Lab", "/test", true) { starts++ }
