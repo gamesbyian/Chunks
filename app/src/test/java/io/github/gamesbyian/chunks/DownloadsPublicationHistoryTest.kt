@@ -9,6 +9,19 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DownloadsPublicationHistoryTest {
+    @Test fun estimateExcludesUnknownReceiptsAndRefusesDuplicatePhysicalFiles() {
+        val file = io.github.gamesbyian.chunks.model.CleanupPhysicalObject("primary", "1",
+            io.github.gamesbyian.chunks.model.CleanupObjectKind.INDEPENDENT_LIBRARY_COPY,
+            4096, true, true, false, 0, emptySet())
+        fun report(second: io.github.gamesbyian.chunks.model.CleanupPhysicalObject) =
+            DownloadsCleanup.describe(3, listOf("one" to file, "two" to second))
+        org.junit.Assert.assertTrue(report(file).contains("No total"))
+        org.junit.Assert.assertTrue(report(file.copy(physicalId = "2", allocatedBytes = null)).contains("Total allocation unavailable"))
+        val distinct = report(file.copy(physicalId = "2"))
+        org.junit.Assert.assertTrue(distinct.contains("8192 bytes"))
+        org.junit.Assert.assertTrue(distinct.contains("2 of 3"))
+    }
+
     @Test fun checkedReportKeepsExactRecordedFactsSeparateFromAnUnconfirmedCurrentFile() {
         val operation = "a1".repeat(16)
         val digest = "7c".repeat(32)

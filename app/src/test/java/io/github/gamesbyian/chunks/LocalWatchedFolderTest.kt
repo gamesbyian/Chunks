@@ -8,6 +8,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
@@ -26,6 +31,72 @@ import org.robolectric.annotation.Config
 class LocalWatchedFolderTest {
     @get:Rule val temp = TemporaryFolder()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun timerRechecksTheDocumentAndHandsOffOnceToRealStoppedAdd() = runBlocking {
+        val root = temp.newFolder()
+        val target = temp.newFolder().canonicalFile
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        fun torrent(value: Byte): ByteArray {
+            val file = TorrentMetainfoBuilder.Entry(listOf("clip"), 3) { byteArrayOf(value, 2, 3).inputStream() }
+            return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("clip", listOf(file))).torrent
+        }
+        val bytes = torrent(1)
+        val document = File(root, "Clip.torrent").apply { writeBytes(bytes) }
+        val entry = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
+        for (flag in listOf("i1e", "i2e", "1:x")) {
+            val flagged = bytes.copyOf(bytes.size - 2) + ("7:private" + flag + "ee").encodeToByteArray()
+            document.writeBytes(flagged)
+            val changed = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
+            assertNull(store.review(folder, changed)?.readOnlyReview?.watchedOrigin)
+        }
+        document.writeBytes(bytes)
+        val draft = requireNotNull(store.review(folder, entry)?.readOnlyReview)
+        fun timer() = WatchedAddSchedule(draft, target, 100L)
+        suspend fun refusal(schedule: WatchedAddSchedule, time: Long = 100L, active: Boolean = true) {
+            assertFalse(schedule.dispatch(store, { time }, { active }, { true }) { error("unexpected submission") })
+        }
+        refusal(timer().also { it.cancel() })
+        refusal(timer(), 30101)
+        refusal(timer(), active = false)
+        assertFalse(timer().dispatch(store, { 100L }, { true }, { false }) { error("read revoked") })
+        val replaced = timer()
+        document.writeBytes(torrent(4).also { assertEquals(bytes.size, it.size) })
+        refusal(replaced)
+        document.writeBytes(bytes)
+        refusal(replaced)
+        val collision = File(target, "clip").apply { writeText("existing") }
+        refusal(timer())
+        assertEquals("existing", collision.readText())
+        assertTrue(collision.delete())
+        DesktopLibtorrent.ensureLoaded()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            engine.start()
+            val scheduled = timer()
+            refusal(scheduled, 99)
+            assertTrue(scheduled.dispatch(store, { 100L }, { true }, { true }) {
+                val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, target, "Local", "Test")
+                val intent = LocalUniversalAddAdapter.torrentIntent(draft, place, "", false, false)
+                val result = runBlocking {
+                    LocalAddExecution.torrent(engine, requireNotNull(intent.source.metainfoForSubmission()),
+                        target, skipsRequested = false, reviewedSkips = { null }, startNow = false)
+                }
+                assertTrue(result.added is LocalAddResult.AddedStopped)
+            })
+            refusal(scheduled)
+            assertEquals(draft.preview.expectedHash, engine.list().single().infoHash)
+            assertTrue(engine.list().single().stopped)
+        } finally {
+            engine.close()
+        }
+        assertTrue(store.forget())
+        refusal(timer())
+        assertTrue(store.choose(folder))
+        refusal(timer())
+        assertArrayEquals(bytes, document.readBytes())
+    }
 
     @Test fun scheduledV2ArrivalNeedsTheCurrentFolderAndExplicitLocalReview() {
         val root = temp.newFolder()

@@ -28,7 +28,18 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     val valid = battery.isEmpty() || level != null
     val conditions = charging || unmetered || wifi || level != null
     val button = Modifier.heightIn(min = 48.dp)
-    if (active != null) Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
+    if (active != null) {
+        Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
+        Text("Choosing a template replaces only the settings in this preview.")
+        LocalCompletionTemplatePicker(enabled = enabled, applyDraft = { preset ->
+            charging = preset.requireCharging
+            wifi = preset.requireWifi
+            unmetered = preset.requireUnmetered
+            group = preset.match
+            battery = preset.minimumBatteryPercent?.toString().orEmpty()
+            offer = preset.offerHandoff
+        })
+    }
     else Text(if (original == null) "New completion template" else "Editing this template leaves active rules unchanged.")
     FilterChip(charging, { charging = !charging }, { Text("Charging") }, modifier = button, enabled = enabled)
     FilterChip(wifi, { wifi = !wifi }, { Text("Wi-Fi") }, modifier = button, enabled = enabled)
@@ -51,8 +62,11 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
         if (conditions) CompletionScenario(rule, enabled)
         when {
             active != null && active.copy(name = Rule.SUGGESTED_NAME) == rule -> Text("No changes yet.")
-            active != null -> OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {
-                Text("Apply to this active rule")
+            active != null -> {
+                CompareCompletionDraft(active, rule)
+                OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {
+                    Text("Apply to this active rule")
+                }
             }
             original?.rule == rule -> Text("No changes yet.")
             saved.any { it.rule == rule } -> Text("These settings are already saved.")

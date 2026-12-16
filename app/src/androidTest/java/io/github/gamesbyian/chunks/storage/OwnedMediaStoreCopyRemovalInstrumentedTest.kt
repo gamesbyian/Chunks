@@ -54,6 +54,29 @@ class OwnedMediaStoreCopyRemovalInstrumentedTest {
         return (review as Review.Ready).target
     }
 
+    @Test fun independentAllocationRequiresUnchangedReceiptsAndKeepsBothCopiesIntact() {
+        val (first, one) = publish("allocation-one.chunksnap", 7)
+        val owned = mutableListOf(first.uri)
+        try {
+            val (second, two) = publish("allocation-two.chunksnap", 8)
+            owned += second.uri
+            val samples = listOf(first, second).map { target ->
+                val evidence = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, target.operationId))
+                assertEquals(null, OwnedDownloadsReplace.allocation(context, evidence.copy(expectedSize = 1), emptyList()))
+                val allocation = requireNotNull(OwnedDownloadsReplace.allocation(context, evidence, emptyList()))
+                assertTrue(requireNotNull(allocation.allocatedBytes) >= 0)
+                assertEquals(emptyList<Any>(), OwnedMediaStoreCopyRemoval.attempts(context, target.operationId))
+                allocation
+            }
+            val estimate = io.github.gamesbyian.chunks.model.StorageCleanupPreview.inspectBatch(samples)
+            assertEquals(samples.sumOf { requireNotNull(it.allocatedBytes) }, estimate.potentialReleasedBytes)
+            assertArrayEquals(one, bytesOf(first.uri))
+            assertArrayEquals(two, bytesOf(second.uri))
+        } finally {
+            cleanup(*owned.toTypedArray())
+        }
+    }
+
     @Test fun removesOnlyTheReviewedCopyAndReportsItAbsentFromAFreshRead() {
         val (target, _) = publish("removal-target.chunksnap", 1)
         val (other, otherBytes) = publish("removal-other.chunksnap", 2)

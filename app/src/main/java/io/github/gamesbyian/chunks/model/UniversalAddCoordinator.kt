@@ -41,6 +41,13 @@ internal class UniversalAddSource private constructor(
             return UniversalAddSource(Kind.MAGNET, identity, validatedMagnet, null, null)
         }
 
+        /** The reviewed topics identify the requested registration, never a verified payload definition. */
+        fun protocolMagnet(uri: String, topics: TorrentIdentity): UniversalAddSource {
+            val parsed = TorrentMagnetTopics.parse(uri)
+            require(topics.v2 != null && parsed.btih == topics.v1 && parsed.btmh == topics.v2)
+            return UniversalAddSource(Kind.MAGNET, topics.v1 ?: requireNotNull(topics.v2), uri, null, null, topics)
+        }
+
         fun localMagnet(validatedMagnet: String, expectedInfoHash: String): UniversalAddSource {
             val source = magnet(validatedMagnet, expectedInfoHash)
             val topics = TorrentMagnetTopics.parse(validatedMagnet)
@@ -216,7 +223,7 @@ internal class UniversalAddCoordinator {
 
     /** Read-only process-memory continuity across Add/Transfers/Connections navigation. */
     val retainedReview: UniversalAddIntent? get() = reviewed
-    /** Never route a receipt to the pair on the strength of the magnet text alone. */
+    /** A protocol receipt tracks requested topics. A Local proposed pair needs engine confirmation. */
     val receiptIdentity: TorrentIdentity?
         get() = currentTicket?.intent?.source?.let { source ->
             source.reviewedIdentity ?: source.proposedHybrid?.takeIf {

@@ -84,6 +84,31 @@ internal object OwnedDownloadsReplace {
         }
     }
 
+    /** No replacement or removal ticket escapes this independent allocation sample. */
+    fun allocation(context: Context, evidence: OwnedMediaStorePublicationJournal.Evidence,
+                   saves: List<String>): io.github.gamesbyian.chunks.model.CleanupPhysicalObject? {
+        val key = evidence.operationId
+        if (evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key)) return null
+        val checked = item(context, key, saves)
+        val stat = requireNotNull(context.contentResolver.openFileDescriptor(uri(checked.row), "r")).use { fd ->
+            if (!same(fd, checked)) return null
+            Os.fstat(fd.fileDescriptor)
+        }
+        if (!rowMatches(context, checked) || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key) ||
+            !OwnedReplacement.unused(root(context), key) ||
+            OwnedMediaStoreCopyRemoval.attempts(context, key)?.isEmpty() != true) return null
+        return io.github.gamesbyian.chunks.model.CleanupPhysicalObject(
+            checked.device.toString(), checked.inode.toString(),
+            io.github.gamesbyian.chunks.model.CleanupObjectKind.INDEPENDENT_LIBRARY_COPY,
+            stat.st_blocks.takeIf { it in 0L..Long.MAX_VALUE / 512 }?.times(512L),
+            ownershipVerified = true, inventoryFresh = true, activeWriter = false,
+            otherPhysicalReferences = 0, torrentReferences = emptySet())
+    }
+
+    fun unclaimed(engine: LocalTorrentEngine, names: List<String>) = synchronized(engine) {
+        engine.unclaimedPublishedCopies(names.map(::publicCopy))
+    }
+
     fun review(context: Context, engine: LocalTorrentEngine, from: String, into: String, grow: Boolean = false): Review? = try {
         val saves = engine.list().map { it.savePath }
         val pair = Review(item(context, from, saves), item(context, into, saves), grow)
