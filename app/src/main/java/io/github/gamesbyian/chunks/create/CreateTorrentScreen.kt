@@ -420,11 +420,13 @@ internal fun CreateTorrentScreen(
                 ChunksBanner("Seeding status unknown",
                     "The transfer may already be running. Check On this device before trying again. " +
                         "Review the copy at ${pendingCheck.copy.path}.", ChunksTone.ERROR)
-            } else if (seeded != null) ChunksBanner("Seeding a copy on this device",
-                "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +
-                    "runs and this device is reachable; manage it from On this device." +
-                    (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
-            else {
+            } else if (seeded != null) {
+                ChunksBanner("Verified a copy on this device",
+                    "At creation, Chunks verified every piece at ${seeded.copy.path} and started seeding. " +
+                        "Manage this copy from On this device." +
+                        (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
+                CreatedSeedStatus(seeded, currentResult)
+            } else {
                 ChunksBanner("Not seeding yet",
                     "Nobody can download these files until a BitTorrent app that has them is running and reachable.",
                     ChunksTone.PAUSED)
