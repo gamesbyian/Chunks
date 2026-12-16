@@ -17,6 +17,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// Routes the draft to the offline action only. browserPeerDraft validates the entire envelope.
+internal fun isBrowserPeerInput(text: String) = text.startsWith("chunks-peer-v1:") ||
+    (text.length <= 2048 && text.startsWith("https://") &&
+        text.substringAfter('#', "").startsWith("chunks-peer-v1:"))
+
 internal fun browserPeerDraft(text: String): PendingLocalAdd? {
     if (text.length !in 16..140_000) return null
     return try {
@@ -47,9 +52,16 @@ internal fun browserPeerDraft(text: String): PendingLocalAdd? {
     }
 }
 
-/** Explicit text paste only. Never resolve a clipboard URI or save the pasted code. */
+/** Local source actions accept bounded plain text only. Never open a provider to obtain it. */
+internal fun localClipboardSource(context: android.content.Context): String? = try {
+    context.getSystemService(ClipboardManager::class.java)?.primaryClip
+        ?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
+        ?.takeIf { it.length <= 140_000 }?.toString()?.trim()
+} catch (_: RuntimeException) { null }
+
+/** Review the exact field when present. Only the explicit Paste action reads clipboard text. Never resolve a clipboard URI or save the pasted code. */
 @Composable
-internal fun PasteBrowserDefinition(onReview: (PendingLocalAdd) -> Unit) {
+internal fun PasteBrowserDefinition(field: String, onReview: (PendingLocalAdd) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -59,11 +71,7 @@ internal fun PasteBrowserDefinition(onReview: (PendingLocalAdd) -> Unit) {
     TextButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         val revision = TransferPrivacyRuntime.lifecycleRevision
         val visibility = TransferPrivacyRuntime.visibilityRevision
-        val text = try {
-            context.getSystemService(ClipboardManager::class.java)?.primaryClip
-                ?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
-                ?.takeIf { it.length <= 140_000 }?.toString()?.trim()
-        } catch (_: RuntimeException) { null }
+        val text = if (field.isNotBlank()) field else localClipboardSource(context)
         busy = true
         failed = false
         scope.launch {
@@ -75,6 +83,12 @@ internal fun PasteBrowserDefinition(onReview: (PendingLocalAdd) -> Unit) {
                 if (draft == null) failed = true else latest(draft)
             }
         }
-    }) { Text(if (busy) "Checking browser code…" else "Paste browser peer code or link") }
+    }) {
+        Text(when {
+            busy -> "Checking browser code…"
+            field.isNotBlank() -> "Review browser definition offline"
+            else -> "Paste browser peer code or link"
+        })
+    }
     if (failed) Text("Copy one public browser code or definition link for a single file up to 64 MiB. The site is never opened.")
 }
