@@ -36,6 +36,7 @@ internal fun identifiedCollectionSuggestion(match: io.github.gamesbyian.chunks.m
     val source = match.attribution.providerName
     val (name, what) = when {
         match.kind.isTv -> match.title to "TV series"
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.MOVIE -> (match.franchise?.name ?: return null) to "film series"
         match.kind == io.github.gamesbyian.chunks.media.MediaKind.COMIC ||
             match.kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE -> match.title to match.kind.label.lowercase()
         match.kind == io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM -> (match.creatorRefs.firstOrNull()?.name ?: return null) to "album artist"

@@ -67,7 +67,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     override val refinesWithoutSeason: Boolean get() = true
 
     /**
-     * A matched movie gains its billed cast (top six) and writing credits; a matched TV show gains its
+     * A matched movie gains its film series (TMDB collection), billed cast (top six) and writing credits; a matched TV show gains its
      * billed cast plus, for a known season, that season's poster, and for a known episode its title,
      * overview, still and episode-only writers. Provider-qualified refs; any failure keeps what is known.
      */
@@ -77,8 +77,12 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return candidate
         val api = Api(key, http)
         return when (candidate.ref.entityType) {
-            "movie" -> api.get("movie/$id/credits")?.let { json ->
-                withCredits(candidate, cast(json), writers(json))
+            "movie" -> api.get("movie/$id?append_to_response=credits")?.let { json ->
+                val franchise = json["belongs_to_collection"]?.let { col ->
+                    col["id"]?.long?.let { MediaCreatorRef.of("tmdb:collection:$it", col["name"]?.string) } }
+                val credits = json["credits"]
+                val credited = if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits))
+                franchise?.let { credited.copy(franchise = it) } ?: credited
             } ?: candidate
             "tv" -> {
                 val season = query.season
@@ -101,7 +105,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         // A v4 read-access token is a JWT and goes in the header; a v3 key is a query parameter.
         private val bearer = key.startsWith("eyJ")
         fun get(path: String): Json? {
-            val auth = if (bearer) "" else "?api_key=${ProviderHttp.enc(key)}"
+            val auth = if (bearer) "" else (if ('?' in path) "&" else "?") + "api_key=${ProviderHttp.enc(key)}"
             val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
             val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/$path$auth", headers)
             return json.takeIf { failure == null }

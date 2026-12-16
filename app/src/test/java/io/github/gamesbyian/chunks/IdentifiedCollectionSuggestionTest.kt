@@ -27,6 +27,10 @@ class IdentifiedCollectionSuggestionTest {
     @Test fun nameOnlyCreatorsMoviesAndAbsentIdentitiesSuggestNothing() {
         assertNull(identifiedCollectionSuggestion(null))
         assertNull(identifiedCollectionSuggestion(c(MediaKind.MOVIE, "Heat")))
+        val film = c(MediaKind.MOVIE, "Blade Runner", provider = "TMDB")
+            .copy(franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"))
+        assertEquals("Blade Runner Collection", identifiedCollectionSuggestion(film)!!.collection)
+        assertEquals("Confirmed identity: film series from TMDB.", identifiedCollectionSuggestion(film)!!.evidence)
         assertNull("A creator without a provider identity is not enough", identifiedCollectionSuggestion(
             c(MediaKind.BOOK, "Carrie").copy(creators = listOf("Stephen King"))))
     }

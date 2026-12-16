@@ -25,7 +25,9 @@ object MediaRelationBridge {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m))
             m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m))
-            else -> MediaContentMember("media:work", workId = id, credits = credits(m))
+            else -> MediaContentMember("media:work", workId = id, credits = credits(m),
+                // A provider-identified film series joins its films ("Same series"); a name alone never does.
+                seriesId = m.franchise?.id?.takeIf { m.kind == MediaKind.MOVIE && it.startsWith("${m.ref.provider}:collection:") })
         }
         return MediaTransferMembers(key, listOf(member))
     }

@@ -91,7 +91,9 @@ data class MediaCandidate(
     /** Alternative titles the record itself lists (romanized, translated, native script). */
     val aliases: List<String> = emptyList(),
     /** Provider-identified creators (artist, author); feeds exact Similar Transfers credits. */
-    val creatorRefs: List<MediaCreatorRef> = emptyList()
+    val creatorRefs: List<MediaCreatorRef> = emptyList(),
+    /** Provider-identified film series this work belongs to (e.g. a TMDB collection). */
+    val franchise: MediaCreatorRef? = null
 ) {
     init { require(title.isNotBlank()) }
 }

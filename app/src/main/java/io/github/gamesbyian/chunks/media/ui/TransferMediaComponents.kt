@@ -223,6 +223,41 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
     if (stacked) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) { content() }
     }
+    match?.let { MediaMatchFacts(it) }
+    }
+}
+
+/** Provider-stated facts about a confirmed match, as short labelled lines (no inference from names). */
+internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
+    m.franchise?.let { add("Part of: ${it.name}") }
+    fun names(vararg prefixes: String) = m.creatorRefs.filter { r -> prefixes.any { r.id.startsWith(it) } }
+        .map { it.name }.distinct()
+    names("tmdb:writer:", "tvmaze:person:").takeIf { it.isNotEmpty() }
+        ?.let { add((if (m.kind == MediaKind.TV_EPISODE) "Episode written by: " else "Written by: ") + it.take(3).joinToString(", ")) }
+    names("openlibrary:author:").takeIf { it.isNotEmpty() }?.let { add("By: " + it.take(3).joinToString(", ")) }
+    names("tmdb:cast:", "tvmaze:cast:").takeIf { it.isNotEmpty() }?.let { add("Starring: " + it.take(4).joinToString(", ")) }
+    m.genres.takeIf { it.isNotEmpty() }?.let { add("Genres: " + it.take(4).joinToString(", ")) }
+}
+
+@Composable
+private fun MediaMatchFacts(m: MediaCandidate) {
+    val lines = remember(m) { matchFactLines(m) }
+    val overview = m.overview?.trim()?.takeIf { it.isNotEmpty() }
+    if (lines.isEmpty() && overview == null) return
+    Column(Modifier.fillMaxWidth().testTag("media-match-facts"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        if (overview != null) MediaOverview(overview, m.ref)
+    }
+}
+
+@Composable
+private fun MediaOverview(text: String, identity: io.github.gamesbyian.chunks.model.MediaMetadataCacheKey) {
+    var expanded by rememberSaveable(identity.provider, identity.entityType, identity.externalId) { mutableStateOf(false) }
+    val long = text.length > 240
+    Text(text, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text,
+        maxLines = if (expanded || !long) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+    if (long) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (expanded) "Show less" else "Show full summary")
     }
 }
 

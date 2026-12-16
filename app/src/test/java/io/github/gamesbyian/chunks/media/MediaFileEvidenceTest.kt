@@ -64,7 +64,7 @@ class MediaFileEvidenceTest {
              "overview":"Synthetic fixture","poster_path":"/syntheticPlanet.jpg","popularity":30.0}]}""")
         .onBytes("image.tmdb.org", jpeg(), headers = mapOf("Content-Type" to "image/jpeg"))
 
-    private fun providerRequests() = http.requests.filter { it.contains("api.themoviedb.org") && !it.contains("/credits") }
+    private fun providerRequests() = http.requests.filter { it.contains("api.themoviedb.org") && !it.contains("credits") }
 
     private fun controller(evidence: MediaFileEvidenceSource): TransferMediaController {
         val tmdb = TmdbProvider { "0123456789abcdef0123456789abcdef" }

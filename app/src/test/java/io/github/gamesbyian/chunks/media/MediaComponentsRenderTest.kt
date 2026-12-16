@@ -45,6 +45,7 @@ import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.media.ui.MediaCategoryTile
 import io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel
 import io.github.gamesbyian.chunks.media.ui.MediaMetadataSummary
+import io.github.gamesbyian.chunks.media.ui.matchFactLines
 import io.github.gamesbyian.chunks.media.ui.MediaPrivacySettingsPanel
 import io.github.gamesbyian.chunks.media.ui.TransferMediaArtwork
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
@@ -138,7 +139,13 @@ class MediaComponentsRenderTest {
         rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             MediaMetadataSummary(matched(1, "Babylon.5.S02E07.Soul.Mates.1080p.WEB-DL.mkv", b5), onChange = { changed++ })
             MediaMetadataSummary(matched(5, "Blade.Runner.1982.The.Final.Cut.REMASTERED.1080p.BluRay.mkv", MediaCandidate(
-                MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null)))
+                MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
+                genres = listOf("Science Fiction", "Drama"), overview = "In the smog-choked dystopian Los Angeles of 2019, blade runner Rick Deckard is " +
+                    "called out of retirement to terminate a quartet of replicants who have escaped to Earth seeking their creator for a way to " +
+                    "extend their short life spans, while he falls for a replicant who does not know what she is.",
+                creatorRefs = listOf(MediaCreatorRef("tmdb:writer:5", "Hampton Fancher"), MediaCreatorRef("tmdb:cast:3", "Harrison Ford"),
+                    MediaCreatorRef("tmdb:cast:585", "Rutger Hauer")),
+                franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection")))
                 .copy(poster = Bitmap.createScaledBitmap(fakePoster(), 260, 390, true)), onChange = {})
             MediaMetadataSummary(matched(2, "Radiohead - OK Computer (1997) [FLAC]", MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", "b1392450-e666-3926-a536-22c65f834433"),
                 MediaKind.MUSIC_ALBUM, "OK Computer", 1997, creators = listOf("Radiohead"), attribution = MediaAttribution("MusicBrainz", "CC0", null)),
@@ -154,6 +161,20 @@ class MediaComponentsRenderTest {
         rule.onNodeWithText("Suggested").assertExists()
         rule.onAllNodesWithText("Edit identification")[0].assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, changed)
+        rule.onNodeWithText("Part of: Blade Runner Collection").assertExists()
+        rule.onNodeWithText("Written by: Hampton Fancher").assertExists()
+        rule.onNodeWithText("Starring: Harrison Ford, Rutger Hauer").assertExists()
+        rule.onNodeWithText("Genres: Science Fiction, Drama").assertExists()
+        rule.onNodeWithText("Show full summary").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Show less").assertExists()
+    }
+
+    @Test fun matchFactsComeOnlyFromProviderIdentities() {
+        val ep = b5.copy(creatorRefs = listOf(MediaCreatorRef("tvmaze:person:73284", "J. Michael Straczynski"),
+            MediaCreatorRef("tvmaze:cast:25300", "Bruce Boxleitner")), genres = emptyList())
+        assertEquals(listOf("Episode written by: J. Michael Straczynski", "Starring: Bruce Boxleitner"), matchFactLines(ep))
+        // Name-only creators (e.g. a network) are never presented as credits.
+        assertEquals(emptyList<String>(), matchFactLines(b5.copy(creators = listOf("TNT"), genres = emptyList(), creatorRefs = emptyList())))
     }
 
     @Test fun recognizedMovieWithoutConsentExplainsUnverifiedStageAndOptionalCorrection() {
