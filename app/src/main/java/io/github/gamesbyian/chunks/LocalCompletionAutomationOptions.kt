@@ -118,11 +118,12 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val shown = receipts.orEmpty().filter(filter::accepts)
     if (!reading && !receipts.isNullOrEmpty()) {
         HistoryFilterChoices(filter, !busy && !clearing) { filter = it }
-        if (filter == CompletionHistoryFilter.WEBHOOKS) androidx.compose.runtime.key(policy, foreground, revision) {
-            CompareWebhookLog(receipts, !busy && !clearing)
-        }
         Text("Showing ${shown.size} of ${receipts.size} results from the last 14 days")
     }
+    val comparison = if (!reading && !receipts.isNullOrEmpty() && filter == CompletionHistoryFilter.WEBHOOKS)
+        androidx.compose.runtime.key(policy, foreground, revision) {
+            CompareWebhookLog(receipts, !busy && !clearing)
+        } else null
     when {
         reading -> Text("Reading recent rule activity…")
         receipts == null -> Text("Saved rule history is unavailable.")
@@ -130,6 +131,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         shown.isEmpty() -> Text("No activity matches this filter.")
         else -> shown.forEach { receipt ->
             Text("${dates.format(Date(receipt.recordedAt))}. ${receipt.outcome.description}")
+            comparison?.note(receipt)?.let { Text(it) }
             WebhookReceiptDetails(receipt, revision, !busy && !clearing)
             if (LocalCompletionNotices.pendingHandoff(receipt)) {
                 OutlinedButton(enabled = !busy && !clearing, onClick = { reviewing = receipt }) {
