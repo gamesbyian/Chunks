@@ -496,7 +496,9 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertArrayEquals(original, file.readBytes())
         }
         val lines = file.readLines().toMutableList()
-        assertEquals("chunks-pending-magnet-v2", lines.first())
+        assertEquals("chunks-pending-magnet-v3", lines.first())
+        val folder = requireNotNull(LocalExclusiveRename.folder(destination.toPath()))
+        assertEquals("${folder.device}:${folder.inode}", lines[3])
         lines[1] = java.util.Base64.getEncoder().encodeToString(magnet.replace("&so=0", "&so=1").toByteArray())
         val damaged = lines.joinToString("\n", postfix = "\n").toByteArray()
         assertEquals(original.size, damaged.size)

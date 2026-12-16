@@ -83,9 +83,12 @@ internal class LocalPendingMagnets(
         return MessageDigest.getInstance("SHA-256").digest(encode(entry, VERSION, folder).toByteArray(Charsets.UTF_8))
     }
 
-    internal fun current(key: String, expected: ByteArray, place: File, identity: TorrentIdentity): Boolean {
+    internal fun current(key: String, expected: ByteArray, place: File, identity: TorrentIdentity,
+                         metadata: TorrentIdentity? = null, resume: TorrentIdentity? = null): Boolean {
         val entry = saved(key) ?: return false
-        return entry.saveDirectory == place && entry.topics(key)?.matches(identity) == true &&
+        val topics = entry.topics(key) ?: return false
+        return entry.saveDirectory == place && topics.matches(identity) &&
+            (metadata == null || topics.matches(metadata)) && (resume == null || topics.matches(resume)) &&
             witness(entry)?.contentEquals(expected) == true
     }
 

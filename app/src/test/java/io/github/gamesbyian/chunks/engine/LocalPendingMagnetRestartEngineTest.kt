@@ -393,6 +393,23 @@ class LocalPendingMagnetRestartEngineTest {
         assertArrayEquals(original, record.readBytes())
     }
 
+    @Test fun proposedPairCannotStandInForMetadataOrResumeDigestReadback() {
+        val store = LocalPendingMagnets(temp.newFolder("pending"))
+        val place = temp.newFolder("place")
+        val key = "ab".repeat(20)
+        val v2 = "cd".repeat(32)
+        val owner = io.github.gamesbyian.chunks.model.TorrentIdentity(key, v2)
+        val magnet = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220$v2"
+        assertTrue(store.record(key, magnet, place))
+        val witness = requireNotNull(store.witness(requireNotNull(store.saved(key))))
+        val changed = owner.copy(v2 = v2.dropLast(1) + "e")
+        assertFalse(store.current(key, witness, place, owner, changed, owner))
+        assertFalse(store.current(key, witness, place, owner, owner, changed))
+        assertFalse(store.current(key, witness, place, owner, owner, owner.copy(v1 = null)))
+        assertTrue(store.current(key, witness, place, owner, owner, owner))
+        assertEquals(magnet, store.saved(key)?.magnet)
+    }
+
     @Test fun pendingHybridRetirementRequiresEveryTopicAndTheOriginalPlace() {
         val store = LocalPendingMagnets(temp.newFolder("pending"))
         val place = temp.newFolder("place")
