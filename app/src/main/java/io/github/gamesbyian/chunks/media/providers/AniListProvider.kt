@@ -58,12 +58,18 @@ class AniListProvider : MediaMetadataProvider {
                     banner?.let { ArtworkCandidate(ID, it, ArtworkRole.BANNER) }),
                 creatorRefs = writers(m),
                 attribution = MediaAttribution("AniList", info.license, "https://anilist.co/anime/$id"),
-                crossReferences = listOfNotNull(m["idMal"]?.long?.let { MediaMetadataCacheKey("myanimelist", "anime", it.toString()) }),
+                crossReferences = listOfNotNull(m["idMal"]?.long?.let { MediaMetadataCacheKey("myanimelist", "anime", it.toString()) },
+                    sourceManga(m)?.let { MediaMetadataCacheKey(ID, "source-manga", it.toString()) }),
                 aliases = (listOfNotNull(romaji, native) + (m["synonyms"]?.array?.mapNotNull { it.string } ?: emptyList()))
                     .filter { it != title }.distinct().take(12))
         }
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
+
+    /** The manga AniList states this anime adapts (its SOURCE relation), when there is exactly one. */
+    private fun sourceManga(m: Json): Long? = m["relations"]?.get("edges")?.array.orEmpty()
+        .filter { it["relationType"]?.string == "SOURCE" && it["node"]?.get("type")?.string == "MANGA" }
+        .mapNotNull { it["node"]?.get("id")?.long?.takeIf { id -> id > 0 } }.distinct().singleOrNull()
 
     /** Series-level writing staff (original creator/story, series composition, script) by AniList staff id. */
     private fun writers(m: Json): List<MediaCreatorRef> = m["staff"]?.get("edges")?.array.orEmpty().filter { e ->
@@ -78,6 +84,6 @@ class AniListProvider : MediaMetadataProvider {
         private const val QUERY = "query(\$s:String){Page(perPage:6){media(search:\$s,type:ANIME,isAdult:false,sort:SEARCH_MATCH)" +
             "{id idMal title{romaji english native} synonyms startDate{year} format isAdult siteUrl coverImage{extraLarge large} " +
             "bannerImage genres description(asHtml:false) studios(isMain:true){nodes{id name}} " +
-            "staff(perPage:8){edges{role node{id name{full}}}}}}}"
+            "staff(perPage:8){edges{role node{id name{full}}}} relations{edges{relationType node{id type}}}}}}"
     }
 }

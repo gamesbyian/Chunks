@@ -84,6 +84,9 @@ class WikidataProvider : MediaMetadataProvider {
             strings("P345").firstOrNull { it.matches(Regex("tt\\d{5,10}")) }?.let { add(MediaMetadataCacheKey("imdb", "title", it)) }
             if (film) strings("P4947").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "movie", it)) }
             if (candidate.kind.isTv) strings("P4983").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "tv", it)) }
+            // AniList's ids for the same anime (P8729) or manga (P8731), so it joins AniList's record and adaptations.
+            if (candidate.kind.isTv) strings("P8729").singleOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("anilist", "anime", it)) }
+            if (candidate.kind == MediaKind.COMIC) strings("P8731").singleOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("anilist", "manga", it)) }
             // The work a film or show is based on (P144), when Wikidata states its Open Library work ID (P648).
             if (film || candidate.kind.isTv) items("P144").firstOrNull()?.let { basis -> singleClaim(basis, "P648", OL_WORK, http) }
                 ?.let { add(MediaMetadataCacheKey("openlibrary", "based-on", it)) }

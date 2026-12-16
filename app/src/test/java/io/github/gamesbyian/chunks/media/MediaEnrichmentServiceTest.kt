@@ -495,6 +495,17 @@ class MediaEnrichmentServiceTest {
         assertTrue(crowded.similar(key('0'), many.map { it.first }.toSet()).isEmpty())
     }
 
+    @Test fun wikidataMangaCarriesItsStatedAniListId() {
+        val search = """{"search":[{"id":"Q98475617","label":"Frieren","description":"Japanese manga series by Kanehito Yamada"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q98475617":{"claims":{"P8731":[${snak("\"118586\"")}],"P8729":[${snak("\"154587\"")}]}}}}"""
+        val http = FakeMediaHttp().on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.COMIC, "Frieren") as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        // The manga's id only; an anime id on a manga item is not taken.
+        assertEquals(listOf(MediaMetadataCacheKey("anilist", "manga", "118586")), m.crossReferences)
+    }
+
     @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {
         val search = """{"search":[{"id":"Q171477","label":"VLC media player","description":"free and open-source media player"}]}"""
         fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
