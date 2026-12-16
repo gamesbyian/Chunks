@@ -191,7 +191,8 @@ internal class LocalWatchedFolder(
             if (entry.sizeBytes != null && entry.sizeBytes != read.bytes.size.toLong()) return null
             if (!mayRead() || selectedGeneration(folder) != generation ||
                 !AndroidTreeReadGrants.hasRead(app, folder)) return null
-            ExternalAddSource.TorrentDocument(entry.uri, PendingLocalAdd(read.preview, read.bytes))
+            ExternalAddSource.TorrentDocument(entry.uri, PendingLocalAdd(read.preview, read.bytes,
+                watchedOrigin = WatchedOrigin.eligible(folder, entry, read)))
         } catch (_: IOException) {
             null
         } catch (_: RuntimeException) {

@@ -195,7 +195,8 @@ internal class PendingLocalAdd(
     val preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview, val bytes: ByteArray,
     /** The user's own Android document, when the bytes came from one (never a fetched URL). */
     val originalDocument: Uri? = null,
-    val proposedFiles: LocalMagnetFiles? = null
+    val proposedFiles: LocalMagnetFiles? = null,
+    val watchedOrigin: WatchedOrigin? = null
 ) {
     private val reviewedSourceSha256 =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -1794,6 +1795,21 @@ internal fun LocalEngineScreen(
                     else -> UniversalAddAction(false, onSubmit = {}, unavailableReason = disabledReason)
                 },
                 guidance = {
+                    if (add?.watchedOrigin != null && place != null && proposedAddDestination != null &&
+                        canAddTorrent && localAddAttemptSession != null && !useRecovery && !finishInOrderAfterAdd &&
+                        skippedFiles.isEmpty() && fileLevels.isEmpty() && addAliasState?.value.isNullOrEmpty()) {
+                        val start = startAfterAdd
+                        val artwork = automaticArtwork
+                        val folder = addFolderDraft
+                        WatchedAddTimer(add, place, proposedAddDestination, start, artwork, current = {
+                            isQrSourceOwnerCurrent() && pending === add && !busy && !placeSaving &&
+                                sourceReadJob == null && magnet.isBlank() && localAddAttemptSession.attemptedTicket == null &&
+                                startAfterAdd == start && automaticArtwork == artwork && addFolderDraft == folder &&
+                                !useRecovery && !finishInOrderAfterAdd && skippedFiles.isEmpty() && fileLevels.isEmpty() &&
+                                addAliasState?.value.isNullOrEmpty() &&
+                                placeResolution?.let { LocalAddPlacePolicy.resolve(it, currentAddPlaceId).selected } == place
+                        }, submit = addTorrent)
+                    }
                     if (!hasMagnetDraft && (add == null || magnet.isNotBlank()))
                         Text(disabledReason, style = MaterialTheme.typography.bodySmall)
                 },
