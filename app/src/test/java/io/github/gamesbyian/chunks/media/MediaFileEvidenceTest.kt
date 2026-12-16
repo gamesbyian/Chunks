@@ -197,6 +197,25 @@ class MediaFileEvidenceTest {
         assertEquals(MediaAssignmentState.AUTOMATIC, row.value.state)
     }
 
+    @Test fun detailsSinkOffersOnlyItsOwnJobsFileListAndRepeatsChangeNothing() {
+        val c = controller(MediaFileEvidenceSource.NONE)
+        val row = c.observe(server, folderName) { true }
+        val key = UnifiedTransferKey.of(EnvironmentId("rtorrent-profile"), "c".repeat(40))
+        val sink = detailFileEvidenceSink(key, folderName) { k, n, f -> c.offerFileEvidence(k, n, f) }
+        // A list read for another hash (a stale panel) never classifies this job.
+        sink.offer("d".repeat(40), movieFiles)
+        assertEquals(MediaKind.UNKNOWN, row.value.recognition.kind)
+        sink.offer("C".repeat(40), movieFiles)
+        assertEquals(MediaKind.MOVIE, row.value.recognition.kind)
+        assertEquals(MediaAssignmentState.AUTOMATIC, row.value.state)
+        // Details re-reads files on every list refresh: the same evidence starts no further work.
+        val before = http.requests.size
+        val state = row.value
+        repeat(3) { sink.offer("c".repeat(40), movieFiles) }
+        assertEquals(before, http.requests.size)
+        assertTrue(state === row.value)
+    }
+
     @Test fun nonVideoCompositionIsNeverLookedUpAsAMovie() = runBlocking {
         controller(CountingEvidence(mapOf(local to photoFiles))).enrichInventory(listOf(local to folderName))
         assertTrue(providerRequests().isEmpty())

@@ -157,6 +157,7 @@ internal fun ProtocolClientOperationsPanel(
     waitingForDownload: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
+    val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val operations = remember(hash, sourceClientId, sourceGeneration, createOperations) { createOperations() }
     val receiptKey = remember(hash, sourceClientId) {
@@ -200,7 +201,7 @@ internal fun ProtocolClientOperationsPanel(
     val inspectRoutingFiles = current && showMove && suggestForFiles != null && routingMetadataPending != true
     LaunchedEffect(operations, hash, routingMetadataPending, inspectRoutingFiles) {
         if (!inspectRoutingFiles || routingFileNames != null) return@LaunchedEffect
-        val names = try { filesOf(operations, hash).map { it.path } }
+        val names = try { filesOf(operations, hash, fileEvidence).map { it.path } }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
         if (!names.isNullOrEmpty()) routingFileNames = names
     }
@@ -512,7 +513,7 @@ internal fun ProtocolClientOperationsPanel(
                             files = try {
                                 // Files are an explicit, bounded read of the exact hash.
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    filesOf(operations, hash)
+                                    filesOf(operations, hash, fileEvidence)
                                 }
                             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
                                 notice = "Files: " + RemoteProtocolConnect.explain(failure); null
@@ -924,8 +925,13 @@ private fun priorityLabel(p: ClientFilePriority) = when (p) {
     ClientFilePriority.HIGH -> "High"
 }
 
-private suspend fun filesOf(operations: ClientOperations, hash: String): List<ClientFile> =
-    operations.files(hash)
+private suspend fun filesOf(operations: ClientOperations, hash: String,
+                            evidence: io.github.gamesbyian.chunks.media.DetailFileEvidenceSink?): List<ClientFile> =
+    operations.files(hash).also { files ->
+        if (evidence != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            evidence.offer(hash, files.map { io.github.gamesbyian.chunks.media.MediaFileHint(it.path, it.sizeBytes.takeIf { s -> s >= 0 }) })
+        }
+    }
 
 @Composable
 private fun Aria2AdmissionActions(
