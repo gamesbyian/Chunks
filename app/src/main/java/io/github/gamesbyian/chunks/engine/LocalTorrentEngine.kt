@@ -632,6 +632,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         get() = config.stateDirectory?.let { LocalRenameJournal(File(it, "file-renames")) }
     /** O216: the person's upload-only choices; never inferred from the native flag. */
     private val uploadOnlyIntents = LocalUploadOnlyIntents(config.stateDirectory?.let { File(it, "upload-only") })
+    private class UnopenedMagnet(val digest: ByteArray, val problem: String)
+    private val unopenedMagnets = mutableMapOf<String, UnopenedMagnet>()
     private val pendingRequestWitnesses = ConcurrentHashMap<String, ByteArray>()
     private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
@@ -2204,7 +2206,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     private fun admitMagnet(
         magnet: String, saveDirectory: File, peers: List<InetSocketAddress>,
-        autoStartAfterMetadata: Boolean, restoring: Boolean
+        autoStartAfterMetadata: Boolean, restoring: Boolean, reviewedDigest: ByteArray? = null
     ): LocalAddResult {
         check(started) { "Engine not started" }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
@@ -2259,6 +2261,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Durable before the native Add: a restart before metadata must not silently drop this job.
         if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory))
             return LocalAddResult.Refused("Chunks could not save this magnet so that it survives a restart. Nothing was added.")
+        if (reviewedDigest != null && (witness == null || !reviewedDigest.contentEquals(witness) ||
+            pendingMagnets.unopenedDigest(hash)?.contentEquals(reviewedDigest) != true))
+            return LocalAddResult.Refused("The saved magnet changed before registration")
         if (witness != null && (pendingMagnets.saved(hash) != request ||
                 pendingMagnets.witness(request)?.contentEquals(witness) != true))
             throw java.io.IOException("The saved magnet or its folder changed. Check after reopening.")
@@ -4139,11 +4144,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * metadata exists the faithful .torrent export is the only path, so a
      * magnet never stands in for a metainfo identity problem.
      */
+    @Synchronized
     fun exportMagnetWithoutMetadata(infoHash: String): String? {
-        val handle = handles[normal(infoHash)]?.takeIf { it.isValid } ?: return null
-        if (handle.torrentFile()?.isValid == true || handle.status().hasMetadata()) return null
-        val magnet = runCatching { handle.makeMagnetUri() }.getOrNull() ?: return null
-        return magnet.takeIf { magnetIdentity(it) == normal(infoHash) }
+        val key = normal(infoHash)
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        // The shared Copy workflow verifies one v1 digest. It cannot require
+        // the target to honor an additional topic or a pending file subset.
+        if (key !in awaitingMetadata || magnetSelectOnly.containsKey(key) || !currentMagnetRequest(key, handle))
+            return null
+        return try {
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val topics = LocalResumeIdentity.read(status.infoHashes)
+            if (status.hasMetadata() || topics.v1 != key || topics.v2 != null) return null
+            val magnet = handle.makeMagnetUri()
+            val emitted = TorrentMagnetTopics.parse(magnet)
+            magnet.takeIf {
+                emitted.btih == key && emitted.btmh == null &&
+                    LocalMagnetSelection.parse(it)?.isEmpty == true && !handle.status().hasMetadata() &&
+                    key in awaitingMetadata && currentMagnetRequest(key, handle)
+            }
+        } catch (_: Exception) { null }
     }
 
     /**
@@ -7058,6 +7078,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         storageFileErrors.clear()
         handles.clear()
         awaitingMetadata.clear()
+        unopenedMagnets.clear()
         pendingRequestWitnesses.clear()
         rejectedMetadata.clear()
         startWhenMetadataArrives.clear()
@@ -7107,7 +7128,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         for ((key, entry) in pending) {
             val label = "Magnet still fetching details (${key.take(12)}…)"
             if (entry == null || magnetIdentity(entry.magnet) != key) {
-                problems += "$label: its saved record could not be verified"
+                val problem = "$label: its saved record could not be verified"
+                problems += problem
+                if (entry == null && !handles.containsKey(key)) {
+                    pendingMagnets.unopenedDigest(key)?.let { unopenedMagnets[key] = UnopenedMagnet(it, problem) }
+                }
                 continue
             }
             val existing = handles[key]
@@ -7125,6 +7150,48 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (result is LocalAddResult.Refused) problems += "$label: ${result.reason}"
         }
         restoreProblems = problems
+    }
+
+    internal class ReturningMagnet internal constructor(val request: LocalPendingRequest, val place: File,
+                                                        internal val attempt: Any)
+
+    private fun returnedEntry(key: String, record: UnopenedMagnet): LocalPendingMagnets.Entry? {
+        if (!started || handles.containsKey(key) || resumeEvents?.canRegister(key) != true) return null
+        val entry = pendingMagnets.saved(key) ?: return null
+        return entry.takeIf { magnetIdentity(it.magnet) == key &&
+            pendingMagnets.witness(it)?.contentEquals(record.digest) == true &&
+            pendingMagnets.unopenedDigest(key)?.contentEquals(record.digest) == true }
+    }
+
+    /** No native admission, contact, or record change during review. Only the original
+     * checksummed v3 record can match the digest of a missed cold registration. */
+    @Synchronized
+    internal fun returningMagnets(): List<ReturningMagnet> = unopenedMagnets.mapNotNull { (key, record) ->
+        val entry = returnedEntry(key, record) ?: return@mapNotNull null
+        val selected = LocalMagnetSelection.parse(entry.magnet) ?: return@mapNotNull null
+        val request = LocalPendingRequest(key, TorrentMagnetTopics.parse(entry.magnet).btmh,
+            LocalMagnetSelection.describe(selected), false)
+        ReturningMagnet(request, entry.saveDirectory, record)
+    }
+
+    @Synchronized
+    internal fun registerReturnedMagnet(review: ReturningMagnet): LocalCommandOutcome {
+        val key = review.request.v1
+        val record = unopenedMagnets[key]?.takeIf { it === review.attempt } ?: return LocalCommandOutcome.REFUSED
+        val entry = returnedEntry(key, record) ?: return LocalCommandOutcome.REFUSED
+        if (entry.saveDirectory != review.place) return LocalCommandOutcome.REFUSED
+        // Consume before JNI. An uncertain outcome never enables a second dispatch.
+        unopenedMagnets.remove(key)
+        val result = admitMagnet(entry.magnet, entry.saveDirectory, emptyList(),
+            autoStartAfterMetadata = false, restoring = true, reviewedDigest = record.digest)
+        if (result is LocalAddResult.Refused) return LocalCommandOutcome.REFUSED
+        if (result !is LocalAddResult.FetchingMetadata || !result.status.stopped) return LocalCommandOutcome.UNCERTAIN
+        val actual = pendingRequest(key, result.status.nativeReviewToken, entry.saveDirectory.path)
+            ?: return LocalCommandOutcome.UNCERTAIN
+        if (actual.startRequested || actual.proposedV2 != review.request.proposedV2 ||
+            actual.indices != review.request.indices) return LocalCommandOutcome.UNCERTAIN
+        restoreProblems = restoreProblems.filterNot { it === record.problem }
+        return LocalCommandOutcome.VERIFIED
     }
 
     private fun restore(store: LocalResumeStore) {

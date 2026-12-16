@@ -144,6 +144,29 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, recovered.resume(key).outcome)
     }
 
+    @Test fun pendingCopyNeverDropsASecondTopicOrSelectionOrExportsAChangedRequest() {
+        val state = temp.newFolder("export")
+        val place = temp.newFolder("destination")
+        val local = engine(state)
+        val ordinary = "ab".repeat(20)
+        val hybrid = "bc".repeat(20)
+        val subset = "cd".repeat(20)
+        val original = "magnet:?xt=urn:btih:$ordinary"
+        for (uri in listOf(original, "magnet:?xt=urn:btih:$hybrid&xt=urn:btmh:1220${"ef".repeat(32)}",
+            "magnet:?xt=urn:btih:$subset&so=1")) {
+            assertTrue(local.addMagnet(uri, place) is LocalAddResult.FetchingMetadata)
+        }
+        val restored = restart(local, state)
+        assertTrue(restored.exportMagnetWithoutMetadata(ordinary) != null)
+        assertNull(restored.exportMagnetWithoutMetadata(hybrid))
+        assertNull(restored.exportMagnetWithoutMetadata(subset))
+        val store = LocalPendingMagnets(File(state, "pending-magnets"))
+        assertTrue(store.clearRejected(ordinary, original, place))
+        assertTrue(store.record(ordinary, "$original&so=1", place))
+        assertNull(restored.exportMagnetWithoutMetadata(ordinary))
+        assertEquals(3, restored.list().count { it.stopped })
+    }
+
     @Test fun hybridReviewNeedsEverySavedTopicAndTheLiveSelection() {
         val state = temp.newFolder("hybrid")
         val place = temp.newFolder("destination")
@@ -329,6 +352,50 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(1, engine.restoreProblems.size)
         assertTrue(engine.restoreProblems.single(), engine.restoreProblems.single().contains(hash.take(12)))
         assertEquals("never deleted on a failed restore", listOf("$hash.magnet"), records(state))
+    }
+
+    @Test fun returningFolderAllowsOneReviewedStoppedRegistrationWithoutRestartOrReplay() {
+        val state = temp.newFolder("returning")
+        val folder = temp.newFolder("removable")
+        val hash = "de".repeat(20)
+        val v2 = "fe".repeat(32)
+        val magnet = "magnet:?xt=urn:btih:$hash&xt=urn:btmh:1220$v2&so=1,3"
+        val store = LocalPendingMagnets(File(state, "pending-magnets"))
+        assertTrue(store.record(hash, magnet, folder))
+        val record = File(state, "pending-magnets/$hash.magnet")
+        val bytes = record.readBytes()
+        val offline = File(temp.root, "offline")
+        check(folder.renameTo(offline))
+        val cold = engine(state)
+        assertTrue(cold.returningMagnets().isEmpty())
+        check(offline.renameTo(folder))
+        val review = cold.returningMagnets().single()
+        assertEquals(v2, review.request.proposedV2)
+        assertEquals("1, 3", review.request.indices)
+        assertTrue(cold.list().isEmpty())
+        check(folder.renameTo(offline))
+        check(folder.mkdir())
+        assertEquals(LocalCommandOutcome.REFUSED, cold.registerReturnedMagnet(review))
+        check(folder.delete())
+        check(offline.renameTo(folder))
+        assertTrue(store.clearRejected(hash, magnet, folder))
+        assertTrue(store.record(hash, "$magnet&dn=other", folder))
+        assertTrue(cold.returningMagnets().isEmpty())
+        assertEquals(LocalCommandOutcome.REFUSED, cold.registerReturnedMagnet(review))
+        assertTrue(cold.list().isEmpty())
+        record.writeBytes(bytes)
+        assertEquals(LocalCommandOutcome.VERIFIED, cold.registerReturnedMagnet(review))
+        assertEquals(LocalCommandOutcome.REFUSED, cold.registerReturnedMagnet(review))
+        assertTrue(cold.restoreProblems.isEmpty())
+        assertTrue(cold.returningMagnets().isEmpty())
+        val row = cold.list().single()
+        assertTrue(row.stopped && !row.metadataKnown)
+        assertEquals(folder.path, row.savePath)
+        assertFalse(requireNotNull(cold.pendingRequest(hash, row.nativeReviewToken, folder.path)).startRequested)
+        assertArrayEquals(bytes, record.readBytes())
+        val reopened = restart(cold, state)
+        assertEquals(LocalCommandOutcome.REFUSED, reopened.registerReturnedMagnet(review))
+        assertTrue(reopened.list().single().stopped)
     }
 
     @Test fun replacedFolderAtSamePathCannotReceiveOrRetirePendingMagnet() {
