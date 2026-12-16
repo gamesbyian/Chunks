@@ -15,6 +15,15 @@ import org.junit.Test
 
 /** Link classification, address policy and the bounded fetch, without a network. */
 class TorrentLinkImportTest {
+    @Test fun browserDefinitionLinksNeverBecomeWebFetches() {
+        for (fragment in listOf("chunks-peer-v1:", "%63hunks-peer-v1%3A", "CHUNKS-PEER-V1:")) {
+            val link = "https://peer.example/file.torrent#${fragment}QQ=="
+            assertTrue(TorrentLinkCheck.inspect(link) is TorrentLinkCheck.Problem)
+            assertFalse(TorrentLinkCheck.plausibleTorrentLink(link))
+            assertFalse(LocalTorrentLink.forDraft(link) is TorrentLinkCheck.Fetchable)
+        }
+    }
+
     private val torrent = TorrentLinkFixtures.singleFileV1("linux.iso", 1_048_576)
 
     private class FakeConnection(url: URL, private val code: Int,

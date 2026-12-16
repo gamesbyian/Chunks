@@ -51,6 +51,9 @@ internal sealed class TorrentLinkCheck {
             if (!lower.startsWith("https://") && !lower.startsWith("http://")) return NotALink
             if (text.length > 4096 || text.any { it.isISOControl() || it == ' ' }) return Problem(UNSUPPORTED)
             val uri = try { URI(text) } catch (_: Exception) { return Problem(UNSUPPORTED) }
+            // HTTP omits fragments. Fetching this page could substitute an unrelated torrent.
+            if (uri.fragment?.startsWith("chunks-peer-v1:", ignoreCase = true) == true)
+                return Problem("In Local Add, choose Paste browser peer code or link to check this definition offline.")
             if (uri.scheme.equals("http", ignoreCase = true)) return Problem(PLAIN_HTTP)
             if (uri.rawUserInfo != null) return Problem(CREDENTIALS)
             val host = uri.host?.takeIf { it.isNotBlank() } ?: return Problem(UNSUPPORTED)

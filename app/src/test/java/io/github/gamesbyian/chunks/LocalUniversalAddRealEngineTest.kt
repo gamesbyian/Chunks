@@ -80,7 +80,14 @@ class LocalUniversalAddRealEngineTest {
     @Test fun browserPeerCodeOpensOnlyTheCanonicalNativeDefinition() = runBlocking {
         val native = engine()
         val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
-        val draft = requireNotNull(browserPeerDraft(code))
+        val draft = requireNotNull(browserPeerDraft("https://127.0.0.1:9876/#$code"))
+        assertTrue(draft.bytes.contentEquals(requireNotNull(browserPeerDraft(code)).bytes))
+        for (page in listOf("http://host/", "https://host/path", "https://login@host/", "https://host/?x",
+            "https://host:443/", "https://host:70000/", "https://host/#", "https://host/%2F")) {
+            assertTrue(browserPeerDraft("$page#$code") == null)
+        }
+        assertTrue(browserPeerDraft("https://host/#$code&tr=wss://tracker.example/") == null)
+        assertTrue(browserPeerDraft("https://host/#$code" + "A".repeat(2048)) == null)
         assertTrue(draft.originalDocument == null)
         assertEquals("01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58", draft.preview.expectedHash)
         val raw = draft.bytes.toString(Charsets.ISO_8859_1)
