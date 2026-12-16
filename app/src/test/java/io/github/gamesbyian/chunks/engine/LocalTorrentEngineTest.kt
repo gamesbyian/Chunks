@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotPriorityRestore
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestorePreviewV1
@@ -2243,6 +2244,8 @@ class LocalTorrentEngineTest {
         }
         assertEquals(LocalFileBatchOutcome.VERIFIED,
             native.setFilePriority(transfer.infoHash, episode, 7))
+        assertNull(native.snapshotPriorities(transfer.infoHash, listOf(transfer.copy(nativeReviewToken = "expired"))))
+        assertNull(native.snapshotPriorities(transfer.infoHash, listOf(transfer.copy(savePath = "/different"))))
         val preview = TorrentMetainfoReader.preview(fixture.torrent)
         val originalItem = SnapshotManifestV1.Item(preview.infoHashV1, preview.name,
             SnapshotManifestV1.Recovery.METAINFO)
@@ -2251,7 +2254,7 @@ class LocalTorrentEngineTest {
         val definitions = mapOf(preview.infoHashV1 to fixture.torrent)
         val captured = kotlinx.coroutines.runBlocking {
             SnapshotSettingsCapture({ null }, { hash ->
-                native.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES)?.map { row ->
+                native.snapshotPriorities(hash, listOf(transfer))?.map { row ->
                     SnapshotFilePriorities.Observation(
                         SnapshotFilePriorities.File(row.index, row.path, row.sizeBytes), row.priority)
                 }

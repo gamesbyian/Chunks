@@ -3694,12 +3694,7 @@ internal fun LocalEngineScreen(
                 SnapshotSettingsCapture(
                     readAlias = { hash -> aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash) },
                     readFiles = { hash ->
-                        val files = if (hash.length == 40) engine.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES)
-                        else {
-                            val owner = io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
-                                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash).identity
-                            engine.readStoppedFilePriorities(owner.legacyLocator(), owner)?.files
-                        }
+                        val files = engine.snapshotPriorities(hash, transfers)
                         files?.map { row ->
                             SnapshotFilePriorities.Observation(
                                 SnapshotFilePriorities.File(row.index, row.path, row.sizeBytes), row.priority)
