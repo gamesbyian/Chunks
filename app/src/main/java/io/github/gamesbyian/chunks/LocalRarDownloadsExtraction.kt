@@ -28,6 +28,8 @@ internal object LocalRarDownloadsExtraction {
     sealed interface Manual {
         data object Inspect : Manual
         class Save(val choice: LocalRarMember) : Manual
+        /** Every listed member, in one decode. Each keeps its own publication operation ID. */
+        class SaveAll(val choices: List<LocalRarMember>) : Manual
         class Unlock(val action: Manual, val password: ByteArray) : Manual {
             override fun toString() = "Manual RAR attempt (redacted)"
         }
@@ -37,6 +39,8 @@ internal object LocalRarDownloadsExtraction {
         class Contents(val files: List<LocalRarMember>) : Outcome
         data class Published(val receipt: OwnedMediaStoreDocumentPublication.Receipt) : Outcome
         data class PreviouslyPublished(val operationId: String) : Outcome
+        /** [wholeArchive]: every manifest member is verified, so the volumes can be checked for cleanup. */
+        data class PublishedAll(val saved: Int, val previously: Int, val wholeArchive: Boolean) : Outcome
         data class NeedsAttention(val operationId: String) : Outcome
         data object Refused : Outcome
     }
@@ -96,9 +100,14 @@ internal object LocalRarDownloadsExtraction {
             val group = operationId(context, reviewed, candidate, staged.sha256)
             val selected = (request as? Manual.Save)?.choice
             if (selected != null && !selected.sameSource(reviewed.nativeToken, group)) return@use Outcome.Refused
+            val all = (request as? Manual.SaveAll)?.choices
+            if (all != null && (all.isEmpty() || all.any { !it.sameSource(reviewed.nativeToken, group) } ||
+                    all.map { it.member }.toSet().size != all.size ||
+                    all.any { OwnedMediaStoreDocumentPublication.zipMemberMime(it.requestedName) == null }))
+                return@use Outcome.Refused
             val key = selected?.operationId ?: group
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
-            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
+            if (all == null && Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
             var outcome: Outcome = Outcome.Refused
             // Measured again after any private input copy. The private output and its
             // Downloads copy both need room on the shared volume.
@@ -117,6 +126,11 @@ internal object LocalRarDownloadsExtraction {
 
                     if (request == Manual.Inspect) {
                         outcome = Outcome.Contents(manifest.members.indices.map { LocalRarMember(reviewed.nativeToken, group, manifest, it) })
+                        return@withVerifiedOutput true
+                    }
+                    if (all != null) {
+                        if (all.any { !it.matches(reviewed.nativeToken, group, manifest) }) return@withVerifiedOutput null
+                        outcome = saveAll(context, group, manifest, all, bytes, ::stopped)
                         return@withVerifiedOutput true
                     }
                     // Automatic extraction remains limited to one flat document.
@@ -144,6 +158,74 @@ internal object LocalRarDownloadsExtraction {
                 }
             }
             outcome
+        }
+    }
+
+    /** Consumes the verified stage in manifest order; members not chosen are skipped unread. */
+    private fun saveAll(
+        context: Context, group: String, manifest: LocalArchiveOutputManifest.Manifest,
+        choices: List<LocalRarMember>, bytes: java.io.InputStream, stopped: () -> Boolean
+    ): Outcome {
+        var saved = 0
+        var previously = 0
+        val verified = mutableListOf<String>()
+        for (member in manifest.members) {
+            if (stopped()) return if (saved + previously == 0) Outcome.Refused else Outcome.NeedsAttention(group)
+            val choice = choices.firstOrNull { it.member == member }
+            if (choice == null) {
+                if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
+                continue
+            }
+            val key = choice.operationId
+            val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
+            if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
+                if (previous(context, key) !is Outcome.PreviouslyPublished) return Outcome.NeedsAttention(key)
+                if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
+                previously++
+                verified += key
+                continue
+            }
+            val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(choice.requestedName)
+                ?: return Outcome.NeedsAttention(group)
+            try {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, choice.requestedName, mime,
+                    bounded(bytes, member.size), member.size, member.sha256, exactOperationId = key,
+                    cancelled = stopped, maxBytes = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
+            } catch (_: Exception) {
+                // Stream position and the row are both uncertain: stop here, keep earlier files.
+                return Outcome.NeedsAttention(key)
+            }
+            saved++
+            verified += key
+        }
+        val whole = verified.size == manifest.members.size &&
+            (verified.singleOrNull() == group || LocalRarGroupOutputs.record(context, group, verified))
+        return Outcome.PublishedAll(saved, previously, whole)
+    }
+
+    private fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
+        val buffer = ByteArray(64 * 1024)
+        var left = size
+        while (left > 0) {
+            if (stopped()) return false
+            val count = bytes.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+            if (count <= 0) return false
+            left -= count
+        }
+        return true
+    }
+
+    private fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
+        private var left = size
+        override fun read(): Int {
+            if (left == 0L) return -1
+            return bytes.read().also { if (it >= 0) left-- }
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
+            if (len == 0) return 0
+            if (left == 0L) return -1
+            return bytes.read(b, off, minOf(left, len.toLong()).toInt()).also { if (it > 0) left -= it }
         }
     }
 

@@ -40,45 +40,64 @@ internal object RarStoreVolumeFixture {
 
     private fun le32(value: Long) = ByteArray(4) { (value ushr (8 * it)).toByte() }
 
-    fun writeRar5(directory: File, stem: String, member: String, size: Long, partBytes: Int, seed: Long): Generated {
-        require(size > 0 && partBytes > 0)
-        val parts = ((size + partBytes - 1) / partBytes).toInt()
-        val whole = CRC32()
-        val sha = MessageDigest.getInstance("SHA-256")
+    fun writeRar5(directory: File, stem: String, member: String, size: Long, partBytes: Int, seed: Long): Generated =
+        writeRar5(directory, stem, listOf(member to size), partBytes, seed).single()
+
+    /** Members are stored in order and split across volumes of [partBytes] member data each. */
+    fun writeRar5(directory: File, stem: String, members: List<Pair<String, Long>>, partBytes: Int,
+                  seed: Long): List<Generated> {
+        require(members.isNotEmpty() && members.all { it.second > 0 } && partBytes > 0)
+        val total = members.sumOf { it.second }
+        val parts = ((total + partBytes - 1) / partBytes).toInt()
+        val wholes = members.map { CRC32() }
+        val shas = members.map { MessageDigest.getInstance("SHA-256") }
+        var memberIndex = 0
+        var memberOffset = 0L
         val volumes = (0 until parts).map { number ->
-            val offset = number.toLong() * partBytes
-            val chunk = ByteArray(minOf(partBytes.toLong(), size - offset).toInt())
-            Random(seed * 1_000_003 + number).nextBytes(chunk)
-            whole.update(chunk)
-            sha.update(chunk)
-            val last = number == parts - 1
-            val crc = if (last) whole.value else CRC32().apply { update(chunk) }.value
+            val random = Random(seed * 1_000_003 + number)
             val main = ByteArrayOutputStream().apply {
                 vint((if (parts > 1) 0x0001L else 0L) or (if (number > 0) 0x0002L else 0L), this)
                 if (number > 0) vint(number.toLong(), this)
             }.toByteArray()
-            val name = member.toByteArray(Charsets.US_ASCII)
-            val fields = ByteArrayOutputStream().apply {
-                vint(0x0004, this) // CRC32 present
-                vint(size, this)
-                vint(0x20, this) // Windows archive attribute: a regular file
-                write(le32(crc))
-                vint(0, this) // stored
-                vint(0, this) // Windows host
-                vint(name.size.toLong(), this)
-                write(name)
-            }.toByteArray()
-            val flags = (if (number > 0) 0x0008L else 0L) or (if (!last) 0x0010L else 0L)
             val file = File(directory, "$stem.part${(number + 1).toString().padStart(2, '0')}.rar")
             file.outputStream().use { out ->
                 out.write(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00))
                 out.write(block(1, 0, main))
-                out.write(block(2, flags, fields, chunk.size.toLong()))
-                out.write(chunk)
-                out.write(block(5, 0, ByteArrayOutputStream().apply { vint(if (last) 0L else 1L, this) }.toByteArray()))
+                var room = partBytes.toLong()
+                while (room > 0 && memberIndex < members.size) {
+                    val (name, size) = members[memberIndex]
+                    val chunk = ByteArray(minOf(room, size - memberOffset).toInt())
+                    random.nextBytes(chunk)
+                    wholes[memberIndex].update(chunk)
+                    shas[memberIndex].update(chunk)
+                    val last = memberOffset + chunk.size == size
+                    val crc = if (last) wholes[memberIndex].value else CRC32().apply { update(chunk) }.value
+                    val encoded = name.toByteArray(Charsets.US_ASCII)
+                    val fields = ByteArrayOutputStream().apply {
+                        vint(0x0004, this) // CRC32 present
+                        vint(size, this)
+                        vint(0x20, this) // Windows archive attribute: a regular file
+                        write(le32(crc))
+                        vint(0, this) // stored
+                        vint(0, this) // Windows host
+                        vint(encoded.size.toLong(), this)
+                        write(encoded)
+                    }.toByteArray()
+                    val flags = (if (memberOffset > 0) 0x0008L else 0L) or (if (!last) 0x0010L else 0L)
+                    out.write(block(2, flags, fields, chunk.size.toLong()))
+                    out.write(chunk)
+                    room -= chunk.size
+                    memberOffset += chunk.size
+                    if (last) { memberIndex++; memberOffset = 0 }
+                }
+                val end = ByteArrayOutputStream().apply { vint(if (number == parts - 1) 0L else 1L, this) }.toByteArray()
+                out.write(block(5, 0, end))
             }
             file
         }
-        return Generated(volumes, size, sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+        return members.indices.map { index ->
+            Generated(volumes, members[index].second,
+                shas[index].digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+        }
     }
 }

@@ -23,4 +23,14 @@ class RarStoreVolumeFixtureTest {
         }
         assertEquals(64, generated.sha256.length)
     }
+
+    @Test fun splitsSeveralMembersAcrossSharedVolumes() {
+        val directory = System.getenv("CHUNKS_RAR_FIXTURE_OUT")?.let { File(it, "multi").apply { mkdirs() } }
+            ?: Files.createTempDirectory("rar-fixture-multi").toFile()
+        val members = RarStoreVolumeFixture.writeRar5(directory, "Pack",
+            listOf("Pack.mkv" to 700_001L, "Subs/Pack.en.srt" to 9_999L), 100_000, 11)
+        assertEquals(8, members.first().volumes.size)
+        assertEquals(members.first().volumes, members.last().volumes)
+        assertEquals(listOf(700_001L, 9_999L), members.map { it.size })
+    }
 }

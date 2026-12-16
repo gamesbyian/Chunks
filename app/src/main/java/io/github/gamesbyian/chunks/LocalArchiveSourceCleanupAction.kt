@@ -82,13 +82,13 @@ internal fun LocalArchiveSourceCleanupAction(
         }
         eligible?.let { found ->
             val count = found.volumes.size
-            Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports was extracted " +
+            Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports: extracted " +
                 "from exactly these $count volumes and still reads back intact.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Text("Deleting the $count archive volumes frees ${Units.bytes(found.bytes)}. This transfer then skips them " +
                 "and can no longer seed them; pieces shared with its other files may download again. The transfer " +
-                "stays stopped and its other files and the extracted file are kept. This cannot be undone.",
+                "stays stopped and its other files and the extracted output are kept. This cannot be undone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (!confirming) OutlinedButton(
                 onClick = { confirming = true },

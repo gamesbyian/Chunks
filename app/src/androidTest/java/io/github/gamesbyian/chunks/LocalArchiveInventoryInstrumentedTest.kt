@@ -1029,12 +1029,14 @@ class LocalArchiveInventoryInstrumentedTest {
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
-        var published: android.net.Uri? = null
+        val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Large release").apply { assertTrue(mkdir()) }
             val size = 136L * 1024 * 1024 + 4099
-            val generated = RarStoreVolumeFixture.writeRar5(payload, "Large Show", "Large Show.mkv", size,
-                3 * 1024 * 1024, 2026)
+            val subtitles = 70_001L
+            val members = RarStoreVolumeFixture.writeRar5(payload, "Large Show",
+                listOf("Large Show.mkv" to size, "Subs/Large Show.en.srt" to subtitles), 3 * 1024 * 1024, 2026)
+            val generated = members.first()
             assertTrue(generated.volumes.size > 32)
             fun digest(file: File) = MessageDigest.getInstance("SHA-256").let { sha ->
                 file.inputStream().use { input ->
@@ -1068,29 +1070,42 @@ class LocalArchiveInventoryInstrumentedTest {
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             val inspected = port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Inspect)
                 as LocalRarDownloadsExtraction.Outcome.Contents
-            assertEquals(listOf(LocalArchiveOutputManifest.Member("Large Show.mkv", size, generated.sha256)),
+            assertEquals(listOf(LocalArchiveOutputManifest.Member("Large Show.mkv", size, generated.sha256),
+                LocalArchiveOutputManifest.Member("Subs/Large Show.en.srt", subtitles, members.last().sha256)),
                 inspected.files.map { it.member })
-            // The whole-group operation that automatic extraction and cleanup share.
-            val outcome = LocalRarDownloadsExtraction.extract(context, engine, review, group, context.cacheDir,
-                LocalRarAndroidWorker(context) { false }) { true } as LocalRarDownloadsExtraction.Outcome.Published
-            published = outcome.receipt.uri
-            val readback = MessageDigest.getInstance("SHA-256")
-            var length = 0L
-            requireNotNull(context.contentResolver.openInputStream(outcome.receipt.uri)).use { input ->
-                val buffer = ByteArray(1 shl 20)
-                while (true) { val n = input.read(buffer); if (n < 0) break; readback.update(buffer, 0, n); length += n }
+            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, group) is LocalArchiveSourceCleanup.Check.NotEligible)
+            val all = LocalRarDownloadsExtraction.Manual.SaveAll(inspected.files)
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(2, 0, true),
+                port.extractArchive(context, review, group, all))
+            val receipts = inspected.files.map { choice ->
+                val evidence = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, choice.operationId))
+                assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                    OwnedMediaStorePublicationJournal.assess(context, choice.operationId).verdict)
+                android.net.Uri.parse(requireNotNull(evidence.rowUri)).also { published += it } to evidence
             }
-            assertEquals(size, length)
-            assertEquals(generated.sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
-            assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(outcome.receipt.operationId),
-                LocalRarDownloadsExtraction.extract(context, engine, review, group, context.cacheDir,
-                    LocalRarAndroidWorker(context) { false }) { true })
+            for ((index, receipt) in receipts.withIndex()) {
+                val readback = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                requireNotNull(context.contentResolver.openInputStream(receipt.first)).use { input ->
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; readback.update(buffer, 0, n); length += n }
+                }
+                assertEquals(members[index].size, length)
+                assertEquals(members[index].sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(0, 2, true),
+                port.extractArchive(context, review, group, all))
+            val eligible = LocalArchiveSourceCleanup.check(context, engine, review, group)
+                as LocalArchiveSourceCleanup.Check.Eligible
+            assertEquals("2 extracted files", eligible.outputName)
+            assertEquals(size + subtitles, eligible.outputBytes)
             generated.volumes.forEach { assertEquals(originals.getValue(it.name), digest(it)) }
             Log.i("ChunksArchiveStages", "large_in_place volumes=${group.volumes.size} bytes=$size " +
                 "published_verified=true deduplicated=true originals_intact=true")
+            Log.i("ChunksArchiveStages", "extract_all members=2 cleanup_eligible=true")
         } finally {
             try {
-                published?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+                published.forEach { assertEquals(1, context.contentResolver.delete(it, null, null)) }
             } finally {
                 try { engine.close() } finally { root.deleteRecursively() }
             }

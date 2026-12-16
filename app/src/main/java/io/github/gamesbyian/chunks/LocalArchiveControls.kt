@@ -195,6 +195,13 @@ internal fun LocalArchiveTransferActions(
                     }
                     is LocalRarDownloadsExtraction.Outcome.Published -> "Saved and verified in Downloads/Chunks Exports."
                     is LocalRarDownloadsExtraction.Outcome.PreviouslyPublished -> "This file was already verified in Downloads/Chunks Exports."
+                    is LocalRarDownloadsExtraction.Outcome.PublishedAll -> {
+                        val count = result.saved + result.previously
+                        "Saved and verified $count files in Downloads/Chunks Exports." +
+                            (if (result.previously > 0) " ${result.previously} were already saved." else "") +
+                            (if (result.wholeArchive && candidate.volumes.size >= 2)
+                                " Every file of this archive is extracted, so its volumes can be checked for cleanup." else "")
+                    }
                     is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
                     LocalRarDownloadsExtraction.Outcome.Refused -> "Could not verify the selection. Check the password, volumes, format and available space."
                 }
@@ -223,7 +230,18 @@ internal fun LocalArchiveTransferActions(
             Text("Review files inside this archive")
         }
     } else {
-        Text("Save one file to Downloads/Chunks Exports. Chunks checks the entire archive again, drops folders and adds a unique suffix.")
+        Text("Save one file or all supported files to Downloads/Chunks Exports. Chunks checks the entire archive again, drops folders and adds a unique suffix.")
+        val supported = choices.filter { OwnedMediaStoreDocumentPublication.zipMemberMime(it.requestedName) != null }
+        if (supported.size >= 2) {
+            val label = if (supported.size == choices.size) "Extract all ${choices.size} files"
+                else "Extract all supported files · ${supported.size} of ${choices.size}"
+            OutlinedButton(onClick = {
+                if (supported.all { it in choices }) runReview(LocalRarDownloadsExtraction.Manual.SaveAll(supported))
+            }, enabled = !busy && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label) }
+            if (supported.size < choices.size)
+                Text("Files that cannot be saved stay in the archive, so its volumes cannot be cleaned up.",
+                    style = MaterialTheme.typography.bodySmall)
+        }
         val owner = copyOwner?.let { parent ->
             val observed = choices
             DetailCopyOwner(parent.generation to observed) {

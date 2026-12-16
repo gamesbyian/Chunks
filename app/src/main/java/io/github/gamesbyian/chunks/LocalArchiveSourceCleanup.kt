@@ -102,16 +102,30 @@ internal object LocalArchiveSourceCleanup {
             Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity)
         }
         val key = LocalRarDownloadsExtraction.operationId(context, review, candidate, volumes.map { it.sha256 })
-        val assessed = OwnedMediaStorePublicationJournal.assess(context, key)
-        if (assessed.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED)
-            return Check.NotEligible("No verified extraction of exactly these volumes was found in Downloads/Chunks Exports")
-        val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, key)
-            ?: return Check.NotEligible("The extraction receipt could not be read")
+        val verified = OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED
+        val (outputName, outputBytes) = if (OwnedMediaStorePublicationJournal.assess(context, key).verdict == verified) {
+            val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, key)
+                ?: return Check.NotEligible("The extraction receipt could not be read")
+            evidence.requestedName to evidence.expectedSize
+        } else {
+            // Extract all: every member of the verified manifest, each under its own receipt.
+            val members = LocalRarGroupOutputs.read(context, key)
+                ?: return Check.NotEligible("No verified extraction of exactly these volumes was found in Downloads/Chunks Exports")
+            var total = 0L
+            for (member in members) {
+                if (cancelled()) return Check.NotEligible("Check stopped")
+                if (OwnedMediaStorePublicationJournal.assess(context, member).verdict != verified)
+                    return Check.NotEligible("A file extracted from this archive is no longer verified in Downloads/Chunks Exports")
+                total += OwnedMediaStorePublicationJournal.readEvidence(context, member)?.expectedSize
+                    ?: return Check.NotEligible("An extraction receipt could not be read")
+            }
+            "${members.size} extracted files" to total
+        }
         val after = LocalArchiveInventory.review(engine, review.infoHash)
         if (after == null || after.nativeToken != review.nativeToken || after.savePath != review.savePath ||
             candidate !in after.candidates)
             return Check.NotEligible("The transfer changed since review")
-        return Check.Eligible(review, candidate, volumes, key, evidence.requestedName, evidence.expectedSize)
+        return Check.Eligible(review, candidate, volumes, key, outputName, outputBytes)
     }
 
     /**
