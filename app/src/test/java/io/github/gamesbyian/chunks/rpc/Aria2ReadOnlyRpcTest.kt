@@ -219,10 +219,46 @@ class Aria2ReadOnlyRpcTest {
                     assertEquals(0L, payload.completedBytes)
                     assertEquals(4, fixture.statsReads)
                 }
-                "ordinary" -> assertNotNull(result.getOrThrow().second)
+                "ordinary" -> assertNotNull(result.getOrThrow().registration)
                 else -> assertTrue(scenario, result.exceptionOrNull() is IOException)
             }
             assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
+    @Test fun ruleCapRechecksBothNativeIdsAndThePayloadTrackerBeforeDispatch() = runBlocking {
+        val parentId = "c123000000000001"
+        for (scenario in listOf("verified", "parent", "link", "tracker", "restart", "revoked")) {
+            val child = job(gid, "paused", true).put("following", parentId)
+            child.getJSONObject("bittorrent").put("announceList", JSONArray(listOf(listOf("https://example.org/announce"))))
+            val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
+            parent.getJSONObject("bittorrent").remove("info")
+            val status = JSONObject(child.toString())
+            val fixture = Fixture(child, job("b123000000000001", "paused", false),
+                statusReadback = status, expectedStatusFields = setOf("following", "bittorrent"))
+            fixture.stopped.put(parent)
+            fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+            fixture.jobOptions = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0").put("bt-max-peers", "55")
+            val catalog = Aria2Rpc(endpoint, secret, fixture.wire).inspectForCatalog()
+            assertNull(catalog.registration)
+            val caps = requireNotNull(catalog.ruleCaps)
+            val row = caps.snapshot.torrents.single()
+            assertEquals("$parentId:$gid", caps.registration(row))
+            val before = caps.transferLimits(row)
+            when (scenario) {
+                "parent" -> {
+                    parent.put("gid", "d123000000000001")
+                    child.put("following", parent.getString("gid"))
+                }
+                "link" -> status.remove("following")
+                "tracker" -> status.getJSONObject("bittorrent").remove("announceList")
+                "restart" -> fixture.session = "b".repeat(40)
+            }
+            val outcome = kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (scenario == "revoked") throw ClientRefusedException("Expired")
+            }) { caps.setUpload(row, before, 24576) }
+            assertEquals(scenario, scenario == "verified", outcome is ClientOperationOutcome.Verified)
+            assertEquals(scenario, if (scenario == "verified") listOf("max-upload-limit" to "24576") else emptyList(), fixture.writes)
         }
     }
 
@@ -405,7 +441,8 @@ class Aria2ReadOnlyRpcTest {
             })
             if (case == "ok") {
                 assertTrue(result is ClientOperationOutcome.Verified)
-                val (snapshot, grant) = rpc.inspectForCatalog()
+                val (snapshot, grant, caps) = rpc.inspectForCatalog()
+                assertNull(caps)
                 assertNull(grant)
                 assertTrue(snapshot.torrents.single().metadataPending)
                 assertTrue(ops.add(request) is ClientOperationOutcome.Refused)

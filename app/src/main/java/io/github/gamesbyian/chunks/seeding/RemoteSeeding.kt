@@ -285,7 +285,7 @@ internal object RemoteSeeding {
 
     fun tickAria2(
         context: Context, profileId: String, authority: String, activation: String,
-        read: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead,
+        read: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RuleCaps,
         ownerCurrent: () -> Boolean, receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
     ): Tick {
         val now = System.currentTimeMillis()

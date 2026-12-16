@@ -8,9 +8,9 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.runBlocking
 
-/** One authenticated ordinary inventory. Magnet handoffs never grant this capability. */
+/** One authenticated inventory. A resolved magnet binds both reciprocal GIDs. */
 internal class Aria2SeedingPort(
-    private val read: Aria2Rpc.RegistrationRead,
+    private val read: Aria2Rpc.RuleCaps,
     private val nowMs: Long,
     private val current: () -> Boolean,
     private val reserve: (String) -> AutoCloseable?
@@ -22,7 +22,7 @@ internal class Aria2SeedingPort(
 
     /** Baseline exclusions cover the whole hash. Newly managed jobs also need the exact GID. */
     fun assignments(store: SeedingController.AssignmentStore) = object : SeedingController.AssignmentStore by store {
-        private val gids = read.snapshot.torrents.associate { it.infoHash to it.gid }
+        private val gids = read.snapshot.torrents.associate { it.infoHash to read.registration(it) }
         private fun key(hash: String) = "$hash:${gids.getValue(hash)}"
         override fun get(infoHash: String) = store.get(infoHash) ?: store.get(key(infoHash))
         override fun put(infoHash: String, assignment: SeedingController.Assignment) =
@@ -60,7 +60,7 @@ internal class Aria2SeedingPort(
         // The controller has durably marked capPending. End this poll after one possible change.
         stopAttempted = true
         return runBlocking(RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary { check(current()) }) {
-            read.changeTransferLimit(row, limits, upload, bytesPerSecond) is ClientOperationOutcome.Verified
+            read.setUpload(row, limits, bytesPerSecond) is ClientOperationOutcome.Verified
         }
     }
 

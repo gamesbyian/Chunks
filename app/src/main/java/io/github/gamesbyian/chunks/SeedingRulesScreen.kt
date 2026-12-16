@@ -852,7 +852,7 @@ private fun AriaLimitEnforcement(
     }
     Text("After the first inventory each time you enable this, matching tracker rules can set upload limits on new aria2 transfers while Chunks is open. " +
         "A changed limit can be set again. Turning this off leaves current limits in place. No automatic Stop or deletion.")
-    Text("A daemon restart needs a new baseline. If the inventory includes magnet lookups or linked payloads, rules wait. " +
+    Text("A daemon restart needs a new baseline. Rules wait for pending magnets. For resolved magnets only the linked payload can receive a limit. " +
         "Rules requiring a private or public flag cannot be confirmed.")
     val active = on
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)

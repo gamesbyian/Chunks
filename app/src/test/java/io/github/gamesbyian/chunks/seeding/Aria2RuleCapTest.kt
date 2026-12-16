@@ -43,7 +43,7 @@ class Aria2RuleCapTest {
         fixture.jobOptions = options
         val rpc = Aria2Rpc(endpoint, "fixture-test-secret", fixture.wire)
         suspend fun tick(token: String) = RemoteSeeding.tickAria2(context, profile, authority, token,
-            requireNotNull(rpc.inspectForCatalog().second), { true }, receipts)
+            requireNotNull(rpc.inspectForCatalog().ruleCaps), { true }, receipts)
         assertEquals(RemoteSeeding.Tick.NOT_RUN, tick("off"))
         assertTrue(toggle.setAriaCaps(authority, true))
         val token = requireNotNull(toggle.ariaActivation(authority))
