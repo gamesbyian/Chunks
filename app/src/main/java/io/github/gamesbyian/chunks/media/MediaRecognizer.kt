@@ -294,6 +294,12 @@ object MediaRecognizer {
             return r.copy(kind = MediaKind.COMIC, title = tags.album, issue = tags.track ?: r.issue, year = tags.year ?: r.year,
                 artist = tags.artist ?: r.artist, confidence = MediaConfidence.HIGH, evidence = r.evidence + "Embedded ComicInfo")
         }
+        if (tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB) {
+            if (r.kind != MediaKind.BOOK && r.kind != MediaKind.UNKNOWN && r.kind != MediaKind.DOCUMENT) return r
+            return r.copy(kind = MediaKind.BOOK, title = tags.album, year = tags.year ?: r.year, artist = tags.artist ?: r.artist,
+                confidence = if (tags.artist != null) MediaConfidence.HIGH else MediaConfidence.MEDIUM,
+                evidence = r.evidence + "Embedded EPUB metadata")
+        }
         val audiobook = r.kind == MediaKind.AUDIOBOOK || tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MP4 &&
             Regex("(?i)audiobook|unabridged|abridged").containsMatchIn(tags.album ?: "")
         val kind = when {
