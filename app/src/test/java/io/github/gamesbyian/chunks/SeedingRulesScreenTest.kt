@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -89,6 +90,22 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("1. Iptorrents · Ratio 1.00 · 24 kbit/s").assertExists()
         assertEquals(1, matchingSeedingRules(listOf(stored), "ipt", mapOf(box.id to box.label)).size)
         rule.onRoot().captureRoboImage("build/chunks-visual/seeding-list.png")
+    }
+
+    @Test fun aria2GrantsOnlyTheDedicatedCapSwitch() {
+        val switch = io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch(context)
+        val authority = "aria2-rule-caps:fixture"
+        val env = SeedingEnvironment("remote:" + "ab".repeat(32), "aria2", true,
+            previewOnly = true, ariaCapAuthority = authority)
+        rule.setContent { ChunksTheme { Surface { SeedingRulesScreen(listOf(env)) {} } } }
+        rule.onNodeWithText("Review defaults", substring = true).performClick()
+        val toggle = hasText("Apply aria2 upload limits while Chunks is open") and isEnabled()
+        for (wanted in listOf(true, false)) {
+            rule.waitUntil(10_000) { rule.onAllNodes(toggle).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNode(toggle).performScrollTo().performClick()
+            rule.waitUntil(10_000) { (switch.ariaActivation(authority) != null) == wanted }
+            assertFalse(switch.enabled(env.id))
+        }
     }
 
     @Test fun remoteEnforcementIsOffByDefaultAndTheSwitchShowsOnlyTheSavedValue() {

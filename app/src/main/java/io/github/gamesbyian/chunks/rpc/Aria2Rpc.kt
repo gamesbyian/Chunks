@@ -204,6 +204,15 @@ internal class Aria2Rpc(
     inner class RegistrationRead internal constructor(private val session: String, val snapshot: Snapshot) {
         private val limitsBinding = Any()
 
+        /** A restarted daemon needs a new baseline. Never expose its session ID. */
+        fun policyScope(profileId: String): String {
+            val identity = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
+                io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2, endpoint.toString(), "")
+            require(identity.value == profileId)
+            return MessageDigest.getInstance("SHA-256").digest("$profileId:$session".encodeToByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }
+
         suspend fun limits(): Aria2GlobalLimits = withTimeout(40_000) {
             verifyEndpoint()
             if (sessionId() != session) throw IOException("The aria2 process changed")
@@ -245,6 +254,7 @@ internal class Aria2Rpc(
             fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
             val current = (linked?.confirm() ?: inventory()).torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
             if (current.gid != row.gid || current.state != row.state || current.name != row.name ||
+                current.ruleHosts != row.ruleHosts ||
                 current.reportedDirectory != row.reportedDirectory || current.totalBytes != row.totalBytes) changed()
             if (row.state == State.WAITING && current.waitingPosition != row.waitingPosition) changed()
             suspend fun sample(): Aria2TransferLimits {
@@ -257,6 +267,7 @@ internal class Aria2Rpc(
             linked?.confirm()
             if (before != sample()) changed()
             val (state, status) = selectedStatus(row, keys)
+            if (torrent(status, row.gid, state).ruleHosts != row.ruleHosts) changed()
             if (linked != null && !linked.matchesPayload(row, status)) changed()
             if (state != row.state || status.exactCounter("totalLength") != (row.totalBytes ?: 0L)) changed()
             before

@@ -3404,7 +3404,7 @@ private fun eligibleSeedingEnvironments(
             add(SeedingEnvironment.server(aliasScope.substringBefore('\u0000'), aliasScope.substringAfter('\u0000', "")))
         combinedProtocolProfiles.filter { it.operations != null || it.rulePreviewOnly }.forEach {
             add(SeedingEnvironment(io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(it.id),
-                it.label, server = true, previewOnly = it.rulePreviewOnly))
+                it.label, server = true, previewOnly = it.rulePreviewOnly, ariaCapAuthority = it.ariaCapAuthority))
         }
     }.distinctBy { it.id }
 
