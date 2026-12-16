@@ -98,7 +98,7 @@ class QBittorrentMagnetTest {
     @Test fun fullTopicsBindAdmissionRegistrationAndReadOnlyRecovery() = runBlocking {
         val owner = RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, endpoint, "alice")
         val id = requireNotNull(QBittorrentMagnet.parse(hybrid))
-        for (scenario in listOf("ok", "lost", "duplicate", "alias", "refused", "forbidden", "postAuth", "folder", "start", "owner",
+        for (scenario in listOf("ok", "appearing", "disappeared", "lostChecking", "lost", "duplicate", "alias", "refused", "forbidden", "postAuth", "folder", "start", "owner",
                 "revoked", "artwork", "default", "changed", "wrongReply")) {
             val target = if (scenario == "owner") EnvironmentId("other") else owner
             val intent = UniversalAddIntent(UniversalAddSource.protocolMagnet(hybrid, id),
@@ -124,13 +124,17 @@ class QBittorrentMagnetTest {
                             reads++
                             if (scenario == "postAuth" && writes > 0) return@Wire QBittorrentReadOnlyRpc.Response(403, "")
                             if (scenario == "revoked" && reads == 4) current = false
+                            val state = if (scenario == "appearing" && reads == 6 || scenario == "lostChecking" && reads in 5..6) "checkingResumeData" else "stoppedDL"
                             val folder = if (scenario == "folder") "/elsewhere" else "/data"
                             val added = if (scenario == "changed" && reads == 6) 43 else 42
                             when {
+                                scenario == "appearing" && reads == 5 -> ok("[]")
+                                scenario == "disappeared" && reads == 6 -> ok("[]")
+                                scenario == "lostChecking" && reads == 7 -> ok("[]")
                                 scenario == "alias" -> ok("""[{"hash":"$v1","state":"stoppedDL"}]""")
                                 writes == 0 && scenario != "duplicate" -> ok("[]")
                                 else -> ok("""[{"hash":"${v2.take(40)}","infohash_v1":"$v1","infohash_v2":"$v2",
-                                    "state":"stoppedDL","save_path":"$folder","added_on":$added,"total_size":-1}]""")
+                                    "state":"$state","save_path":"$folder","added_on":$added,"total_size":-1}]""")
                             }
                         }
                         "torrents/add" -> {
@@ -154,20 +158,20 @@ class QBittorrentMagnetTest {
             val result = runCatching { UniversalAddLifecycle.run(coordinator, ticket, executor) }
             if (scenario != "revoked") result.getOrThrow()
             when (scenario) {
-                "ok" -> {
+                "ok", "appearing" -> {
                     assertEquals(UniversalAddCoordinator.Phase.VERIFIED, coordinator.phase)
                     assertEquals(id, coordinator.receiptIdentity)
                     assertEquals(v2, ticket.intent.source.expectedInfoHash)
                 }
-                "lost", "changed", "wrongReply" -> {
+                "lost", "changed", "wrongReply", "disappeared", "lostChecking" -> {
                     assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, coordinator.phase)
-                    assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
+                    assertEquals(scenario, UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
                         UniversalAddLifecycle.recheck(coordinator, ProtocolAddObserver(client)))
                 }
                 "folder", "postAuth" -> assertTrue(coordinator.phase in UniversalAddLifecycle.UNRESOLVED)
                 else -> assertNull(scenario, coordinator.retainedTicket)
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "lost", "refused", "forbidden", "postAuth", "folder", "changed", "wrongReply")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "appearing", "disappeared", "lostChecking", "lost", "refused", "forbidden", "postAuth", "folder", "changed", "wrongReply")) 1 else 0, writes)
         }
     }
 }

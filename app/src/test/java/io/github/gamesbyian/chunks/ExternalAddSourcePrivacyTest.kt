@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import org.junit.Assert.assertTrue
+import org.robolectric.Shadows.shadowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -12,6 +16,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ExternalAddSourcePrivacyTest {
+    @Test fun grantedV2DocumentNeedsAnEligibleRouteAndKeepsTheOriginal() {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val uri = Uri.parse("content://documents.example/download/test.torrent")
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        val document = ExternalAddSource.TorrentDocument(uri)
+        shadowOf(resolver).registerInputStream(uri, bytes.inputStream())
+        assertTrue(runCatching { document.review(resolver) }.isFailure)
+        shadowOf(resolver).registerInputStream(uri, bytes.inputStream())
+        val reviewed = document.review(resolver, qBittorrentSelected = true)
+        assertEquals(uri, reviewed.originalDocument)
+        assertEquals(null, reviewed.preview.infoHashV1)
+        assertEquals(64, reviewed.preview.v2InfoHash?.length)
+        assertTrue(reviewed.bytes.contentEquals(bytes))
+        val watched = ExternalAddSource.TorrentDocument(uri, PendingLocalAdd(reviewed.preview, bytes))
+        assertTrue(runCatching { watched.review(resolver, qBittorrentSelected = true) }.isFailure)
+    }
+
     @Test fun magnetTorrentLinkAndDocumentUriRenderOnlyNonSensitiveTypes() {
         val marker = "secret-passkey-123"
         val magnet = ExternalAddSource.Magnet(

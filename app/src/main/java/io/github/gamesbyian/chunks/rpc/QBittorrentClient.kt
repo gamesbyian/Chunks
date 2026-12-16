@@ -958,7 +958,9 @@ internal class QBittorrentClient(
     }
 
     /** Full roster only. A hybrid's v1 topic is not necessarily an address on the WebUI. */
-    suspend fun reportedMagnet(identity: TorrentIdentity): ClientTorrent? {
+    suspend fun reportedMagnet(
+        identity: TorrentIdentity, afterAdd: Boolean = false, checking: QBittorrentReportedIdentity? = null
+    ): ClientTorrent? {
         val locator = requireNotNull(identity.v2).take(40)
         suspend fun read(): ClientTorrent? {
             RemoteWriteOwnerFence.check()
@@ -970,12 +972,23 @@ internal class QBittorrentClient(
             return rows.singleOrNull()?.takeIf { it.reportedBep52?.identity == identity }
                 ?: throw IOException("Related qBittorrent registration")
         }
-        val first = read()
+        var prior = read()
+        if (checking != null && prior?.reportedBep52 != checking) throw IOException("Registration changed")
         val generation = loginGeneration
-        val second = read()
-        if (first?.reportedBep52 != second?.reportedBep52 || first?.runState != second?.runState ||
-            generation !== loginGeneration) throw IOException("The qBittorrent registration changed")
-        return second
+        // A newly acknowledged registration may appear between reads, then finish checking.
+        // Only those forward transitions allow another read. Never accept a single observation.
+        repeat(3) {
+            val current = read()
+            val previous = prior
+            if (generation !== loginGeneration) throw IOException("The qBittorrent session changed")
+            if (previous?.reportedBep52 == current?.reportedBep52 && previous?.runState == current?.runState)
+                return current
+            if (!afterAdd || current == null || previous != null &&
+                (previous.reportedBep52 != current.reportedBep52 || previous.runState != ClientRunState.CHECKING ||
+                    current.runState != ClientRunState.STOPPED)) throw IOException("The qBittorrent registration changed")
+            prior = current
+        }
+        throw IOException("The qBittorrent registration did not settle")
     }
 
     suspend fun matchesMagnetDefault(folder: String) = request("GET", "app/defaultSavePath") == folder
@@ -1048,9 +1061,9 @@ internal class QBittorrentClient(
             }
             var checking: QBittorrentReportedIdentity? = null
             repeat(6) {
-                val row = reportedMagnet(identity)
+                val row = reportedMagnet(identity, afterAdd = true, checking = checking)
                 if (checking != null && checking != row?.reportedBep52) throw IOException("Registration changed")
-                if (document != null && row?.runState == ClientRunState.CHECKING &&
+                if (row?.runState == ClientRunState.CHECKING &&
                     ClientHashes.sameDirectory(folder, row.downloadDirectory) && it < 5) {
                     checking = requireNotNull(row.reportedBep52)
                     kotlinx.coroutines.delay(500)
