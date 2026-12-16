@@ -96,6 +96,29 @@ class DiscoverScreenTest {
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
     }
 
+    @Test fun markScheduledListingWithoutOpeningAddOrContactingTheProvider() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val saved = (sources.add("Release fixture", "https://feeds.example/rss") as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        assertEquals(saved, sources.list().single())
+        val entries = (FeedParser.parse(feed.toByteArray()) as FeedParse.Parsed).entries
+        DiscoveryResults.states[saved.id] = FeedRefreshState.Updated("ISOs", entries,
+            System.currentTimeMillis(), false, requireNotNull(sources.ticket(saved)), setOf(0))
+        val reviewed = mutableListOf<ExternalAddSource>()
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
+                fetcherFactory = { error("No source request") }, storeFactory = { sources })
+        }
+        awaitSourceForm(ToggleableState.On)
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.mark_reviewed"))
+        rule.waitUntil(5_000) { DiscoverySeenStore(context).isSeen("btih:$hash") }
+        assertFalse(DiscoverySeenStore(context).isSeen(entries[1].reviewKey(saved.id)))
+        assertTrue(reviewed.isEmpty())
+        val list = rule.onNodeWithTag("chunks.discover")
+        list.performScrollToNode(hasText("Reviewed before", substring = true))
+        rule.onNodeWithTag("chunks.discover.mark_reviewed").assertDoesNotExist()
+    }
+
     @Test fun choosingAFeedAlertFilterUsesTheSavedFilterOwnerAndSendsNothing() {
         val sources = FeedSubscriptionStore(context, Keys())
         val saved = DiscoverySavedFilterStore(context, Keys())
