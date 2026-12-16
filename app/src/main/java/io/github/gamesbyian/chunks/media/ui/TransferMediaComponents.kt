@@ -183,9 +183,15 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
         } else TransferMediaArtwork(state, 96.dp, showArtwork = showArtwork)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (match != null) {
-                Text(match.title, style = MaterialTheme.typography.titleMedium, color = ChunksColors.Text, fontWeight = FontWeight.Bold,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(candidateSubtitle(match), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                // C1: the identified title and facts can be selected and copied (e.g. to search elsewhere).
+                val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(match, sensitive = true) { true }
+                io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(match.title, style = MaterialTheme.typography.titleMedium, color = ChunksColors.Text, fontWeight = FontWeight.Bold,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(candidateSubtitle(match), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                    }
+                }
             } else {
                 val r = state.recognition
                 Text(r.title?.let { "Looks like: $it" } ?: "Not identified", style = MaterialTheme.typography.titleSmall,
@@ -244,20 +250,22 @@ private fun MediaMatchFacts(m: MediaCandidate) {
     val lines = remember(m) { matchFactLines(m) }
     val overview = m.overview?.trim()?.takeIf { it.isNotEmpty() }
     if (lines.isEmpty() && overview == null) return
-    Column(Modifier.fillMaxWidth().testTag("media-match-facts"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-        if (overview != null) MediaOverview(overview, m.ref)
-    }
-}
-
-@Composable
-private fun MediaOverview(text: String, identity: io.github.gamesbyian.chunks.model.MediaMetadataCacheKey) {
+    val identity = m.ref
     var expanded by rememberSaveable(identity.provider, identity.entityType, identity.externalId) { mutableStateOf(false) }
-    val long = text.length > 240
-    Text(text, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text,
-        maxLines = if (expanded || !long) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
-    if (long) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (expanded) "Show less" else "Show full summary")
+    val long = (overview?.length ?: 0) > 240
+    val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(m, sensitive = true) { true }
+    Column(Modifier.fillMaxWidth().testTag("media-match-facts")) {
+        // C1: media descriptions support native selection; the expand control stays outside it.
+        io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                if (overview != null) Text(overview, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text,
+                    maxLines = if (expanded || !long) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (long) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (expanded) "Show less" else "Show full summary")
+        }
     }
 }
 

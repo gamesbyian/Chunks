@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -167,6 +168,24 @@ class MediaComponentsRenderTest {
         rule.onNodeWithText("Genres: Science Fiction, Drama").assertExists()
         rule.onNodeWithText("Show full summary").assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithText("Show less").assertExists()
+    }
+
+    @Test fun identifiedFactsAndSummaryAreSelectableAndCopy() {
+        val m = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982,
+            attribution = MediaAttribution("TMDB", "TMDB", null), overview = "Deckard hunts replicants.", genres = listOf("Drama"))
+        rule.setContent { ChunksTheme { Surface { MediaMetadataSummary(matched(5, "Blade.Runner.1982.mkv", m), onChange = {}) } } }
+        fun action(label: String) = rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("has $label") { n ->
+            n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)?.any { it.label == label } == true
+        })
+        // Title block and facts block each offer selection.
+        assertEquals(2, action("Select all text").fetchSemanticsNodes().size)
+        val facts = action("Select all text").fetchSemanticsNodes()[1]
+        rule.runOnIdle { assertTrue(facts.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].single { it.label == "Select all text" }.action()) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
+        val clip = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        assertTrue(clip, clip.contains("Genres: Drama") && clip.contains("Deckard hunts replicants."))
     }
 
     @Test fun matchFactsComeOnlyFromProviderIdentities() {
