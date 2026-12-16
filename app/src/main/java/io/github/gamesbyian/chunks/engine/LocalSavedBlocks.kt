@@ -4,15 +4,17 @@ import org.libtorrent4j.swig.add_torrent_params
 
 /** libtorrent writes a full piece mask even for a short tail, then pads the mask to whole bytes.
  * Finished blocks may still include virtual padding. Never translate them to verified payload bytes. */
-internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blocks: Long) {
+internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blocks: Long,
+                                     val payload: String? = null) {
     fun describe() = if (pieces == 0) "No unfinished pieces recorded."
         else "Unfinished pieces recorded · $pieces\nSaved block claims · $finished of $blocks in those pieces. " +
-            "These may include padding and have not passed a whole-piece check."
+            "These may include padding and have not passed a whole-piece check." + payload?.let { "\n$it" }.orEmpty()
 
     companion object {
         private const val BLOCK = 16384
 
-        fun read(raw: add_torrent_params, total: Long, length: Int, count: Int): LocalSavedBlocks? {
+        fun read(raw: add_torrent_params, total: Long, length: Int, count: Int,
+                 layout: (() -> LocalSharedPieces.Layout?)? = null): LocalSavedBlocks? {
             if (length < BLOCK || length % BLOCK != 0 || count !in 1..LocalVerifiedPieceMap.MAX_PIECES ||
                 total <= 0 || (total - 1) / length + 1 != count.toLong()) return null
             val masks = raw.get_unfinished_pieces()
@@ -23,6 +25,8 @@ internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blo
                 val padded = (width + 7) / 8 * 8
                 var blocks = 0L
                 var finished = 0
+                // Bound JNI bit lookups separately from the aggregate counts.
+                var offsets = if (layout != null) mutableListOf<Long>() else null
                 for ((piece, mask) in masks) {
                     if (piece !in 0 until count || (piece < have.size() && have.get_bit(piece))) return null
                     val bytes = minOf(length.toLong(), total - piece.toLong() * length)
@@ -32,12 +36,58 @@ internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blo
                     for (index in actual until padded) if (mask.get_bit(index)) return null
                     blocks += actual
                     finished += mask.count()
+                    if (blocks > 65_536) offsets = null
+                    offsets?.let { starts ->
+                        for (index in 0 until actual) if (mask.get_bit(index))
+                            starts += piece.toLong() * length + index.toLong() * BLOCK
+                    }
                 }
-                return LocalSavedBlocks(masks.size, finished, blocks)
+                val impact = offsets?.takeIf { it.isNotEmpty() && it.size == finished }?.let { starts ->
+                    layout?.invoke()?.takeIf { it.pieceLength == length.toLong() && it.numPieces == count }
+                        ?.let { payloadImpact(it, total, starts.sorted()) }
+                }
+                return LocalSavedBlocks(masks.size, finished, blocks, impact)
             } finally {
                 // SWIG map entries retain native iterators borrowed from this map.
                 java.lang.ref.Reference.reachabilityFence(masks)
             }
+        }
+
+        /** Ordered intervals may cross several files. Count each physical payload range once,
+         * even when an intervening file is virtual padding or the tail is a single byte. */
+        private fun payloadImpact(layout: LocalSharedPieces.Layout, total: Long, starts: List<Long>): String? {
+            val count = layout.fileSizes.size
+            if (count !in 1..20_000 || layout.fileOffsets.size != count || layout.padFiles.size != count) return null
+            var end = 0L
+            var block = 0
+            var affected = 0
+            var claimed = 0L
+            val examples = mutableListOf<String>()
+            for (index in 0 until count) {
+                val start = layout.fileOffsets[index]
+                val size = layout.fileSizes[index]
+                if (start != end || size !in 0..(total - start)) return null
+                end = start + size
+                if (size == 0L || layout.padFiles[index]) continue
+                var bytes = 0L
+                while (block < starts.size && starts[block] < end) {
+                    val from = starts[block]
+                    val to = minOf(total, from + BLOCK)
+                    bytes += (minOf(end, to) - maxOf(start, from)).coerceAtLeast(0)
+                    if (to > end) break
+                    block++
+                }
+                if (bytes == 0L) continue
+                claimed += bytes
+                affected++
+                if (examples.size < 8) examples += "Index $index · $bytes bytes"
+            }
+            if (end != total) return null
+            return buildList {
+                add("Unverified payload in saved blocks · $claimed bytes across $affected files, excluding padding")
+                addAll(examples)
+                if (affected > examples.size) add("${affected - examples.size} more files")
+            }.joinToString("\n")
         }
     }
 }

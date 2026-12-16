@@ -34,7 +34,22 @@ internal object DiscoveryWatchPolicy {
     const val MAX_KNOWN = 1000
 
     /** A null digest list means no successful check. An empty list is a valid baseline. */
-    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?, val fullTopics: Boolean = false)
+    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?, val fullTopics: Boolean = false,
+                         val pending: Set<String> = emptySet())
+
+    const val MAX_PENDING = 100
+
+    // Bind the alert to its exact source, item and offered links, even if a provider reuses a GUID.
+    // Never retain feed text or an actionable link. Volatile counts are evaluated again by the rule.
+    private fun fingerprint(source: FeedSubscription, entry: FeedEntry): String = filterIdentity(buildString {
+        for (field in listOf(source.id, source.url, source.addedAtMillis.toString(), entry.key, entry.title,
+            entry.magnet, entry.torrentLink, entry.infoHash, entry.sizeBytes?.toString(), entry.category,
+            entry.publishedAtMillis?.toString(), entry.conflictingIdentity.toString(), entry.insecureLinkOnly.toString()) +
+            entry.categoryCodes.sorted()) {
+            append(field?.length ?: -1).append(':')
+            if (field != null) append(field)
+        }
+    })
 
     data class Outcome(val states: Map<String, FeedState>, val newMatches: Int, val checked: Int, val stopped: Boolean)
 
@@ -95,11 +110,12 @@ internal object DiscoveryWatchPolicy {
                 FeedFetch.Stopped -> return Outcome(states, fresh.size, checked, stopped = true)
                 is FeedFetch.Refused -> {
                     val failures = (state?.failures ?: 0) + 1
-                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true)
+                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true, state?.pending.orEmpty())
                 }
                 is FeedFetch.Fetched -> {
                     checked++
                     val matches = mutableSetOf<Int>()
+                    val pending = linkedSetOf<String>()
                     val entries = result.parse.entries
                     val current = entries.map { digest(it.magnetIdentity ?: it.key) }
                     state?.known?.let { baseline ->
@@ -111,10 +127,22 @@ internal object DiscoveryWatchPolicy {
                             // Suppress a replay on the first successful migrated check only.
                             val knownFromLegacyWatch = state?.fullTopics != true && entry.magnetIdentity != entry.key &&
                                 digest(entry.key) in known
-                            if (current[index] in known || knownFromLegacyWatch || key in fresh || isSeen(key)) continue
+                            if (current[index] in known || knownFromLegacyWatch) {
+                                if (state.pending.isNotEmpty()) {
+                                    val id = fingerprint(sub, entry)
+                                    if (id in state.pending && id !in pending && !isSeen(key) &&
+                                        policy.accepts(alertFilter, entry, now, sub.host)) {
+                                        pending += id
+                                        matches += index
+                                    }
+                                }
+                                continue
+                            }
+                            if (key in fresh || isSeen(key)) continue
                             val eligible = policy.accepts(alertFilter, entry, now, sub.host)
                             if (eligible) {
                                 fresh += key
+                                pending += fingerprint(sub, entry)
                                 matches += index
                             }
                         }
@@ -122,7 +150,7 @@ internal object DiscoveryWatchPolicy {
                     onFetched(sub, result, matches)
                     // Newest observation first; older digests are dropped beyond the bound.
                     val known = (current + state?.known.orEmpty()).distinct().take(MAX_KNOWN)
-                    states[sub.id] = FeedState(now + intervalMs, 0, known, fullTopics = true)
+                    states[sub.id] = FeedState(now + intervalMs, 0, known, fullTopics = true, pending = pending.take(MAX_PENDING).toSet())
                 }
             }
         }
@@ -286,7 +314,11 @@ internal class DiscoveryWatchStore(context: Context) {
             }
             // Legacy empty histories after a failure could also mean the feed never succeeded.
             val baseline = if (o.optBoolean("hasBaseline", failures == 0 || !known.isNullOrEmpty())) known else null
-            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline, o.optBoolean("fullTopics"))
+            val pending = o.optJSONArray("pending")?.let { entries ->
+                (0 until minOf(entries.length(), DiscoveryWatchPolicy.MAX_PENDING)).map { entries.optString(it) }
+                    .filter { it.length == 64 }.toSet()
+            }.orEmpty()
+            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline, o.optBoolean("fullTopics"), pending)
         }
     } catch (_: Exception) { emptyMap() }
 
@@ -301,6 +333,7 @@ internal class DiscoveryWatchStore(context: Context) {
         val json = JSONObject()
         states.forEach { (id, s) ->
             json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures)
+                .put("pending", JSONArray(s.pending.take(DiscoveryWatchPolicy.MAX_PENDING)))
                 .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())).put("fullTopics", s.fullTopics))
         }
         return json.toString()
@@ -399,14 +432,18 @@ internal object DiscoveryWatch {
         if (outcome.stopped || !active()) return 0
 
         var publishedCount = 0
+        var publishMatches = false
         var committed = false
         gate.publishIfAllowed(ticket) {
             store.commitIfCurrent(watchTicket) {
                 sourceStore.publishIfCurrent(sourceTickets.values) {
                     if (!active()) return@publishIfCurrent
                     // Pair the baseline update with the matching notification.
-                    if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@publishIfCurrent
-                    if (savedFilters() == filtersUsed) {
+                    val unchanged = savedFilters() == filtersUsed
+                    val states = if (unchanged) outcome.states else outcome.states.mapValues { it.value.copy(pending = emptySet()) }
+                    if (!store.write(states, if (outcome.checked > 0) now else null)) return@publishIfCurrent
+                    if (unchanged && savedFilters() == filtersUsed) {
+                        publishMatches = true
                         if (outcome.newMatches > 0 && settings.notifyNewItems) notifier(outcome.newMatches)
                         publishedCount = outcome.newMatches
                     }
@@ -425,7 +462,7 @@ internal object DiscoveryWatch {
                         else -> null
                     }
                     if (current !== FeedRefreshState.Refreshing && (last == null || last.atMillis < update.atMillis)) {
-                        DiscoveryResults.states[id] = if (publishedCount > 0) update else update.copy(watchMatches = emptySet())
+                        DiscoveryResults.states[id] = if (publishMatches) update else update.copy(watchMatches = emptySet())
                     }
                 }
                 val source = sourceTickets[id]

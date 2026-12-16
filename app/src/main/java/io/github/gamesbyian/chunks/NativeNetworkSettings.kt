@@ -52,6 +52,7 @@ internal fun NativeNetworkSettings(
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
     var network by remember(editor) { mutableStateOf<NativeNetwork?>(null) }
+    var imported by remember(editor) { mutableStateOf<NetworkTarget?>(null) }
     var editing by remember(editor) { mutableStateOf<NetworkField?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
@@ -124,9 +125,23 @@ internal fun NativeNetworkSettings(
                         release = { applying = false })
                 }
             } else if (field == null) {
+                PortableNetworkSettings.client(kind)?.let { client ->
+                    PortableNativeSettingsControls(client, editor, PortableNetworkSettings.capture(client, current),
+                        transferLabel = "Transfer peer limits",
+                        reviewable = { key, value -> PortableNetworkSettings.review(current, key, value) != null },
+                        onReview = { draft ->
+                            PortableNetworkSettings.review(current, draft.key, draft.value)?.let { (choice, target) ->
+                                result = null
+                                imported = target
+                                editing = choice
+                            }
+                        }) {
+                        ownerCurrent() && network === current && !loading && !applying && editing == null && presetPlan == null
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NetworkField.entries.filter { ClientNetworkEditor.present(current, it) }.forEach { candidate ->
-                        OutlinedButton(onClick = { result = null; editing = candidate },
+                        OutlinedButton(onClick = { result = null; imported = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${networkFieldName(candidate)}") }
                     }
                 }
@@ -159,11 +174,12 @@ internal fun NativeNetworkSettings(
                     }
                 }
             } else {
-                NetworkEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
+                NetworkEditReview(label, current, field, restartNote, imported, onCancel = { editing = null; imported = null }) { target ->
                     guard.start(scope, reviewedAuthority, stillReviewed = { editing == field && network === current },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
                             result = networkOutcomeText(networkFieldName(field), outcome)
+                            imported = null
                             editing = null
                             refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
                         },
@@ -171,7 +187,7 @@ internal fun NativeNetworkSettings(
                 }
             }
         }
-        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+        OutlinedButton(onClick = { editing = null; imported = null; presetPlan = null; loading = true; refresh++ }, enabled = !loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh network settings") }
     }
 }
@@ -210,11 +226,11 @@ internal fun QBittorrentPeerConnectionCheck(client: QBittorrentClient) {
 
 @Composable
 private fun NetworkEditReview(
-    label: String, reviewed: NativeNetwork, field: NetworkField, restartNote: String?,
+    label: String, reviewed: NativeNetwork, field: NetworkField, restartNote: String?, initial: NetworkTarget?,
     onCancel: () -> Unit, onApply: (NetworkTarget) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
-    var target by remember(field) { mutableStateOf<NetworkTarget?>(null) }
+    var target by remember(field, initial) { mutableStateOf(initial) }
     val chosen = target
     val switch = ClientNetworkEditor.switchOf(reviewed, field)
     if (chosen == null) {
@@ -355,7 +371,7 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
 
 private fun networkCountUnit(field: NetworkField) = if (ClientNetworkEditor.isUploadSlots(field)) "upload slots" else "peers"
 
-private fun networkFieldName(field: NetworkField) = when (field) {
+internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.DHT -> "DHT"
     NetworkField.PEX -> "peer exchange"
     NetworkField.LSD -> "local peer discovery"

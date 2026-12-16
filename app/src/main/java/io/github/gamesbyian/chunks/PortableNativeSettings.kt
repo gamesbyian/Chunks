@@ -29,6 +29,10 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
         ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
+        TRANSMISSION_NETWORK("transmission-network", "Transmission peer limits"),
+        RTORRENT_NETWORK("rtorrent-network", "rTorrent peer limits"),
+        QBITTORRENT_NETWORK("qbittorrent-network", "qBittorrent peer and slot limits"),
+        DELUGE_NETWORK("deluge-network", "Deluge peer and slot limits"),
         TRANSMISSION_QUEUE("transmission-queue", "Transmission queue"),
         QBITTORRENT_QUEUE("qbittorrent-queue", "qBittorrent queue"),
         DELUGE_QUEUE("deluge-queue", "Deluge queue"),
@@ -57,6 +61,13 @@ internal object PortableNativeSettings {
             "peer-limit-global" to Field("Reported global peer limit (read-only)", { it >= 0 }, Long::toString),
             "peer-limit-per-torrent" to Field("Reported peers per transfer (read-only)", { it >= 0 }, Long::toString)
         )
+        Client.TRANSMISSION_NETWORK, Client.RTORRENT_NETWORK, Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK ->
+            PortableNetworkSettings.fields(client).associate { field ->
+                val unlimited = client == Client.QBITTORRENT_NETWORK || client == Client.DELUGE_NETWORK
+                field.name.lowercase() to Field(networkFieldName(field),
+                    { it in 1..Int.MAX_VALUE.toLong() || (unlimited && it == -1L) },
+                    { if (it == -1L) "Unlimited" else it.toString() })
+            }
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
             PortableQueueSettings.fields(client).associate { field ->
                 val key = field.name.lowercase()

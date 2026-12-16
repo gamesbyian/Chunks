@@ -39,7 +39,8 @@ internal object LocalStoppedSwarmReview {
 
     class Suggestion(val source: Job, val bytes: Int, val additional: Int, val related: Boolean = false,
                      val inProgressPieces: Int? = null) {
-        fun summary() = (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
+        fun summary() = if (bytes == 0) "No match from metadata alone"
+            else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
             bytes -> "no overlap with earlier matches"
             else -> "$additional bytes beyond earlier matches"
@@ -72,7 +73,7 @@ internal object LocalStoppedSwarmReview {
 
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
-                          member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null,
+                          member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null, includeUnmatched: Boolean = false,
                           current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
@@ -86,12 +87,14 @@ internal object LocalStoppedSwarmReview {
             now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
-        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash, verify = verify)
+        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash, verify = verify,
+            includeUnmatched = includeUnmatched)
     }
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
-                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null): List<Suggestion>? {
+                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: Job? = null,
+                       includeUnmatched: Boolean = false): List<Suggestion>? {
         val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit)
@@ -155,7 +158,11 @@ internal object LocalStoppedSwarmReview {
                 if (plan.size.toLong() != candidate.readSize || first !in 0..(pieces.size - plan.count)) return null
                 val have = pieces.subList(first, first + plan.count)
                 val possible = destination.suggestedPieces(plan, have, targetHave)
-                if (!possible.isEmpty) matches += candidate to possible
+                // Different piece widths or hash families can leave nothing comparable.
+                // Only an explicit full topic can offer a manual read without a hash match.
+                val manual = includeUnmatched && sourceHash != null && job.size <= StoppedPieceComparison.LIMIT &&
+                    have.any { it }
+                if (!possible.isEmpty || manual) matches += candidate to possible
             }
             if (matches.isNotEmpty()) {
                 val hints = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.publicLinks(bytes, job.key.identity)
@@ -189,7 +196,7 @@ internal object LocalStoppedSwarmReview {
             val bits = destination.donorMatches(before.plan, payload, before.have, targetHave, ::cancelled)
                 ?: return null
             if (!valid() || !before.unchanged(sample(engine, verify))) return null
-            return summarize(listOf(verify to bits).filterNot { it.second.isEmpty })
+            return summarize(listOf(verify to bits))
         }
         val rows = if (sourceHash == null) {
             engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }

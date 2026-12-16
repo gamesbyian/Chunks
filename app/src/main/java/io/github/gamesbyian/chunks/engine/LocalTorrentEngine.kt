@@ -985,8 +985,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             handle.prioritizeFiles(Array(count) {
                 if (matched == 0 || wanted[it]) Priority.DEFAULT else Priority.IGNORE
             })
-            if (matched == 0) return "Payload Start held. No requested file matched. Review all file choices in Details before starting."
-            if (matched != selected.cardinality()) return hold
+            if (matched != selected.cardinality()) return LocalMagnetSelection.mismatch(selected, wanted)
             // Native disk completion posts back to the session. Give it one more
             // dispatch if the first snapshot predates the change. Never sleep on the alert thread.
             repeat(2) {
@@ -4600,6 +4599,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val count = info.numPieces()
             val claimed = if (have.size() == count) have.count() else null
             val handle = handles[key] ?: return null
+            val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
             val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
                 val current = handle.status(TorrentHandle.QUERY_PIECES)
                 val live = current.pieces()
@@ -4607,9 +4607,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     current.state() !in setOf(TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
                         TorrentStatus.State.SEEDING)) null
                 else LocalPieceDifference.observe(count, have::get_bit, live::getBit) {
-                    LocalNativePieceEvidence.fileLayout(info, count)
+                    files
                 }
             }
+            val partial = LocalSavedBlocks.read(raw, info.totalSize(), info.pieceLength(), count) { files }
             val selection = LocalSavedSelection.describe(params, handle)
             val rates = LocalRecoveryRates(
                 LocalRateLimits(params.downloadLimit.coerceAtLeast(0), params.uploadLimit.coerceAtLeast(0)),
@@ -4618,7 +4619,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
                 layout?.verified == false, layout?.prior != null, retained, selection, difference, rates,
-                LocalSavedBlocks.read(raw, info.totalSize(), info.pieceLength(), count))
+                partial)
         } catch (_: Exception) { null }
     }
 
@@ -5209,32 +5210,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read only the exact current registration. A calendar change invalidates an open review. */
     @Synchronized
-    internal fun downloadCap(owner: LocalFolderOwner): LocalDownloadCap? {
+    internal fun transferCap(owner: LocalFolderOwner, upload: Boolean = false): LocalTransferCap? {
         val key = owner.identity.legacyLocator()
         val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
         if (owner.token.isBlank() || owner.place.isBlank() || fileRegistration(key, handle) != owner ||
             readVerifiedInfohashes(key) != LocalVerifiedInfohashes(owner.identity, owner.token)) return null
-        return LocalDownloadCap(owner, handle.downloadLimit.coerceAtLeast(0), rateLimits().downloadBytesPerSecond)
+        if (upload) return LocalTransferCap(owner, handle.uploadLimit.coerceAtLeast(0),
+            rateLimits().uploadBytesPerSecond, upload = true)
+        return LocalTransferCap(owner, handle.downloadLimit.coerceAtLeast(0), rateLimits().downloadBytesPerSecond)
     }
 
-    internal fun applyDownloadCap(reviewed: LocalDownloadCap, target: Int, current: () -> Boolean): LocalCapResult {
-        if (target !in 0..LocalDownloadCap.MAX || target % 1024 != 0) return LocalCapResult.REFUSED
+    internal fun applyTransferCap(reviewed: LocalTransferCap, target: Int, current: () -> Boolean): LocalCapResult {
+        if (target !in 0..LocalTransferCap.MAX || target % 1024 != 0) return LocalCapResult.REFUSED
         val owner = reviewed.owner
         val key = owner.identity.legacyLocator()
         val dispatched = synchronized(this) {
-            if (downloadCap(owner) != reviewed || !current()) return LocalCapResult.REFUSED
+            if (transferCap(owner, reviewed.upload) != reviewed || !current()) return LocalCapResult.REFUSED
             if (target == reviewed.bytes) return LocalCapResult.UNCHANGED
             val handle = handles[key] ?: return LocalCapResult.REFUSED
-            handle.downloadLimit = target
+            if (reviewed.upload) handle.uploadLimit = target else handle.downloadLimit = target
             // The synchronous getter follows the setter on libtorrent’s session thread.
-            if (downloadCap(owner)?.bytes != target) return LocalCapResult.UNKNOWN
+            if (transferCap(owner, reviewed.upload)?.bytes != target) return LocalCapResult.UNKNOWN
             handle
         }
         val saved = saveResumeDataFor(key, 3000L, dispatched)
         return synchronized(this) {
-            if (handles[key] !== dispatched || downloadCap(owner)?.bytes != target) return LocalCapResult.UNKNOWN
+            if (handles[key] !== dispatched || transferCap(owner, reviewed.upload)?.bytes != target) return LocalCapResult.UNKNOWN
             val record = if (saved) readStoredResume(key) else null
-            if (record != null && record.downloadLimit.coerceAtLeast(0) == target &&
+            if (record != null && (if (reviewed.upload) record.uploadLimit else record.downloadLimit).coerceAtLeast(0) == target &&
                 LocalResumeIdentity.read(record.infoHashes) == owner.identity && File(record.savePath) == File(owner.place))
                 LocalCapResult.SAVED else LocalCapResult.LIVE
         }
