@@ -82,11 +82,12 @@ class LocalSevenZipWorkerService : Service() {
     @Volatile private var setup: java.util.concurrent.ScheduledFuture<*>? = null
 
     /** Replaces the setup timer once, sized from actual input and declared output at a 2 MiB/s floor. */
-    private fun extend(inputBytes: Long, outputBytes: Long) {
+    private fun extend(inputBytes: Long, outputBytes: Long, keyDerivations: Int = 0) {
         val pending = setup ?: return
         setup = null
         retirement.schedule({ Process.killProcess(Process.myPid()) },
-            WORKER_TIMEOUT_MS + LocalArchiveOutputManifest.decodeSeconds(inputBytes, outputBytes) * 1000, TimeUnit.MILLISECONDS)
+            WORKER_TIMEOUT_MS + LocalArchiveOutputManifest.decodeSeconds(inputBytes, outputBytes) * 1000 +
+                keyDerivations * 2_000L, TimeUnit.MILLISECONDS)
         pending.cancel(false)
     }
 
@@ -155,7 +156,8 @@ class LocalSevenZipWorkerService : Service() {
                 if (member.size !in 1..budget || member.size > budget - sum) return null
                 sum + member.size
             }
-            extend(inputBytes, declared)
+            // Each encrypted folder repeats the AES key derivation.
+            extend(inputBytes, declared, if (password.isNotEmpty()) members.size else 0)
             val selected = selection?.let { target ->
                 members.singleOrNull { it.name == target.path && it.size == target.bytes } ?: return null
             }
@@ -228,7 +230,7 @@ class LocalSevenZipWorkerService : Service() {
 
         /** LZMA dictionaries of large archives are big; bound by this isolated process's own heap. */
         private fun memoryLimitKiB(): Int =
-            (Runtime.getRuntime().maxMemory() * 3 / 4 / 1024).coerceIn(32L * 1024, Int.MAX_VALUE.toLong()).toInt()
+            (Runtime.getRuntime().maxMemory() / 2 / 1024).coerceIn(32L * 1024, Int.MAX_VALUE.toLong()).toInt()
     }
 }
 

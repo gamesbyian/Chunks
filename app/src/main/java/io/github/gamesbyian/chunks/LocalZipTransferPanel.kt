@@ -75,6 +75,7 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
         file == null -> Text("No ZIP archives in this transfer.", style = MaterialTheme.typography.bodySmall)
         else -> {
             androidx.compose.runtime.key(current, file) { LocalZipArchiveCard(current, file, engine, onWorking, authorized) }
+            androidx.compose.runtime.key(current) { LocalZipAutomaticApproval(current, engine) }
             if (current.zips.size > 1) {
                 Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -194,4 +195,39 @@ internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String
         add(if (outcome.wholeArchive) "Every file in this ZIP is saved and verified; the ZIP was kept and can be checked for deletion below."
             else "The ZIP was kept.")
     }.joinToString(" ")
+}
+
+/** The transfer's automatic-extraction approval (shared with its RAR review), offered beside its ZIPs. */
+@Composable
+private fun LocalZipAutomaticApproval(review: LocalZipTransferExtraction.Review, engine: () -> LocalDetailsPort?) {
+    val app = LocalContext.current.applicationContext
+    val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
+    var approved by remember { mutableStateOf<Boolean?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    androidx.compose.runtime.LaunchedEffect(settings, review) {
+        approved = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            settings.approved(review.hash, review.place, review.token, review.full)
+        }
+    }
+    val current = approved ?: return
+    Text("Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
+        "names, when Auto-extract archives is on. Other files stay available here.", style = MaterialTheme.typography.bodySmall)
+    ArchiveSwitch("Allow automatic extraction for this transfer", current, !busy) { next ->
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                val saved = runInterruptible(Dispatchers.IO) {
+                    val status = engine()?.status(review.hash)
+                    (!next || (status?.nativeReviewToken == review.token && status.savePath == review.place &&
+                        status.verifiedV2Identity == review.full)) &&
+                        settings.setApproved(review.hash, review.place, review.token, next, review.full)
+                }
+                if (saved) approved = next else failed = true
+            } finally { busy = false }
+        }
+    }
+    if (failed) Text("Could not confirm the extraction approval.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

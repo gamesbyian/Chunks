@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Parent-side interpretation of the bounded decoder manifest. Never a destination path authority. */
 internal object LocalArchiveOutputManifest {
-    const val MAX_WIRE_BYTES = 4096
+    const val MAX_WIRE_BYTES = 8192
     const val MAX_MEMBERS = 32
     /** Small reviewed outputs (7-Zip and the in-memory paths). */
     const val MAX_OUTPUT_BYTES = 16L * 1024 * 1024

@@ -1250,6 +1250,8 @@ class LocalArchiveInventoryInstrumentedTest {
             writeZip(bad, listOf(Triple("Bad.mkv", 200_000L, true)), 9)
             java.io.RandomAccessFile(bad, "rw").use { file -> file.seek(1_000); val b = file.read(); file.seek(1_000); file.write(b xor 1) }
             writeZip(File(payload, "Evil.zip"), listOf(Triple("../evil.txt", 1_000L, true)), 5)
+            writeZip(File(payload, "Auto.zip"), listOf(Triple("Auto clip.mkv", 400_003L, true),
+                Triple("Folder/Inner.srt", 2_001L, false), Triple("Comma, name.txt", 3_001L, false)), 21)
             val pack = File(payload, "Pack.zip")
             val packDigests = writeZip(pack, listOf(Triple("Pack/Episode.mkv", 3_000_001L, false),
                 Triple("Pack/Episode.en.srt", 40_003L, false)), 11)
@@ -1273,7 +1275,8 @@ class LocalArchiveInventoryInstrumentedTest {
             val reviewed = requireNotNull(review) { "No stopped native readback of the ZIP transfer" }
             assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
             org.junit.Assert.assertNotNull("Archive fixture stopped layout", engine.readStoppedFilePriorities(hash))
-            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip"),
+            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip",
+                "Zip release/Auto.zip"),
                 reviewed.zips.map { it.path }.toSet())
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             fun zip(name: String) = reviewed.zips.single { it.path.endsWith("/$name") }
@@ -1325,6 +1328,20 @@ class LocalArchiveInventoryInstrumentedTest {
             assertFalse(pack.exists())
             assertEquals(0, engine.readFilePriorities(hash, 16)!!.single { it.path.endsWith("/Pack.zip") }.priority)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            // Automatic extraction saves only top-level supported files under their exact names, once.
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(1, 0, 0, 1),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, reviewed, zip("Auto.zip")) { true })
+            val auto = port.inspectZip(context, reviewed, zip("Auto.zip")) { true } as LocalZipTransferExtraction.Inspection.Verified
+            val autoKey = LocalZipTransferExtraction.operationId(context, reviewed, auto, auto.members.first())
+            published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, autoKey)?.rowUri))
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED, OwnedMediaStorePublicationJournal.assess(context, autoKey).verdict)
+            auto.members.drop(1).forEach { member ->
+                assertFalse(java.nio.file.Files.exists(OwnedMediaStorePublicationJournal.journalRoot(context)
+                    .resolve(LocalZipTransferExtraction.operationId(context, reviewed, auto, member) + ".log")))
+            }
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 1, 0, 1),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, reviewed, zip("Auto.zip")) { true })
+            Log.i("ChunksArchiveStages", "zip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
             Log.i("ChunksArchiveStages", "zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true")
             Log.i("ChunksArchiveStages", "local_zip pinned=true bytes=${big.length()} saved_verified=2 deduplicated=true " +
                 "crc_refused=true unsafe_refused=true originals_intact=true")
