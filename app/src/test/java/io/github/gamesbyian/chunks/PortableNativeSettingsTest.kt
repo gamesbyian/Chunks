@@ -11,6 +11,30 @@ class PortableNativeSettingsTest {
     private val aria = PortableNativeSettings.Client.ARIA2
     private val bigly = PortableNativeSettings.Client.BIGLYBT
 
+    @Test fun downloadReportsExcludePathsAndUnavailableOrForeignSwitches() {
+        val settings = io.github.gamesbyian.chunks.rpc.NativeDownloads("/private/first",
+            io.github.gamesbyian.chunks.rpc.NativeDownloads.Directory(true, "/private/second"), true, false, true, false)
+        val families = mapOf(
+            "Transmission" to setOf("add_paused", "partial_suffix"),
+            "qBittorrent" to setOf("add_paused", "partial_suffix", "preallocate", "queue_new_first"),
+            "Deluge" to setOf("add_paused", "preallocate", "queue_new_first"))
+        for ((kind, fields) in families) {
+            val family = requireNotNull(PortableDownloadSettings.client(kind))
+            val values = PortableDownloadSettings.capture(family, settings)
+            assertEquals(fields, values.keys)
+            val saved = PortableNativeSettings.export(family, values)
+            assertFalse(saved.contains("/private"))
+            assertEquals(values, PortableNativeSettings.parse(family, saved))
+            assertNull(PortableNativeSettings.parse(family, saved.replace("add_paused=1", "add_paused=2")))
+            for (other in families.keys - kind)
+                assertNull(PortableNativeSettings.parse(requireNotNull(PortableDownloadSettings.client(other)), saved))
+            assertNull(PortableDownloadSettings.review(family, settings, "add_paused", 1))
+            assertNull(PortableDownloadSettings.review(family, settings.copy(queueNewFirst = null), "queue_new_first", 1))
+            assertEquals(io.github.gamesbyian.chunks.rpc.DownloadsField.ADD_PAUSED,
+                PortableDownloadSettings.review(family, settings, "add_paused", 0))
+        }
+    }
+
     @Test fun rtorrentPreservesByteLimitsAndReadsWholeKiBLegacyReports() {
         val client = PortableNativeSettings.Client.RTORRENT_DISK
         val header = "CHUNKS-NATIVE-SETTINGS-V1 rtorrent-disk\n"

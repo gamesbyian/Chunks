@@ -294,8 +294,8 @@ internal class QBittorrentClient(
      * or neither, so a write never targets a key this version ignores.
      */
     private fun addStoppedKey(preferences: JSONObject): String? {
-        val present = listOf("add_stopped_enabled", "start_paused_enabled").filter { preferences.opt(it) is Boolean }
-        return present.singleOrNull()
+        val key = listOf("add_stopped_enabled", "start_paused_enabled").singleOrNull(preferences::has)
+        return key?.takeIf { preferences.opt(it) is Boolean }
     }
 
     /** The bandwidth scheduler from the same exact, allowlisted preferences read. */
@@ -341,14 +341,18 @@ internal class QBittorrentClient(
     override suspend fun nativeDownloads(): NativeDownloads? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        readDownloads(preferences)
+    }
+
+    private fun readDownloads(preferences: JSONObject): NativeDownloads? {
         fun flag(key: String) = preferences.opt(key) as? Boolean
         fun path(key: String) = (preferences.opt(key) as? String)?.takeIf { it.startsWith("/") && it.length <= 4096 }
-        NativeDownloads(
+        return NativeDownloads(
             path("save_path"),
             path("temp_path")?.let { temp -> flag("temp_path_enabled")?.let { NativeDownloads.Directory(it, temp) } },
-            flag(addStoppedKey(preferences) ?: return@optionalRead null) ?: return@optionalRead null,
-            flag("preallocate_all") ?: return@optionalRead null,
-            flag("incomplete_files_ext") ?: return@optionalRead null,
+            flag(addStoppedKey(preferences) ?: return null) ?: return null,
+            flag("preallocate_all") ?: return null,
+            flag("incomplete_files_ext") ?: return null,
             flag("add_to_top_of_queue"))
     }
 
@@ -357,15 +361,16 @@ internal class QBittorrentClient(
         val key = when (field) {
             // A failed lookup happens before any write, so it is a refusal, never an unknown outcome.
             DownloadsField.ADD_PAUSED -> optionalRead {
-                addStoppedKey(ExactRpcJson.objectBody(
-                    request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES)))
-            } ?: throw ClientRefusedException("qBittorrent did not report one paused-start preference")
+                val prefs = ExactRpcJson.objectBody(
+                    request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
+                if (readDownloads(prefs) == reviewed) addStoppedKey(prefs) else null
+            } ?: throw ClientRefusedException("Review the current qBittorrent download defaults again")
             DownloadsField.PREALLOCATE -> "preallocate_all"
             DownloadsField.PARTIAL_SUFFIX -> "incomplete_files_ext"
             DownloadsField.QUEUE_NEW_FIRST -> if (reviewed.queueNewFirst != null) "add_to_top_of_queue"
                 else throw ClientRefusedException("qBittorrent did not report its queue default")
         }
-        form("app/setPreferences", "json" to JSONObject().put(key, on).toString())
+        form("app/setPreferences", "json" to JSONObject().put(key, on).toString(), reauthenticate = false)
     }
 
     /**

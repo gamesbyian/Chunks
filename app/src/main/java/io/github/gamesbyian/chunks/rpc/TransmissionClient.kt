@@ -161,7 +161,7 @@ internal class TransmissionClient(
             DownloadsField.QUEUE_NEW_FIRST -> throw ClientRefusedException("Transmission does not offer this queue default")
             DownloadsField.PREALLOCATE -> throw ClientRefusedException("Transmission preallocation is not offered here")
         }
-        call("session-set", args, mutating = true)
+        call("session-set", args, mutating = true, allowNegotiation = false)
     }
 
     /** Transmission's only RPC disk setting: `cache-size-mb` (MiB, 0 = off). */
