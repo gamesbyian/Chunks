@@ -155,6 +155,66 @@ class QBittorrentStopTest {
         }
     }
 
+    @Test fun selectedStartRechecksQueueDestinationAndEqualSizeFileSwapAtDispatch() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("two", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("a.bin"), 16384) { ByteArray(16384) { 1 }.inputStream() },
+            TorrentMetainfoBuilder.Entry(listOf("b.bin"), 16384) { ByteArray(16384) { 2 }.inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val key = requireNotNull(id.v2).take(40)
+        val job = QBittorrentReportedIdentity(key, id, 42L, "/jobs")
+        val doc = QBittorrentClient.RunDocument.check(job, bytes)
+        val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs""""
+        for (scenario in listOf("ok", "queue", "path", "swap", "last", "started", "unwanted")) {
+            var prefs = 0
+            var writes = 0
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    val late = prefs >= 4
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.3.1")
+                        "app/preferences" -> {
+                            prefs++
+                            ok("""{"queueing_enabled":${prefs >= 4 && scenario == "queue"},"max_active_downloads":3,
+                                "max_active_uploads":3,"max_active_torrents":5,"temp_path_enabled":false,
+                                "incomplete_files_ext":false,"preallocate_all":false,"use_unwanted_folder":${scenario == "unwanted"}}""")
+                        }
+                        "torrents/info" -> {
+                            val state = if (writes > 0) "downloading" else "stoppedDL"
+                            val path = if (scenario == "path" && late) "other" else "two"
+                            ok("""[{"hash":"$key",$claims,"added_on":42,"state":"$state","size":16384,
+                                "content_path":"/jobs/$path","download_path":"","completed":0,"downloaded":${if (scenario == "started") 1 else 0}}]""")
+                        }
+                        "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
+                        "torrents/files" -> {
+                            val skip = if (late && scenario == "swap") 1 else 0
+                            ok("""[{"index":0,"name":"two/a.bin","size":16384,"piece_range":[0,0],"priority":${1-skip}},
+                                {"index":1,"name":"two/b.bin","size":16384,"piece_range":[1,1],"priority":$skip}]""")
+                        }
+                        "torrents/start" -> { writes++; ok("") }
+                        else -> error("Unexpected request")
+                    }
+                })
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                val review = requireNotNull(client.reviewReportedPriorities(job, doc))
+                when (scenario) {
+                    "started", "unwanted" -> assertNull(review.startSelected)
+                    "last" -> assertTrue(review.set(0, WantedPriority.SKIP) is ClientOperationOutcome.Refused)
+                    else -> {
+                        val start = requireNotNull(review.startSelected)
+                        val outcome = start()
+                        assertEquals(scenario, scenario == "ok", outcome is ClientOperationOutcome.Verified)
+                        assertTrue(start() is ClientOperationOutcome.Refused)
+                    }
+                }
+                assertEquals(scenario, if (scenario == "ok") 1 else 0, writes)
+            }
+        }
+    }
+
     @Test fun startRequiresTwoCompleteDefinitionsAndEveryWantedFile() = runBlocking {
         val source = TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
