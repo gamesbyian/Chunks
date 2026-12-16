@@ -13,6 +13,7 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -57,6 +58,7 @@ class LocalV2DiskCheckTest {
             assertEquals(id, found.key.identity)
             val owner = LocalFolderOwner(id, found.token, found.place)
             assertEquals(emptyList<LocalConnectedPeer>(), engine.reviewedPeers(owner))
+            assertNull(engine.reviewedPeers(owner.copy(identity = io.github.gamesbyian.chunks.model.TorrentIdentity(id.legacyLocator(), null))))
             assertEquals(null, engine.reviewedPeers(owner.copy(token = "old")))
             assertEquals(null, engine.reviewedPeers(owner.copy(place = "/different")))
             assertEquals(listOf(found), LocalStoppedSwarmReview.choices(engine, found))

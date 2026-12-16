@@ -59,7 +59,24 @@ class LocalPeerBlockEngineTest {
         catch (e: AssertionError) { throw AssertionError("peers=" + device.connectedPeers(hash) + " raw=" +
             device.status(hash)) }
 
-        assertTrue(device.setBlockedPeerAddresses(setOf("127.0.0.2")))
+        val row = requireNotNull(device.status(hash))
+        val owner = LocalFolderOwner(io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null),
+            row.nativeReviewToken, row.savePath)
+        val store = object : LocalPeerBlockJournal {
+            var saved = emptyMap<String, Long>()
+            override fun read() = saved
+            override fun write(blocks: Map<String, Long>): Boolean { saved = blocks; return true }
+        }
+        fun block(review: LocalFolderOwner, address: String, current: Boolean = true) =
+            LocalPeerBlocks.blockReviewed(device, review, store, address, 0, 1000) { current }
+        assertTrue(block(owner.copy(token = "retired"), "127.0.0.2") is LocalPeerBlocks.Result.Refused)
+        assertTrue(block(owner.copy(place = "/other"), "127.0.0.2") is LocalPeerBlocks.Result.Refused)
+        assertTrue(block(owner, "127.0.0.4") is LocalPeerBlocks.Result.Refused)
+        assertTrue(block(owner, "127.0.0.2", false) is LocalPeerBlocks.Result.Refused)
+        assertTrue(store.saved.isEmpty())
+        assertTrue(device.blockedPeerAddresses().isEmpty())
+        assertEquals(LocalPeerBlocks.Result.Applied, block(owner, "127.0.0.2"))
+        assertEquals(setOf("127.0.0.2"), store.saved.keys)
         assertEquals(setOf("127.0.0.2"), device.blockedPeerAddresses())
         wait(20_000) { device.connectedPeers(hash)!!.none { it.address == "127.0.0.2" } }
         val before = device.status(hash)!!.doneBytes
