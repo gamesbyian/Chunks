@@ -463,6 +463,7 @@ fun MediaIdentifyPanel(
                     Text(when (state.embeddedTags?.format) {
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO -> "Use the comic's cover page"
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB -> "Use the book's cover"
+                        io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MATROSKA -> "Use the video's attached cover"
                         else -> "Use album art from the files"
                     })
                 }
