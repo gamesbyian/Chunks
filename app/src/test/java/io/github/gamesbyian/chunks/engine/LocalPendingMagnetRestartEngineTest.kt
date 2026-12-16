@@ -144,6 +144,29 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, recovered.resume(key).outcome)
     }
 
+    @Test fun pendingCopyNeverDropsASecondTopicOrSelectionOrExportsAChangedRequest() {
+        val state = temp.newFolder("export")
+        val place = temp.newFolder("destination")
+        val local = engine(state)
+        val ordinary = "ab".repeat(20)
+        val hybrid = "bc".repeat(20)
+        val subset = "cd".repeat(20)
+        val original = "magnet:?xt=urn:btih:$ordinary"
+        for (uri in listOf(original, "magnet:?xt=urn:btih:$hybrid&xt=urn:btmh:1220${"ef".repeat(32)}",
+            "magnet:?xt=urn:btih:$subset&so=1")) {
+            assertTrue(local.addMagnet(uri, place) is LocalAddResult.FetchingMetadata)
+        }
+        val restored = restart(local, state)
+        assertTrue(restored.exportMagnetWithoutMetadata(ordinary) != null)
+        assertNull(restored.exportMagnetWithoutMetadata(hybrid))
+        assertNull(restored.exportMagnetWithoutMetadata(subset))
+        val store = LocalPendingMagnets(File(state, "pending-magnets"))
+        assertTrue(store.clearRejected(ordinary, original, place))
+        assertTrue(store.record(ordinary, "$original&so=1", place))
+        assertNull(restored.exportMagnetWithoutMetadata(ordinary))
+        assertEquals(3, restored.list().count { it.stopped })
+    }
+
     @Test fun hybridReviewNeedsEverySavedTopicAndTheLiveSelection() {
         val state = temp.newFolder("hybrid")
         val place = temp.newFolder("destination")
