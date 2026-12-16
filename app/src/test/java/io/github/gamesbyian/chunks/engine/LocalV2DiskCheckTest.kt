@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.verifiedDiscovery
+import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
@@ -115,5 +116,47 @@ class LocalV2DiskCheckTest {
         assertEquals(null, engine.checkV2Disk(expected, files) { ++samples == 1 })
         assertArrayEquals(bytes, file.readBytes())
         assertTrue(requireNotNull(engine.exactStatus(id)).stopped)
+    }
+
+    @Test fun stoppedV2WebSeedsRequireFullRegistrationAndPersistAcrossRestart() {
+        val state = temp.newFolder("seed-state")
+        val first = engine(state)
+        val file = temp.newFile("mirror.bin").apply { writeBytes(ByteArray(65536) { 5 }) }
+        val bytes = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+        val added = (first.addStoppedChecked(bytes, temp.newFolder("down"), id) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, first.recheckRegistration(added).outcome)
+        val row = requireNotNull(first.exactStatus(id))
+        val shown = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val port = EngineLocalDetailsPort(first)
+        assertEquals(null, port.verifiedWebSeeds(shown.copy(localRegistration = "stale")))
+        assertEquals(null, port.verifiedWebSeeds(shown.copy(reportedSaveFolder = "/changed")))
+        val review = requireNotNull(port.verifiedWebSeeds(shown)?.editWitness)
+        val url = "https://mirror.example/mirror.bin"
+        assertEquals(LocalWebSeedEditOutcome.CREDENTIALS, port.addWebSeed(row.infoHash, review, "https://name:secret@mirror.example/a"))
+        assertEquals(LocalWebSeedEditOutcome.APPLIED, port.addWebSeed(row.infoHash, review, url))
+        assertEquals(LocalWebSeedEditOutcome.CHANGED, port.addWebSeed(row.infoHash, review, "https://other.example/b"))
+        val previous = requireNotNull(port.verifiedWebSeeds(shown))
+        assertEquals(1, previous.seeds.size)
+        assertTrue(requireNotNull(first.exactStatus(id)).stopped)
+        first.close()
+        engines.remove(first)
+        val second = engine(state)
+        val fresh = requireNotNull(second.exactStatus(id))
+        val next = EngineLocalDetailsPort(second)
+        assertEquals(null, next.verifiedWebSeeds(shown))
+        val current = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, fresh)
+        val restored = requireNotNull(next.verifiedWebSeeds(current))
+        assertEquals(previous.seeds, restored.seeds)
+        assertEquals(LocalWebSeedEditOutcome.CHANGED, next.removeWebSeed(row.infoHash,
+            requireNotNull(previous.editWitness), previous.tokens.single()))
+        assertEquals(LocalWebSeedEditOutcome.APPLIED, next.removeWebSeed(row.infoHash,
+            requireNotNull(restored.editWitness), restored.tokens.single()))
+        assertTrue(requireNotNull(next.verifiedWebSeeds(current)).seeds.isEmpty())
+        assertTrue(requireNotNull(second.exactStatus(id)).stopped)
+        second.close()
+        engines.remove(second)
+        assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
     }
 }

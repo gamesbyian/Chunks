@@ -26,8 +26,23 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome
 import io.github.gamesbyian.chunks.engine.LocalWebSeedView
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal fun LocalDetailsPort.verifiedWebSeeds(expected: UnifiedTransferObservation): LocalWebSeedView? {
+    val identity = expected.key.identity
+    if (identity.v1 != null || identity.v2 == null || expected.key.environment != EnvironmentSnapshots.LOCAL ||
+        expected.localRegistration.isNullOrBlank() || expected.localIdentityUnresolved) return null
+    fun current() = exactV2Status(identity)?.let {
+        it.nativeReviewToken == expected.localRegistration && it.verifiedV2Identity == identity &&
+            !it.identityUnresolved && it.infoHash == identity.legacyLocator() && it.savePath == expected.reportedSaveFolder
+    } == true
+    if (!current()) return null
+    val view = webSeedView(identity.legacyLocator()) ?: return null
+    return view.takeIf { current() }
+}
 
 /**
  * O220 web seeds in canonical Local Details: each web seed by scheme and host only (the rest of its
@@ -40,16 +55,17 @@ internal fun LocalDetailsWebSeeds(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit
+    change: (block: (LocalDetailsPort) -> String?) -> Unit,
+    expected: UnifiedTransferObservation? = null
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<LocalWebSeedView?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
-    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
+    val revision = LocalDetailsRuns.revisions[expected?.key?.infoHash ?: infoHash] ?: 0
     LaunchedEffect(infoHash, expanded, revision, refresh) {
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
-            try { engine()?.webSeedView(infoHash) }
+            try { if (expected == null) engine()?.webSeedView(infoHash) else engine()?.verifiedWebSeeds(expected) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -127,6 +143,8 @@ internal fun LocalDetailsWebSeeds(
                 Text("Replacement needs a stopped public v1 transfer, a distinct server label and fewer than 20 web seeds.",
                     style = MaterialTheme.typography.bodySmall)
         }
+        if (expected != null && roster == null)
+            Text("Stop this v2 transfer outside the automatic queue and refresh to edit web seeds.")
         if (current != null && roster == null)
             Text("Changes need a complete list from a public transfer with metadata. Refresh to check again.")
         if (roster != null) {
