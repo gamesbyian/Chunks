@@ -264,7 +264,7 @@ class LocalEngineService : Service() {
         if (observed != null) {
             LocalCompletionNotices.observe(this, observed,
                 readFailure = { liveEngine?.observeDownloadFailure(it.hash, it.generation) },
-                failureCurrent = { !stopping && liveEngine === LocalEngineHolder.current() }) { key ->
+                engineCurrent = { !stopping && liveEngine === LocalEngineHolder.current() }) { key ->
                 liveEngine?.observeCompletion(key.hash, key.generation)
             }
             LocalEngineHolder.current()?.let { engine ->

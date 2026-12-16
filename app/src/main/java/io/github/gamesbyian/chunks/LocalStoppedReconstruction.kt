@@ -231,7 +231,7 @@ internal object LocalStoppedReconstruction {
                     review.originalsIntact() && engine.registrationStillStopped(moved) &&
                     source.matches(requireNotNull(engine.status(source.key.identity.legacyLocator()))))
                 journal.append("VERIFIED")
-                val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing."
+                val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing. Refresh Transfers and compare another stopped source to recover more pieces."
                 Result(review.evidence.compatible.toLong(),
                     "Recovered ${review.evidence.compatible} bytes. $coverage Destination stopped in ${folder.path}. Both originals were kept.")
             }

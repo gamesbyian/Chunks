@@ -847,7 +847,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             val record = request.promotion ?: effectiveMaps[key]
                             val mapped = if (record == null) native else
                                 LocalRetainedFileMap.embed(native, record) ?: return@writeIfCurrent
-                            val bytes = withSelectionReview(key, mapped) ?: return@writeIfCurrent
+                            val reviewed = withSelectionReview(key, mapped) ?: return@writeIfCurrent
+                            val digest = pendingRequestWitnesses[key]
+                            val bytes = if (digest == null) reviewed else
+                                LocalRetainedFileMap.withMagnetRequest(reviewed, digest) ?: return@writeIfCurrent
                             if (!currentMagnetRequest(key, handle, alert.params())) return@writeIfCurrent
                             writeResume(key, bytes)
                             persisted = true
@@ -855,7 +858,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             // The resume store now restores this job with its metadata.
                             if (currentMagnetRequest(key, handle) && pendingMagnets.present(key) &&
                                 pendingMagnets.clearMatching(key, LocalResumeIdentity.read(requireNotNull(alert.params().torrentInfo)),
-                                    File(alert.params().savePath))) pendingRequestWitnesses.remove(key)
+                                    File(alert.params().savePath), digest)) pendingRequestWitnesses.remove(key)
                         }
                     }
                 }
@@ -3259,6 +3262,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key) ||
                     renameJournal?.read(key) != null)
                     return LocalOriginalRemoval.Refused("The transfer changed since review; nothing was deleted")
+                // UNCHANGED can bypass the priority writer. A live skip alone is never
+                // durable permission to discard backing that cold Start might still want.
+                if (!currentMagnetRequest(key, handle) || !savedStoppedPrioritiesMatch(key, review) ||
+                    readVerifiedInfohashes(key)?.identity != TorrentIdentity(key, null))
+                    return LocalOriginalRemoval.Refused("The saved stopped file selection cannot be confirmed")
                 val root = File(review.place)
                 val chosen = items.keys.sorted().map { index ->
                     val file = native.files.singleOrNull { it.index == index }
@@ -5179,20 +5187,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // vector. Unknown persistence is a separate failure to verify.
         if (!runCatching { saveResumeDataFor(key, 3_000L, handle) }.getOrDefault(false))
             return LocalFileBatchOutcome.UNCERTAIN
-        val persisted = readStoredResume(key) ?: return LocalFileBatchOutcome.UNCERTAIN
-        val durable = runCatching {
+        return if (savedStoppedPrioritiesMatch(key, expected) && observed() == expected)
+            LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
+    }
+
+    private fun savedStoppedPrioritiesMatch(key: String, expected: LocalStoppedFilePriorityReview): Boolean {
+        val persisted = readStoredResume(key) ?: return false
+        return runCatching {
             val priorities = persisted.filePriorities()
             val info = persisted.torrentInfo
             val flags = persisted.getFlags()
-            info != null && info.isValid &&
-                LocalResumeIdentity.read(info) == (review.verifiedV2Identity ?: TorrentIdentity(key, null)) &&
+            info != null && info.isValid && persisted.swig().getPart_file_dir().isEmpty() &&
+                persisted.swig().get_renamed_files().isEmpty() &&
+                LocalResumeIdentity.read(info) == (expected.verifiedV2Identity ?: TorrentIdentity(key, null)) &&
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
                 !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
-                File(persisted.savePath).canonicalPath == review.place &&
+                File(persisted.savePath).canonicalPath == expected.place &&
                 expected.files.all { priorities.getOrNull(it.index)?.swig()?.toInt() == it.priority }
         }.getOrDefault(false)
-        return if (durable && observed() == expected) LocalFileBatchOutcome.VERIFIED
-        else LocalFileBatchOutcome.UNCERTAIN
     }
 
     /**
@@ -6270,7 +6282,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (pendingMagnets.present(key)) {
             val cleared = try {
                 pendingMagnets.clearMatching(key, LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes),
-                    File(handle.savePath()))
+                    File(handle.savePath()), pendingRequestWitnesses[key])
             } catch (_: Exception) { false }
             if (!cleared) return LocalDeleteDataDispatch.REFUSED
         }
@@ -7236,7 +7248,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (existing != null) {
                 val cleared = try {
                     val info = requireNotNull(existing.torrentFile())
-                    pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()))
+                    val digest = requireNotNull(pendingMagnets.witness(entry))
+                    val checkpoint = requireNotNull(resumeEvents?.current(key))
+                    // Older snapshots can only reconcile a bare v1 request. Extra fields
+                    // (especially a file subset) need proof of the exact original intent.
+                    LocalRetainedFileMap.matchesMagnetRequest(checkpoint, digest,
+                        bareLegacy = entry.magnet == "magnet:?xt=urn:btih:$key") &&
+                        pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()), digest)
                 } catch (_: Exception) { false }
                 if (!cleared) problems += "$label: saved magnet conflicts with a restored registration"
                 continue

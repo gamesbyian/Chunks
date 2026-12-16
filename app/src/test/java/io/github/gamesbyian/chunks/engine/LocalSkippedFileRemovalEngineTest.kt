@@ -123,6 +123,34 @@ class LocalSkippedFileRemovalEngineTest {
         println("CHUNKS_ARCHIVE_SOURCE_CLEANUP_ENGINE: hash=$hash deleted=2 kept=sample restart=${again.status(hash)?.state} ppm=${again.status(hash)?.progressPpm}")
     }
 
+    @Test fun liveSkipCannotDeleteAgainstAnOlderWantedCheckpointOrAConflictingPendingRecord() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val key = stoppedSeed(device, f)
+        assertTrue(device.saveResumeDataFor(key))
+        val store = LocalTorrentEngine::class.java.getDeclaredField("resumeEvents").apply {
+            isAccessible = true
+        }.get(device) as LocalResumeStore
+        val wanted = requireNotNull(store.current(key))
+        val skipped = skipArchive(device, key)
+        val volumes = identities(f, skipped)
+        val saved = requireNotNull(store.current(key))
+        fun refuse() {
+            assertTrue(device.removeSkippedStoppedFiles(key, skipped.registration, skipped.place, volumes)
+                is LocalOriginalRemoval.Refused)
+            assertEquals(volumes, identities(f, skipped))
+            assertArrayEquals(f.video, File(f.root, "Release/release.sample.mkv").readBytes())
+        }
+        store.save(key, wanted)
+        refuse()
+        store.save(key, saved)
+        val pending = LocalPendingMagnets(File(state, "pending-magnets"))
+        assertTrue(pending.record(key, "magnet:?xt=urn:btih:$key&so=0", f.root))
+        refuse()
+        assertTrue(pending.present(key))
+    }
+
     @Test fun aRunningJobKeepsTheFilesAndSkippedFilesStayClaimed() {
         val f = fixture()
         // Skipping files needs the saved snapshot, as in production.

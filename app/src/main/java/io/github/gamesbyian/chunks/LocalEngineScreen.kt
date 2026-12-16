@@ -134,6 +134,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -408,11 +409,13 @@ internal fun LocalEngineScreen(
     var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
     val localHashes = remember(transfers) { transfers.mapNotNull { localTransferKey(it)?.storedIdentity() } }
     LaunchedEffect(localHashes, collectionRevision, registeredNames) {
-        knownLocalCollections = withContext(Dispatchers.IO) {
-            CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
-                .flatMap {
-                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it).asSequence()
-                }.toList())
+        TransferCollectionStore.membershipRevision.collectLatest {
+            knownLocalCollections = withContext(Dispatchers.IO) {
+                CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
+                    .flatMap {
+                        collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it).asSequence()
+                    }.toList())
+            }
         }
     }
     var filesFor by remember { mutableStateOf<String?>(null) }
