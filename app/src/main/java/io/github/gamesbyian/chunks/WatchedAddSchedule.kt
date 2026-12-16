@@ -30,9 +30,15 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
         // Called on the document reader's IO lane. Exclude tracker, web seed and DHT node lists.
         fun eligible(folder: Uri, entry: LocalWatchedFolder.Entry, read: PendingLocalAdd): WatchedOrigin? {
             val p = read.preview
-            if (p.isPrivate || p.trackerCount != 0 || p.v2InfoHash != null || p.files.isNotEmpty() ||
+            if (p.isPrivate || p.trackerCount != 0 || (p.infoHashV1 != null && p.files.isNotEmpty()) ||
                 p.fileCount != 1 || LocalOwnedAddFolder.normalizedName(p.name) != p.name || p.name.isBlank()) return null
             if (TorrentMetainfoReader.publicLinks(read.bytes, p.identity) == null) return null
+            if (p.v2InfoHash != null) {
+                return runCatching {
+                    TorrentMetainfoReader.checkScheduledV2(read.bytes, p.identity)
+                    WatchedOrigin(folder, entry)
+                }.getOrNull()
+            }
             val copy = runCatching { TorrentMetainfoReader.infoOnlyCopy(read.bytes) }.getOrNull() ?: return null
             if (copy.namesSource || copy.droppedKeys.any { it !in setOf("created by", "creation date", "comment", "encoding") })
                 return null
@@ -130,7 +136,8 @@ internal fun WatchedAddTimer(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(draft.watchedOrigin!!.entry.name)
-                Text(draft.preview.expectedHash)
+                draft.preview.infoHashV1?.let { Text("V1 · $it") }
+                draft.preview.v2InfoHash?.let { Text("V2 · $it") }
                 Text("This device · " + place.title)
                 Text(File(destination, draft.preview.name).path)
                 Text(if (start) "Start after adding. Download and upload may use data." else "Keep stopped.")

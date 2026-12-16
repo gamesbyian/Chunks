@@ -108,6 +108,59 @@ class LocalWatchedFolderTest {
         assertArrayEquals(bytes, document.readBytes())
     }
 
+    @Config(sdk = [35], shadows = [io.github.gamesbyian.chunks.engine.ResumeHostOsShadow::class])
+    @org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.NATIVE)
+    @Test fun scheduledSingleFileKeepsEveryReviewedDigestAndRejectsWebSeedsAndSubstitution() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder()
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        val document = File(root, "Clip.torrent")
+        for (pure in listOf(true, false)) {
+            val target = temp.newFolder().canonicalFile
+            fun torrent(value: Byte, mirrors: List<String> = emptyList()): ByteArray {
+                val file = TorrentMetainfoBuilder.Entry(listOf("clip"), 3) { byteArrayOf(value, 2, 3).inputStream() }
+                return TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(
+                    "clip", listOf(file), hybrid = !pure, webSeeds = mirrors), v2Only = pure).torrent
+            }
+            fun review(): PendingLocalAdd {
+                val entry = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
+                return requireNotNull(store.review(folder, entry)).review(context.contentResolver, localSelected = true)
+            }
+            document.writeBytes(torrent(1, listOf("https://mirror.example/clip")))
+            assertNull(review().watchedOrigin)
+            val bytes = torrent(1)
+            document.writeBytes(bytes)
+            val old = WatchedAddSchedule(review(), target, 10L)
+            document.writeBytes(torrent(2))
+            assertFalse(old.dispatch(store, { 10L }, { true }, { true }) { error("Changed document") })
+            document.writeBytes(bytes)
+            val draft = review()
+            val timer = WatchedAddSchedule(draft, target, 10L)
+            val engine = LocalTorrentEngine(LocalEngineConfig(
+                listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder()))
+            try {
+                engine.start()
+                assertTrue(timer.dispatch(store, { 10L }, { true }, { true }) {
+                    val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, target, "Local", "Test")
+                    val intent = LocalUniversalAddAdapter.torrentIntent(draft, place, "", false, false)
+                    val result = runBlocking {
+                        LocalAddExecution.torrent(engine, requireNotNull(intent.source.metainfoForSubmission()),
+                            target, false, { null }, false, reviewedFileIdentity = intent.source.reviewedIdentity)
+                    }
+                    assertTrue(result.added is LocalAddResult.AddedStopped)
+                })
+                val registered = engine.list().single()
+                assertTrue(registered.stopped)
+                assertEquals(TorrentMetainfoReader.inspectV2(bytes).identity, registered.verifiedV2Identity)
+                assertArrayEquals(bytes, document.readBytes())
+            } finally {
+                engine.close()
+            }
+        }
+    }
+
     @Test fun scheduledV2ArrivalNeedsTheCurrentFolderAndExplicitLocalReview() {
         val root = temp.newFolder()
         val folder = TestTreeProvider.install(root)
