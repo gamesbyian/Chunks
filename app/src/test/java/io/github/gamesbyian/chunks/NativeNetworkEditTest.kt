@@ -119,6 +119,25 @@ class NativeNetworkEditTest {
         override suspend fun recheck(hash: String) = error("unused")
     }
 
+    @Test fun savedSlotsRequireReviewAndOneExplicitApply() {
+        val daemon = slots()
+        val editor = ClientNetworkEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme { NativeNetworkSettings("Box", "qBittorrent", editor) { daemon.nativeNetwork() } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Transfer peer limits")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Transfer peer limits").performClick()
+        rule.onNodeWithText("Saved native settings text").performTextInput(
+            "CHUNKS-NATIVE-SETTINGS-V1 qbittorrent-network\nupload_slots_global=12\npeers_global=200")
+        rule.onNodeWithText("Compare native settings").performClick()
+        rule.onNodeWithText("Review saved overall upload-slot limit: 12").performClick()
+        rule.onNodeWithText("Set overall upload-slot limit on Box", substring = true).assertExists()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performClick()
+        rule.waitUntil(10_000) { daemon.value.uploadSlotsGlobal?.count == 12L }
+        assertEquals(listOf(NetworkField.UPLOAD_SLOTS_GLOBAL to NetworkTarget.Count(12)), daemon.writes)
+    }
+
     @Test fun aPresetShowsBeforeAndAfterAppliesOneVerifiedFieldAtATimeAndGoesBackExactly() {
         val original = NativeNetwork(6881, null, true, true, true, true,
             NativeNetwork.Limit(true, 500), NativeNetwork.Limit(false, -1), unlimitedPeersExpressible = true,

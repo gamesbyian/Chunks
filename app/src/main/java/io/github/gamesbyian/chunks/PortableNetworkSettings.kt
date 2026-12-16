@@ -1,0 +1,42 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.PortableNativeSettings.Client
+import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
+import io.github.gamesbyian.chunks.rpc.NativeNetwork
+import io.github.gamesbyian.chunks.rpc.NetworkField
+import io.github.gamesbyian.chunks.rpc.NetworkTarget
+
+/** Only explicit counts cross the clipboard. Discovery and connectivity switches stay local. */
+internal object PortableNetworkSettings {
+    fun client(kind: String) = when (kind) {
+        "Transmission" -> Client.TRANSMISSION_NETWORK
+        "qBittorrent" -> Client.QBITTORRENT_NETWORK
+        "Deluge" -> Client.DELUGE_NETWORK
+        "rTorrent" -> Client.RTORRENT_NETWORK
+        else -> null
+    }
+
+    private val peers = listOf(NetworkField.PEERS_GLOBAL, NetworkField.PEERS_PER_TORRENT)
+    private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT)
+    fun fields(client: Client) = when (client) {
+        Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT)
+        Client.TRANSMISSION_NETWORK -> peers
+        Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
+        else -> emptyList()
+    }
+
+    fun capture(client: Client, network: NativeNetwork): Map<String, Long> = buildMap {
+        for (field in fields(client)) {
+            val limit = ClientNetworkEditor.limitOf(network, field) ?: continue
+            put(field.name.lowercase(), if (limit.limited) limit.count else -1L)
+        }
+    }
+
+    fun review(network: NativeNetwork, key: String, value: Long): Pair<NetworkField, NetworkTarget>? {
+        val field = limits.singleOrNull { it.name.lowercase() == key } ?: return null
+        val target = if (value == -1L) NetworkTarget.Unlimited else NetworkTarget.Count(value)
+        if (ClientNetworkEditor.representable(network, field, target) != null ||
+            ClientNetworkEditor.satisfies(network, field, target)) return null
+        return field to target
+    }
+}
