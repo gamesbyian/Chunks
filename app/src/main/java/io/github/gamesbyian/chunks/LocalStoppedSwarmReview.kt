@@ -19,7 +19,8 @@ internal object LocalStoppedSwarmReview {
     data class Job(val key: UnifiedTransferKey, val token: String, val place: String, val name: String, val size: Long,
                    val member: LocalTransferFile? = null, val complete: Boolean = false) {
         val readSize: Long get() = member?.sizeBytes ?: size
-        fun matches(row: LocalTransferStatus) = copy(member = null) == candidate(row, allowComplete = complete)
+        fun matches(row: LocalTransferStatus) = readSize in 1L..StoppedPieceComparison.LIMIT.toLong() &&
+            copy(member = null) == candidate(row, complete, StoppedPieceComparison.SEARCH_LIMIT)
         override fun toString() = "Stopped Local job"
     }
 
@@ -97,7 +98,7 @@ internal object LocalStoppedSwarmReview {
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
                        metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null,
                        includeUnmatched: Boolean = false): List<Suggestion>? {
-        val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
+        val limit = StoppedPieceComparison.SEARCH_LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit)
         val fence = LocalMutationFence.revision
@@ -152,7 +153,7 @@ internal object LocalStoppedSwarmReview {
             val matches = mutableListOf<Pair<Job, java.util.BitSet>>()
             for (file in inventory.files) {
                 if (!valid()) return null
-                if (file.doneBytes <= 0) continue
+                if (file.doneBytes <= 0 || !metadataOnly && file.sizeBytes > StoppedPieceComparison.LIMIT) continue
                 val candidate = if (single) job else job.copy(member = file)
                 val plan = plans[file]
                 if (plan == null || plan.name != file.path) continue
@@ -162,7 +163,7 @@ internal object LocalStoppedSwarmReview {
                 val possible = destination.suggestedPieces(plan, have, targetHave)
                 // Different piece widths or hash families can leave nothing comparable.
                 // Only an explicit full topic can offer a manual read without a hash match.
-                val manual = includeUnmatched && sourceHash != null && job.size <= StoppedPieceComparison.LIMIT &&
+                val manual = includeUnmatched && sourceHash != null && candidate.readSize <= StoppedPieceComparison.LIMIT &&
                     have.any { it }
                 if (!possible.isEmpty || manual) matches += candidate to possible
             }
@@ -191,7 +192,7 @@ internal object LocalStoppedSwarmReview {
         if (verify != null) {
             if (!metadataOnly || sourceHash != null || verify.size !in 1..MAX_BYTE_CHECKS ||
                 verify.distinct().size != verify.size || verify.any {
-                    it.key == key || it.size !in 1L..StoppedPieceComparison.LIMIT.toLong()
+                    it.key == key || it.readSize !in 1L..StoppedPieceComparison.LIMIT.toLong()
                 }) return null
             val samples = verify.map {
                 if (!valid()) return null
@@ -260,7 +261,9 @@ internal object LocalStoppedSwarmReview {
 
     /** Every supplied topic must match the same verified job. Never match a truncated v2 locator. */
     fun source(engine: LocalTorrentEngine, digest: String): Job? =
-        sourceAtLimit(engine, digest, StoppedPieceComparison.LIMIT)
+        sourceAtLimit(engine, digest, StoppedPieceComparison.SEARCH_LIMIT)?.takeIf {
+            it.size <= StoppedPieceComparison.LIMIT || choices(engine, it).isNotEmpty()
+        }
 
     private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Int): Job? {
         val expected = sourceTopics(digest) ?: return null
@@ -277,23 +280,17 @@ internal object LocalStoppedSwarmReview {
         val hash = source.key.identity.legacyLocator()
         val inventory = engine.readVerifiedFileInventory(hash, StoppedPieceComparison.MAX_MEMBERS)
             ?: return emptyList()
-        if (source.member != null || !source.matches(inventory.status)) return emptyList()
+        if (source.member != null ||
+            source != candidate(inventory.status, source.complete, StoppedPieceComparison.SEARCH_LIMIT)) return emptyList()
         if (inventory.files.any { !it.wanted } ||
             inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
         val bytes = engine.comparisonMetainfo(hash) ?: return emptyList()
         val info = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes)
         if (info.isPrivate || info.v2InfoHash != source.key.identity.v2 || info.infoHashV1 != source.key.identity.v1)
             return emptyList()
-        if (inventory.files.size == 1) return listOf(source)
-        var offset = 0L
-        return inventory.files.filter {
-            val from = offset
-            offset += it.sizeBytes
-            val independent = info.v2InfoHash != null || from % info.pieceLength == 0L &&
-                (offset == source.size || offset % info.pieceLength == 0L)
-            independent && it.priority > 0 && it.doneBytes in 1L..it.sizeBytes
-        }
-            .map { source.copy(member = it) }
+        if (inventory.files.size == 1) return listOfNotNull(source.takeIf { it.size <= StoppedPieceComparison.LIMIT })
+        val plans = StoppedPieceComparison.donors(bytes, source.key.identity, inventory.files) ?: return emptyList()
+        return plans.keys.map { source.copy(member = it) }
     }
 
     internal class Sample(val job: Job, val plan: StoppedPieceComparison, val file: LocalTransferFile,

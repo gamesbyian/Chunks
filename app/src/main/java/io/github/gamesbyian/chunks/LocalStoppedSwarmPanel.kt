@@ -110,7 +110,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
             if (work == null) MetadataSourceSearch(observation, engine, ::current)
-            Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Use another stopped Local transfer as the source. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
@@ -422,7 +422,7 @@ private fun MetadataSourceSearch(
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
         matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read one stopped source file to check."
-        else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both jobs at most 8 MiB."
+        else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both selected files at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (matches?.any { it.bytes > 0 } == true) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
     if (observation.started == true && matches?.any { it.bytes > 0 } == true) {
@@ -446,7 +446,7 @@ private fun SourceByteChecks(
     val touch = Modifier.heightIn(min = 48.dp)
     val allowed by rememberUpdatedState(current)
     val limit = LocalStoppedSwarmReview.MAX_BYTE_CHECKS
-    val canCombine = matches.count { it.source.size <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT } > 1
+    val canCombine = matches.count { it.source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT } > 1
     var group by remember { mutableStateOf(emptyList<LocalStoppedSwarmReview.Job>()) }
     var checking by remember { mutableStateOf<List<LocalStoppedSwarmReview.Job>?>(null) }
     var report by remember { mutableStateOf<String?>(null) }
@@ -483,7 +483,7 @@ private fun SourceByteChecks(
     matches.forEach { hint ->
         val source = hint.source
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
-        if (source.size <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+        if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
             if (canCombine) {
                 val picked = source in group
                 OutlinedButton({

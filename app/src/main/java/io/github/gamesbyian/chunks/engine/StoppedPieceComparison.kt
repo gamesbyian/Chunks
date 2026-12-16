@@ -243,11 +243,13 @@ internal class StoppedPieceComparison private constructor(
                    metadataOnly: Boolean = false, destination: Boolean = false):
             Map<LocalTransferFile, StoppedPieceComparison>? {
             if (roster.size !in 2..MAX_MEMBERS || destination && !metadataOnly) return null
-            val limit = if (metadataOnly) SEARCH_LIMIT else LIMIT
+            // Only the selected member is captured. Its containing torrent remains metadata-only.
+            val limit = SEARCH_LIMIT
+            val memberLimit = if (metadataOnly) SEARCH_LIMIT else LIMIT
             if (roster.any { it.sizeBytes !in 0L..limit.toLong() } ||
                 roster.sumOf { it.sizeBytes } > limit) return null
             fun eligible(row: LocalTransferFile) = row.wanted && row.priority > 0 &&
-                row.sizeBytes in 1L..limit.toLong() &&
+                row.sizeBytes in 1L..memberLimit.toLong() &&
                 (if (destination) row.doneBytes in 0 until row.sizeBytes else row.doneBytes in 1L..row.sizeBytes)
             val result = linkedMapOf<LocalTransferFile, StoppedPieceComparison>()
             if (identity.v2 == null) {
