@@ -108,7 +108,7 @@ internal class TransmissionClient(
     /** The alternative-speed schedule from one projected `session-get`. */
     override suspend fun nativeSchedule(): NativeSchedule? {
         val fields = JSONArray(listOf("alt-speed-time-enabled", "alt-speed-time-begin", "alt-speed-time-end", "alt-speed-time-day"))
-        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false, exactResponse = true)
         fun minute(key: String) = exactWireInteger(args.opt(key))?.takeIf { it in 0..1439 }?.toInt()
         return NativeSchedule(
             args.opt("alt-speed-time-enabled") as? Boolean ?: return null,
@@ -134,7 +134,8 @@ internal class TransmissionClient(
             ScheduleField.DAYS -> JSONObject().put("alt-speed-time-day", ClientScheduleEditor.transmissionMask(
                 (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException("Choose days")))
         }
-        call("session-set", args, mutating = true)
+        // A new session requires another schedule review, even after a pre-execution rejection.
+        call("session-set", args, mutating = true, allowNegotiation = false)
     }
 
     /** Download defaults from one projected `session-get` (Transmission has no preallocation switch here). */
@@ -716,7 +717,7 @@ internal class TransmissionClient(
     private suspend fun call(
         method: String, args: JSONObject, mutating: Boolean, searchBounded: Boolean = false,
         requireChallenge: Boolean = false, exactResponse: Boolean = false, exactDecimals: Boolean = false,
-        beforeWrite: () -> Unit = {}
+        allowNegotiation: Boolean = true, beforeWrite: () -> Unit = {}
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("method", method).put("arguments", args)
@@ -743,7 +744,7 @@ internal class TransmissionClient(
                 }
                 when (response.status) {
                     409 -> {
-                        if (answeredSession) throw ClientRefusedException("Transmission session negotiation failed")
+                        if (!allowNegotiation || answeredSession) throw ClientRefusedException("Transmission session negotiation failed")
                         val token = response.header("X-Transmission-Session-Id").singleOrNull()
                         if (token == null || token.length !in 1..256 || token.any { it.code !in 33..126 })
                             throw ClientRefusedException("Invalid Transmission session challenge")
@@ -751,7 +752,7 @@ internal class TransmissionClient(
                         answeredSession = true
                     }
                     401 -> {
-                        if (answeredAuth || auth.username.isEmpty()) throw ClientRefusedException("Transmission login refused")
+                        if (!allowNegotiation || answeredAuth || auth.username.isEmpty()) throw ClientRefusedException("Transmission login refused")
                         authorization = try {
                             HttpRpcAuthorization.fromChallenge(
                                 response.header("WWW-Authenticate"), auth, "POST", endpoint.rawPath)

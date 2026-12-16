@@ -182,7 +182,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             ownerCurrent = { latestWitness.value == boundWitness },
             presetJournalKey = boundWitness) { client.nativeNetwork() }
         if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
-        NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
+        NativeScheduleSettings(profile.label, kind, scheduleEditor,
+            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
         NativeDiskCacheSettings(profile.label, kind, diskEditor,
             ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
