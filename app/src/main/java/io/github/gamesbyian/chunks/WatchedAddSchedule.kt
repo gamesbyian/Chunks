@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,10 +45,16 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
 internal class WatchedAddSchedule(
     private val draft: PendingLocalAdd,
     private val destination: File,
-    private val due: Long
+    private val due: Long,
+    val conditions: LocalTransferConditions = LocalTransferConditions(),
+    private val readDevice: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
 ) {
     private val taken = AtomicBoolean()
     private val cancelled = AtomicBoolean()
+    fun remaining(now: Long): Long = (due - now).coerceAtLeast(0)
+    var unmet: List<String> = emptyList()
+        private set
+
     fun cancel() { cancelled.set(true) }
 
     suspend fun dispatch(store: LocalWatchedFolder, now: () -> Long, current: () -> Boolean, mayRead: () -> Boolean, submit: () -> Unit): Boolean {
@@ -57,12 +64,14 @@ internal class WatchedAddSchedule(
         val checked = withContext(Dispatchers.IO) {
             try {
                 val fresh = store.review(origin.folder, origin.entry) { live() && mayRead() }?.readOnlyReview
-                fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
+                val verified = fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
                     draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
                     Files.notExists(File(destination, draft.preview.name).toPath(), LinkOption.NOFOLLOW_LINKS)
+                if (verified && conditions.enabled) unmet = conditions.unmet(readDevice())
+                verified
             } catch (_: SecurityException) { false }
         }
-        if (!checked || !live() || !current()) return false
+        if (!checked || unmet.isNotEmpty() || !live() || !current()) return false
         submit()
         return true
     }
@@ -84,6 +93,9 @@ internal fun WatchedAddTimer(
     }) { Text("Schedule this Add once") }
     val disclosure = review ?: return
     var timer by remember(disclosure) { mutableStateOf<WatchedAddSchedule?>(null) }
+    var minutes by remember(disclosure) { mutableStateOf(1) }
+    var conditions by remember(disclosure) { mutableStateOf(LocalTransferConditions()) }
+    var seconds by remember(disclosure) { mutableStateOf(0L) }
     var refused by remember(disclosure) { mutableStateOf(false) }
     fun close() {
         timer?.cancel()
@@ -101,7 +113,12 @@ internal fun WatchedAddTimer(
         currentFolderDisclosure(context, disclosure) && latestCurrent()
     LaunchedEffect(timer) {
         val scheduled = timer ?: return@LaunchedEffect
-        delay(60_000)
+        while (true) {
+            val remaining = scheduled.remaining(SystemClock.elapsedRealtime())
+            seconds = (remaining + 999) / 1000
+            if (remaining == 0L) break
+            delay(minOf(remaining, 1000L))
+        }
         if (scheduled.dispatch(LocalWatchedFolder(context), SystemClock::elapsedRealtime, ::active,
                 { currentFolderDisclosure(context, disclosure) }, latestSubmit))
             close()
@@ -109,7 +126,7 @@ internal fun WatchedAddTimer(
     }
     AlertDialog(
         onDismissRequest = ::close,
-        title = { Text(if (refused) "Schedule expired" else if (timer == null) "Add in one minute?" else "Waiting to add") },
+        title = { Text(if (refused) "Schedule expired" else if (timer == null) "Schedule Add?" else "Waiting to add") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(draft.watchedOrigin!!.entry.name)
@@ -118,13 +135,40 @@ internal fun WatchedAddTimer(
                 Text(File(destination, draft.preview.name).path)
                 Text(if (start) "Start after adding. Download and upload may use data." else "Keep stopped.")
                 Text(if (artwork) "Automatic artwork on." else "Automatic artwork off.")
+                val scheduled = timer
+                if (scheduled == null) {
+                    Text("Delay in minutes")
+                    Column {
+                        for (choice in listOf(1, 5, 15)) {
+                            FilterChip(minutes == choice, { minutes = choice }, { Text("$choice min") })
+                        }
+                    }
+                    Text("Optional requirements at submission only. All selected conditions must be confirmed.")
+                    FilterChip(conditions.requireWifi, {
+                        conditions = conditions.copy(requireWifi = !conditions.requireWifi)
+                    }, { Text("Require Wi-Fi") })
+                    FilterChip(conditions.requireUnmetered, {
+                        conditions = conditions.copy(requireUnmetered = !conditions.requireUnmetered)
+                    }, { Text("Require unmetered connection") })
+                    FilterChip(conditions.requireCharging, {
+                        conditions = conditions.copy(requireCharging = !conditions.requireCharging)
+                    }, { Text("Require charging") })
+                } else if (!refused) {
+                    Text(if (seconds > 0) "Submitting in $seconds seconds" else "Checking…")
+                    if (scheduled.conditions.requireWifi) Text("Requires Wi-Fi")
+                    if (scheduled.conditions.requireUnmetered) Text("Requires unmetered connection")
+                    if (scheduled.conditions.requireCharging) Text("Requires charging")
+                } else if (scheduled.unmet.isNotEmpty()) {
+                    Text("Could not confirm " + scheduled.unmet.joinToString())
+                }
                 Text("Keep this review open. Chunks checks the file again and keeps the original. Leaving before submission cancels the timer. Once submitted, Add can finish after you leave.")
                 if (refused) Text("Checks failed or the time window passed. Nothing was submitted.")
             }
         },
         confirmButton = {
             if (timer == null) TextButton(onClick = {
-                if (active()) timer = WatchedAddSchedule(draft, destination, SystemClock.elapsedRealtime() + 60_000)
+                if (active()) timer = WatchedAddSchedule(draft, destination, SystemClock.elapsedRealtime() + minutes * 60_000L,
+                    conditions) { DeviceTransferConditions.read(context) }
                 else close()
             }) { Text(if (start) "Schedule Add and Start" else "Schedule stopped Add") }
         },
