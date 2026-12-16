@@ -24,6 +24,8 @@ function stop(message) {
   ui.saveQr.removeAttribute('href')
   ui.qrStatus.textContent = ''
   ui.created.hidden = true
+  ui.createdTracker.value = ''
+  ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
   ui.generated.value = ''
   ui.publicName.value = 'shared.bin'
@@ -57,6 +59,42 @@ ui.role.onchange = () => {
 }
 ui.role.onchange()
 
+function showReview(s) {
+  const { name, length, hash } = s.plan
+  ui.title.textContent = name
+  ui.details.textContent = [
+    s.data ? 'Seed verified source' : 'Receive and share pieces',
+    length + ' bytes',
+    'V1 · ' + hash,
+    'Signaling · ' + s.tracker,
+  ].join('\n')
+  ui.summary.hidden = ui.start.hidden = false
+  report('Checked locally. No peer or tracker contacted.')
+}
+
+ui.reviewSeed.onclick = async () => {
+  const s = session
+  if (!s?.original || s.tracker || document.hidden || ui.continueSeed.disabled) return
+  if (!window.RTCPeerConnection) return report('Use a secure WebRTC browser to seed.')
+  ui.continueSeed.disabled = true
+  report('Rechecking locally…')
+  try {
+    const tracker = signaling(ui.createdTracker.value.trim())
+    const data = new Uint8Array(await s.original.arrayBuffer())
+    if (session !== s) return
+    await verify(s.plan, data)
+    if (session !== s) return
+    s.data = data
+    s.tracker = tracker
+    showReview(s)
+  } catch {
+    if (session === s) {
+      ui.continueSeed.disabled = false
+      report('Cannot prepare seeding. Check the original file and WSS address. No connection started.')
+    }
+  }
+}
+
 ui.review.onclick = async () => {
   if (session || document.hidden) return
   const creating = ui.role.value === 'create'
@@ -84,6 +122,8 @@ ui.review.onclick = async () => {
         ui.showQr.hidden = false
         ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
       } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
+      s.plan = plan
+      s.original = file
       ui.created.hidden = false
       report('Created offline. No connection started.\n' + plan.name + ' · ' + plan.length + ' bytes · ' + (plan.chunk / 1024) + ' KiB pieces\nV1 · ' + plan.hash)
       return
@@ -126,15 +166,7 @@ ui.review.onclick = async () => {
       )
       return
     }
-    ui.title.textContent = name
-    ui.details.textContent = [
-      s.data ? 'Seed verified source' : 'Receive and share pieces',
-      length + ' bytes',
-      'V1 · ' + hash,
-      'Signaling · ' + s.tracker,
-    ].join('\n')
-    ui.summary.hidden = ui.start.hidden = false
-    report('Checked locally. No peer or tracker contacted.')
+    showReview(s)
   } catch {
     if (session === s)
       stop(
