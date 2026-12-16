@@ -6,21 +6,21 @@ import java.io.IOException
 internal class Aria2LifecycleClient(
     private val read: Aria2Rpc.RegistrationRead,
     private val reviewed: Aria2Rpc.Torrent
-) : TorrentClient {
+) : TorrentClient, Aria2LimitOwner {
     override val kind = TorrentClientKind.ARIA2
 
     private val selectable = reviewed.state == Aria2Rpc.State.PAUSED && read.canReadFiles(reviewed)
 
-    val waiting = reviewed.state == Aria2Rpc.State.WAITING
+    override val waiting = reviewed.state == Aria2Rpc.State.WAITING
     val needsQueueReview = reviewed.state == Aria2Rpc.State.PAUSED &&
         read.snapshot.torrents.any { it.state == Aria2Rpc.State.ACTIVE }
 
-    fun supportsLimits(hash: String) = hash == reviewed.infoHash &&
+    override fun supportsLimits(hash: String) = hash == reviewed.infoHash &&
         (waiting || reviewed.state == Aria2Rpc.State.ACTIVE || reviewed.state == Aria2Rpc.State.PAUSED)
 
-    suspend fun transferLimits() = read.transferLimits(reviewed)
+    override suspend fun transferLimits() = read.transferLimits(reviewed)
 
-    suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
+    override suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
         if (!supportsLimits(hash)) ClientOperationOutcome.Refused(hash, "Review this transfer again")
         else read.changeTransferLimit(reviewed, before, field, target)
 

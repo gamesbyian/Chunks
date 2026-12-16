@@ -238,12 +238,12 @@ internal class Aria2Rpc(
                 }
             })
 
-        suspend fun transferLimits(row: Torrent): Aria2TransferLimits = bound(row) {
+        suspend fun transferLimits(row: Torrent, linked: HeldSelection? = null): Aria2TransferLimits = bound(row) {
             require(row.state == State.ACTIVE || row.state == State.PAUSED ||
                 (row.state == State.WAITING && row.waitingPosition != null))
             verifyReviewedTorrent(row)
             fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
-            val current = inventory().torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
+            val current = (linked?.confirm() ?: inventory()).torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
             if (current.gid != row.gid || current.state != row.state || current.name != row.name ||
                 current.reportedDirectory != row.reportedDirectory || current.totalBytes != row.totalBytes) changed()
             if (row.state == State.WAITING && current.waitingPosition != row.waitingPosition) changed()
@@ -253,21 +253,24 @@ internal class Aria2Rpc(
                 return Aria2TransferLimits.from(row, limitsBinding, job, global)
             }
             val before = sample()
+            // Bracket the multi-call parent/child inventory with both option samples.
+            linked?.confirm()
             if (before != sample()) changed()
             val (state, status) = selectedStatus(row, keys)
+            if (linked != null && !linked.matchesPayload(row, status)) changed()
             if (state != row.state || status.exactCounter("totalLength") != (row.totalBytes ?: 0L)) changed()
             before
         }
 
         suspend fun changeTransferLimit(
-            row: Torrent, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long
+            row: Torrent, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long, linked: HeldSelection? = null
         ): ClientOperationOutcome {
             val hash = row.infoHash
             val context = currentCoroutineContext()
             if (context[ClientOperationWriteBoundary] == null || context[RemoteWriteOwnerFence] == null)
                 return ClientOperationOutcome.Refused(hash, "Review the transfer again")
             val family = object : ClientSettingFamily<Aria2TransferLimits, Aria2TransferLimit, Long> {
-                override suspend fun read() = transferLimits(row)
+                override suspend fun read() = transferLimits(row, linked)
                 override fun representable(reviewed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
                     when {
                         !reviewed.belongsTo(row, limitsBinding) -> "Refresh this aria2 registration"
@@ -552,11 +555,23 @@ internal class Aria2Rpc(
     inner class HeldSelection internal constructor(
         val profileId: String, private val process: String, private val parent: String,
         private val row: Torrent, private val read: RegistrationRead, private val ownerCurrent: () -> Boolean
-    ) : TorrentClient {
+    ) : TorrentClient, Aria2LimitOwner {
         override val kind = TorrentClientKind.ARIA2
         val directory get() = row.reportedDirectory
         val payloadGid get() = row.gid
         val name get() = row.name
+
+        override val waiting = false
+        override fun supportsLimits(hash: String) = hash == row.infoHash && !stateRequested
+        internal fun matchesPayload(reviewed: Torrent, status: JSONObject) =
+            reviewed === row && status.opt("following") == parent && !status.has("followedBy") &&
+                (running || status.opt("completedLength") == "0") && !stateRequested && ownerCurrent()
+
+        override suspend fun transferLimits() = read.transferLimits(row, this)
+
+        override suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
+            if (!supportsLimits(hash) || !ownerCurrent()) ClientOperationOutcome.Refused(hash, "Review the magnet again")
+            else read.changeTransferLimit(row, before, field, target, this)
 
         internal suspend fun confirm(): Snapshot {
             if (!ownerCurrent() || sessionId() != process) unsupported()

@@ -477,6 +477,52 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun magnetLimitRequiresTheSameLinkedPayloadThroughReadback() = runBlocking {
+        for (scenario in listOf("ok", "restart", "owner", "parent", "late", "edited", "lost", "after")) {
+            val parentId = "c123000000000001"
+            val child = job(gid, "paused", true).put("following", parentId)
+            val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
+            parent.getJSONObject("bittorrent").remove("info")
+            val f = Fixture(child, job("b123000000000001", "paused", false),
+                expectedStatusFields = setOf("gid", "following", "infoHash", "totalLength"))
+            f.stopped.put(parent)
+            f.jobOptions = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "2")
+                .put("bt-max-peers", "55")
+            f.options = JSONObject().put("max-overall-download-limit", "100").put("max-overall-upload-limit", "0")
+            var current = true
+            var sampled = false
+            val client = Aria2Rpc(endpoint, secret) { address, bytes ->
+                f.wire.exchange(address, bytes).also {
+                    if (sampled && f.methods.last() == "aria2.tellStopped")
+                        f.jobOptions!!.put("max-download-limit", "8192")
+                }
+            }.AddClient("aria") { current }
+            val held = requireNotNull(client.reviewHeldSelection(hash))
+            val before = held.transferLimits()
+            when (scenario) {
+                "owner" -> current = false
+                "restart" -> f.session = "b".repeat(40)
+                "parent" -> parent.put("followedBy", JSONArray().put("d123000000000001"))
+                "edited" -> f.afterJobRead = { sampled = true }
+                "late" -> f.afterJobRead = { child.remove("following") }
+                "lost" -> f.lostReply = true
+                "after" -> f.afterJobRead = { if (f.writes.isNotEmpty()) child.remove("following") }
+            }
+            var sent = 0
+            kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { sent++ }) {
+                val outcome = held.changeLimit(hash, before, Aria2TransferLimit.DOWNLOAD, 65537L)
+                when (scenario) {
+                    "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                    "lost", "after" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                    else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
+                }
+            }
+            assertEquals(scenario, if (scenario in setOf("ok", "after", "lost")) 1 else 0, sent)
+            assertEquals(sent, f.writes.size)
+            if (sent == 1) assertEquals("max-download-limit" to "65537", f.writes.single())
+        }
+    }
+
     @Test fun freshMagnetReviewAllowsOnlyExactPausedSelection() = runBlocking {
         for (scenario in listOf("ok", "ignored", "lost", "moved", "restart", "changed", "parent", "sibling", "owner", "late")) {
             val parentId = "c123000000000001"
