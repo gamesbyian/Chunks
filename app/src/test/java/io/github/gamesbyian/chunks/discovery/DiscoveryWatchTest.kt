@@ -247,11 +247,44 @@ class DiscoveryWatchTest {
         assertEquals(listOf("Distro 2.0"), matches())
         assertEquals(DiscoveryWatch.notice(1), "1 new feed item to review in Discover. Nothing was added.")
 
+        DiscoveryResults.clear()
+        assertEquals(0, pass(2 * hour))
+        assertEquals(listOf("Distro 2.0"), matches())
+        assertEquals(listOf(1), notified)
+        val persisted = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0).all.toString()
+        assertFalse(persisted.contains("Distro"))
+        assertFalse(persisted.contains("magnet:"))
+        val keys = DiscoveryResults.rows(listOf(feed), DiscoveryResults.states).flatMap { it.listings }.map { it.reviewKey }
+        DiscoverySeenStore(context).markSeen(keys)
+        assertEquals(0, pass(3 * hour))
+        assertTrue(matches().isEmpty())
+        assertTrue(DiscoveryWatchStore(context).states().getValue(feed.id).pending.isEmpty())
+
         // Turned off while the request is in flight: the pass stops and nothing is notified.
         body = rss("Distro 1.0", "Distro 2.0", "Distro 3.0")
         onRequest = { DiscoveryRuntime.gate(context).setEnabled(false) }
-        assertEquals(0, pass(2 * hour)); assertEquals(listOf(1), notified)
+        assertEquals(0, pass(4 * hour)); assertEquals(listOf(1), notified)
         assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
+    }
+
+    @Test fun pendingRequiresTheSameOfferAndCurrentRuleEvenAfterFailure() {
+        val arrival = entry("same", "Distro").copy(torrentLink = "https://feeds.example/a")
+        var matches = emptySet<Int>()
+        fun check(previous: DiscoveryWatchPolicy.FeedState, next: FeedEntry, filter: String = "Distro") =
+            DiscoveryWatchPolicy.run(listOf(feed), mapOf(feed.id to previous), listOf(filter), hour,
+                previous.nextDueMillis, { false }, { fetched(next) }, { _, _, found -> matches = found })
+        val fresh = check(DiscoveryWatchPolicy.FeedState(0, 0, emptyList()), arrival)
+        assertEquals(1, fresh.newMatches)
+        val pending = fresh.states.getValue(feed.id)
+        assertEquals(1, pending.pending.size)
+        val failed = DiscoveryWatchPolicy.run(listOf(feed), fresh.states, listOf("Distro"), hour,
+            pending.nextDueMillis, { false }, { FeedFetch.Refused("offline") })
+        assertEquals(0, check(failed.states.getValue(feed.id), arrival).newMatches)
+        assertEquals(setOf(0), matches)
+        check(pending, arrival.copy(torrentLink = "https://feeds.example/b"))
+        assertTrue(matches.isEmpty())
+        check(pending, arrival, "unrelated")
+        assertTrue(matches.isEmpty())
     }
 
     @Test fun scheduledReadUsesOnlyTheFeedGrantAndHoldsAfterRevocation() {
