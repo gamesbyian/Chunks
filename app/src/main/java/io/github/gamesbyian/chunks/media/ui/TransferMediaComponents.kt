@@ -234,6 +234,12 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
     }
 }
 
+/** Spoken image facts the provider states: ", 1000×1500, English" (size, language), or nothing. */
+internal fun imageFacts(c: io.github.gamesbyian.chunks.media.ArtworkCandidate): String = listOfNotNull(
+    if (c.width != null && c.height != null) "${c.width}×${c.height}" else null,
+    c.language?.takeIf { it.matches(Regex("[a-z]{2}")) }?.let { java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH).takeIf { n -> n.isNotBlank() && n != it } }
+).joinToString("") { ", $it" }
+
 private val PROVIDER_PAGE_HOSTS = setOf("www.tvmaze.com", "www.themoviedb.org", "musicbrainz.org", "openlibrary.org",
     "www.wikidata.org", "anilist.co")
 
@@ -477,12 +483,11 @@ fun MediaIdentifyPanel(
                     alternatives.forEachIndexed { i, alt ->
                         val selected = state.userArtwork == alt.candidate
                         val image = remember(alt.bitmap) { alt.bitmap.asImageBitmap() }
-                        val dims = if (alt.candidate.width != null && alt.candidate.height != null) ", ${alt.candidate.width}×${alt.candidate.height}" else ""
                         Image(image, contentDescription = null, contentScale = ContentScale.Fit,
                             modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(12.dp))
                                 .selectable(selected, role = Role.RadioButton) { onChooseAlternative(alt.candidate) }
-                                .semantics { contentDescription = "Image ${i + 1} of ${alternatives.size} from ${match.attribution.providerName}$dims" })
+                                .semantics { contentDescription = "Image ${i + 1} of ${alternatives.size} from ${match.attribution.providerName}${imageFacts(alt.candidate)}" })
                     }
                 }
             }
@@ -512,7 +517,7 @@ fun MediaIdentifyPanel(
                             modifier = Modifier.size(width = 72.dp, height = 108.dp).clip(RoundedCornerShape(8.dp))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
                                 .selectable(selected, role = Role.RadioButton) { onChoosePoster(alt.candidate) }
-                                .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}" })
+                                .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}${imageFacts(alt.candidate)}" })
                     }
                 }
             }
@@ -615,7 +620,7 @@ private fun BannerChooser(
                     modifier = Modifier.size(width = 144.dp, height = 81.dp).clip(RoundedCornerShape(8.dp))
                         .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
                         .selectable(selected, role = Role.RadioButton) { onChoose(alt.candidate) }
-                        .semantics { contentDescription = "Banner ${i + 1} of ${banners.size} from ${match.attribution.providerName}" })
+                        .semantics { contentDescription = "Banner ${i + 1} of ${banners.size} from ${match.attribution.providerName}${imageFacts(alt.candidate)}" })
             }
         }
     }

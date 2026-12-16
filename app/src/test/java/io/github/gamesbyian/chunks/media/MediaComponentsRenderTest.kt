@@ -210,6 +210,13 @@ class MediaComponentsRenderTest {
         rule.onNodeWithText("Open on IMDb").assertHeightIsAtLeast(48.dp)
     }
 
+    @Test fun galleryImageFactsStateSizeAndLanguage() {
+        val c = io.github.gamesbyian.chunks.media.ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/a.jpg",
+            io.github.gamesbyian.chunks.media.ArtworkRole.POSTER, 1000, 1500, "fr")
+        assertEquals(", 1000×1500, French", io.github.gamesbyian.chunks.media.ui.imageFacts(c))
+        assertEquals("", io.github.gamesbyian.chunks.media.ui.imageFacts(c.copy(width = null, language = null)))
+    }
+
     @Test fun matchFactsComeOnlyFromProviderIdentities() {
         val ep = b5.copy(creatorRefs = listOf(MediaCreatorRef("tvmaze:person:73284", "J. Michael Straczynski"),
             MediaCreatorRef("tvmaze:cast:25300", "Bruce Boxleitner")), genres = emptyList())
