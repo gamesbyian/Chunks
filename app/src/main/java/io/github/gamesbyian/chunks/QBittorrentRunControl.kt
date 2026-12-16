@@ -11,7 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
-import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
@@ -117,7 +117,7 @@ private fun ReportedPriorityControl(
     val shown = review
     if (shown == null) {
         Text("Review file priorities on ${profile.label}. Chunks reads the private definition and file list twice. " +
-            "Every file must be Normal or High. Changing priority keeps the job stopped.")
+            "Every file must be selected. Changing priority keeps the job stopped.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!latest() || reading) return@OutlinedButton
             val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
@@ -136,25 +136,28 @@ private fun ReportedPriorityControl(
                 } finally { reading = false }
             }
         }) { Text(if (reading) "Checking files…" else "Review file priorities") }
-        if (failed) Text("Could not verify a stopped Normal or High file list. Check the job in qBittorrent.")
+        if (failed) Text("Could not verify a stopped transfer with all files selected. Check the job in qBittorrent.")
         return
     }
     var index by remember(shown) { mutableIntStateOf(0) }
     val file = shown.files[index]
-    val high = file.priority == ClientFilePriority.HIGH
+    val priority = shown.priority(index)
     Text("File ${index + 1} of ${shown.files.size} · ${file.path}")
-    Text("Current priority · ${if (high) "High" else "Normal"}")
+    Text("Current priority · ${priority.label}")
     OutlinedButton(enabled = index > 0, modifier = touch, onClick = { if (index > 0) index-- }) { Text("Previous file") }
     OutlinedButton(enabled = index < shown.files.lastIndex, modifier = touch,
         onClick = { if (index < shown.files.lastIndex) index++ }) { Text("Next file") }
-    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-        if (review !== shown || !latest() || !RemoteCredentialLock.current(credentials) ||
-            policy != TransferPrivacyPolicyStore.revision || lifecycle != TransferPrivacyRuntime.lifecycleRevision) {
+    for (target in WantedPriority.entries) {
+        if (target == priority) continue
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+            if (review !== shown || index != file.index || !latest() || !RemoteCredentialLock.current(credentials) ||
+                policy != TransferPrivacyPolicyStore.revision || lifecycle != TransferPrivacyRuntime.lifecycleRevision) {
+                review = null
+                return@OutlinedButton
+            }
             review = null
-            return@OutlinedButton
-        }
-        review = null
-        submit { shown.toggle(file.index) }
-    }) { Text("Set this file to ${if (high) "Normal" else "High"}") }
+            submit { shown.set(file.index, target) }
+        }) { Text("Set this file to ${target.label}") }
+    }
     OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Close file review") }
 }
