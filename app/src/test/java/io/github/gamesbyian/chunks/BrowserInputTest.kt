@@ -18,6 +18,22 @@ import org.robolectric.annotation.GraphicsMode
 class BrowserInputTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun localPasteReadsOneBoundedTextItemWithoutResolvingUris() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)!!
+        val uri = android.net.Uri.parse("content://example.test/code")
+        clipboard.setPrimaryClip(android.content.ClipData.newRawUri("link", uri))
+        assertEquals(null, localClipboardSource(context))
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("link", "a".repeat(140_001)))
+        assertEquals(null, localClipboardSource(context))
+        val clip = android.content.ClipData.newPlainText("link", "  example  ")
+        clipboard.setPrimaryClip(clip)
+        assertEquals("example", localClipboardSource(context))
+        clip.addItem(android.content.ClipData.Item("other"))
+        clipboard.setPrimaryClip(clip)
+        assertEquals(null, localClipboardSource(context))
+    }
+
     @Test fun fieldOnlyReviewsExactCodeAndLinkWithAnAvailableLocalOwner() {
         val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
         val field = mutableStateOf("")
