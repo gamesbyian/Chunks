@@ -75,6 +75,17 @@ class MoreArtworkTest {
             "https://musicbrainz.org/ws/2/release?release-group=b1392450-e666-3926-a536-22c65f834433&fmt=json&limit=25"), http.requests)
     }
 
+    @Test fun openLibraryWorkAddsItsDescriptionAndPlainSubjects() {
+        val book = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL81613W"), MediaKind.BOOK, "Carrie", 1974,
+            attribution = MediaAttribution("Open Library", "CC0", null))
+        val http = FakeMediaHttp().on("/works/OL81613W.json", body = fixture("openlibrary-work-OL81613W.json"))
+        val q = (MediaQuerySanitizer.manual(MediaKind.BOOK, "Carrie") as MediaQueryDecision.Allowed).query
+        val r = io.github.gamesbyian.chunks.media.providers.OpenLibraryProvider().refine(book, q, http)
+        assertEquals("Carrie White is a lonely teenager with telekinetic powers.", r.overview)
+        assertEquals(listOf("Fiction", "Telekinesis", "Horror tales"), r.genres)
+        assertEquals(listOf("https://openlibrary.org/works/OL81613W.json"), http.requests)
+    }
+
     @Test fun galleryImagesNeverOutrankTheMatchsOwnAndSurviveStorage() {
         val big = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/a/big.jpg", ArtworkRole.POSTER, 2000, 3000, gallery = true)
         val withMore = show.copy(artwork = show.artwork + big)

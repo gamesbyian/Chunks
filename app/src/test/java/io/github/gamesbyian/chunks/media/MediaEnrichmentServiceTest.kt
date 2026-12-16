@@ -571,7 +571,7 @@ class MediaEnrichmentServiceTest {
         val http = FakeMediaHttp().on("search.json", body = fixture("ol-search-dune.json"))
         val r = service(http, OpenLibraryProvider()).lookup(rec("Frank Herbert - Dune.epub"), consent, online)
         assertEquals(MediaLookupStatus.MATCHED, r.status); assertEquals("OL893414W", r.match!!.ref.externalId)
-        assertTrue(http.requests.single().contains("title=Dune&author=Frank%20Herbert"))
+        assertTrue(http.requests.single { it.contains("search.json") }.contains("title=Dune&author=Frank%20Herbert"))
     }
 
     @Test fun forbiddenFromKeylessProviderIsTemporaryCooldownNotKeyPause() {
