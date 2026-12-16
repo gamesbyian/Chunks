@@ -79,12 +79,14 @@ object MediaQuerySanitizer {
         if (r.isSensitive) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
         if (r.kind !in lookupKinds) return MediaQueryDecision.Refused("${r.kind.label} transfers are not looked up online")
         if (r.confidence == MediaConfidence.NONE || r.title == null) return MediaQueryDecision.Refused("Not enough information to identify")
-        val kind = if (r.kind == MediaKind.VIDEO) MediaKind.MOVIE else r.kind
+        // A "Season 1-5" pack is the show itself: look up the series, not its first season.
+        val multiSeason = r.kind == MediaKind.TV_SEASON && "multi-season-pack" in r.ambiguities
+        val kind = if (r.kind == MediaKind.VIDEO) MediaKind.MOVIE else if (multiSeason) MediaKind.TV_SERIES else r.kind
         val leaf = r.raw.substringAfterLast('/').trim()
         val anime = r.kind.isTv && (r.absoluteEpisode != null || leaf.startsWith("[") ||
             r.title.any { Character.UnicodeScript.of(it.code).let { s -> s == Character.UnicodeScript.HIRAGANA ||
                 s == Character.UnicodeScript.KATAKANA || s == Character.UnicodeScript.HAN } })
-        return build(kind, r.title, r.year, r.season, r.episode ?: r.absoluteEpisode?.takeIf { r.season != null },
+        return build(kind, r.title, r.year, r.season.takeUnless { multiSeason }, r.episode ?: r.absoluteEpisode?.takeIf { r.season != null },
             r.artist, r.issue, manual = false, animeHint = anime,
             isbn = r.isbn.takeIf { kind == MediaKind.BOOK || kind == MediaKind.AUDIOBOOK })
     }

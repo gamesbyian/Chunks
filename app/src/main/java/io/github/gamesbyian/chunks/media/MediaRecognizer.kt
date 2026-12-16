@@ -92,7 +92,7 @@ object MediaRecognizer {
     private val leadingGroup = Regex("^\\s*[\\[【][^\\]】]{1,48}[\\]】]\\s*[-_.]?\\s*")
     private val episodeRx = Regex("(?i)${B}S(\\d{1,2})[ ._-]?E(\\d{1,3})(?:[-._ ]?E?(\\d{1,3}))?$E")
     private val altEpisodeRx = Regex("(?i)${B}(\\d{1,2})x(\\d{2,3})$E")
-    private val seasonPackRx = Regex("(?i)${B}(?:S(\\d{1,2})(?:[-–]S?(\\d{1,2}))?|(?:Season|Series|Saison|Staffel|Temporada|Stagione)[ ._-]?(\\d{1,2}))$E")
+    private val seasonPackRx = Regex("(?i)${B}(?:S(\\d{1,2})(?:[-–]S?(\\d{1,2}))?|(?:Seasons?|Series|Saison|Staffel|Temporada|Stagione)[ ._-]?(\\d{1,2})(?:[ ._]?[-–][ ._]?(\\d{1,2}))?)$E")
     private val completeRx = Regex("(?i)${B}(?:complete(?:[ ._-]series)?|the[ ._-]complete[ ._-]series)$E")
     private val absoluteEpisodeRx = Regex("(?<=\\s)-\\s(\\d{2,4})(?:v\\d)?(?=\\s|$|\\[|\\()")
     private val yearRx = Regex("${B}\\(?((?:19|20)\\d{2})\\)?$E")
@@ -108,7 +108,7 @@ object MediaRecognizer {
         "limited|multi|dual[ .-]?audio|subbed|dubbed|retail|p2p|epub|mobi|azw3|cbz|cbr|pdf|fitgirl|dodi|gog|codex|" +
         "plaza|skidrow|empress|elamigos|x64|x86|win64|win32)$E")
     private val editionRx = Regex("(?i)${B}(extended(?:[ ._-](?:cut|edition))?|unrated|uncut|remastered|director'?s[ ._-]cut|" +
-        "theatrical(?:[ ._-]cut)?|imax|criterion|final[ ._-]cut|special[ ._-]edition|anniversary(?:[ ._-]edition)?|" +
+        "theatrical(?:[ ._-]cut)?|imax|criterion|final[ ._-]cut|special[ ._-]edition|(?:\\d{1,3}(?:st|nd|rd|th)[ ._-]+)?anniversary(?:[ ._-]edition)?|" +
         "ultimate(?:[ ._-](?:cut|edition))?|collector'?s[ ._-]edition|deluxe(?:[ ._-]edition)?|open[ ._-]matte|redux)$E")
     private val gamePlatformRx = Regex("(?i)${B}(?:ps[2-5]|psp|vita|xbox(?:360|[ ._-]?one|[ ._-]?series)?|nsw|switch|wii[ ._-]?u?|3ds|nds|gba|pc[ ._-]?game|gog|fitgirl|dodi|codex|plaza|skidrow|empress|elamigos)$E")
     private val audiobookRx = Regex("(?i)${B}(?:audiobook|audio[ ._-]?book|unabridged|abridged|narrated[ ._-]by|m4b)$E")
@@ -122,10 +122,21 @@ object MediaRecognizer {
     // A name-only periodical: day-optional dated issue ("13 January 2024") or an explicit "Issue 310".
     private val datedIssueRx = Regex("(?i)${B}(?:\\d{1,2}(?:st|nd|rd|th)?[ ._-]+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|" +
         "sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|spring|summer|autumn|fall|winter)[ ._-]+(?:1[89]\\d{2}|20\\d{2})$E")
+    private val usDatedIssueRx = Regex("(?i)${B}(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|" +
+        "sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[ ._-]+\\d{1,2}(?:st|nd|rd|th)?,?[ ._-]+(?:1[89]\\d{2}|20\\d{2})$E")
+    private val numericIssueRx = Regex("${B}(?:0[1-9]|1[0-2])[./-](?:19|20)\\d{2}$E")
+    private fun datedIssue(stem: String) = listOf(datedIssueRx, usDatedIssueRx, numericIssueRx)
+        .mapNotNull { it.find(stem) }.minByOrNull { it.range.first }
     private val issueWordRx = Regex("(?i)${B}issue[ ._-]*(\\d{1,4})$E")
     private val documentFormatRx = Regex("(?i)${B}pdf$E")
     // Software: a version number together with a platform/architecture word ("Blender 4.1 Linux x64").
-    private val softwarePlatformRx = Regex("(?i)${B}(?:x64|x86|amd64|arm64|win(?:64|32)|windows|macos|mac[ ._-]?os[ ._-]?x|linux|portable|multilingual)$E")
+    private val softwarePlatformRx = Regex("(?i)${B}(?:x64|x86|amd64|arm64|win(?:64|32)|windows|macos|mac[ ._-]?os[ ._-]?x|linux|portable|multilingual|multilanguage)$E")
+    // An architecture alone is enough: "Office 2021 Pro Plus x64".
+    private val softwareArchRx = Regex("(?i)${B}(?:x64|x86|amd64|arm64|win(?:64|32))$E")
+    // Several works in one transfer: a discography, box set, "50 Book Collection" or "Complete Saga".
+    // Its name is not one work's title, so it is classified but never looked up as one.
+    private val multiWorkPackRx = Regex("(?i)${B}(?:discography|anthology|box[ ._-]?set|collection|complete[ ._-](?:saga|works)|" +
+        "\\d{1,4}[ ._-]?(?:books?|novels?|albums?|films?|movies?|games?|comics?)(?:[ ._-]+(?:pack|bundle))?)$E")
     private val versionRx = Regex("(?i)${B}v?\\d{1,4}(?:\\.\\d{1,4}){1,3}[a-z]?$E")
     // Game release groups, only as a trailing "-GROUP" suffix so title words ("Rune Factory") never match.
     private val gameGroupSuffixRx = Regex("(?i)-(?:rune|tenoke|flt|darksiders|razor1911|hoodlum|cpy|reloaded|prophet|tinyiso|dinobytes|kaos|simplex|doge|goldberg|skidrow|codex|plaza|empress|gog)\\s*$")
@@ -192,7 +203,7 @@ object MediaRecognizer {
                 val s = (m.groupValues[1].ifEmpty { m.groupValues[3] }).toIntOrNull()
                 if (s != null) {
                     season = s; seasonPack = true
-                    seasonRangeEnd = m.groupValues[2].toIntOrNull()
+                    seasonRangeEnd = (m.groupValues[2].ifEmpty { m.groupValues[4] }).toIntOrNull()?.takeIf { it > s }
                     markers.add(Marker(m.range.first, m.range.last + 1, "season"))
                     evidence.add("Season marker ${m.value.trim()}")
                 }
@@ -270,10 +281,10 @@ object MediaRecognizer {
             gameHint -> MediaKind.GAME
             effectiveBucket == Bucket.SOFTWARE -> MediaKind.SOFTWARE
             (effectiveBucket == null || effectiveBucket == Bucket.ARCHIVE) && !hasVideoTokens &&
-                softwarePlatformRx.containsMatchIn(stem) && versionRx.containsMatchIn(stem) -> MediaKind.SOFTWARE
+                (softwareArchRx.containsMatchIn(stem) || softwarePlatformRx.containsMatchIn(stem) && versionRx.containsMatchIn(stem)) -> MediaKind.SOFTWARE
             effectiveBucket == null && !hasVideoTokens && documentFormatRx.containsMatchIn(stem) -> MediaKind.DOCUMENT
             effectiveBucket == null && !hasVideoTokens && season == null &&
-                (magazineRx.containsMatchIn(stem) || datedIssueRx.containsMatchIn(stem) ||
+                (magazineRx.containsMatchIn(stem) || datedIssue(stem) != null ||
                     (issueWordRx.containsMatchIn(stem) && yearMatch != null)) -> MediaKind.MAGAZINE
             effectiveBucket == Bucket.DISC -> MediaKind.DISC_IMAGE
             effectiveBucket == Bucket.IMAGE -> MediaKind.IMAGE
@@ -282,10 +293,10 @@ object MediaRecognizer {
         }
         // Periodicals: an explicit magazine word, or a month/season dated issue, in a book or document.
         if (((kind == MediaKind.BOOK || kind == MediaKind.DOCUMENT) &&
-            (magazineRx.containsMatchIn(stem) || datedIssueRx.containsMatchIn(stem) ||
+            (magazineRx.containsMatchIn(stem) || datedIssue(stem) != null ||
                 (issueWordRx.containsMatchIn(stem) && yearMatch != null))) || kind == MediaKind.MAGAZINE) {
             kind = MediaKind.MAGAZINE
-            datedIssueRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
+            datedIssue(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
             magazineRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "magazine")) }
             evidence.add("Dated or labelled magazine issue")
         }
@@ -325,9 +336,12 @@ object MediaRecognizer {
             clean(after.substring(0, stop.coerceIn(0, after.length))).takeIf { it.length in 2..80 }
         }
 
+        val pack = !kind.isTv && kind != MediaKind.ADULT && multiWorkPackRx.containsMatchIn(stem)
+        if (pack) { ambiguities.add("multi-work-pack"); evidence.add("Several works in one transfer") }
         // --- confidence ---
         val confidence = when {
             title.isEmpty() -> MediaConfidence.NONE
+            pack -> MediaConfidence.NONE
             kind == MediaKind.UNKNOWN -> MediaConfidence.NONE
             kind == MediaKind.ADULT -> MediaConfidence.LOW
             kind == MediaKind.TV_EPISODE && season != null -> MediaConfidence.HIGH
@@ -427,7 +441,7 @@ object MediaRecognizer {
             t == "criterion" -> "Criterion"
             t == "final cut" -> "Final Cut"
             t.startsWith("special") -> "Special Edition"
-            t.startsWith("anniversary") -> "Anniversary Edition"
+            t.contains("anniversary") -> Regex("^\\d{1,3}(?:st|nd|rd|th)").find(t)?.let { "${it.value} Anniversary Edition" } ?: "Anniversary Edition"
             t.startsWith("ultimate") -> "Ultimate Edition"
             t.startsWith("collector") -> "Collector's Edition"
             t.startsWith("deluxe") -> "Deluxe Edition"
