@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.privacy.SecureWindowFlag
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,7 +92,9 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
                     scope.launch {
                         val engine = LocalEngineHolder.current()
                         val sample = withContext(Dispatchers.IO) {
-                            try { engine?.let { createdSeedStatus(it, seed) } } catch (_: Exception) { null }
+                            try { engine?.let { createdSeedStatus(it, seed) } }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { null }
                         }
                         val access = if (valid()) decision() else null
                         if (access?.mayShow == true && valid() && (!access.needsSecureWindow || activity != null)) {
