@@ -570,6 +570,27 @@ class TransferMediaControllerTest {
         assertEquals("No poster HTTP after collection is disabled", before, http.requests.size)
     }
 
+    @Test fun findMoreImagesIsOneExplicitRequestThatAddsChoicesWithoutChangingTheTile() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val flow = c.observe(local, "Babylon.5.S01E01.mkv")
+        assertFalse("Nothing to extend before a match", c.canFindMoreImages(local))
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES,
+            "Babylon 5", 1993, artwork = listOf(ArtworkCandidate("tvmaze", "https://static.tvmaze.com/uploads/images/original_untouched/0/1000.jpg", ArtworkRole.POSTER)),
+            attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(local, show)
+        val tile = flow.value.artwork
+        http.on("/shows/475/images", body = fixture("tvmaze-show-images-475.json"))
+        assertTrue(c.canFindMoreImages(local))
+        val before = http.requests.size
+        assertEquals(3, kotlinx.coroutines.runBlocking { c.findMoreImages(local) }) // the known poster is not repeated
+        assertEquals(1, http.requests.drop(before).count { it.contains("/images") })
+        assertEquals(4, flow.value.match!!.artwork.size)
+        assertEquals("Automatic tile image is unchanged", tile, flow.value.artwork)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
+        assertFalse("Offered once per match", c.canFindMoreImages(local))
+        assertEquals("Stored with the match", 4, controller().observe(local, "Babylon.5.S01E01.mkv").value.match!!.artwork.size)
+    }
+
     @Test fun applyChoiceToRelatedTransfersIsPreviewedExplicitAndKeepsEpisodes() {
         // External image download requires the same provider consent as ordinary enrichment.
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)

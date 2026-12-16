@@ -51,6 +51,15 @@ interface MediaMetadataProvider {
      */
     fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate = candidate
 
+    /**
+     * More images of this exact record, fetched only on the user's explicit request (one request at most).
+     * Returns HTTPS images from the provider's own artwork hosts, or nothing on any failure.
+     */
+    fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> = emptyList()
+
+    /** True when [moreArtwork] can add images for this provider. */
+    val offersMoreArtwork: Boolean get() = false
+
     /** True when [refine] adds facts (e.g. credits) to a matched work even without a season. */
     val refinesWithoutSeason: Boolean get() = false
 }

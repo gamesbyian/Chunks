@@ -308,6 +308,22 @@ class MediaEnrichmentService(
         return refine(provider, candidate, query, guarded(requestAllowed))
     }
 
+    /** Whether the record's own provider can offer more images right now (enabled and configured). */
+    fun offersMoreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings): Boolean =
+        providers.any { it.info.id == candidate.ref.provider && it.offersMoreArtwork && settings.providerOn(it.info) && it.isConfigured() }
+
+    /** One explicit, consented request for more images of this exact record; nothing on any failure. */
+    fun moreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings, network: MediaNetworkState,
+                    requestAllowed: () -> Boolean = { true }): List<ArtworkCandidate> {
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed() || candidate.kind == MediaKind.ADULT) return emptyList()
+        val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && it.offersMoreArtwork &&
+            settings.providerOn(it.info) && it.isConfigured() } ?: return emptyList()
+        if (!waitTurn(provider)) return emptyList()
+        lastCall[provider.info.id] = clock()
+        return runCatching { provider.moreArtwork(candidate, guarded(requestAllowed)) }.getOrDefault(emptyList())
+            .filter { it.provider == provider.info.id && it.url.startsWith("https://") }
+    }
+
     private fun guarded(requestAllowed: () -> Boolean) = object : MediaHttp {
         private fun checkPermission() {
             if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")

@@ -330,6 +330,11 @@ fun MediaIdentifyPanel(
     /** A saved rule that matches this transfer, with its removal action. */
     ruleSummary: String? = null,
     onRemoveRule: (() -> Unit)? = null,
+    /** Asks the match's provider for more images on request; null hides the action. */
+    onFindMoreImages: (() -> Unit)? = null,
+    findingMoreImages: Boolean = false,
+    /** Outcome of the last "Find more images" request, if any. */
+    moreImagesMessage: String? = null,
     /** Loads the current match's other images on request; null hides the gallery. */
     onLoadAlternatives: (() -> Unit)? = null,
     /** Null until requested; empty when none could be shown. */
@@ -405,6 +410,8 @@ fun MediaIdentifyPanel(
 
         } // Identification controls remain independent of the artwork chooser.
         val match = state.match
+        if (match != null && state.displayKind != MediaKind.ADULT && (onFindMoreImages != null || moreImagesMessage != null))
+            MoreImagesAction(match.attribution.providerName, onFindMoreImages, findingMoreImages, moreImagesMessage)
         if (match != null && onLoadAlternatives != null && onChooseAlternative != null &&
             state.displayKind != MediaKind.ADULT && match.artwork.distinctBy { it.url }.size > 1) {
             Text("Other images for this match", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text,
@@ -564,6 +571,16 @@ private fun BannerChooser(
     }
     if (chosenUrl != null && onRemove != null)
         TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove banner") }
+}
+
+@Composable
+private fun MoreImagesAction(provider: String, onFind: (() -> Unit)?, busy: Boolean, message: String?) {
+    if (onFind != null) OutlinedButton(onClick = onFind, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (busy) "Finding images…" else "Find more images from $provider")
+    }
+    if (message != null) Text(message, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    else if (onFind != null) Text("Asks $provider once for this match's other posters and wide images. Nothing changes until you pick one.",
+        style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
