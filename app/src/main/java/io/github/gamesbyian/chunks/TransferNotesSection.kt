@@ -18,6 +18,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,20 +34,23 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /** Only compose inside the exact client's already-authorized Details route. */
 @Composable
-internal fun TransferNotesSection(scope: String, infoHash: String, copyOwner: DetailCopyOwner? = null) {
+internal fun TransferNotesSection(scope: String, infoHash: String, copyOwner: DetailCopyOwner? = null,
+                                  localRegistration: String? = null) {
     val context = LocalContext.current
     val store = remember(context) { TransferNotesStore(context) }
     key(scope, infoHash) {
-        ScopedTransferNotes(scope, infoHash, store, copyOwner)
+        ScopedTransferNotes(scope, infoHash, store, copyOwner, localRegistration)
     }
 }
 
 @Composable
-private fun ScopedTransferNotes(scope: String, infoHash: String, store: TransferNotesStore, copyOwner: DetailCopyOwner?) {
+private fun ScopedTransferNotes(scope: String, infoHash: String, store: TransferNotesStore, copyOwner: DetailCopyOwner?,
+                                localRegistration: String?) {
     // Private user text must never enter saved instance state. Leaving or locking Details
     // disposes the editor; a new authorized entry reads the exact persisted value.
     var observed by remember { mutableStateOf<String?>(null) }
@@ -171,7 +176,13 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                         enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel note edit") }
                 }
                 else -> {
-                    if (current.isEmpty()) Text("No private note")
+                    if (current.isEmpty()) {
+                        Text("No private note")
+                        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && copyOwner != null &&
+                            !localRegistration.isNullOrBlank()) {
+                            EarlierLocalNoteReview(infoHash, localRegistration, store, copyOwner) { reload++ }
+                        }
+                    }
                     else {
                         Text(current, maxLines = if (showFull) Int.MAX_VALUE else 3,
                             overflow = TextOverflow.Ellipsis)
@@ -188,5 +199,60 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }
+    }
+}
+
+@Composable
+private fun EarlierLocalNoteReview(hash: String, token: String, store: TransferNotesStore,
+                                   owner: DetailCopyOwner, reload: () -> Unit) {
+    val pair = remember(hash) { TorrentIdentity.decode(hash) } ?: return
+    val v1 = pair.v1 ?: return
+    if (pair.v2 == null) return
+    val engine = LocalEngineHolder.current() ?: return
+    val allowed by rememberUpdatedState(owner.current)
+    key(pair, token, engine, owner.generation) {
+        var choice by remember { mutableStateOf<TransferNotesStore.EarlierNote?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        var problem by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        fun current() = allowed() && LocalEngineHolder.current() === engine
+        fun review(selected: TransferNotesStore.EarlierNote?) {
+            if (busy || !current()) return
+            choice = null
+            problem = false
+            busy = true
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        synchronized(engine) {
+                            val proof = engine.readVerifiedInfohashes(v1)
+                            if (!isActive || proof == null || proof.identity != pair || proof.nativeRegistration != token || !current()) null
+                            else if (selected == null) store.earlierNote(proof)
+                            else selected.takeIf { store.copyEarlierNote(it, proof) { isActive && current() } }
+                        }
+                    }
+                    if (current()) {
+                        if (result == null) problem = true
+                        else if (selected == null) choice = result
+                        else reload()
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { problem = true }
+                finally { busy = false }
+            }
+        }
+        val selected = choice
+        val touch = Modifier.heightIn(min = 48.dp)
+        if (selected == null) {
+            OutlinedButton(onClick = { review(null) }, enabled = !busy, modifier = touch) {
+                Text("Review earlier Local note")
+            }
+        } else if (current()) {
+            Text("This private note was saved for the v1 hash. It may belong to an earlier registration. Copy it only if you recognize it. The earlier note stays unchanged.")
+            Text(selected.text)
+            OutlinedButton(onClick = { review(selected) }, modifier = touch) { Text("Copy note to this hybrid transfer") }
+            OutlinedButton(onClick = { choice = null }, modifier = touch) { Text("Cancel note copy") }
+        }
+        if (problem) Text("No confirmed earlier note is available to copy. Check this transfer and reload the saved note.")
     }
 }

@@ -120,7 +120,11 @@ internal fun UnifiedTransferDetailPanel(
                 DetailsCollections(privateOwnerScope, transfer.key.storedIdentity(), transfer.displayName,
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
-                    originalName = transfer.originalName, requireEditOwner = true)
+                    originalName = transfer.originalName, requireEditOwner = true,
+                        localRegistration = transfer.localRegistration?.takeIf {
+                            transfer.key.environment == EnvironmentSnapshots.LOCAL && !transfer.localIdentityUnresolved &&
+                                transfer.metadataPending != true && detail.readState == TransferDetailReadState.CURRENT
+                        })
             }
             if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
             SelectableDetailText(copyOwner, transfer) {
