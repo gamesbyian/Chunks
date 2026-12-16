@@ -5726,7 +5726,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun focusEpisodesOnce(
         infoHash: String,
         reviewedPlan: LocalEpisodeFocusPlanner.Plan,
-        readbackTimeoutMs: Long = 5_000L
+        readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -5737,6 +5738,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(this) {
             handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
+            if (registration != null) {
+                val fresh = snapshot(key, handle) ?: return LocalFileBatchOutcome.STALE_REVIEW
+                if (!registration.sameLifecycleOwner(fresh) || !fresh.stopped || fresh.automaticallyManaged ||
+                    fresh.waitingForSlot || fresh.identityUnresolved || fresh.stopsAfterCheck ||
+                    fresh.error != null || !registrationCurrent(registration)) return LocalFileBatchOutcome.STALE_REVIEW
+            }
             val current = files(key) ?: return LocalFileBatchOutcome.STALE_REVIEW
             val planned = LocalEpisodeFocusPlanner.plan(current)
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
