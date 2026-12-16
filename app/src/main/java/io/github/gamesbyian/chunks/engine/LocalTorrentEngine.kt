@@ -895,7 +895,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.stateDirectory == null) return
         synchronized(handles) {
             val handle = handles[key] ?: return
-            if (!started || handle != alertHandle || !handle.isValid || promotingMaps.containsKey(key)) return
+            if (!started || handle != alertHandle || !handle.isValid || promotingMaps.containsKey(key) ||
+                magnetSelectOnly.containsKey(key)) return
             if (pendingSaves.pendingFor(key, handle) != null) {
                 completionResaveWanted += key
                 return
@@ -1440,7 +1441,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val due = try {
                     handle.isValid && handle.swig().need_save_resume_data(CHECKPOINT_CHANGES)
                 } catch (_: Exception) { false }
-                if (!due || promotingMaps.containsKey(key) || pendingSaves.pendingFor(key, handle) != null) continue
+                if (!due || magnetSelectOnly.containsKey(key) || promotingMaps.containsKey(key) ||
+                    pendingSaves.pendingFor(key, handle) != null) continue
                 pendingSaves.acquire(key, handle) { handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
                 requested++
             }
@@ -2469,6 +2471,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return@command false
             }
             val state = admittedStartState(key, handle) ?: return@command false
+            // Native metadata can precede the Java alert. Only that transition
+            // resolves so=, including out-of-range indices and trailing defaults.
+            if (state.hasMetadata() && magnetSelectOnly.containsKey(key))
+                throw StartHeld("The magnet’s file selection is still being checked. Review files before starting.")
             val releaseUploadMode = state.hasMetadata() &&
                 (state.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero() ||
                     magnetCollisionProblems.containsKey(key))
@@ -7252,7 +7258,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) {
                 if (handles[key] != handle ||
                     !runCatching { handle.isValid }.getOrDefault(false)) return false
-                if (promotingMaps[key] !== promotion || key in indeterminateLayouts) return false
+                if (promotingMaps[key] !== promotion || key in indeterminateLayouts ||
+                    magnetSelectOnly.containsKey(key)) return false
                 if (expectedStop != null) {
                     val current = snapshot(key, handle)
                     if (!expectedStop.sameLifecycleOwner(current) || current?.stopped != true) return false
@@ -7287,7 +7294,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Release the monitor before awaiting native alerts.
         val requests = synchronized(this) {
             if (config.stateDirectory == null || !started) return 0
-            val targets = synchronized(handles) { handles.toList().filterNot { promotingMaps.containsKey(it.first) } }
+            val targets = synchronized(handles) {
+                handles.toList().filterNot { promotingMaps.containsKey(it.first) || magnetSelectOnly.containsKey(it.first) }
+            }
             targets.map { (key, handle) ->
                 pendingSaves.acquire(key, handle) {
                     handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
