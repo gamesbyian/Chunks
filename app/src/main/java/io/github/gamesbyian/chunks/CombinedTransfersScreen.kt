@@ -1149,6 +1149,10 @@ internal fun CombinedTransfersScreen(
             }
             key(focusedKey, owner, policyRevision) { rememberRemotePathFolderPicker(admitted) }
         }
+        val runDocumentPicker = if (mappingProfile != null && focusedKey.identity.v2 != null)
+            key(focusedKey, mappingProfile.identityWitness, policyRevision) {
+                rememberRunDocumentPicker(privacyEvidence?.let { focusedKey.environment in protocolAllowed })
+            } else null
         val readOnlyProbe = server?.lifecycle?.probe?.takeIf {
             focusedKey.environment == serverId &&
                 verifiedOwner != null &&
@@ -1309,6 +1313,7 @@ internal fun CombinedTransfersScreen(
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
                         QBittorrentRegistrationPanel(profile, registration, details.observation?.started,
                             metadataPending = details.observation?.metadataPending == true,
+                            documentPicker = runDocumentPicker,
                             lookupActive = details.observation?.qbittorrentLookupActive == true,
                             refresh = { protocolSources.reload(profile.environment) }) {
                             latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
