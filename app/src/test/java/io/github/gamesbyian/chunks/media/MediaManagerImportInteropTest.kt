@@ -72,13 +72,14 @@ class MediaManagerImportInteropTest {
             assertEquals(Outcome.AlreadyRequested(null), reopen().request(base, key, path, null))
             var recovered = reopen().check(base, key, path)
             for (poll in 1..30) {
-                if ((recovered as? Outcome.Observed)?.state == CommandState.COMPLETED) break
+                if ((recovered as? Outcome.Candidate)?.state == CommandState.COMPLETED) break
                 delay(150)
                 recovered = reopen().check(base, key, path)
             }
-            assertEquals(CommandState.COMPLETED, (recovered as? Outcome.Observed)?.state)
-            assertNotEquals((first as Outcome.Observed).commandId, (recovered as Outcome.Observed).commandId)
-            assertTrue(dir.list()!!.isEmpty())
+            assertEquals(CommandState.COMPLETED, (recovered as? Outcome.Candidate)?.state)
+            assertNotEquals((first as Outcome.Observed).commandId, (recovered as Outcome.Candidate).commandId)
+            assertEquals("1", dir.listFiles()!!.single().readText())
+            assertEquals(Outcome.AlreadyRequested(null), reopen().request(base, key, path, null))
             assertEquals(listOf("$root/ok", path), sent)
         }
     }

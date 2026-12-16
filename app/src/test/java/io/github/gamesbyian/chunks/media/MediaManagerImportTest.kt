@@ -89,7 +89,7 @@ class MediaManagerImportTest {
     /**
      * Process death after dispatch: the claim was recorded before the request, so a fresh
      * process reopening the same store reports the folder as already requested, never sends
-     * again, and resolves it only by the read-only lookup. A final state clears the record.
+     * again, and shows a possible match without attributing an earlier scan to the lost response.
      */
     @Test fun anAmbiguousDispatchSurvivesProcessDeathAndIsNeverResent() = runBlocking {
         val dir = temp.newFolder("receipts")
@@ -106,17 +106,19 @@ class MediaManagerImportTest {
             restarted.request("https://manager.example", key, path, null))
         assertEquals(MediaManagerImport.Outcome.Uncertain, restarted.check("https://manager.example", key, path))
         assertEquals(1, fake.posts.size)
-        // The read-only lookup finds the one matching command: its ID is then durable too.
+        // A sole matching command may still belong to an earlier request.
         fake.listReply = { "[${fake.command(41, "queued")}]" }
         fake.statuses = ArrayDeque(listOf("started"))
-        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.STARTED, "Scan started"),
+        assertEquals(MediaManagerImport.Outcome.Candidate(41, MediaManagerImport.CommandState.STARTED),
             reopened().check("https://manager.example", key, path))
-        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L),
-            reopened().request("https://manager.example", key, path, null))
-        // Completed: nothing is ambiguous, so the next process may ask again.
-        fake.statuses = ArrayDeque(listOf("completed"))
-        assertTrue(reopened().check("https://manager.example", key, path) is MediaManagerImport.Outcome.Observed)
-        assertEquals(0, dir.list()!!.size)
+        for (state in listOf(MediaManagerImport.CommandState.COMPLETED, MediaManagerImport.CommandState.FAILED)) {
+            fake.statuses = ArrayDeque(listOf(state.name.lowercase()))
+            assertEquals(MediaManagerImport.Outcome.Candidate(41, state),
+                reopened().check("https://manager.example", key, path))
+            assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null),
+                reopened().request("https://manager.example", key, path, null))
+            assertEquals("1", dir.listFiles()!!.single().readText())
+        }
         assertEquals(1, fake.posts.size)
     }
 
@@ -177,7 +179,7 @@ class MediaManagerImportTest {
         assertEquals(1, fake.posts.size)
     }
 
-    @Test fun aLostReplyIsUncertainNeverResentAndResolvedByReadOnlyLookup() = runBlocking {
+    @Test fun aLostReplyIsUncertainNeverResentAndShowsOnlyACandidate() = runBlocking {
         val fake = Fake(MediaManagerKind.RADARR)
         fake.postReply = { throw IOException("connection reset after the request") }
         val adapter = adapter(fake)
@@ -192,7 +194,7 @@ class MediaManagerImportTest {
         fake.listReply = { "[${fake.command(41, "completed")},${fake.command(42, "completed", "/other")}]" }
         // The single match is then read back fresh by id; its live state is what is reported.
         fake.statuses = ArrayDeque(listOf("completed"))
-        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.COMPLETED, "Scan completed"),
+        assertEquals(MediaManagerImport.Outcome.Candidate(41, MediaManagerImport.CommandState.COMPLETED),
             adapter.check("https://manager.example", key, path))
         assertEquals(1, fake.posts.size)
     }

@@ -23,7 +23,7 @@ import org.json.JSONObject
  * as that manager sees it, with `importMode` Copy: the manager copies or
  * hardlinks, never moves, so the seeding bytes are never removed by this request.
  * The command is sent at most once per [Receipts] key; a lost reply is reported
- * as uncertain and resolved only by a read-only lookup, never by sending again.
+ * as uncertain. An unattributed folder match never releases the claim.
  * "Finished" means the manager ran its scan; Chunks does not claim library files.
  */
 internal class MediaManagerImport(
@@ -38,6 +38,8 @@ internal class MediaManagerImport(
         data class Refused(val reason: String) : Outcome
         /** The manager accepted exactly this command; its final state is [state]. */
         data class Observed(val commandId: Long, val state: CommandState, val message: String?) : Outcome
+        /** A different request from this or another client can have exactly the same path. */
+        data class Candidate(val commandId: Long, val state: CommandState) : Outcome
         /** The command may have been received. It is never sent again automatically. */
         data object Uncertain : Outcome
         /** This exact folder already has a recorded request on this device; use [check]. */
@@ -51,7 +53,7 @@ internal class MediaManagerImport(
      *
      * With a [directory], a claim is created exclusively and synced to storage BEFORE the request
      * is sent, so process death after dispatch can never permit a second send: after a restart the
-     * folder reads as already requested, and only the read-only [check] resolves it. A command ID
+     * folder reads as already requested. Only an acknowledged ID can settle it. A command ID
      * is a second exclusively created record. Records are removed only when the request was
      * definitely not sent or a final state was read back; an unreadable record stays uncertain.
      * Without a directory (tests), receipts last for the process, as before.
@@ -113,7 +115,7 @@ internal class MediaManagerImport(
             dir.mkdirs()
             dir.listFiles()?.filter { it.name.endsWith(CLAIM) }?.forEach { claim ->
                 val record = claim.name.removeSuffix(CLAIM)
-                // An unreadable or partial ID leaves the claim uncertain: resolved only by [check].
+                // An unreadable or partial ID leaves the claim uncertain.
                 val id = try { java.io.File(dir, record + ID).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() }
                     catch (_: IOException) { null }
                 sent[record] = id
@@ -207,6 +209,8 @@ internal class MediaManagerImport(
         val receipt = receiptKey(base, path)
         val (present, known) = io { receipts.lookup(receipt) }
         if (!present) return Outcome.Refused(NOT_REQUESTED)
+        if (MediaManagerConnectionCheck(kind, http).read(base, key) !is MediaManagerCheckResult.Checked)
+            return Outcome.Uncertain
         val id = known ?: run {
             val (status, bytes) = get(URI("$base/api/v3/command"), key) ?: return Outcome.Uncertain
             if (status != 200) return Outcome.Uncertain
@@ -219,10 +223,12 @@ internal class MediaManagerImport(
             // Zero: the manager has no such command now (it may have expired). Two: ambiguous.
             matches.singleOrNull()?.first ?: return Outcome.Uncertain
         }
-        io { receipts.record(receipt, id) }
         val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
         if (status != 200) return Outcome.Uncertain
         val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
+        // The list can contain a single older scan even if our POST never arrived.
+        // A candidate is useful for investigation but can never authorize another send.
+        if (known == null) return Outcome.Candidate(id, observed.second)
         settle(receipt, id, observed.second)
         return Outcome.Observed(id, observed.second, observed.third)
     }
