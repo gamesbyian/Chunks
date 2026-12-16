@@ -50,6 +50,9 @@ object MediaRelationBridge {
                 "tmdb:${x.entityType}:${x.externalId}"
             x.provider == "thetvdb" && x.entityType == "series" && m.kind.isTv && x.externalId.matches(DIGITS) ->
                 "thetvdb:series:${x.externalId}"
+            // Wikidata's stated AniList anime id equals that AniList record's own facet id.
+            x.provider == "anilist" && x.entityType == "anime" && m.kind.isTv && m.ref.provider != "anilist" &&
+                x.externalId.matches(DIGITS) -> "anilist:anime:${x.externalId}"
             else -> null
         }
     }.distinct().take(4).toSet()
@@ -60,8 +63,18 @@ object MediaRelationBridge {
      */
     private fun stories(m: MediaCandidate, id: String): Set<String> = when {
         m.ref.provider == "openlibrary" && m.ref.entityType == "work" && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> setOf(id)
-        m.kind == MediaKind.MOVIE || m.kind.isTv -> m.crossReferences.filter { it.provider == "openlibrary" && it.entityType == "based-on" &&
-            it.externalId.matches(OL_WORK) }.map { "openlibrary:work:${it.externalId}" }.take(2).toSet()
+        m.kind == MediaKind.MOVIE || m.kind.isTv -> m.crossReferences.mapNotNull {
+            when {
+                it.provider == "openlibrary" && it.entityType == "based-on" && it.externalId.matches(OL_WORK) -> "openlibrary:work:${it.externalId}"
+                // AniList's SOURCE manga: anime adapting the same manga, and that manga itself, share a story.
+                it.provider == "anilist" && it.entityType == "source-manga" && m.ref.provider == "anilist" && it.externalId.matches(DIGITS) ->
+                    "anilist:manga:${it.externalId}"
+                else -> null
+            }
+        }.take(2).toSet()
+        // A manga Wikidata states AniList's id for is its own story.
+        m.kind == MediaKind.COMIC -> m.crossReferences.filter { it.provider == "anilist" && it.entityType == "manga" && it.externalId.matches(DIGITS) }
+            .map { "anilist:manga:${it.externalId}" }.take(1).toSet()
         else -> emptySet()
     }
     private val OL_WORK = Regex("OL\\d{1,12}W")
