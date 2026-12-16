@@ -99,6 +99,17 @@ internal data class LocalVerifiedPieceMap(
             return LocalVerifiedPieceMap(count, ranges)
         }
 
+        fun inProgress(count: Int, blocks: List<BlockState>?): java.util.BitSet? {
+            if (count !in 1..MAX_PIECES) return null
+            val indexed = indexBlocks(count, blocks) ?: return null
+            val active = java.util.BitSet(count)
+            for (block in indexed) {
+                if (block != null && (block.writing > 0 || block.finished > 0 || block.requested > 0))
+                    active.set(block.index)
+            }
+            return active
+        }
+
         private fun indexBlocks(count: Int, blocks: List<BlockState>?): Array<BlockState?>? {
             if (blocks == null || blocks.size > count) return null
             val indexed = arrayOfNulls<BlockState>(count)

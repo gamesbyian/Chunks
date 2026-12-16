@@ -423,6 +423,10 @@ private fun MetadataSourceSearch(
         else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both jobs at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (!matches.isNullOrEmpty()) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
+    if (observation.started == true && !matches.isNullOrEmpty()) {
+        Text(if (matches.first().inProgressPieces == null) "Current block activity is unavailable."
+            else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
+    }
     matches.orEmpty().forEach { hint ->
         val source = hint.source
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")

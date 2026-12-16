@@ -6315,9 +6315,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return observed.takeIf { it.toSet().size == it.size }
     }
 
-    /** A single native sample for all members of one bounded search candidate. No write authority. */
+    internal class SearchSample(val have: List<Boolean>, val inProgress: java.util.BitSet?)
+
+    internal fun swarmSearchPieces(identity: TorrentIdentity, registration: String, place: String): List<Boolean>? =
+        swarmSearchSample(identity, registration, place, false)?.have
+
+    /** One native bitfield per job. Optional block evidence is advisory and can change immediately. */
     @Synchronized
-    internal fun swarmSearchPieces(identity: TorrentIdentity, registration: String, place: String): List<Boolean>? {
+    internal fun swarmSearchSample(identity: TorrentIdentity, registration: String, place: String,
+                                   observeQueue: Boolean): SearchSample? {
         val key = identity.legacyLocator()
         val owner = LocalVerifiedInfohashes(identity, registration)
         if (registration.isBlank() || place.isBlank() || readVerifiedInfohashes(key) != owner) return null
@@ -6332,7 +6338,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val bits = status.pieces()
             if (bits.size() != count) return null
             val sampled = List(count) { bits.getBit(it) }
-            sampled.takeIf { handles[key] === handle && handle.savePath() == place && readVerifiedInfohashes(key) == owner }
+            val busy = if (observeQueue) LocalVerifiedPieceMap.inProgress(count,
+                LocalNativePieceEvidence.blocks(handle, status)) else null
+            SearchSample(sampled, busy).takeIf { handles[key] === handle && handle.savePath() == place && readVerifiedInfohashes(key) == owner }
         } catch (_: Exception) { null }
     }
 
