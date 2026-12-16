@@ -130,6 +130,17 @@ class QBittorrentReadOnlyRpcTest {
         assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), empty).torrent(first))
     }
 
+    @Test fun contradictoryMetadataCannotEnableSeedingOrExposeHintTrackers() = runBlocking {
+        for (claim in listOf("\"state\":\"metaDL\"", "\"total_size\":-1", "\"total_size\":\"42\"")) {
+            val row = ok("""[{"hash":"$hash","has_metadata":true,"private":false,$claim}]""")
+            val wire = Scripted(loginOk(), row)
+            val facts = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), wire).seedingFacts(hash)
+            assertEquals(true, facts?.metadataPending)
+            assertNull(facts?.publicTrackerUrls)
+            assertEquals(2, wire.calls.size)
+        }
+    }
+
     @Test fun pendingMagnetIgnoresPublicHintAndUnavailableTrackersDoNotFreezeAPolicy() = runBlocking {
         val pending = ok("""[{"hash":"$hash","state":"metaDL","private":false,
             "magnet_uri":"magnet:?xt=urn:btih:$hash&tr=https://tracker.invalid/key"}]""")

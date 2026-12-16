@@ -1374,7 +1374,7 @@ internal class QBittorrentClient(
             val fresh = optionalRead {
                 v1PolicyRow(ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")), exact)
             } ?: return null
-            if (metadataPending(fresh) == true || fresh.has("infohash_v1") != r.has("infohash_v1") ||
+            if (metadataPending(fresh) != pending || fresh.has("infohash_v1") != r.has("infohash_v1") ||
                 fresh.opt("added_on") != r.opt("added_on") ||
                 fresh.opt("save_path") != r.opt("save_path") || reportedPrivate(exact, fresh) != private) return null
         }
@@ -1391,10 +1391,11 @@ internal class QBittorrentClient(
     // An explicit has_metadata where reported; otherwise metadata states or the -1 size qBittorrent
     // reports before metadata. Null: no signal at all.
     private fun metadataPending(row: JSONObject): Boolean? {
-        (row.opt("has_metadata") as? Boolean)?.let { return !it }
         if (row.optString("state") in setOf("metaDL", "forcedMetaDL")) return true
-        if (!row.has("total_size")) return null
-        return row.optLong("total_size", -1) < 0
+        val size = exactWireInteger(row.opt("total_size"))
+        if (row.has("total_size") && (size == null || size < 0)) return true
+        if (row.has("has_metadata")) return row.opt("has_metadata") != true
+        return size?.let { it == 0L }
     }
 
     // A WebUI locator may be the prefix of a v2 digest. Neither an automated
