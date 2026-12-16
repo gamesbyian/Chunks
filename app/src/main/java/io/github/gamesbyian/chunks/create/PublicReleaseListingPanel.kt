@@ -76,6 +76,8 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         author = it.login
         address = it.repository
     }
+    val checkMissingTag = matched == Result.ABSENT
+    if (checkMissingTag) Text("After withdrawing on the site, recheck this page and send the tag to the same service to check public visibility. No changes are made.")
     Text("Release page $page")
     if (page > 1) OutlinedButton(onClick = { page--; matched = null },
         enabled = enabled && !checking, modifier = button) { Text("Newer releases") }
@@ -83,10 +85,12 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         enabled = enabled && !checking, modifier = button) { Text("Older releases") }
     OutlinedButton(onClick = {
         if (checking || !authorized()) return@OutlinedButton
+        if (checkMissingTag && matched != Result.ABSENT) return@OutlinedButton
         val target = address
         val login = author
         val releaseTag = tag
         val selectedPage = page
+        val includeTag = checkMissingTag
         fun unchanged() = authorized() && latestEntry === entry && address == target && author == login && tag == releaseTag &&
             page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
         checking = true
@@ -96,7 +100,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
                 val result = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && unchanged()
-                    PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, ::active)
+                    PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag, ::active)
                 }
                 if (unchanged()) matched = result
             } catch (cancel: CancellationException) {
@@ -106,7 +110,11 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             } finally { checking = false }
         }
     }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = button) {
-        Text(if (checking) "Checking listing…" else "Check public release listing")
+        Text(when {
+            checking -> "Checking listing…"
+            checkMissingTag -> "Recheck page and public tag"
+            else -> "Check public release listing"
+        })
     }
     matched?.let { outcome ->
         Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

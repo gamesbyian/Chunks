@@ -21,6 +21,8 @@ internal class PublicReleaseListing(
     enum class Result(val description: String) {
         INVALID("Check the public repository URL, login, tag and page."),
         ABSENT("This page has no such tag. Check other pages before publishing or retrying."),
+        TAG_VISIBLE("The tag still returns a public release outside this page. Check other pages before publishing again."),
+        TAG_NOT_FOUND("This page omitted the tag and its anonymous lookup returned 404. The site can hide access. This does not prove deletion or remove copies."),
         WRONG_TARGET("The tag exists but the public author, URL or release identity differs. Check the account and repository."),
         TITLE("The public title differs. Check your revision before editing."),
         BODY("The public text or magnet differs. Compare it with the reviewed body."),
@@ -29,7 +31,7 @@ internal class PublicReleaseListing(
         MATCH("The public listing and release matched at last check. Seeding is unverified.")
     }
 
-    fun inspect(repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int = 1,
+    fun inspect(repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int = 1, checkMissingTag: Boolean = false,
                 current: () -> Boolean): Result {
         val uri = repository(repo) ?: return Result.INVALID
         if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Result.INVALID
@@ -43,7 +45,16 @@ internal class PublicReleaseListing(
         val list = ExactRpcJson.arrayBody(read(base, query, current) ?: return Result.UNCONFIRMED)
         if (!current()) return Result.UNCONFIRMED
         val candidates = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.opt("tag_name") == tag }
-        if (candidates.isEmpty()) return Result.ABSENT
+        if (candidates.isEmpty()) {
+            if (!checkMissingTag) return Result.ABSENT
+            var missing = false
+            val raw = read(base, "/tags/$tag", current) { missing = true }
+            if (!current()) return Result.UNCONFIRMED
+            if (missing) return Result.TAG_NOT_FOUND
+            val release = ExactRpcJson.objectBody(raw ?: return Result.UNCONFIRMED)
+            if (!target(release)) return Result.WRONG_TARGET
+            return if ((exactWireInteger(release.opt("id")) ?: 0L) > 0) Result.TAG_VISIBLE else Result.UNCONFIRMED
+        }
         val item = candidates.singleOrNull() ?: return Result.UNCONFIRMED
         val id = exactWireInteger(item.opt("id")) ?: return Result.UNCONFIRMED
         if (id <= 0 || !target(item)) return Result.WRONG_TARGET
@@ -63,12 +74,13 @@ internal class PublicReleaseListing(
     private fun api(uri: URI, github: Boolean) = if (github) URI("https://api.github.com/repos" + uri.rawPath + "/releases")
             else uri.resolve("/api/v1/repos" + uri.rawPath + "/releases")
 
-    private fun read(base: URI, suffix: String, current: () -> Boolean): String? {
+    private fun read(base: URI, suffix: String, current: () -> Boolean, onMissing: () -> Unit = {}): String? {
         if (!current()) return null
         val pins = resolve(base.host)
         if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return null
         val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache")
         transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
+            if (response.status == 404) onMissing()
             if (response.status != 200 || response.contentLength > LIMIT) return null
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
