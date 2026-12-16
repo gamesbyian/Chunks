@@ -1309,6 +1309,36 @@ class TransferMediaControllerTest {
         c.saveRuleFrom(key)
         assertTrue("An undated chosen film must not seed a title-only rule", c.rules().isEmpty())
     }
+    @Test fun seasonRulesWinOverShowRulesAndCarryOnlyAValidChosenPoster() {
+        val rules = File(dir, "season-rules.json")
+        fun ctl() = TransferMediaController(
+            MediaEnrichmentService(listOf(TvMazeProvider()), http, InMemoryMediaQueryCache(), { clock.now }, clock::sleep),
+            ArtworkRepository(http, ArtworkDiskCache(File(dir, "art")), hostPolicyFor = { TvMazeProvider().info.artworkHostPolicy }, memoryBytes = 4_000_000),
+            { FileTransferMediaAssignmentStore(File(dir, "assign.json")) }, { settings }, { MediaNetworkState(true, false) },
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, Dispatchers.Unconfined, { clock.now },
+            ruleStoreFactory = { FileMediaRuleStore(rules) })
+        val c = ctl()
+        val k = { n: Int -> MediaTransferKey("local|" + "%040x".format(n)) }
+        val s2Poster = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/s2.jpg", ArtworkRole.POSTER, season = 2)
+        val alt = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/alt.jpg", ArtworkRole.POSTER)
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 2, episode = 7, attribution = MediaAttribution("TVmaze", "CC", null), artwork = listOf(
+                ArtworkCandidate("tvmaze", "https://static.tvmaze.com/main.jpg", ArtworkRole.POSTER), alt, s2Poster))
+        c.observe(k(1), "Babylon.5.S02E07.mkv"); c.choose(k(1), show)
+        c.choosePoster(k(1), alt); c.saveRuleFrom(k(1))           // whole show, alternate poster
+        c.choosePoster(k(1), s2Poster); c.saveRuleFrom(k(1), seasonOnly = true) // season 2, season poster
+        assertEquals(setOf(null, 2), c.rules().map { it.season }.toSet())
+        val c2 = ctl() // persisted across a restart
+        val s2 = c2.observe(k(2), "Babylon.5.S02E08.mkv"); val s3 = c2.observe(k(3), "Babylon.5.S03E01.mkv")
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, s2.value.state)
+        assertEquals(s2Poster.url, s2.value.assignment!!.userPosterUrl)
+        assertEquals(alt.url, s3.value.assignment!!.userPosterUrl)
+        assertEquals(2, c2.ruleFor(k(2))!!.season); assertNull(c2.ruleFor(k(3))!!.season)
+        c2.removeRule(c2.ruleFor(k(2))!!.id)
+        val c3 = ctl(); val later = c3.observe(k(4), "Babylon.5.S02E09.mkv")
+        assertEquals(listOf<Int?>(null), c3.rules().map { it.season }) // the show rule remains
+        assertEquals(alt.url, later.value.assignment!!.userPosterUrl)
+    }
     @Test fun futureArrivalRulesFillOnlyUnassignedMatchingTransfersAndPersist() {
         val rules = File(dir, "rules.json")
         fun ctl() = TransferMediaController(

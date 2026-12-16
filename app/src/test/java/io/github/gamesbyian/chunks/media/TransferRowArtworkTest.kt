@@ -462,6 +462,23 @@ class TransferRowArtworkTest {
         assertEquals(listOf(MediaTransferKey("a"), MediaTransferKey("b"), MediaTransferKey("c")), applied)
     }
 
+    @Test fun futureRuleOfferSeparatesThisSeasonFromTheWholeShow() {
+        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize("Babylon.5.S01E01.720p.mkv"))
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE, "Babylon 5",
+            season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m))
+        val saved = mutableListOf<Boolean>()
+        rule.setContent {
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
+                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {}, onSaveRule = { saved += it })
+            } } }
+        }
+        rule.onNodeWithText("Use for future season 1").performScrollTo().performClick()
+        rule.onNodeWithText("Use for the whole show").performScrollTo().performClick()
+        assertEquals(listOf(true, false), saved)
+    }
+
     @Test fun posterGalleryAppearsOnlyForSeveralPostersAndMarksTheChoice() {
         val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
         val a = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/a.jpg", ArtworkRole.POSTER)
