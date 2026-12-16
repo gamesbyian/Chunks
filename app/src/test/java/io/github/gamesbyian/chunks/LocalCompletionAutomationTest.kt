@@ -33,6 +33,37 @@ import org.robolectric.annotation.Config
 class LocalCompletionAutomationTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun activeEditorLoadsAndComparesATemplateWithoutReplacingTheLiveRuleUntilApply() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preset = LocalCompletionWatches.Rule("Template", requireWifi = true,
+            minimumBatteryPercent = 37, match = LocalCompletionWatches.Rule.Match.ANY, offerHandoff = true)
+        val saved = requireNotNull(LocalCompletionTemplates.save(context, emptyList(), preset))
+        val watches = LocalCompletionWatches()
+        assertTrue(watches.watch(row("template-edit"), listOf(2), LocalCompletionWatches.Rule("Original", requireCharging = true)))
+        val review = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CompletionTemplateEditor(null, null, emptyList(), true, cancel = {}, test = null,
+                    active = review.rule, save = { watches.revise(review, it) })
+            }
+        }
+        fun tap(text: String) {
+            awaitText(text)
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        tap("Completion templates")
+        tap("Use template 1 in preview")
+        tap("Compare with active rule")
+        awaitText("Proposed changes", substring = true)
+        assertEquals(review, watches.reviewRule(review.id))
+        assertEquals(saved, LocalCompletionTemplates.read(context))
+        tap("Apply to this active rule")
+        val after = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+        assertEquals(preset.copy(name = "Original"), after.rule)
+        assertEquals(review.selectedFiles, after.selectedFiles)
+        assertEquals(review.selectedBytes, after.selectedBytes)
+    }
+
     @Test fun settingsTestsConditionsWithoutEnablingAndConfirmsBeforeDeletion() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = LocalCompletionTemplates
