@@ -37,7 +37,8 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
         settingsCapture: SnapshotSettingsCapture? = null,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): Result {
-        require(capture.manifest.source == SnapshotManifestV1.Source.RTORRENT) {
+        require(capture.manifest.source == SnapshotManifestV1.Source.RTORRENT ||
+            capture.manifest.source == SnapshotManifestV1.Source.QBITTORRENT) {
             "Remote source capture requires a remote inventory"
         }
         val items = ArrayList<SnapshotManifestV1.Item>(capture.manifest.items.size)

@@ -21,6 +21,28 @@ settings and directory hints for these sources. The record supports
 inspection only. It conveys no account binding or restore authority. Older
 readers may reject these source kinds.
 
+## qBittorrent client snapshot
+
+In a qBittorrent profile's **Client settings**, **Prepare qBittorrent
+snapshot** reads all of the client's transfers again. It records each name and
+v1 hash under schema 1 source `qbittorrent`. qBittorrent lists a v2-capable
+job under its truncated v2 digest. Hybrid and pure v2 jobs are left out rather
+than flattened to v1-only records. A client with more than 512 transfers is
+refused with that limit. Folder fields, settings, magnets and payloads are
+never recorded.
+
+**Include original .torrent definitions** is a separate choice. It reads each
+definition through qBittorrent's export endpoint. A definition is kept only if
+its v1 hash and name match the inventory row. qBittorrent re-encodes keys
+outside the info dictionary, so file bytes can differ while the hash stays
+the same. Renamed transfers and unavailable or oversized replies remain
+inventory-only. The review shows the observed,
+recorded and left-out counts, the verified definitions, and the warning that
+definitions can contain private tracker passkeys. Sharing rechecks the client
+binding. Import rejects settings, hints, magnets and BEP 52 rows for this
+source. Kept definitions can be inspected and saved like other
+verified snapshot definitions. The export never writes to the client.
+
 ## Portable settings
 
 The optional settings export reads Chunks display aliases from the exact
