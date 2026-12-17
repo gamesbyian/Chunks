@@ -170,11 +170,23 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         override fun toString() = "Pending Collection placement"
     }
 
+    /** A reviewed destination for this rule only. The signing key stays in memory and ends with the rule. */
+    class WebhookAction(val review: CompletionWebhook.Review, internal val secret: String, val privacyRevision: Int,
+                        internal val sender: CompletionWebhook = CompletionWebhook()) {
+        init { require(secret.length <= 128 && secret.all { it.code in 33..126 }) }
+        override fun toString() = "Reviewed completion webhook"
+    }
+
+    data class WebhookDelivery(val id: Long, val key: Key, val evidence: LocalCompletionObservation, val action: WebhookAction) {
+        override fun toString() = "Pending completion webhook"
+    }
+
     data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long,
-                            val collection: CollectionAction? = null)
+                            val collection: CollectionAction? = null, val webhook: WebhookAction? = null)
 
     private data class Watch(
-        val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule, val collection: CollectionAction?
+        val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule, val collection: CollectionAction?,
+        val webhook: WebhookAction? = null
     ) {
         fun entry() = Entry(id, outcome, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
     }
@@ -189,27 +201,30 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     val outcomes = state.asStateFlow()
 
     @Synchronized fun watch(
-        status: LocalTransferStatus, files: List<Int>, rule: Rule = Rule.DEFAULT, collection: CollectionAction? = null
+        status: LocalTransferStatus, files: List<Int>, rule: Rule = Rule.DEFAULT, collection: CollectionAction? = null,
+        webhook: WebhookAction? = null
     ): Boolean {
         if (!canWatch(status) || files.isEmpty()) return false
         if (collection != null && (rule.onError || rule.offerHandoff || localTransferKey(status) == null)) return false
+        if (webhook != null && (rule.onError || rule.offerHandoff || collection != null)) return false
         val key = key(status)
         val existing = watches[key]
         if (existing?.outcome == Outcome.WATCHING) {
-            return existing.rule == rule && existing.collection == collection && existing.files == files && existing.wantedBytes == status.wantedBytes
+            return existing.rule == rule && existing.collection == collection && existing.webhook === webhook &&
+                existing.files == files && existing.wantedBytes == status.wantedBytes
         }
         if (key !in watches && watches.size >= capacity) {
             val finished = watches.entries.firstOrNull { it.value.outcome != Outcome.WATCHING }?.key ?: return false
             watches.remove(finished)
         }
-        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING, rule, collection)
+        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING, rule, collection, webhook)
         publish()
         return true
     }
 
     @Synchronized fun cancel(key: Key) {
         val removed = watches.remove(key) ?: return
-        if (removed.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.CANCELLED))
+        if (removed.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.CANCELLED, webhook = null))
         publish()
     }
 
@@ -220,13 +235,13 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     @Synchronized fun reviewRule(id: Long): ActiveReview? = watches.values
         .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
-        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes, it.collection) }
+        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes, it.collection, it.webhook) }
 
     /** Keep the exact native session and file selection. Retire callbacks and evidence for the old revision. */
     @Synchronized fun revise(expected: ActiveReview, draft: Rule): Boolean {
         val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
         if (expected.rule.onError != draft.onError || reviewRule(expected.id) != expected) return false
-        if (expected.collection != null) return false
+        if (expected.collection != null || expected.webhook != null) return false
         val replacement = draft.copy(name = expected.rule.name)
         if (replacement == expected.rule) return false
         entry.setValue(entry.value.copy(id = nextId++, rule = replacement))
@@ -234,19 +249,19 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         return true
     }
 
-    /** Revoke just the pending placement. A queued or completed action cannot be withdrawn here. */
+    /** Revoke just the pending Collection or webhook action. A queued or completed action cannot be withdrawn here. */
     @Synchronized fun withdrawCollection(expected: ActiveReview): Boolean {
-        if (expected.collection == null || reviewRule(expected.id) != expected) return false
+        if ((expected.collection == null && expected.webhook == null) || reviewRule(expected.id) != expected) return false
         val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
-        entry.setValue(entry.value.copy(id = nextId++, collection = null))
+        entry.setValue(entry.value.copy(id = nextId++, collection = null, webhook = null))
         publish()
         return true
     }
 
     @Synchronized fun copyTargets(source: ActiveReview): List<ActiveReview> {
-        if (source.collection != null || reviewRule(source.id) != source) return emptyList()
+        if (source.collection != null || source.webhook != null || reviewRule(source.id) != source) return emptyList()
         return watches.values.mapNotNull { reviewRule(it.id) }.filter {
-            it.id != source.id && it.collection == null && it.rule.onError == source.rule.onError && it.rule != source.rule.copy(name = it.rule.name)
+            it.id != source.id && it.collection == null && it.webhook == null && it.rule.onError == source.rule.onError && it.rule != source.rule.copy(name = it.rule.name)
         }
     }
 
@@ -268,8 +283,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val index = terminal.indexOf(entry)
         if (index < 0) return false
         terminal[index] = entry.copy(outcome = next, offerHandoff = false)
-        if (entry.outcome == Outcome.COLLECTION_UNCONFIRMED) {
-            watches.entries.firstOrNull { it.value.id == entry.id }?.let { it.setValue(it.value.copy(outcome = next)) }
+        if (entry.outcome == Outcome.COLLECTION_UNCONFIRMED || entry.outcome == Outcome.WEBHOOK_UNCERTAIN) {
+            watches.entries.firstOrNull { it.value.id == entry.id && it.value.outcome == entry.outcome }
+                ?.let { it.setValue(it.value.copy(outcome = next)) }
         }
         publish()
         return true
@@ -287,6 +303,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         readFailure: (Key) -> LocalCompletionObservation? = { null },
         deliverFailure: (Int) -> Boolean = { false },
         queuePlacement: (Placement) -> Unit = {},
+        queueWebhook: (WebhookDelivery) -> Unit = {},
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -295,7 +312,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             val missing = watches.entries.filter { (key, _) -> key !in rowsByKey }.map { it.key }
             missing.forEach { key ->
                 val removed = watches.remove(key)
-                if (removed?.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.TARGET_LOST))
+                if (removed?.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.TARGET_LOST, webhook = null))
             }
             val pending = LinkedHashMap<Key, Watch>()
             for ((key, watch) in watches) {
@@ -312,7 +329,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                     row.stopped -> Outcome.STOPPED
                     else -> continue
                 }
-                val stoppedWatch = watch.copy(outcome = outcome)
+                val stoppedWatch = watch.copy(outcome = outcome, webhook = null)
                 watches[key] = stoppedWatch
                 rememberOutcome(stoppedWatch)
             }
@@ -346,7 +363,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                         continue
                     }
                 }
-                val finished = watch.copy(outcome = outcome)
+                val finished = watch.copy(outcome = outcome, webhook = null)
                 watches[key] = finished
                 rememberOutcome(finished)
             }
@@ -360,8 +377,13 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                         queuePlacement(Placement(awaitingDelivery.id, key, requireNotNull(evidence[key]), awaitingDelivery.collection))
                         awaitingDelivery.copy(outcome = Outcome.COLLECTION_UNCONFIRMED)
                     }
+                    // Recorded as uncertain before any request. The task alone carries the key onward.
+                    sent && awaitingDelivery.webhook != null -> {
+                        queueWebhook(WebhookDelivery(awaitingDelivery.id, key, requireNotNull(evidence[key]), awaitingDelivery.webhook))
+                        awaitingDelivery.copy(outcome = Outcome.WEBHOOK_UNCERTAIN, webhook = null)
+                    }
                     !awaitingDelivery.rule.onError && sent -> awaitingDelivery.copy(outcome = Outcome.DELIVERED)
-                    else -> awaitingDelivery
+                    else -> awaitingDelivery.copy(webhook = null)
                 }
                 watches[key] = finished
                 rememberOutcome(finished)
@@ -554,10 +576,65 @@ internal object LocalCompletionNotices {
             } catch (_: RuntimeException) { false }
         }
         val placements = mutableListOf<LocalCompletionWatches.Placement>()
-        watches.observe(rows, readCompletion, queuePlacement = { placements.add(it) }, readConditions = { DeviceTransferConditions.read(context) },
+        val webhooks = mutableListOf<LocalCompletionWatches.WebhookDelivery>()
+        watches.observe(rows, readCompletion, queuePlacement = { placements.add(it) }, queueWebhook = { webhooks.add(it) },
+            readConditions = { DeviceTransferConditions.read(context) },
             readFailure = readFailure, deliverFailure = { engineCurrent() && post(it, true) }) { post(it, false) }
         publishHistory(context)
         placements.forEach { place(context, it, engineCurrent, readCompletion) }
+        webhooks.forEach { dispatchWebhook(context, it, engineCurrent, readCompletion) }
+    }
+
+    private val webhookLane = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "chunks-completion-webhook").apply { isDaemon = true }
+    }
+
+    /**
+     * Send only after the uncertain receipt is durable and a fresh native read matches the
+     * verified completion. The POST runs off the engine poll lane. No retry or replay.
+     */
+    private fun dispatchWebhook(
+        context: Context, task: LocalCompletionWatches.WebhookDelivery, engineCurrent: () -> Boolean,
+        readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
+    ) {
+        val entry = watches.centre.value.singleOrNull { it.id == task.id &&
+            it.outcome == LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN } ?: return
+        val receipt = LocalCompletionHistoryStore.Receipt("$sessionId.${task.id}", entry.recordedAt, entry.outcome)
+        fun current() = engineCurrent() && TransferPrivacyPolicyStore.revision == task.action.privacyRevision &&
+            activityVisible(context) && liveEntry(receipt) != null && receipt.currentAt(System.currentTimeMillis())
+        // Without a durable reservation the request could repeat after a crash. Never send it.
+        // History keeps an earlier saved uncertain receipt; otherwise it later records the block.
+        if (readHistory(context)?.contains(receipt) != true) {
+            synchronized(historyLock) { if (liveEntry(receipt) != null) watches.settleOffer(entry, LocalCompletionWatches.Outcome.WEBHOOK_BLOCKED) }
+            historyChanges.value++
+            return
+        }
+        val verified = try {
+            current() && readCompletion(task.key)?.takeIf { fresh ->
+                LocalCompletionWatches.key(fresh.status) == task.key && LocalCompletionWatches.completed(fresh.status) &&
+                    !fresh.status.stopped && fresh.verifiedFilesComplete &&
+                    CompletionReview.from(fresh) == CompletionReview.from(task.evidence)
+            } != null && current()
+        } catch (_: RuntimeException) { false }
+        fun settle(next: LocalCompletionWatches.Outcome) = synchronized(historyLock) {
+            if (liveEntry(receipt) == null) return@synchronized
+            try {
+                if (LocalCompletionHistoryStore(context).transition(receipt, next)) watches.settleOffer(entry, next)
+            } catch (_: Exception) {
+                retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
+            } finally { historyChanges.value++ }
+        }
+        if (!verified) return settle(LocalCompletionWatches.Outcome.WEBHOOK_BLOCKED)
+        try {
+            webhookLane.execute {
+                val result = try {
+                    task.action.sender.deliver(task.action.review, receipt, task.action.secret) { current() }
+                } catch (_: RuntimeException) { LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN }
+                if (result != LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN) settle(result)
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            settle(LocalCompletionWatches.Outcome.WEBHOOK_BLOCKED)
+        }
     }
 
     /** Only the poll that verified completion receives a placement. History never creates one. */
@@ -630,6 +707,9 @@ internal fun LocalCompletionNoticePanel(
     val scope = rememberCoroutineScope()
     var pending by remember(view) { mutableStateOf(false) }
     var review by remember(view) { mutableStateOf<CompletionReview?>(null) }
+    // A destination belongs to one open preview. Any reset or new preview needs a fresh check.
+    var webhookMode by remember(view, review) { mutableStateOf(false) }
+    var webhookAction by remember(view, review) { mutableStateOf<LocalCompletionWatches.WebhookAction?>(null) }
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
@@ -664,7 +744,8 @@ internal fun LocalCompletionNoticePanel(
         if (canWatch) {
             fun checkSelection(
                 enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false,
-                placement: LocalCompletionWatches.CollectionAction? = null
+                placement: LocalCompletionWatches.CollectionAction? = null,
+                webhook: LocalCompletionWatches.WebhookAction? = null
             ) {
                 if (pending) return
                 pending = true
@@ -709,8 +790,10 @@ internal fun LocalCompletionNoticePanel(
                                 null
                             }
                             rule != null && LocalCompletionNotices.watches.watch(
-                                selection.status, selection.selectedFiles, rule, placement) -> {
+                                selection.status, selection.selectedFiles, rule, placement, webhook) -> {
                                 collection = ""
+                                webhookMode = false
+                                webhookAction = null
                                 review = null
                                 withContext(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
                                 null
@@ -742,6 +825,8 @@ internal fun LocalCompletionNoticePanel(
                         onError = true
                         name = "Download error"
                         offerHandoff = false
+                        webhookMode = false
+                        webhookAction = null
                         checkSelection(null)
                     }) { Text("Notify on download error") }
             } else {
@@ -787,20 +872,26 @@ internal fun LocalCompletionNoticePanel(
                 Text("Then post one Android notification during this download session")
                 val collectionName = collection.takeIf { it.length <= 256 }?.let(CollectionMembershipRules::cleanName)
                 val validCollection = collection.isEmpty() || collectionName != null
-                if (!onError && !offerHandoff) {
+                if (!onError && !offerHandoff && !webhookMode) {
                     OutlinedTextField(collection, { collection = it.take(257) },
                         enabled = !pending, isError = !validCollection, singleLine = true,
                         label = { Text("Also add to Collection (optional)") })
                     if (collection.isNotEmpty()) Text(if (collectionName == null) "Enter a valid Collection name."
                         else "After the notice, add this download to “$collectionName” on this device. No files move. Remove it later in Details.")
                 }
-                if (!onError && collection.isEmpty()) FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
+                if (!onError && collection.isEmpty() && !webhookMode) FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
                     enabled = !pending, label = { Text("Offer delivery review") })
+                if (!onError && collection.isEmpty() && !offerHandoff) FilterChip(selected = webhookMode,
+                    onClick = { webhookMode = !webhookMode; webhookAction = null },
+                    enabled = !pending, label = { Text("Send webhook after the notice") })
+                if (webhookMode) androidx.compose.runtime.key(view, openReview) {
+                    CompletionRuleWebhookFields(!pending, privacyRevision) { webhookAction = it }
+                }
                 if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app or an HTTPS webhook and confirm one send. Offers expire when Chunks restarts or history is cleared.")
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff, onError)
-                if (collection.isEmpty()) androidx.compose.runtime.key(view, openReview, onError) {
+                if (collection.isEmpty() && !webhookMode) androidx.compose.runtime.key(view, openReview, onError) {
                     LocalCompletionTemplatePicker(!pending,
                         if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null,
                         onError = onError
@@ -825,12 +916,13 @@ internal fun LocalCompletionNoticePanel(
                     }
                     SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
                 }
-                OutlinedButton(enabled = !pending && batteryValid && validCollection && LocalCompletionWatches.Rule.validName(label),
+                OutlinedButton(enabled = !pending && batteryValid && validCollection && LocalCompletionWatches.Rule.validName(label) &&
+                    (!webhookMode || webhookAction != null),
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         checkSelection(openReview, ruleWithName(label), placement = collectionName?.let {
                             LocalCompletionWatches.CollectionAction(it, privacyRevision)
-                        })
+                        }, webhook = webhookAction.takeIf { webhookMode })
                     }) {
                     Text(if (onError) "Enable error rule" else "Enable completion rule")
                 }
@@ -839,6 +931,8 @@ internal fun LocalCompletionNoticePanel(
                         review = null
                         collection = ""
                         offerHandoff = false
+                        webhookMode = false
+                        webhookAction = null
                         name = LocalCompletionWatches.Rule.SUGGESTED_NAME
                         requireCharging = false
                         requireUnmetered = false
