@@ -1,0 +1,379 @@
+package io.github.gamesbyian.chunks.discovery
+
+import android.content.Context
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * O027 / F01.05: automatic intake from one subscribed RSS/Atom feed into one exact saved typed client.
+ *
+ * Off until Discovery, **Allow automatic intake** and a per-feed rule are all enabled. Start additionally needs
+ * **Start automatically after auto-add** and the rule's own Start choice. Runs only in the typed-client policy loop,
+ * so only while Chunks is open and that client is verified. The first check records the feed as it is (no
+ * backlog). Later new items that match the rule's saved filter and carry one exact v1 magnet are added once each:
+ * a journal record is committed before dispatch, a lost or interrupted reply is reconciled by reading the client
+ * and is never sent again. Feed text and links are not stored; the journal keeps only the v1 hash and outcome.
+ */
+internal object FeedAutoIntake {
+    const val MAX_PER_CHECK = 3
+    const val INTERVAL_MS = 60L * 60_000
+    const val MAX_BASELINE = 1000
+    const val MAX_JOURNAL = 200
+    private const val STOPPED = "Automatic intake stopped before sending"
+    private val TRANSIENT_REFUSALS = setOf("Client session unavailable", "Could not verify the client first")
+
+    data class Rule(
+        val feedId: String,
+        /** Binds the rule to the exact subscription address and creation time without storing the address. */
+        val feedBinding: String,
+        /** [DiscoveryWatchPolicy.filterIdentity] of one saved filter. */
+        val filter: String,
+        val profileId: String,
+        val start: Boolean,
+        /** Null until the first successful check records the feed as it is. */
+        val baseline: List<String>? = null,
+        val nextDueMillis: Long = 0,
+        val failures: Int = 0
+    )
+
+    enum class State(val wire: String, val description: String, val open: Boolean = false) {
+        SUBMITTING("submitting", "Sending", open = true),
+        ADDED("added", "Added and confirmed"),
+        PENDING("pending", "Added, final state not confirmed"),
+        PRESENT("present", "Already in this client"),
+        REFUSED("refused", "Refused before sending"),
+        UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the client", open = true)
+    }
+
+    data class Record(val key: String, val feedId: String, val profileId: String, val hash: String, val state: State,
+                      val atMillis: Long, val started: Boolean)
+
+    fun binding(sub: FeedSubscription): String = sha256("auto-intake-v1\u0000${sub.id}\u0000${sub.url}\u0000${sub.addedAtMillis}")
+
+    fun recordKey(feedId: String, hash: String): String = sha256("auto-intake-item-v1\u0000$feedId\u0000$hash")
+
+    private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    /** One exact v1 magnet, as the feed states it. Hybrid, v2-only, conflicting and link-only items are left alone. */
+    internal fun exactV1(entry: FeedEntry): Pair<String, String>? {
+        val identity = entry.magnetIdentity ?: return null
+        val magnet = entry.magnet ?: return null
+        val hash = entry.infoHash ?: return null
+        if (identity != "btih:$hash" || entry.conflictingIdentity) return null
+        val parsed = try { io.github.gamesbyian.chunks.rpc.ClientHashes.magnetInfoHash(magnet) } catch (_: IllegalArgumentException) { return null }
+        return if (parsed == hash) hash to magnet else null
+    }
+
+    /**
+     * Rules, the dispatch journal and the per-feed set of hashes ever sent. Every read-modify-write holds one
+     * process-wide lock, so a rule the person turns off cannot be restored by a check that read it earlier. Any
+     * unreadable part blocks dispatch and edits until the person resets automatic intake.
+     */
+    class Store(context: Context) {
+        private val prefs = context.applicationContext.getSharedPreferences("chunks_feed_auto_intake_v1", Context.MODE_PRIVATE)
+
+        /** Null when any stored rule cannot be read. */
+        fun rulesOrNull(): Map<String, Rule>? = synchronized(LOCK) {
+            try {
+                val json = JSONObject(prefs.getString(K_RULES, "{}") ?: "{}")
+                json.keys().asSequence().toList().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
+            } catch (_: Exception) { null }
+        }
+
+        fun rules(): Map<String, Rule> = rulesOrNull().orEmpty()
+
+        /** Null when any stored record cannot be read. */
+        fun journalOrNull(): List<Record>? = synchronized(LOCK) {
+            try {
+                val json = JSONArray(prefs.getString(K_JOURNAL, "[]") ?: "[]")
+                (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
+            } catch (_: Exception) { null }
+        }
+
+        fun journal(): List<Record> = journalOrNull().orEmpty()
+
+        private fun sentOrNull(): Map<String, List<String>>? = try {
+            val json = JSONObject(prefs.getString(K_SENT, "{}") ?: "{}")
+            json.keys().asSequence().toList().associateWith { id ->
+                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(h.matches(V1)) } } }
+            }
+        } catch (_: Exception) { null }
+
+        /** Everything readable. Otherwise nothing is sent and only [reset] changes the store. */
+        fun readable(): Boolean = synchronized(LOCK) { rulesOrNull() != null && journalOrNull() != null && sentOrNull() != null }
+
+        /** A new or changed rule starts with no baseline; its next check records the feed without adding. */
+        fun setRule(rule: Rule?, feedId: String): Boolean = synchronized(LOCK) {
+            if (!readable()) return@synchronized false
+            val all = rules().toMutableMap()
+            if (rule == null) all.remove(feedId) else {
+                if (feedId !in all && all.size >= MAX_RULES) return@synchronized false
+                all[feedId] = rule.copy(baseline = null, nextDueMillis = 0, failures = 0)
+            }
+            writeRules(all) && rules()[feedId] == all[feedId]
+        }
+
+        /** Saves the outcome of a check only if the rule was not edited or removed meanwhile. */
+        fun advance(expected: Rule, next: Rule): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull()?.toMutableMap() ?: return@synchronized false
+            if (all[expected.feedId] != expected) return@synchronized false
+            all[expected.feedId] = next
+            writeRules(all)
+        }
+
+        /** True when this feed item was ever sent, and also whenever the store cannot be read. */
+        fun has(feedId: String, hash: String): Boolean = synchronized(LOCK) {
+            val journal = journalOrNull() ?: return@synchronized true
+            val sent = sentOrNull() ?: return@synchronized true
+            journal.any { it.key == recordKey(feedId, hash) } || sent[feedId].orEmpty().contains(hash)
+        }
+
+        /**
+         * Commit a record, and the hash as sent for its feed, before dispatch. Open records are never trimmed; at the
+         * open limit nothing more is sent.
+         */
+        fun begin(record: Record): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            if (current.any { it.key == record.key } || sent[record.feedId].orEmpty().contains(record.hash)) return@synchronized false
+            val open = current.filter { it.state.open }
+            if (open.size >= MAX_OPEN) return@synchronized false
+            val settled = current.filter { !it.state.open }
+            val next = listOf(record) + open + settled.take(maxOf(0, MAX_JOURNAL - open.size - 1))
+            sent[record.feedId] = (listOf(record.hash) + sent[record.feedId].orEmpty()).take(MAX_SENT)
+            write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) } &&
+                journalOrNull()?.any { it.key == record.key } == true
+        }
+
+        fun settle(key: String, state: State, at: Long): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            if (current.none { it.key == key }) return@synchronized false
+            write { putString(K_JOURNAL, encodeJournal(current.map { if (it.key == key) it.copy(state = state, atMillis = at) else it })) }
+        }
+
+        /** Nothing was sent for [record] (stopped or refused before any request): forget it so a later check can try again. */
+        fun withdraw(record: Record): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            sent[record.feedId] = sent[record.feedId].orEmpty().filter { it != record.hash }
+            write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeSent(sent)) }
+        }
+
+        /**
+         * Remove finished records, or with [includeUnconfirmed] stop reading the client for unconfirmed ones too.
+         * Sent hashes are kept, so neither is ever resent.
+         */
+        fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            write { putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed })) }
+        }
+
+        /**
+         * For an unreadable store only. Records and sent hashes are lost, so every remaining rule starts again from
+         * the feed as it is and adds nothing already listed. Unreadable rules are removed.
+         */
+        fun reset(): Boolean = synchronized(LOCK) {
+            val rules = rulesOrNull()?.mapValues { it.value.copy(baseline = null, nextDueMillis = 0, failures = 0) }.orEmpty()
+            write { putString(K_JOURNAL, "[]").putString(K_SENT, "{}") } && writeRules(rules)
+        }
+
+        private fun write(block: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor) =
+            try { prefs.edit().block().commit() } catch (_: RuntimeException) { false }
+
+        private fun writeRules(all: Map<String, Rule>) = try {
+            val json = JSONObject()
+            all.forEach { (id, r) -> json.put(id, encodeRule(r)) }
+            write { putString(K_RULES, json.toString()) }
+        } catch (_: RuntimeException) { false }
+
+        private fun encodeJournal(records: List<Record>): String {
+            val json = JSONArray()
+            records.forEach { json.put(encodeRecord(it)) }
+            return json.toString()
+        }
+
+        private fun encodeSent(sent: Map<String, List<String>>): String {
+            val json = JSONObject()
+            sent.forEach { (id, hashes) -> if (hashes.isNotEmpty()) json.put(id, JSONArray(hashes)) }
+            return json.toString()
+        }
+
+        private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
+            .put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
+            .apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+
+        private fun decodeRule(id: String, o: JSONObject): Rule {
+            val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
+            return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
+                baseline, o.getLong("due"), o.getInt("failures"))
+        }
+
+        private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
+            .put("hash", r.hash).put("state", r.state.wire).put("at", r.atMillis).put("started", r.started)
+
+        private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("feed"), o.getString("profile"),
+            o.getString("hash").also { require(it.matches(V1)) },
+            State.entries.single { it.wire == o.getString("state") }, o.getLong("at"), o.getBoolean("started"))
+
+        private companion object {
+            val LOCK = Any()
+            const val K_RULES = "rules"
+            const val K_JOURNAL = "journal"
+            const val K_SENT = "sent"
+            const val MAX_OPEN = 100
+            const val MAX_RULES = 50
+            const val MAX_SENT = 5000
+            val V1 = Regex("[0-9a-f]{40}")
+        }
+    }
+
+    /** Dependencies of one check, replaceable in tests. */
+    class Runner(
+        private val store: Store,
+        private val gate: DiscoveryGate,
+        private val sources: () -> List<FeedSubscription>,
+        private val filters: () -> List<String>,
+        private val fetch: (FeedSubscription, DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch,
+        private val clock: () -> Long = System::currentTimeMillis
+    ) {
+        /** One pass for [profileId]. Returns the number of Add requests sent. */
+        suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
+            if (!gate.automaticIntakeAllowed || !ownerCurrent()) return 0
+            val rules = store.rules().values.filter { it.profileId == profileId }
+            val due = rules.filter { clock() >= it.nextDueMillis }
+            // An unreadable journal could hide an earlier request: send nothing until the person clears it.
+            if (due.isEmpty() || !store.readable()) return 0
+            val ops = operations()
+            reconcile(profileId, ops, ownerCurrent)
+            val ticket = gate.begin() ?: return 0
+            var sent = 0
+            for (rule in due) {
+                val now = clock()
+                fun active() = ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed &&
+                    store.rules()[rule.feedId] == rule
+                if (!active()) return sent
+                val sub = sources().firstOrNull { it.id == rule.feedId && it.kind == FeedSubscription.Kind.FEED }
+                    ?.takeIf { binding(it) == rule.feedBinding }
+                val filterText = filters().firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
+                    ?.takeIf { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
+                if (sub == null || filterText == null) {
+                    // The feed or its filter changed: nothing is added until the person reviews the rule again.
+                    store.advance(rule, rule.copy(nextDueMillis = now + INTERVAL_MS, failures = rule.failures + 1))
+                    continue
+                }
+                when (val result = fetch(sub, ticket, ::active)) {
+                    FeedFetch.Stopped -> return sent
+                    is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1,
+                        nextDueMillis = now + DiscoveryWatchPolicy.backoff(INTERVAL_MS, rule.failures + 1)))
+                    // The per-check limit covers every feed bound to this client.
+                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, MAX_PER_CHECK - sent, ::active)
+                }
+            }
+            return sent
+        }
+
+        private suspend fun admit(rule: Rule, sub: FeedSubscription, filterText: String, result: FeedFetch.Fetched,
+                                  ops: ClientOperations, budget: Int, active: () -> Boolean): Int {
+            val entries = result.parse.entries
+            val digests = entries.map { DiscoveryWatchPolicy.digest(it.magnetIdentity ?: it.key) }
+            val baseline = rule.baseline
+            val now = clock()
+            if (baseline == null) {
+                // First check: record the feed as it is. Nothing already listed is added.
+                store.advance(rule, rule.copy(baseline = digests.distinct(), nextDueMillis = now + INTERVAL_MS, failures = 0))
+                return 0
+            }
+            val known = baseline.toHashSet()
+            val filter = DiscoveryFilter.parse(filterText)
+            val deferred = mutableSetOf<String>()
+            var sent = 0
+            for ((index, entry) in entries.withIndex()) {
+                val digest = digests[index]
+                if (digest in known) continue
+                val exact = exactV1(entry)
+                if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
+                val (hash, magnet) = exact
+                val key = recordKey(rule.feedId, hash)
+                if (store.has(rule.feedId, hash)) continue
+                if (sent >= budget || !active()) {
+                    deferred += digest
+                    continue
+                }
+                val start = rule.start && gate.autoStartAllowed
+                val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
+                if (!store.begin(record)) {
+                    deferred += digest
+                    continue
+                }
+                sent++
+                // Consent and ownership are checked again right before the write. Until then nothing has been sent.
+                var attempted = false
+                val outcome = try {
+                    ops.add(ClientAddRequest(ClientAddSource.Magnet(magnet), null, startNow = start)) {
+                        if (!active()) STOPPED else { attempted = true; null }
+                    }
+                } catch (cancel: CancellationException) {
+                    if (attempted) store.settle(key, State.UNCERTAIN, clock()) else store.withdraw(record)
+                    throw cancel
+                } catch (_: Exception) {
+                    if (attempted) ClientOperationOutcome.Uncertain(hash, "No confirmed reply")
+                    else ClientOperationOutcome.Refused(hash, STOPPED)
+                }
+                when (outcome) {
+                    is ClientOperationOutcome.Verified -> State.ADDED
+                    is ClientOperationOutcome.Pending -> State.PENDING
+                    is ClientOperationOutcome.Refused -> when (outcome.reason) {
+                        "Already in this client" -> State.PRESENT
+                        // Nothing was sent. Forget the record and keep the item for the next check.
+                        in TRANSIENT_REFUSALS, STOPPED -> null
+                        else -> State.REFUSED
+                    }
+                    is ClientOperationOutcome.Uncertain -> State.UNCERTAIN
+                }?.let { store.settle(key, it, clock()) } ?: run {
+                    store.withdraw(record)
+                    deferred += digest
+                }
+            }
+            // Items left for a later check stay outside the baseline. Everything the feed still lists stays known.
+            val kept = digests.filter { it !in deferred }.distinct()
+            val next = (kept + baseline).distinct().take(maxOf(MAX_BASELINE, kept.size))
+            store.advance(rule, rule.copy(baseline = next, nextDueMillis = now + INTERVAL_MS, failures = 0))
+            return sent
+        }
+
+        /** An interrupted or lost Add is resolved only by reading the client. It is never sent again. */
+        private suspend fun reconcile(profileId: String, ops: ClientOperations, ownerCurrent: () -> Boolean) {
+            for (record in store.journal()) {
+                if (record.profileId != profileId || (record.state != State.SUBMITTING && record.state != State.UNCERTAIN)) continue
+                if (!ownerCurrent()) return
+                val present = try {
+                    ops.client.torrent(record.hash) != null
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+                when (present) {
+                    true -> store.settle(record.key, State.PENDING, clock())
+                    false -> if (record.state == State.SUBMITTING) store.settle(record.key, State.UNCERTAIN, clock())
+                    null -> Unit
+                }
+            }
+        }
+    }
+
+    fun runner(context: Context): Runner {
+        val gate = DiscoveryRuntime.gate(context)
+        val sources = DiscoveryRuntime.sources(context)
+        val fetcher = DiscoveryFeedFetcher(gate)
+        return Runner(Store(context), gate, { sources.list() }, { DiscoverySavedFilterStore(context).list() },
+            { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) })
+    }
+}

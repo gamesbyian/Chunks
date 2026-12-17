@@ -346,10 +346,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "a74d354055bfd4a8e13d0bae",
+  "fingerprint": "fbb893dd90c35ac6433be8ce",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry."
+  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
@@ -590,5 +590,21 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalAnonymousModePort.choose is a non-suspend interface method (EngineLocalAnonymousModePort delegates to plain LocalEngineHolder/LocalTorrentEngine functions); withContext is outside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
+  "kind": "broad-catch",
+  "fingerprint": "aa140524572dc1102c2f0686",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Cancellation is caught first, recorded as an uncertain Add and rethrown. Other failures become an uncertain outcome that is reconciled only by reading the client, never resent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt",
+  "kind": "broad-catch",
+  "fingerprint": "7d61b9fbe70299b057950efa",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no client choices."
  }
 ]

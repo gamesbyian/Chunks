@@ -557,6 +557,10 @@ internal fun DiscoverScreen(
         if (currentWatch != null && (subs.any { it.kind == FeedSubscription.Kind.FEED } || indexers.isNotEmpty())) item(key = "section:watch") {
             BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
         }
+        val intakeGate = gate
+        if (intakeGate != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item(key = "section:auto-intake") {
+            FeedAutoIntakeSection(intakeGate, subs.filter { it.kind == FeedSubscription.Kind.FEED }, savedFilters)
+        }
         if (currentWatch != null) items(subs.filter { it.kind == FeedSubscription.Kind.TORZNAB &&
                 it.apiKey == null && it.id in currentWatch.searches }, key = { "held-search:${it.id}" }) { sub ->
             OutlinedButton(onClick = { changeSearchWatch(sub, null) }, enabled = !watchSourceChanging,

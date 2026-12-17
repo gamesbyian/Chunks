@@ -1,0 +1,278 @@
+package io.github.gamesbyian.chunks.discovery
+
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.discovery.FeedAutoIntake.State
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.ClientCapability
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class FeedAutoIntakeTest {
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val feed = FeedSubscription("feed-1", "Releases", "https://feeds.example/rss?key=secret", 1000L)
+    private val filterText = "ubuntu"
+    private var now = 10_000_000L
+
+    private class MemoryGate(var saved: DiscoveryGate.Settings) : DiscoveryGate.Store {
+        override fun read() = saved
+        override fun write(settings: DiscoveryGate.Settings): Boolean { saved = settings; return true }
+    }
+
+    /** A minimal client: Add registers the exact hash in its requested state unless told to lose the reply. */
+    private class Client : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val listed = linkedMapOf<String, ClientTorrent>()
+        val adds = mutableListOf<ClientAddRequest>()
+        var loseReply = false
+        var registerOnLoss = false
+        var sessionDown = false
+        override suspend fun session() = if (sessionDown) throw IOException("down") else ClientSessionInfo(kind, "test", "/dl",
+            setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED))
+        override suspend fun torrents() = listed.values.toList()
+        override suspend fun torrent(hash: String) = listed[hash]
+        override suspend fun files(hash: String) = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
+        override suspend fun add(request: ClientAddRequest) {
+            adds += request
+            val hash = request.source.infoHash
+            if (!loseReply || registerOnLoss) listed[hash] = ClientTorrent(hash, "x",
+                if (request.startNow) ClientRunState.DOWNLOADING else ClientRunState.STOPPED, 1, 0, 0, 0, "/dl")
+            if (loseReply) throw IOException("reset")
+        }
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    private fun hash(n: Int) = "%040x".format(n)
+    private fun entry(n: Int, title: String = "ubuntu $n", magnet: String? = "magnet:?xt=urn:btih:${hash(n)}&dn=x",
+                      infoHash: String? = hash(n), conflicting: Boolean = false) =
+        FeedEntry("item-$n", title, magnet, null, infoHash, null, null, null, conflictingIdentity = conflicting)
+
+    private lateinit var store: FeedAutoIntake.Store
+    private lateinit var gateStore: MemoryGate
+    private lateinit var gate: DiscoveryGate
+    private var entries = listOf<FeedEntry>()
+    private var fetches = 0
+
+    @Before fun setUp() {
+        context.getSharedPreferences("chunks_feed_auto_intake_v1", 0).edit().clear().commit()
+        store = FeedAutoIntake.Store(context)
+        gateStore = MemoryGate(DiscoveryGate.Settings(enabled = true, automaticIntake = true))
+        gate = DiscoveryGate(gateStore)
+        assertTrue(store.setRule(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed),
+            DiscoveryWatchPolicy.filterIdentity(filterText), "client-1", start = true), feed.id))
+    }
+
+    private fun runner() = FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) }, { _, ticket, active ->
+        fetches++
+        if (!active() || !gate.stillAllowed(ticket)) FeedFetch.Stopped
+        else FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now)
+    }, clock = { now })
+
+    private fun tick(client: Client, owner: () -> Boolean = { true }) = runBlocking {
+        runner().tick("client-1", owner) { ClientOperations(client, 2, 1) }
+    }
+
+    private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
+
+    @Test fun firstCheckOnlyRecordsTheFeedThenNewMatchesAreAddedOnceStoppedWithoutStartConsent() {
+        val client = Client()
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        assertTrue(client.adds.isEmpty())
+        later()
+        // Not a match, hybrid identity claim, conflicting identity, link-only: never added.
+        entries = listOf(entry(2), entry(3, title = "debian 3"), entry(4, conflicting = true),
+            entry(5, magnet = null), entry(6, infoHash = null), entry(1))
+        assertEquals(1, tick(client))
+        assertEquals(listOf(hash(2)), client.adds.map { it.source.infoHash })
+        // The rule asks for Start, but Start automatically after auto-add was not allowed.
+        assertFalse(client.adds.single().startNow)
+        assertEquals(State.ADDED, store.journal().single().state)
+        later()
+        assertEquals(0, tick(client))
+        assertEquals(1, client.adds.size)
+    }
+
+    @Test fun startNeedsBothConsentsAndTheCapLeavesTheRestForLater() {
+        gate.setAutoStart(true)
+        val client = Client()
+        entries = emptyList()
+        tick(client)
+        later()
+        entries = (10..14).map { entry(it) }
+        assertEquals(FeedAutoIntake.MAX_PER_CHECK, tick(client))
+        assertTrue(client.adds.all { it.startNow })
+        later()
+        assertEquals(2, tick(client))
+        assertEquals((10..14).map(::hash).toSet(), client.adds.map { it.source.infoHash }.toSet())
+    }
+
+    @Test fun discoveryOffOrConsentWithdrawnSendsNothing() {
+        val client = Client()
+        entries = emptyList()
+        tick(client)
+        later()
+        entries = listOf(entry(7))
+        gate.setAutomaticIntake(false)
+        assertEquals(0, tick(client))
+        gate.setAutomaticIntake(true)
+        gate.setEnabled(false)
+        assertEquals(0, tick(client))
+        assertTrue(client.adds.isEmpty())
+        assertEquals(1, fetches)
+        gate.setEnabled(true)
+        assertEquals(0, tick(client) { false })
+        assertTrue(client.adds.isEmpty())
+    }
+
+    @Test fun aLostReplyIsNeverSentAgainAndIsSettledOnlyByReadingTheClient() {
+        val client = Client().apply { loseReply = true }
+        entries = emptyList()
+        tick(client)
+        later()
+        entries = listOf(entry(8))
+        assertEquals(1, tick(client))
+        assertEquals(State.UNCERTAIN, store.journal().single().state)
+        later()
+        client.loseReply = false
+        assertEquals(0, tick(client))
+        assertEquals(1, client.adds.size)
+        assertEquals(State.UNCERTAIN, store.journal().single().state)
+        // The client now lists it (for example after a delayed registration): settled by readback only.
+        client.listed[hash(8)] = ClientTorrent(hash(8), "x", ClientRunState.STOPPED, 1, 0, 0, 0, "/dl")
+        later()
+        tick(client)
+        assertEquals(State.PENDING, store.journal().single().state)
+        assertEquals(1, client.adds.size)
+        assertTrue(store.clear(includeUnconfirmed = false))
+        assertTrue(store.journal().isEmpty())
+    }
+
+    @Test fun aRefusalBeforeAnyRequestIsRetriedAtTheNextCheck() {
+        val client = Client()
+        entries = emptyList()
+        tick(client)
+        later()
+        entries = listOf(entry(9))
+        client.sessionDown = true
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertTrue(store.journal().isEmpty())
+        later()
+        client.sessionDown = false
+        assertEquals(1, tick(client))
+        assertEquals(listOf(hash(9)), client.adds.map { it.source.infoHash })
+        assertEquals(State.ADDED, store.journal().single().state)
+    }
+
+    @Test fun anUnreadableJournalBlocksDispatchUntilForgotten() {
+        val client = Client()
+        entries = emptyList()
+        tick(client)
+        later()
+        context.getSharedPreferences("chunks_feed_auto_intake_v1", 0).edit()
+            .putString("journal", "[{\"key\":\"broken\"}]").commit()
+        entries = listOf(entry(10))
+        assertFalse(store.readable())
+        assertEquals(0, tick(client))
+        assertTrue(client.adds.isEmpty())
+        assertFalse(store.clear(includeUnconfirmed = true))
+        assertFalse(store.setRule(null, feed.id))
+        // Reset starts the rule again from the feed as it is: the listed item is recorded, not added.
+        assertTrue(store.reset())
+        assertEquals(0, tick(client))
+        later()
+        entries = listOf(entry(10), entry(11))
+        assertEquals(1, tick(client))
+        assertEquals(listOf(hash(11)), client.adds.map { it.source.infoHash })
+    }
+
+    @Test fun forgettingRecordsNeverResendsAndTheLimitCoversEveryFeedOfAClient() {
+        val client = Client()
+        val feed2 = FeedSubscription("feed-2", "More", "https://feeds.example/two", 2000L)
+        assertTrue(store.setRule(FeedAutoIntake.Rule(feed2.id, FeedAutoIntake.binding(feed2),
+            DiscoveryWatchPolicy.filterIdentity(filterText), "client-1", start = false), feed2.id))
+        val runner = FeedAutoIntake.Runner(store, gate, { listOf(feed, feed2) }, { listOf(filterText) }, { sub, _, _ ->
+            FeedFetch.Fetched(FeedParse.Parsed("Feed", if (sub.id == feed.id) entries else entries.map { entry(it.infoHash!!.toInt(16) + 10) }, false), now)
+        }, clock = { now })
+        fun run() = runBlocking { runner.tick("client-1", { true }) { ClientOperations(client, 2, 1) } }
+        entries = emptyList()
+        run()
+        later()
+        entries = (20..24).map { entry(it) }
+        assertEquals(3, run())
+        assertEquals(3, client.adds.size)
+        // Interrupted before the baseline is saved, then all records forgotten: nothing is sent again.
+        assertTrue(store.clear(includeUnconfirmed = true))
+        client.listed.clear()
+        later()
+        assertEquals(3, run())
+        assertEquals(((20..24) + 30).map { hash(it) }, client.adds.map { it.source.infoHash }.sorted())
+    }
+
+    @Test fun aChangedFeedOrRemovedFilterPausesTheRule() {
+        val client = Client()
+        entries = emptyList()
+        tick(client)
+        later()
+        entries = listOf(entry(9))
+        val moved = FeedAutoIntake.Runner(store, gate, { listOf(feed.copy(url = "https://other.example/rss")) }, { listOf(filterText) },
+            { _, _, _ -> fetches++; FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) }, clock = { now })
+        val before = fetches
+        assertEquals(0, runBlocking { moved.tick("client-1", { true }) { ClientOperations(client, 2, 1) } })
+        val noFilter = FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { emptyList() },
+            { _, _, _ -> fetches++; FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) }, clock = { now })
+        later()
+        assertEquals(0, runBlocking { noFilter.tick("client-1", { true }) { ClientOperations(client, 2, 1) } })
+        assertEquals(before, fetches)
+        assertTrue(client.adds.isEmpty())
+    }
+
+    /** Disposable qBittorrent from CHUNKS_INTEROP_QBITTORRENT_URL/USER/PASS. Adds then removes two trackerless magnets. */
+    @Test fun liveQBittorrentAutoIntakeAddsEachNewMatchOnceStopped() {
+        val url = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
+        org.junit.Assume.assumeTrue(url.isNotEmpty())
+        val client = io.github.gamesbyian.chunks.rpc.QBittorrentClient(io.github.gamesbyian.chunks.rpc.RemoteCredentials(url,
+            System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty(), System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty()))
+        val ops = ClientOperations(client, 40, 250)
+        val hashes = (1..2).map { java.util.UUID.randomUUID().toString().replace("-", "").take(40).padEnd(40, 'a') }
+        fun liveTick() = runBlocking { runner().tick("client-1", { true }) { ops } }
+        entries = emptyList()
+        assertEquals(0, liveTick())
+        later()
+        entries = hashes.mapIndexed { i, h -> FeedEntry("live-$i", "ubuntu live $i", "magnet:?xt=urn:btih:$h&dn=chunks-intake-$i",
+            null, h, null, null, null) }
+        try {
+            assertEquals(2, liveTick())
+            val states = store.journal().associate { it.hash to it.state }
+            println("PROBE journal $states")
+            for (h in hashes) {
+                val row = runBlocking { client.torrent(h) }
+                println("PROBE row $h ${row?.runState}")
+                assertNotNull(row)
+                assertTrue(row!!.runState.started != true)
+            }
+            later()
+            assertEquals(0, liveTick())
+        } finally {
+            runBlocking { for (h in hashes) if (client.torrent(h) != null) println("PROBE remove ${ops.remove(h, deleteData = true)::class.simpleName}") }
+        }
+    }
+}
