@@ -45,7 +45,7 @@ internal suspend fun runProtocolPolicyLoop(
     val privacyStore = TransferPrivacyPolicyStore(context)
     var clientGeneration = RemoteCredentialLock.capture()
     val job = currentCoroutineContext()[Job]
-    // O027: feed intake runs beside the loop so a slow feed cannot delay policy enforcement. One check per
+    // O027/O093: feed intake and completion handoff run beside the loop so a slow feed cannot delay policy enforcement. One check per
     // profile at a time; its client sessions are its own and are dropped with a credential change.
     val intake = CoroutineScope(currentCoroutineContext() + SupervisorJob(job) + Dispatchers.IO)
     val intakeJobs = mutableMapOf<String, Job>()
@@ -111,6 +111,17 @@ internal suspend fun runProtocolPolicyLoop(
                                 throw cancel
                             } catch (_: Exception) {
                                 // Unreachable or refused: the rule's next due time decides the retry.
+                            }
+                            // O093: opt-in completion handoff to a media manager for this exact saved client.
+                            try {
+                                io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
+                                    io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                                    intakeClients.getOrPut(profile.id) { factory() }.client
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                // Unreachable client or manager: the next check tries again.
                             }
                         }
                     }

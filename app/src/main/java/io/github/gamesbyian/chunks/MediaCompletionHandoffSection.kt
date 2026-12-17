@@ -1,0 +1,210 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.discovery.ProwlarrClient
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
+import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
+import io.github.gamesbyian.chunks.media.MediaManagerImport
+import io.github.gamesbyian.chunks.media.MediaManagerKind
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: List<CompletionHandoff.Record>,
+                          val readable: Boolean, val clients: List<HandoffClient>)
+
+private class HandoffClient(val id: String, val label: String, val binding: String)
+
+/** O093: automatic copy-only handoff of completed transfers on one saved client to Sonarr or Radarr. */
+@Composable
+internal fun MediaCompletionHandoffSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var view by remember { mutableStateOf<HandoffView?>(null) }
+    var notice by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    LaunchedEffect(refresh) {
+        view = withContext(Dispatchers.IO) {
+            val store = CompletionHandoff.Store(context)
+            val clients = try {
+                RememberedRemoteProtocolProfiles(context).list().filter {
+                    it.backend == RemoteBackendKind.QBITTORRENT || it.backend == RemoteBackendKind.TRANSMISSION ||
+                        it.backend == RemoteBackendKind.DELUGE
+                }.map { HandoffClient(it.id, "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}",
+                    CompletionHandoff.clientBinding(it)) }
+            } catch (_: Exception) { emptyList() }
+            HandoffView(store.rules(), store.journal(), store.readable(), clients)
+        }
+    }
+    fun save(action: () -> Boolean, failure: String) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) { action() }) "" else failure
+            refresh++
+        }
+    }
+    val current = view ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
+        Text("While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
+            "Sonarr or Radarr for one copy-only scan. The seeding files are never moved or deleted.",
+            style = MaterialTheme.typography.bodySmall)
+        if (!current.readable) {
+            Text("Chunks cannot read its handoff records, so nothing is sent. Resetting keeps readable rules, which " +
+                "start again from each client as it is.", color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).reset() }, "Could not reset.") },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset automatic handoff") }
+        }
+        current.rules.forEach { rule ->
+            val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
+            Text("${rule.kind.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}")
+            rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall) }
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).remove(rule.id) }, "Could not remove.") },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove this handoff") }
+        }
+        if (current.readable && current.clients.isNotEmpty()) OutlinedButton(onClick = { adding = true },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Set up automatic handoff…") }
+        if (current.journal.isNotEmpty()) {
+            Text("Recent handoffs", style = MaterialTheme.typography.titleSmall)
+            val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+            current.journal.take(10).forEach { record ->
+                Text("${record.state.description} · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true) },
+                "Could not clear records.") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear handoff records") }
+        }
+        if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    if (adding) HandoffEditor(current.clients, close = { adding = false; refresh++ })
+}
+
+@Composable
+private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var kind by remember { mutableStateOf(MediaManagerKind.SONARR) }
+    var address by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var profile by remember { mutableStateOf(clients.first()) }
+    var clientRoot by remember { mutableStateOf("") }
+    var managerRoot by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val ready = !busy && address.isNotBlank() && key.isNotBlank() &&
+        clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null &&
+        MediaManagerImport.normalPath(managerRoot) != null
+
+    fun submit() {
+        val base = ProwlarrClient.normalBase(address)
+        if (base == null) { message = "Enter the manager's HTTPS address."; return }
+        val apiKey = key.trim()
+        key = ""
+        busy = true
+        message = ""
+        scope.launch {
+            // The key is checked against the manager before it is sealed and saved.
+            val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            message = when (checked) {
+                is MediaManagerCheckResult.Checked -> {
+                    val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, kind, base,
+                        MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!)
+                    if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, apiKey) }) {
+                        busy = false
+                        close()
+                        return@launch
+                    }
+                    "The key could not be stored securely on this device, so nothing was saved."
+                }
+                is MediaManagerCheckResult.Refused -> checked.message(kind) + " Nothing was saved."
+                else -> "${kind.title} did not confirm this key. Nothing was saved."
+            }
+            busy = false
+        }
+    }
+
+    AlertDialog(onDismissRequest = { if (!busy) { key = ""; close() } },
+        title = { Text("Set up automatic handoff") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
+                    "once each. Transfers already complete when you save are not sent. The API key is stored encrypted " +
+                    "on this device. Check both folders name the same place.")
+                MediaManagerKind.entries.forEach { option ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(kind == option, enabled = !busy, role = Role.RadioButton) { kind = option },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(kind == option, onClick = null)
+                        Text(option.title)
+                    }
+                }
+                OutlinedTextField(address, { if (it.length <= 2048) address = it }, label = { Text("${kind.title} HTTPS address") },
+                    singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                OutlinedTextField(key, { if (it.length <= 128) key = it }, label = { Text("${kind.title} API key") },
+                    singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                Text("Client", style = MaterialTheme.typography.titleSmall)
+                clients.forEach { option ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(profile === option, enabled = !busy, role = Role.RadioButton) { profile = option },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(profile === option, onClick = null)
+                        Text(option.label)
+                    }
+                }
+                OutlinedTextField(clientRoot, { if (it.length <= 4096) clientRoot = it },
+                    label = { Text("Folder as the client reports it (starts with /)") }, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                OutlinedTextField(managerRoot, { if (it.length <= 4096) managerRoot = it },
+                    label = { Text("Same folder as ${kind.title} sees it") }, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                if (busy) Text("Checking ${kind.title}…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        },
+        confirmButton = { TextButton(onClick = ::submit, enabled = ready) { Text("Check and save") } },
+        dismissButton = { TextButton(onClick = { key = ""; close() }, enabled = !busy) { Text("Cancel") } })
+}
