@@ -131,6 +131,12 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
+    /** O217: native share flag and recorded original file choices; null when unknown. */
+    fun shareMode(infoHash: String): io.github.gamesbyian.chunks.engine.LocalShareModeStatus? = null
+    fun enterShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+        io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
+    fun exitShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+        io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
     /** O108: browser (WebTorrent) sharing as read back; null when not shared. */
     fun browserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus? = null
     /** O108: start sharing with browsers for the reviewed registration (when one was reviewed). */
@@ -290,6 +296,13 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.promoteTrackerTier(infoHash, witness, tier)
     override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
     override fun browserSharing(infoHash: String) = engine.browserSharing(infoHash)
+    override fun shareMode(infoHash: String) = engine.shareMode(infoHash)
+    private fun reviewedRow(infoHash: String, registration: String?) =
+        engine.status(infoHash)?.takeIf { registration == null || it.nativeReviewToken == registration }
+    override fun enterShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
+        ?.let { engine.enterShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
+    override fun exitShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
+        ?.let { engine.exitShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
     override fun startBrowserSharing(infoHash: String, registration: String?, url: String):
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome {
         val row = engine.status(infoHash) ?: return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
@@ -468,6 +481,7 @@ internal fun LocalDetailsOperations(
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
+                LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
                     LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
                     LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
@@ -514,6 +528,7 @@ internal fun LocalDetailsOperations(
                     LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
                     LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
                     LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
                 }
             }
             LocalDetailsCounters(infoHash, engine)
