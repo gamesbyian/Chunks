@@ -148,6 +148,17 @@ internal suspend fun runProtocolPolicyLoop(
                                 } catch (_: Exception) {
                                     // Unreachable client or manager: the next check tries again.
                                 }
+                                // O043: the end of a timed switch to alternative limits on this exact saved client.
+                                try {
+                                    TemporarySpeedMode.tick(context, profile.id,
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }.client
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // The override stays for a later try.
+                                }
                             } finally {
                                 gate.unlock()
                             }
