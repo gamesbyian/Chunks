@@ -2225,6 +2225,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Only a promoted, checkpointed registration can consume a deferred order. */
     @Synchronized
+    /**
+     * The order ID this promoted registration carries ("" for none), once its checkpoint is readable;
+     * null while it is still unsettled. A saved request with any other ID can never apply to it.
+     */
+    internal fun settledOrderId(row: LocalTransferStatus): String? {
+        val key = row.infoHash
+        if (!registrationCurrent(row) || row.selectionHeld || !row.metadataKnown ||
+            pendingMagnets.present(key) || magnetSelectOnly.containsKey(key)) return null
+        try { resumeEvents?.current(key) } catch (_: Exception) { null } ?: return null
+        return magnetOrderIds[key].orEmpty()
+    }
+
     internal fun confirmedOrderId(row: LocalTransferStatus): String? {
         val key = row.infoHash
         val id = magnetOrderIds[key] ?: return null

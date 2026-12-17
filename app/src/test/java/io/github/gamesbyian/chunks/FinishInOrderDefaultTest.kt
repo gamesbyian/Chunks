@@ -50,6 +50,27 @@ class FinishInOrderDefaultTest {
         assertTrue(reopened.afterMetadataRequests().isEmpty())
     }
 
+    @Test fun requestsThatCanNeverApplyToTheSettledRegistrationStopBlocking() {
+        val store = FinishInOrderStore(context)
+        val id = "d".repeat(32)
+        assertTrue(store.requestAfterMetadata(hash))
+        assertTrue(store.holdsSnapshotPriorities(hash, null))
+        // The settled registration carries this ID: the older unbound request is dropped.
+        assertTrue(store.clearUnmatchable(hash, id))
+        assertTrue(store.afterMetadataRequests().isEmpty())
+        assertFalse(store.holdsSnapshotPriorities(hash, null))
+        // A request bound to the registration's own ID stays; one for another hash is untouched.
+        val other = "1".repeat(40)
+        assertTrue(store.requestAfterMetadata(hash, null, id))
+        assertTrue(store.requestAfterMetadata(other))
+        assertTrue(store.clearUnmatchable(hash, id))
+        assertEquals(setOf(hash, other), store.afterMetadataRequests())
+        // An unordered re-add ("" ID) leaves the bound request unable to apply.
+        assertTrue(store.clearUnmatchable(hash, ""))
+        assertEquals(setOf(other), store.afterMetadataRequests())
+        assertTrue(store.clearAfterMetadata(other))
+    }
+
     @Test fun delayedMagnetOrderRequiresBothReviewedTopicsAcrossReopen() {
         val store = FinishInOrderStore(context)
         val second = "b".repeat(64)

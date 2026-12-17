@@ -117,6 +117,17 @@ internal class FinishInOrderStore(
         }
     } catch (_: RuntimeException) { null }
 
+    /** Drops requests for [locator] whose order ID differs from the settled registration's own. */
+    fun clearUnmatchable(locator: String, orderId: String): Boolean = synchronized(policyLock) {
+        try {
+            val saved = pendingRequests()
+            val now = saved.filterNotTo(mutableSetOf()) {
+                pendingLocator(it) == locator && it.substringBefore('|', "") != orderId
+            }
+            now == saved || prefs.edit().putStringSet(AFTER_METADATA, now.toHashSet()).commit()
+        } catch (_: RuntimeException) { false }
+    }
+
     fun clearAfterMetadata(request: String): Boolean = synchronized(policyLock) {
         try {
             val now = pendingRequests() - request
@@ -313,6 +324,9 @@ internal object FinishInOrderController {
         if (requested.isNotEmpty()) for (t in transfers) {
             val hash = t.infoHash.lowercase(Locale.ROOT)
             if (t.selectionHeld || hash !in requested || localTransferKey(t) == null) continue
+            // A request without this registration's own ID (older requests, or a re-add) can never
+            // apply; it must not keep blocking snapshot priorities or a new ordered Add.
+            engine.settledOrderId(t)?.let { store.clearUnmatchable(hash, it) }
             val orderId = engine.confirmedOrderId(t) ?: continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity, orderId) ?: continue
             if (!engine.registrationCurrent(t)) continue
