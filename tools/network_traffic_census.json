@@ -1,7 +1,7 @@
 {
   "primitive": "openConnection\\(|OkHttpClient|\\b(SSL)?Socket\\(|DatagramSocket\\(|MulticastSocket\\(|ServerSocket\\(|SocketChannel\\.open|DatagramChannel\\.open|\\.openStream\\(|InetAddress\\.getByName|getAllByName\\(|WebView|DownloadManager|NsdManager|java\\.net\\.http\\.HttpClient",
   "native_engine": "engine/LocalTorrentEngine.kt",
-  "literal_only": ["engine/LocalPeerAddress.kt", "engine/LocalPeerBlocklist.kt"],
+  "literal_only": ["engine/LocalPeerAddress.kt", "engine/LocalPeerBlocklist.kt", "media/CompletionHandoff.kt"],
   "classified": {
     "LocalPeerProxySettings.kt": "PROXY_PROBE",
     "PinnedTorrentLinkTransport.kt": "LINKS",

@@ -192,6 +192,87 @@ class CompletionHandoffTest {
         assertTrue(store.readable())
     }
 
+    private class Receiver : io.github.gamesbyian.chunks.TorrentLinkTransport {
+        val bodies = mutableListOf<String>()
+        val signatures = mutableListOf<String?>()
+        var status = 204
+        var lose = false
+        override fun get(uri: URI, addresses: List<java.net.InetAddress>, timeoutMs: Int) = error("No GET")
+        override fun postJsonSigned(uri: URI, addresses: List<java.net.InetAddress>, timeoutMs: Int,
+            headers: Map<String, String>, body: ByteArray, current: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkHop {
+            check(current() && uri.toString() == "https://hooks.example/chunks")
+            assertEquals(listOf("93.184.216.34"), addresses.map { it.hostAddress })
+            bodies += body.decodeToString()
+            signatures += headers["X-Chunks-Signature"]
+            if (lose) throw IOException("Reply lost")
+            val code = status
+            return object : io.github.gamesbyian.chunks.TorrentLinkHop {
+                override val status = code
+                override val contentLength = 0L
+                override fun header(name: String): String? = null
+                override fun body(): java.io.InputStream = ByteArray(0).inputStream()
+                override fun close() = Unit
+            }
+        }
+    }
+
+    @Test fun aStandingWebhookAnnouncesEachCompletionOnceWithoutTransferDetails() {
+        val receiver = Receiver()
+        var dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ dns }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        val hook = CompletionHandoff.Rule("hook-1", "client-1", "binding-1", null, review.uri.toString(), "/srv/dl", "",
+            label = review.label, pins = review.pins.map { it.hostAddress!! })
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(hook, "s3cret!"))
+        val runner = CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
+        fun run(client: Client) = runBlocking { runner.tick("client-1", "binding-1", { true }) { client } }
+        val client = Client()
+        client.put(1)
+        run(client)
+        client.put(2)
+        client.put(3, dir = "/elsewhere")
+        assertEquals(1, run(client))
+        val body = JSONObject(receiver.bodies.single())
+        assertEquals(setOf("event", "time", "id"), body.keys().asSequence().toSet())
+        assertEquals("remote_transfer_complete", body.getString("event"))
+        assertEquals(CompletionHandoff.eventId("hook-1", hash(2)), body.getString("id"))
+        assertFalse(receiver.bodies.single().contains(hash(2)) || receiver.bodies.single().contains("Show"))
+        assertTrue(receiver.signatures.single()!!.matches(Regex("sha256=[0-9a-f]{64}")))
+        assertEquals(State.DELIVERED, store.journal().single { it.hash == hash(2) }.state)
+        assertEquals(0, run(client))
+        // A lost reply is never resent; a non-2xx reply is recorded and not resent.
+        receiver.lose = true
+        client.put(4)
+        run(client)
+        receiver.lose = false
+        receiver.status = 500
+        client.put(5)
+        run(client)
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == hash(4) }.state)
+        assertEquals(State.UNACKNOWLEDGED, store.journal().single { it.hash == hash(5) }.state)
+        assertEquals(0, run(client))
+        assertEquals(3, receiver.bodies.size)
+        // A changed DNS answer sends nothing and pauses the rule; the item is kept for later.
+        dns = listOf(java.net.InetAddress.getByName("93.184.216.35"))
+        client.put(6)
+        assertEquals(1, run(client))
+        assertEquals(3, receiver.bodies.size)
+        assertNull(store.journal().singleOrNull { it.hash == hash(6) })
+        assertTrue(store.rules().single().lastIssue!!.contains("changed"))
+        // No answer while offline is reported as such; once the reviewed answer returns, the item is sent.
+        dns = emptyList()
+        now += 11 * 60_000
+        assertEquals(1, run(client))
+        assertTrue(store.rules().single().lastIssue!!.contains("could not be resolved"))
+        dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
+        now += 21 * 60_000
+        assertEquals(1, run(client))
+        assertEquals(4, receiver.bodies.size)
+        assertEquals(State.UNACKNOWLEDGED, store.journal().single { it.hash == hash(6) }.state)
+        assertNull(store.rules().single().lastIssue)
+    }
+
     @Test fun pathsMapOnlyInsideTheRootAndTheKeyIsNeverKeptUnsealed() {
         fun t(dir: String, name: String) = ClientTorrent(hash(1), name, ClientRunState.SEEDING, 1, 1, 0, 0, dir)
         assertEquals("/data/complete/a/Show", CompletionHandoff.mapPath(rule, t("/srv/dl/a", "Show")))

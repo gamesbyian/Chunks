@@ -37,14 +37,17 @@ internal class CompletionWebhook(
         return Review(name, uri, pins)
     }
 
-    fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome {
+    fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome =
+        post(review, eventId(receipt), preview(receipt).toByteArray(Charsets.UTF_8), secret, current)
+
+    /** One POST of [body] with [eventId] as its idempotency key. BLOCKED means nothing was sent. */
+    fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Outcome {
         if (secret.length > 128 || secret.any { it.code !in 33..126 } || !current()) return Outcome.WEBHOOK_BLOCKED
         // Fresh DNS may reorder answers. Any actual new answer requires fresh review, even when it looks public.
         if (addresses(review.uri.host) != review.pins || !current()) return Outcome.WEBHOOK_BLOCKED
-        val body = preview(receipt).toByteArray(Charsets.UTF_8)
         val headers = buildMap {
             put("Accept", "application/json")
-            put("Idempotency-Key", eventId(receipt))
+            put("Idempotency-Key", eventId)
             if (secret.isNotEmpty()) {
                 val mac = Mac.getInstance("HmacSHA256")
                 mac.init(SecretKeySpec(secret.toByteArray(Charsets.US_ASCII), "HmacSHA256"))
@@ -60,6 +63,20 @@ internal class CompletionWebhook(
         } catch (_: IOException) {
             Outcome.WEBHOOK_UNCERTAIN
         }
+    }
+
+    /** Fresh resolution of [review]'s host: true = the reviewed answer, false = changed or not public, null = no answer. */
+    fun recheck(review: Review): Boolean? = try {
+        val answer = resolve(review.uri.host)
+        when {
+            answer.isEmpty() -> null
+            answer.size > 16 || !answer.all(TorrentLinkAddressPolicy::allowed) -> false
+            else -> answer.toSet() == review.pins
+        }
+    } catch (_: UnknownHostException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun addresses(host: String): Set<InetAddress>? = try {

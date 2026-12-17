@@ -84,7 +84,7 @@ internal fun MediaCompletionHandoffSection() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
         Text("While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
-            "Sonarr or Radarr for one copy-only scan. The seeding files are never moved or deleted.",
+            "Sonarr or Radarr for one copy-only scan, or announced to a webhook. The seeding files are never moved or deleted.",
             style = MaterialTheme.typography.bodySmall)
         if (!current.readable) {
             Text("Chunks cannot read its handoff records, so nothing is sent. Resetting keeps readable rules, which " +
@@ -94,7 +94,8 @@ internal fun MediaCompletionHandoffSection() {
         }
         current.rules.forEach { rule ->
             val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
-            Text("${rule.kind.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}")
+            Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
+                ?: "Webhook ${rule.label} · $client · ${rule.clientRoot}")
             rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall) }
             OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).remove(rule.id) }, "Could not remove.") },
@@ -106,7 +107,9 @@ internal fun MediaCompletionHandoffSection() {
             Text("Recent handoffs", style = MaterialTheme.typography.titleSmall)
             val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
             current.journal.take(10).forEach { record ->
-                Text("${record.state.description} · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}",
+                val webhook = current.rules.firstOrNull { it.id == record.ruleId }?.let { it.kind == null } == true
+                Text("${record.state.description} · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}" +
+                    if (webhook) " · event ${CompletionHandoff.eventId(record.ruleId, record.hash)}" else "",
                     style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true) },
@@ -118,11 +121,19 @@ internal fun MediaCompletionHandoffSection() {
     if (adding) HandoffEditor(current.clients, close = { adding = false; refresh++ })
 }
 
+/** One destination choice: a media manager, or a webhook receiver when [kind] is null. */
+private class HandoffAction(val kind: MediaManagerKind?) {
+    val title get() = kind?.title ?: "Webhook"
+}
+
+private val HANDOFF_ACTIONS = MediaManagerKind.entries.map(::HandoffAction) + HandoffAction(null)
+
 @Composable
 private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var kind by remember { mutableStateOf(MediaManagerKind.SONARR) }
+    var action by remember { mutableStateOf(HANDOFF_ACTIONS.first()) }
+    var label by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var profile by remember { mutableStateOf(clients.first()) }
@@ -130,35 +141,23 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var managerRoot by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    val ready = !busy && address.isNotBlank() && key.isNotBlank() &&
+    val webhook = action.kind == null
+    val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() || !webhook && key.isNotBlank()) &&
         clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null &&
-        MediaManagerImport.normalPath(managerRoot) != null
+        (webhook || MediaManagerImport.normalPath(managerRoot) != null)
 
     fun submit() {
-        val base = ProwlarrClient.normalBase(address)
-        if (base == null) { message = "Enter the manager's HTTPS address."; return }
-        val apiKey = key.trim()
+        val secret = key.trim()
         key = ""
         busy = true
         message = ""
+        val chosen = action
         scope.launch {
-            // The key is checked against the manager before it is sealed and saved.
-            val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) { null }
-            message = when (checked) {
-                is MediaManagerCheckResult.Checked -> {
-                    val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, kind, base,
-                        MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!)
-                    if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, apiKey) }) {
-                        busy = false
-                        close()
-                        return@launch
-                    }
-                    "The key could not be stored securely on this device, so nothing was saved."
-                }
-                is MediaManagerCheckResult.Refused -> checked.message(kind) + " Nothing was saved."
-                else -> "${kind.title} did not confirm this key. Nothing was saved."
+            message = (if (chosen.kind == null) saveWebhook(context, profile, label, address, secret, clientRoot)
+                else saveManager(context, chosen.kind, profile, address, secret, clientRoot, managerRoot)) ?: run {
+                busy = false
+                close()
+                return@launch
             }
             busy = false
         }
@@ -168,21 +167,27 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         title = { Text("Set up automatic handoff") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
-                    "once each. Transfers already complete when you save are not sent. The API key is stored encrypted " +
-                    "on this device. Check both folders name the same place.")
-                MediaManagerKind.entries.forEach { option ->
+                Text(if (webhook) "Each newly completed transfer in the client folder sends one POST with only an event " +
+                    "name, time and ID: no name, hash, path or client. It is never resent. The address is checked now and " +
+                    "must keep resolving to the same public addresses. An optional signing secret is stored encrypted."
+                    else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
+                    "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
+                Text("Transfers already complete when you save are not sent.")
+                HANDOFF_ACTIONS.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .selectable(kind == option, enabled = !busy, role = Role.RadioButton) { kind = option },
+                        .selectable(action === option, enabled = !busy, role = Role.RadioButton) { action = option },
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(kind == option, onClick = null)
+                        RadioButton(action === option, onClick = null)
                         Text(option.title)
                     }
                 }
-                OutlinedTextField(address, { if (it.length <= 2048) address = it }, label = { Text("${kind.title} HTTPS address") },
+                if (webhook) OutlinedTextField(label, { if (it.length <= 64) label = it }, label = { Text("Receiver name") },
+                    singleLine = true, enabled = !busy)
+                OutlinedTextField(address, { if (it.length <= 2048) address = it }, label = { Text("${action.title} HTTPS address") },
                     singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                OutlinedTextField(key, { if (it.length <= 128) key = it }, label = { Text("${kind.title} API key") },
+                OutlinedTextField(key, { if (it.length <= 128) key = it },
+                    label = { Text(if (webhook) "Signing secret (optional)" else "${action.title} API key") },
                     singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 Text("Client", style = MaterialTheme.typography.titleSmall)
@@ -197,14 +202,46 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                 OutlinedTextField(clientRoot, { if (it.length <= 4096) clientRoot = it },
                     label = { Text("Folder as the client reports it (starts with /)") }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                OutlinedTextField(managerRoot, { if (it.length <= 4096) managerRoot = it },
-                    label = { Text("Same folder as ${kind.title} sees it") }, singleLine = true, enabled = !busy,
+                if (!webhook) OutlinedTextField(managerRoot, { if (it.length <= 4096) managerRoot = it },
+                    label = { Text("Same folder as ${action.title} sees it") }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                if (busy) Text("Checking ${kind.title}…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (busy) Text("Checking ${action.title}…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         },
         confirmButton = { TextButton(onClick = ::submit, enabled = ready) { Text("Check and save") } },
         dismissButton = { TextButton(onClick = { key = ""; close() }, enabled = !busy) { Text("Cancel") } })
+}
+
+/** Checks the key against the manager, then seals and saves the rule. Returns a problem, or null when saved. */
+private suspend fun saveManager(context: android.content.Context, kind: MediaManagerKind, profile: HandoffClient,
+                                address: String, apiKey: String, clientRoot: String, managerRoot: String): String? {
+    val base = ProwlarrClient.normalBase(address) ?: return "Enter the manager's HTTPS address."
+    val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) { null }
+    return when (checked) {
+        is MediaManagerCheckResult.Checked -> {
+            val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, kind, base,
+                MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!)
+            if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, apiKey) }) null
+            else "The key could not be stored securely on this device, so nothing was saved."
+        }
+        is MediaManagerCheckResult.Refused -> checked.message(kind) + " Nothing was saved."
+        else -> "${kind.title} did not confirm this key. Nothing was saved."
+    }
+}
+
+/** Reviews the receiver address (public HTTPS, no query) and pins it, then saves. Returns a problem, or null. */
+private suspend fun saveWebhook(context: android.content.Context, profile: HandoffClient, label: String, address: String,
+                                secret: String, clientRoot: String): String? {
+    if (secret.length > 128 || secret.any { it.code !in 33..126 }) return "The signing secret must be printable ASCII without spaces."
+    val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
+        ?: return "Use a short name and a public HTTPS address without a query. Nothing was saved."
+    val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, review.uri.toString(),
+        MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
+        pins = review.pins.map { it.hostAddress.orEmpty() })
+    return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, secret) }) null
+        else "The secret could not be stored securely on this device, so nothing was saved."
 }
