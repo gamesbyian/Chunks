@@ -232,6 +232,11 @@ private fun RegisteredFinishInOrderPanel(
         }
     }
 
+    suspend fun saveReviewed(expected: FinishInOrderRecord?, next: FinishInOrderRecord?): Boolean {
+        val engine = LocalEngineHolder.current() ?: return false
+        return next != null && FinishInOrderController.saveReviewed(engine, store, row, files, expected, next)
+    }
+
     fun describe(step: FinishInOrderRunner.Step?): String? = when (step) {
         null, FinishInOrderRunner.Step.NotObservable ->
             "Finish in Order will start once this transfer appears on your device."
@@ -270,7 +275,7 @@ private fun RegisteredFinishInOrderPanel(
                         act {
                             withContext(Dispatchers.IO) {
                                 val policy = FinishInOrderPlanner.policyFor(mode, files, order)
-                                if (!FinishInOrderController.exclusive { store.save(owner, FinishInOrderRecord(policy)) })
+                                if (!saveReviewed(null, FinishInOrderRecord(policy)))
                                     "Couldn't save Finish in Order. Nothing changed."
                                 else describe(FinishInOrderController.stepNow(context, row))
                             }
@@ -288,12 +293,8 @@ private fun RegisteredFinishInOrderPanel(
                         reviewing = false
                         act {
                             withContext(Dispatchers.IO) {
-                                val saved = FinishInOrderController.exclusive {
-                                    val fresh = store.get(owner)
-                                    val next = fresh?.reordered(
-                                        FinishInOrderPlanner.policyFor(mode, files, order))
-                                    next != null && store.save(owner, next)
-                                }
+                                val saved = saveReviewed(current, current.reordered(
+                                    FinishInOrderPlanner.policyFor(mode, files, order)))
                                 if (!saved) "The order could not be changed now (an earlier change " +
                                     "is still unresolved, or saving failed). Nothing changed."
                                 else describe(FinishInOrderController.stepNow(context, row))
@@ -324,10 +325,7 @@ private fun RegisteredFinishInOrderPanel(
                         OutlinedButton(onClick = {
                             act {
                                 withContext(Dispatchers.IO) {
-                                    val saved = FinishInOrderController.exclusive {
-                                        val next = store.get(owner)?.finishNext(index)
-                                        next != null && store.save(owner, next)
-                                    }
+                                    val saved = saveReviewed(current, current.finishNext(index))
                                     if (!saved) "This file could not be moved first now (an earlier change " +
                                         "is still unresolved, or saving failed). Nothing changed."
                                     else describe(FinishInOrderController.stepNow(context, row))
@@ -352,11 +350,7 @@ private fun RegisteredFinishInOrderPanel(
                             withContext(Dispatchers.IO) {
                                 // Resume re-observes first; a kept journal is
                                 // reconciled from readback, never replayed.
-                                if (!FinishInOrderController.exclusive {
-                                        store.get(owner)?.let { fresh ->
-                                            store.save(owner, fresh.copy(suspendedReason = null))
-                                        } == true
-                                    })
+                                if (!saveReviewed(current, current.copy(suspendedReason = null)))
                                     "Chunks could not save the change. Nothing changed."
                                 else describe(FinishInOrderController.stepNow(context, row))
                             }
