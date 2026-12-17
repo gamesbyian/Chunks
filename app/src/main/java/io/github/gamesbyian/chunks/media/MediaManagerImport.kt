@@ -34,8 +34,8 @@ internal class MediaManagerImport(
     private val polls: Int = 30
 ) {
     sealed interface Outcome {
-        /** Nothing was sent. */
-        data class Refused(val reason: String) : Outcome
+        /** Nothing was sent. [item]: the manager or a check refused this folder itself, not the connection. */
+        data class Refused(val reason: String, val item: Boolean = false) : Outcome
         /** The manager accepted exactly this command; its final state is [state]. */
         data class Observed(val commandId: Long, val state: CommandState, val message: String?) : Outcome
         /** A different request from this or another client can have exactly the same path. */
@@ -159,11 +159,13 @@ internal class MediaManagerImport(
         }
     }
 
-    suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?): Outcome {
+    /** [onDispatch] runs immediately before the command leaves the device; earlier failures sent nothing. */
+    suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?,
+                        onDispatch: () -> Unit = {}): Outcome {
         val base = ProwlarrClient.normalBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return refused(MediaManagerCheckResult.Refused.KEY)
-        val path = normalPath(managerPath) ?: return Outcome.Refused(PATH)
-        val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH) }
+        val path = normalPath(managerPath) ?: return Outcome.Refused(PATH, item = true)
+        val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH, item = true) }
         val receipt = receiptKey(base, path)
         io { receipts.lookup(receipt) }.let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
         // The same authenticated identity check as the connection check, immediately before the write.
@@ -182,7 +184,13 @@ internal class MediaManagerImport(
             val (present, id) = io { receipts.lookup(receipt) }
             return if (present) Outcome.AlreadyRequested(id) else Outcome.Refused(NOT_RECORDED)
         }
-        currentCoroutineContext().ensureActive()
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            io { receipts.releaseUnsent(receipt) }
+            throw cancel
+        }
+        onDispatch()
         val reply = try {
             runInterruptible(Dispatchers.IO) { http.postJson(URI("$base/api/v3/command"), signed(key), body) }
         } catch (notSent: ServiceRequestNotSent) {
@@ -195,11 +203,11 @@ internal class MediaManagerImport(
         if (status in 300..399 || status in 400..499 && status != 408 && status != 409 && status != 429) {
             // A definite refusal before acceptance: the manager queued nothing.
             io { receipts.releaseUnsent(receipt) }
-            return refused(when (status) {
-                in 300..399 -> MediaManagerCheckResult.Refused.REDIRECT
-                401, 403 -> MediaManagerCheckResult.Refused.AUTHORIZATION
-                else -> MediaManagerCheckResult.Refused.RECEIPT
-            })
+            return when (status) {
+                in 300..399 -> refused(MediaManagerCheckResult.Refused.REDIRECT)
+                401, 403 -> refused(MediaManagerCheckResult.Refused.AUTHORIZATION)
+                else -> Outcome.Refused(MediaManagerCheckResult.Refused.RECEIPT.message(kind), item = true)
+            }
         }
         if (status != 201 && status != 200) return Outcome.Uncertain
         val accepted = command(bytes, path) ?: return Outcome.Uncertain
