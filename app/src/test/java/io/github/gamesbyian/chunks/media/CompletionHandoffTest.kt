@@ -132,6 +132,24 @@ class CompletionHandoffTest {
         assertEquals(2, manager.scans.size)
     }
 
+    @Test fun anAria2InventoryCompletionIsHandedOffOnceAndPendingMetadataIsIgnored() {
+        val env = io.github.gamesbyian.chunks.model.EnvironmentId("aria")
+        fun obs(n: Int, ppm: Int, started: Boolean = true, pending: Boolean? = null) = io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
+            io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(env, hash(n)), "Show $n", "Show $n", 100, ppm, started, 0, 0, 0,
+            metadataPending = pending, reportedSaveFolder = "/srv/dl")
+        var rows = listOf(obs(1, 1_000_000))
+        val client = InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) { rows }
+        fun run() = runBlocking { runner().tick("client-1", "binding-1", { true }) { client } }
+        assertEquals(0, run())
+        // Downloading, waiting for metadata, then a paused complete job and a seeding one.
+        rows = listOf(obs(1, 1_000_000), obs(2, 400_000), obs(3, 0, pending = true), obs(4, 1_000_000, started = false),
+            obs(5, 1_000_000))
+        assertEquals(2, run())
+        assertEquals(listOf("/data/complete/Show 4", "/data/complete/Show 5"), manager.scans.sorted())
+        assertEquals(0, run())
+        assertTrue(runCatching { runBlocking { client.remove(hash(4), false) } }.isFailure)
+    }
+
     @Test fun aLostReplyIsNeverResentAndAnUnreachableManagerIsRetriedLater() {
         val client = Client()
         tick(client)

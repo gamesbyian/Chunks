@@ -240,30 +240,38 @@ class RemoteBackgroundMonitorTest {
         io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(RemoteBackendKind.ARIA2, endpoint, "", null).value,
         RemoteBackendKind.ARIA2, "aria2", RemoteCredentials(endpoint, "", secret), null, 1000L)
 
-    @Test fun aria2IsObservedReadOnlyAndNeverAutomated() {
+    @Test fun aria2IsObservedReadOnlyAndOnlyItsHandoffsAreAutomated() {
         val ariaProfile = aria("https://aria.example/jsonrpc")
         assertTrue(RemoteBackgroundMonitor.eligible(ariaProfile))
         assertFalse(RemoteBackgroundMonitor.automatable(ariaProfile))
         assertFalse(RemoteBackgroundMonitor.eligible(ariaProfile.copy(delugeDaemonHostId = "x")))
         saved = listOf(ariaProfile)
-        var seen = RemoteBackgroundMonitor.Observation(1, emptyList(), emptyList())
+        fun obs(n: Int, ppm: Int, error: Boolean = false) = io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
+            io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId(ariaProfile.id), h(n)),
+            "n$n", "n$n", 10, ppm, true, 0, 0, 0, hasError = error, reportedSaveFolder = "/dl")
+        var seen = listOf(obs(1, 500_000))
         val automated = mutableListOf<String>()
         fun go() = runBlocking {
             RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { error("no typed client for aria2") },
-                observeOther = { seen }, locked = { false }, shown = { false }, notify = { notices += it },
-                automate = { p, _, _ -> automated += p.id })
+                readOther = { seen }, locked = { false }, shown = { false }, notify = { notices += it },
+                automate = { p, c, _ ->
+                    assertTrue(c is io.github.gamesbyian.chunks.media.InventoryReadClient)
+                    assertTrue(runCatching { c.add(io.github.gamesbyian.chunks.rpc.ClientAddRequest(
+                        io.github.gamesbyian.chunks.rpc.ClientAddSource.Magnet("magnet:?xt=urn:btih:${h(9)}"), null, false)) }.isFailure)
+                    automated += p.id
+                })
         }
         assertTrue(RemoteBackgroundMonitor.Store(context).set(ariaProfile.id, CompletionHandoff.clientBinding(ariaProfile)))
-        // Even a stored automation choice never runs for aria2.
         assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(ariaProfile.id, true))
         go()
         assertTrue(notices.isEmpty())
-        seen = RemoteBackgroundMonitor.Observation(2, listOf(h(1)), listOf(h(2)))
+        seen = listOf(obs(1, 1_000_000), obs(2, 300_000, error = true))
         go()
         assertEquals(1, notices.single().completed)
         assertEquals(1, notices.single().errors)
         assertEquals("2 transfers, 1 complete, 1 with errors", entry().summary)
-        assertTrue(automated.isEmpty())
+        // The automation step gets a list-only client for aria2, never a command client.
+        assertEquals(listOf(ariaProfile.id, ariaProfile.id), automated)
         // A client's own read deadline marks it unreachable and the check goes on to the next client.
         val typed = saved("https://other.example/")
         assertTrue(RemoteBackgroundMonitor.Store(context).set(typed.id, CompletionHandoff.clientBinding(typed)))
@@ -271,7 +279,7 @@ class RemoteBackgroundMonitorTest {
         val other = Client()
         runBlocking {
             RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { other },
-                observeOther = { kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000) }; seen },
+                readOther = { kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000) }; seen },
                 locked = { false }, shown = { false }, notify = { notices += it })
         }
         assertEquals("The last background check could not reach this client.",
@@ -296,7 +304,9 @@ class RemoteBackgroundMonitorTest {
             val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             connection.requestMethod = "POST"; connection.doOutput = true
             connection.outputStream.use { it.write(body.toString().toByteArray()) }
-            return org.json.JSONObject(connection.inputStream.use { it.readBytes().decodeToString() })
+            // aria2 answers a JSON-RPC error with HTTP 400 and the error object in the body.
+            val stream = if (connection.responseCode >= 400) connection.errorStream else connection.inputStream
+            return org.json.JSONObject(stream.use { it.readBytes().decodeToString() })
         }
         check()
         assertNull(entry().problem)
@@ -325,7 +335,11 @@ class RemoteBackgroundMonitorTest {
             assertEquals(1, notices.size)
         } finally {
             println("PROBE remove ${rpc("aria2.forceRemove", gid).optString("result")}")
+            // Leave no finished result behind in the daemon's history.
+            for (attempt in 0 until 20) { if (rpc("aria2.removeDownloadResult", gid).has("result")) break; kotlinx.coroutines.delay(100) }
             folder.deleteRecursively()
+            // aria2 keeps a copy of uploaded metadata as <hash>.torrent in its folder.
+            java.io.File(dir, "${built.infoHashV1}.torrent").delete()
         }
     }
 }
