@@ -5662,7 +5662,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         if (!saved) return LocalShareModeOutcome.UNCERTAIN
         // A stale record from an earlier registration no longer applies to anything.
-        shareModeRecords?.takeIf { key in it.keys() }?.delete(key)
+        synchronized(this) {
+            shareModeRecords?.takeIf { key in it.keys() && it.read(key) != null && currentShareRecord(key, handle) == null }
+                ?.delete(key)
+        }
         return LocalShareModeOutcome.CLEARED
     }
 
