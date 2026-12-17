@@ -496,6 +496,76 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd() {
+        val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        val to = java.nio.file.Files.createTempDirectory(root.toPath(), "renamed-candidate-").toFile()
+        try {
+            assertTrue(to.canonicalFile == to)
+            checkRenamedCopy(to)
+        } finally {
+            assertTrue("Retire only the renamed copy fixture", to.deleteRecursively())
+        }
+    }
+
+    private fun checkRenamedCopy(to: File) {
+        val dir = File(work.canonicalFile, "season").apply { check(mkdir()) }
+        val a = ByteArray(50_001).also { Random(613).nextBytes(it) }
+        val b = ByteArray(70_003).also { Random(617).nextBytes(it) }
+        File(dir, "a.bin").writeBytes(a)
+        File(dir, "b.bin").writeBytes(b)
+        val other = File(work.canonicalFile, "renamed").apply { check(mkdir()) }
+        File(other, "first.bin").writeBytes(b)
+        File(other, "nested").mkdir()
+        File(other, "nested/last.bin").writeBytes(a)
+        fun definition(place: File, width: Int) = TorrentBuilder().path(place).pieceSize(width)
+            .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val metadata = definition(dir, 16_384)
+        val sourceIdentity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
+        val candidateBytes = definition(other, 32_768)
+        val candidate = SharedTorrentDocument.comparisonStream(candidateBytes.inputStream())
+        val identity = candidate.preview.identity
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"))
+        val history = io.github.gamesbyian.chunks.engine.LocalFolderHistory(work)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val added = (engine.addStoppedChecked(metadata, work.canonicalFile, sourceIdentity) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(added).status?.progressPpm)
+            val hash = added.infoHash
+            val port = EngineLocalDetailsPort(engine)
+            val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+            val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
+            val ticket = requireNotNull(report.verification) { report.result.name }
+            assertTrue(LocalCandidateCopy.supported(ticket))
+            assertEquals(mapOf("season/a.bin" to "renamed/nested/last.bin", "season/b.bin" to "renamed/first.bin"),
+                LocalCandidateCopy.renamed(ticket))
+            fun copy() = LocalCandidateCopy.run(engine, ticket, to, history, { false }) {}
+            // An existing name the candidate uses is never replaced, and nothing else is written.
+            val blocker = File(to, "renamed").apply { check(mkdir()) }
+            File(blocker, "first.bin").writeText("keep")
+            assertEquals("REFUSED", copy().name)
+            assertEquals("keep", File(blocker, "first.bin").readText())
+            assertFalse(File(blocker, "nested").exists())
+            assertTrue(blocker.deleteRecursively())
+            // Changed source bytes are refused before any write.
+            File(dir, "b.bin").writeBytes(b.reversedArray())
+            assertEquals("REFUSED", copy().name)
+            assertFalse(File(to, "renamed").exists())
+            File(dir, "b.bin").writeBytes(b)
+            assertEquals("VERIFIED", copy().name)
+            assertArrayEquals(b, File(to, "renamed/first.bin").readBytes())
+            assertArrayEquals(a, File(to, "renamed/nested/last.bin").readBytes())
+            assertFalse(File(to, "season").exists())
+            assertArrayEquals(a, File(dir, "a.bin").readBytes())
+            assertArrayEquals(b, File(dir, "b.bin").readBytes())
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            val second = (engine.addStoppedChecked(candidateBytes, to, identity) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(second).status?.progressPpm)
+            assertEquals(0L, second.payloadDownloadedBytes)
+            assertTrue(requireNotNull(engine.exactStatus(sourceIdentity)).stopped)
+            assertEquals(work.canonicalFile.path, requireNotNull(engine.exactStatus(sourceIdentity)).savePath)
+        }
+    }
+
     @Test fun stoppedPureV2ReordersRenamedMembersByRootAndChecksTheirActualBytes() {
         val dir = File(work, "season").apply { check(mkdir()) }
         val a = File(dir, "a.bin").apply { writeBytes(ByteArray(50_001).also { Random(351).nextBytes(it) }) }

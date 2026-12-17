@@ -12,12 +12,13 @@ import java.io.File
 /** A copy proposal only. No Add, switch, mapping change, shared backing or deletion authority. */
 internal object LocalCandidateCopy {
     fun supported(ticket: VerificationTicket): Boolean {
-        val source = ticket.members.filterNot { it.padding }
-        val target = ticket.candidateMembers.filterNot { it.padding }
-        return ticket.publicPair && ticket.length in 1..64L * 1024 * 1024 &&
-            source == target && ticket.candidateSourceOrdinals.filterNotNull() == source.indices.toList() &&
+        return ticket.publicPair && ticket.length in 1..64L * 1024 * 1024 && ticket.candidatePaths() != null &&
             !ticket.source.owner().identity.conflictsWithLocal(ticket.candidateIdentity)
     }
+
+    /** Null when the candidate uses the source's own paths; otherwise its reviewed names. */
+    fun renamed(ticket: VerificationTicket): Map<String, String>? =
+        ticket.candidatePaths()?.takeIf { paths -> paths.any { (from, to) -> from != to } }
 
     fun run(engine: LocalTorrentEngine, ticket: VerificationTicket, destination: File,
             history: LocalFolderHistory, cancelled: () -> Boolean, progress: (Long) -> Unit): CandidateResult {
@@ -37,7 +38,8 @@ internal object LocalCandidateCopy {
             LocalCrossSeedComparison.verify(port, hash, ticket, cancelled) != Verification.MATCH ||
             cancelled() || !current()) return CandidateResult.REFUSED
         return history.candidate(owner, destination, ticket.candidateIdentity) {
-            val (_, result) = engine.copyReviewedPayload(hash, destination, cancelled, progress, owner)
+            val renamed = renamed(ticket)
+            val (_, result) = engine.copyReviewedPayload(hash, destination, cancelled, progress, owner, renamed)
             when (result) {
                 is LocalPayloadCopy.Result.Refused -> CandidateResult.REFUSED
                 is LocalPayloadCopy.Result.Stopped ->
@@ -46,7 +48,7 @@ internal object LocalCandidateCopy {
                     val from = File(owner.place).toPath()
                     val to = destination.toPath()
                     val verified = result.destination == destination && !cancelled() && current() &&
-                        LocalCrossSeedComparison.verifyAt(port, hash, ticket, destination, cancelled) == Verification.MATCH &&
+                        LocalCrossSeedComparison.verifyAt(port, hash, ticket, destination, cancelled, renamed) == Verification.MATCH &&
                         result.created.all { !cancelled() && LocalPayloadCopy.intact(to, it) } &&
                         result.originals.all { !cancelled() && LocalPayloadCopy.originalIntact(from, it) } &&
                         !cancelled() && current()

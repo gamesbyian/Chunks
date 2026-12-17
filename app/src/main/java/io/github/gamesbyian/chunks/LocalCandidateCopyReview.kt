@@ -87,8 +87,11 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
     }
     val size = ticket.members.filterNot { it.padding }.sumOf { it.sizeBytes }
     val target = ticket.candidateIdentity
+    val renamed = LocalCandidateCopy.renamed(ticket)
     Text("Copy $size bytes from ${owner.place} to the Chunks app folder at ${selected.root.path}. " +
-        "The new files use the same paths and are removed on uninstall. Existing files will never be replaced.")
+        (if (renamed == null) "The new files use the same paths"
+        else "The new files use the candidate's ${renamed.size} file names, matched by the verification above,") +
+        " and are removed on uninstall. Existing files will never be replaced.")
     Text("Candidate " + listOfNotNull(target.v1, target.v2).joinToString(" / "))
     Text("The original stays stopped in its current folder. This only copies files. To add a second job, " +
         "review the same torrent in Add, select This device and the Chunks app folder, and leave Start off for verification.")

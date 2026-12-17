@@ -81,16 +81,20 @@ internal object LocalPayloadCopy {
     /**
      * Copy [paths] (declared lengths in [lengths]) from [original] to [destination]. [cancelled]
      * is polled between buffers; [progress] receives copied bytes. [afterFile] is a test seam.
+     * [targets] names each copy under [destination]; by default the same relative path.
      */
     fun copy(
         original: File, destination: File, paths: List<String>, lengths: List<Long>,
+        targets: List<String> = paths,
         usableSpace: (File) -> Long = { it.usableSpace },
         cancelled: () -> Boolean = { false }, progress: (Long) -> Unit = {},
         rollback: (Path, List<Created>) -> Boolean = ::cleanUp,
         afterFile: (Int) -> Unit = {}
     ): Result {
-        require(paths.size == lengths.size && paths.isNotEmpty())
-        if (paths.any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null })
+        require(paths.size == lengths.size && paths.size == targets.size && paths.isNotEmpty())
+        if ((paths + targets).any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
+            targets.toSet().size != targets.size ||
+            targets.any { a -> targets.any { b -> b.startsWith("$a/") } })
             return Result.Refused("This transfer's file paths cannot be copied safely")
         val from = real(original) ?: return Result.Refused("The transfer's folder cannot be read")
         val to = real(destination) ?: return Result.Refused("The destination folder is not available")
@@ -99,7 +103,7 @@ internal object LocalPayloadCopy {
         if (from == to) return Result.Refused("The transfer already uses that folder")
         if (to.startsWith(from) || from.startsWith(to))
             return Result.Refused("Choose a folder that is neither inside nor around the transfer's folder")
-        for (name in topLevelNames(paths)) {
+        for (name in topLevelNames(targets)) {
             if (!LocalExclusiveRename.absent(to.resolve(name)))
                 return Result.Refused("\"$name\" already exists in that folder; nothing was copied")
         }
@@ -132,25 +136,26 @@ internal object LocalPayloadCopy {
         }
         try {
             for ((index, path) in paths.withIndex()) {
+                val named = targets[index]
                 if (cancelled()) return stop("Copy stopped")
                 if (!originalCurrent(from, originals[index]) || LocalExclusiveRename.folder(to) != targetRoot)
                     return stop("A folder or file changed before copying")
-                val chain = folders(to, path, created, targetRoot)
+                val chain = folders(to, named, created, targetRoot)
                     ?: return stop("A destination folder changed or could not be created")
-                if (parents(to, path) != chain || !originalCurrent(from, originals[index]))
+                if (parents(to, named) != chain || !originalCurrent(from, originals[index]))
                     return stop("A folder or file changed before copying")
-                val target = to.resolve(path)
+                val target = to.resolve(named)
                 val source = from.resolve(path)
                 FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
                     val output = try {
                         FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     } catch (_: FileAlreadyExistsException) {
-                        return stop("\"$path\" appeared in that folder during the copy")
+                        return stop("\"$named\" appeared in that folder during the copy")
                     }
                     output.use {
                         val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
                             ?: return stop("A copied file could not be identified")
-                        created += Created(path, mine.device, mine.inode, folder = false, parents = chain)
+                        created += Created(named, mine.device, mine.inode, folder = false, parents = chain)
                         digest.reset()
                         var written = 0L
                         while (true) {
@@ -180,7 +185,7 @@ internal object LocalPayloadCopy {
                         originals[index] = originals[index].copy(sha256 = sha256)
                     }
                 }
-                if (!originalCurrent(from, originals[index]) || parents(to, path) != chain)
+                if (!originalCurrent(from, originals[index]) || parents(to, named) != chain)
                     return stop("\"$path\" changed during the copy")
                 afterFile(index)
                 if (cancelled()) return stop("Copy stopped")

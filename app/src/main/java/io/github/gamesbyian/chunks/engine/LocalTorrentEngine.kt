@@ -3140,9 +3140,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     internal fun copyReviewedPayload(
         infoHash: String, destination: File, cancelled: () -> Boolean,
-        progress: (Long) -> Unit, owner: LocalFolderOwner?
+        progress: (Long) -> Unit, owner: LocalFolderOwner?,
+        // Source relative path -> copy's relative path. A renamed copy is
+        // never offered as this job's moved folder.
+        renamed: Map<String, String>? = null
     ): Pair<LocalRelocationCopy?, LocalPayloadCopy.Result> {
         val key = normal(infoHash)
+        var targets: List<String> = emptyList()
         val layout = synchronized(this) {
             synchronized(handles) {
                 val (layout, problem) = try { relocationLayout(key) } catch (_: Exception) {
@@ -3152,7 +3156,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (owner != null && !layout.matches(owner))
                     return null to LocalPayloadCopy.Result.Refused("The reviewed transfer or Place changed")
                 val paths = layout.entries.map { it.path }
-                val keys = LocalPayloadCollisionSurvey.ownershipKeys(destination, paths)
+                targets = if (renamed == null) paths else paths.map {
+                    renamed[it] ?: return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
+                }
+                if (renamed != null && renamed.size != paths.size)
+                    return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
+                val keys = LocalPayloadCollisionSurvey.ownershipKeys(destination, targets)
                     ?: return null to LocalPayloadCopy.Result.Refused("The destination folder cannot be confirmed")
                 competingBackingProblem(key, keys)?.let { return null to LocalPayloadCopy.Result.Refused(it) }
                 if (checkedPayloadReservations.claimedByAnyone(keys))
@@ -3166,7 +3175,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(this) {
                 synchronized(handles) {
                     if (!started) return false
-                    val keys = LocalPayloadCollisionSurvey.ownershipKeys(root.toFile(), paths) ?: return false
+                    val keys = LocalPayloadCollisionSurvey.ownershipKeys(root.toFile(), targets) ?: return false
                     // Include the original job too. It may have moved or been replaced during IO.
                     if (competingBackingProblem("", keys) != null || checkedPayloadReservations.claimedByAnyone(keys))
                         return false
@@ -3175,8 +3184,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         val result = LocalPayloadCopy.copy(layout.saveFolder, destination, paths, layout.entries.map { it.length },
-            cancelled = cancelled, progress = progress, rollback = ::rollback)
+            targets = targets, cancelled = cancelled, progress = progress, rollback = ::rollback)
         if (result !is LocalPayloadCopy.Result.Copied) return null to result
+        if (renamed != null) return null to result
         val target = result.destination
         val found = LocalMovedFolderFinder.evaluate(target, layout.entries)
         val originalResolved = runCatching { layout.saveFolder.canonicalFile }.getOrNull()
