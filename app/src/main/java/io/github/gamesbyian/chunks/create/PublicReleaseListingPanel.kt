@@ -100,7 +100,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
                 val result = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && unchanged()
-                    PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag, ::active)
+                    PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag, current = ::active)
                 }
                 if (unchanged()) matched = result
             } catch (cancel: CancellationException) {
@@ -138,6 +138,16 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             }
             if (enabled) CheckedLinkQr(verified, "release", stillChecked)
         }
+    }
+    if (readable) {
+        val target = address
+        val login = author
+        val releaseTag = tag
+        val selectedPage = page
+        ReleasePublishControls(target, login, releaseTag, selectedPage, entry, matched, enabled && !checking, {
+            authorized() && expanded && latestEntry === entry && address == target && author == login && tag == releaseTag &&
+                page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
+        }, onWorking = { checking = it }) { matched = it }
     }
 }
 

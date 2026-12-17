@@ -32,7 +32,7 @@ internal class PublicReleaseListing(
     }
 
     fun inspect(repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int = 1, checkMissingTag: Boolean = false,
-                current: () -> Boolean): Result {
+                onRelease: (Long) -> Unit = {}, current: () -> Boolean): Result {
         val uri = repository(repo) ?: return Result.INVALID
         if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Result.INVALID
         if (!current()) return Result.UNCONFIRMED
@@ -48,7 +48,7 @@ internal class PublicReleaseListing(
         if (candidates.isEmpty()) {
             if (!checkMissingTag) return Result.ABSENT
             var missing = false
-            val raw = read(base, "/tags/$tag", current) { missing = true }
+            val raw = read(base, "/tags/$tag", current, onMissing = { missing = true })
             if (!current()) return Result.UNCONFIRMED
             if (missing) return Result.TAG_NOT_FOUND
             val release = ExactRpcJson.objectBody(raw ?: return Result.UNCONFIRMED)
@@ -63,6 +63,7 @@ internal class PublicReleaseListing(
             item.opt("name") != detail.opt("name") || item.opt("body") != detail.opt("body")) return Result.UNCONFIRMED
         val title = detail.opt("name") as? String ?: return Result.UNCONFIRMED
         val description = detail.opt("body") as? String ?: return Result.UNCONFIRMED
+        onRelease(id)
         val sameBody = description.replace("\r\n", "\n") == body(entry)
         return when {
             title != entry.title -> if (sameBody) Result.TITLE else Result.BOTH
@@ -71,14 +72,15 @@ internal class PublicReleaseListing(
         }
     }
 
-    private fun api(uri: URI, github: Boolean) = if (github) URI("https://api.github.com/repos" + uri.rawPath + "/releases")
+    internal fun api(uri: URI, github: Boolean) = if (github) URI("https://api.github.com/repos" + uri.rawPath + "/releases")
             else uri.resolve("/api/v1/repos" + uri.rawPath + "/releases")
 
-    private fun read(base: URI, suffix: String, current: () -> Boolean, onMissing: () -> Unit = {}): String? {
+    internal fun read(base: URI, suffix: String, current: () -> Boolean, signIn: Map<String, String> = emptyMap(),
+                      onMissing: () -> Unit = {}): String? {
         if (!current()) return null
         val pins = resolve(base.host)
         if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return null
-        val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache")
+        val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache") + signIn
         transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
             if (response.status == 404) onMissing()
             if (response.status != 200 || response.contentLength > LIMIT) return null
@@ -127,7 +129,7 @@ internal class PublicReleaseListing(
 
     companion object {
         private const val PART = "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}"
-        private val segment = Regex(PART)
+        internal val segment = Regex(PART)
         private val path = Regex("/$PART/$PART")
 
         fun releaseTarget(url: String): Pair<URI, String>? {
@@ -136,7 +138,7 @@ internal class PublicReleaseListing(
             return if (segment.matches(tag)) uri to tag else null
         }
 
-        private fun repository(repo: String): URI? {
+        internal fun repository(repo: String): URI? {
             val uri = (TorrentLinkCheck.inspect(repo) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
             if (uri.toASCIIString() != repo || uri.rawQuery != null || uri.rawFragment != null ||
                 !path.matches(uri.rawPath)) return null
