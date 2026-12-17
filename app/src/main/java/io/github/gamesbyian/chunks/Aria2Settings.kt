@@ -54,7 +54,8 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
         EnvironmentBadge(profile.label, server = true, environment = profile.environment)
         Text("aria2 client limits", Modifier.semantics { heading() })
         Text("Overall limits apply across this daemon. New transfer defaults also affect jobs added outside Chunks. " +
-            "Restarting aria2 can restore its startup values. There are no separate seeding or checking limits here.")
+            "Restarting aria2 can restore its startup values. New torrents stop seeding at the seed ratio or seed time, " +
+            "whichever comes first. There are no checking limits here.")
         val bound = registration
         val before = limits
         if (!busy && current()) comparison?.let { check ->
@@ -114,7 +115,9 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
     var editing by remember(before, draft) {
         mutableStateOf(proposed?.let { candidate -> before.available.singleOrNull { it.key == candidate.key } })
     }
-    var input by remember(before, draft) { mutableStateOf(proposed?.value?.toString().orEmpty()) }
+    // Portable reports carry native units; the ratio field shows its decimal text.
+    var input by remember(before, draft) { mutableStateOf(proposed?.let { saved ->
+        before.available.singleOrNull { it.key == saved.key }?.wire(saved.value) }.orEmpty()) }
     var reviewing by remember(before, draft) { mutableStateOf(proposed != null) }
     val field = editing
     if (field == null) {
@@ -124,7 +127,8 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                 enabled = !choice.requiresIdle || before.idle) { Text("Change ${choice.label}") }
         }
     } else {
-        val target = input.toLongOrNull()?.takeIf { it in field.range && it != before[field] }
+        val target = (if (field == Aria2Limit.SEED_RATIO) Aria2Limit.SEED_RATIO.parse(input) else input.toLongOrNull())
+            ?.takeIf { it in field.range && it != before[field] }
         if (reviewing && target != null) {
             Text("${field.label} on $label · ${field.display(before[field])} → ${field.display(target)}")
             if (field == Aria2Limit.CONCURRENT)
@@ -142,20 +146,29 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                 if (field == Aria2Limit.MIN_SPLIT)
                     Text("aria2 needs at least ${2 * target} bytes in a range to split it.")
                 if (field == Aria2Limit.RETRY && target > 0) Text("aria2 will also retry HTTP 503 responses.")
+                if (field == Aria2Limit.SEED_RATIO) Text(if (target == 0L) "New torrents seed until the seed time, " +
+                    "if one is set, or until removed." else "New torrents stop seeding at this share ratio or the seed time, whichever comes first.")
+                if (field == Aria2Limit.SEED_TIME) Text(if (target == 0L) "New torrents stop after completion without seeding."
+                    else "New torrents stop seeding after this time or at the seed ratio, whichever comes first.")
             }
             else Text("The new rate applies immediately across the whole daemon.")
             if (before[field] !in field.range)
                 Text("The current value exceeds the range Chunks can restore. You would need to restore it in aria2.")
             Button(onClick = { submit(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
         } else {
-            OutlinedTextField(input, { if (it.length <= 10 && it.all { c -> c in '0'..'9' }) input = it },
-                label = { Text(field.label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(input, { typed ->
+                    val text = if (field == Aria2Limit.SEED_RATIO) typed.replace(',', '.') else typed
+                    if (text.length <= 10 && text.all { c -> c in '0'..'9' ||
+                        (field == Aria2Limit.SEED_RATIO && c == '.') }) input = text },
+                label = { Text(field.label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = if (field == Aria2Limit.SEED_RATIO) KeyboardType.Decimal else KeyboardType.Number))
             Text(when (field) {
                 Aria2Limit.CONCURRENT -> "Enter 1 to 10,000 downloads."
                 Aria2Limit.OPEN_FILES -> "Enter 1 to 1,024 open files for the daemon."
                 Aria2Limit.LOW_SPEED -> "Enter 0 to 2,147,483,647 bytes/s. Zero disables this threshold."
                 Aria2Limit.NOT_FOUND -> "Enter 1 to 1,000 missing file responses or 0 to disable."
                 Aria2Limit.MIN_SPLIT -> "Enter 1,048,576 to 1,073,741,824 bytes (1 to 1,024 MiB)."
+                Aria2Limit.SEED_RATIO -> "Enter a ratio from 0 to 1000 with up to two decimals. 0 seeds regardless of ratio."
+                Aria2Limit.SEED_TIME -> "Enter 0 to 525,600 minutes. 0 stops new torrents after completion."
                 Aria2Limit.PEERS -> "Enter 1 to 10,000 peers or 0 for unlimited."
                 Aria2Limit.SPLIT -> "Enter 1 to 16 connections. Host and file size limits still apply."
                 Aria2Limit.TRIES -> "Enter 1 to 1,000 attempts or 0 for unlimited retries."

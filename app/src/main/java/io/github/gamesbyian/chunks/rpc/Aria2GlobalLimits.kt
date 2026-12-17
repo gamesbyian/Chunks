@@ -21,9 +21,25 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     OPEN_FILES("bt-max-open-files", "Open files across multi-file jobs", 1L..1024L),
     LOW_SPEED("lowest-speed-limit", "New download minimum speed", 0L..Int.MAX_VALUE.toLong(), true),
     NOT_FOUND("max-file-not-found", "New download missing file limit", 0L..1000L, true),
-    MIN_SPLIT("min-split-size", "New download minimum split size", 1048576L..1073741824L, true);
+    MIN_SPLIT("min-split-size", "New download minimum split size", 1048576L..1073741824L, true),
+    /** Hundredths. aria2 keeps the exact decimal text it receives. 0 seeds regardless of ratio. */
+    SEED_RATIO("seed-ratio", "New torrent seed ratio", 0L..100_000L, true),
+    /** Whole minutes. Offered only when reported: aria2 cannot unset it again. 0 means no seeding. */
+    SEED_TIME("seed-time", "New torrent seed time", 0L..525_600L, true);
 
     val requiresIdle get() = this == CONCURRENT || this == OPEN_FILES
+
+    /** The exact native text for one value Chunks can write. */
+    fun wire(value: Long): String = if (this == SEED_RATIO)
+        java.math.BigDecimal.valueOf(value, 2).stripTrailingZeros().toPlainString() else value.toString()
+
+    /** Null when aria2 reports text Chunks cannot represent exactly. */
+    fun parse(raw: String): Long? = when (this) {
+        SEED_RATIO -> raw.takeIf { RATIO.matches(it) }?.let {
+            try { java.math.BigDecimal(it).movePointRight(2).longValueExact() } catch (_: ArithmeticException) { null }
+        }
+        else -> raw.toLongOrNull()?.takeIf { it.toString() == raw }
+    }
 
     // Native configurations can exceed the conservative ranges offered for new edits.
     fun acceptsReading(value: Long) = when (this) {
@@ -38,6 +54,8 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
         this == OPEN_FILES -> "$value files"
         this == MIN_SPLIT -> "$value bytes"
         this == NOT_FOUND -> if (value == 0L) "Disabled" else "$value missing file responses"
+        this == SEED_RATIO -> if (value == 0L) "Seed regardless of ratio" else wire(value)
+        this == SEED_TIME -> if (value == 0L) "No seeding after completion" else "$value minutes"
         this == LOW_SPEED && value == 0L -> "Disabled"
         this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
@@ -46,6 +64,8 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
         else -> "$value bytes/s"
     }
 }
+
+private val RATIO = Regex("(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,3})?")
 
 /** Never retain the option dictionary. It can contain credentials and paths. */
 internal class Aria2GlobalLimits private constructor(
@@ -69,8 +89,11 @@ internal class Aria2GlobalLimits private constructor(
             for (field in Aria2Limit.entries) {
                 if ((field.forNewJobs || field == Aria2Limit.OPEN_FILES) && !options.has(field.key)) continue
                 val raw = requireNotNull(options.opt(field.key) as? String)
-                val value = requireNotNull(raw.toLongOrNull())
-                require(value.toString() == raw && field.acceptsReading(value))
+                val value = field.parse(raw)
+                // A seeding value outside the exact editable form stays unavailable, not a failed read.
+                if ((field == Aria2Limit.SEED_RATIO || field == Aria2Limit.SEED_TIME) &&
+                    (value == null || !field.acceptsReading(value))) continue
+                require(value != null && field.acceptsReading(value))
                 values[field] = value
             }
             return Aria2GlobalLimits(binding, values, queue)

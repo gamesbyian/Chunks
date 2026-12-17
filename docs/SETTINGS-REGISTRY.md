@@ -230,6 +230,8 @@ The aria2 client limits screen reads and edits daemon defaults for new jobs. Exi
 | `lowest-speed-limit` | 0 to 2,147,483,647 bytes/s, zero disables disconnection of slow sources. Does not affect BitTorrent. |
 | `max-file-not-found` | 0 to 1,000 HTTP or FTP missing file responses before receiving data, zero disables the threshold |
 | `min-split-size` | 1 to 1,024 MiB in bytes. A range must be at least twice this size to split. |
+| `seed-ratio` | 0 to 1,000 with up to two decimals. Chunks writes canonical text such as `1.5`. 0 seeds regardless of ratio. Other reported text stays unavailable. |
+| `seed-time` | 0 to 525,600 whole minutes, only when aria2 already reports it. 0 stops new torrents at completion. aria2 cannot unset the key, so Chunks never adds it. |
 
 The shared `bt-max-open-files` limit covers multi-file BitTorrent and Metalink jobs across the daemon. Chunks offers 1 to 1,024 files only while all jobs are paused.
 
