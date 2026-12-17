@@ -52,6 +52,17 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories = includeHistoricalDirectories
     )
 
+    /**
+     * qBittorrent reports a v2-capable job under its truncated v2 digest. Hybrid and pure v2 jobs are left out rather
+     * than flattened to a v1-only record. Folder fields are never recorded.
+     */
+    fun qBittorrent(transfers: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>, createdAt: Instant): Capture = capture(
+        source = SnapshotManifestV1.Source.QBITTORRENT,
+        entries = transfers.map { row -> Row(row.hash, row.name, "", unresolved = row.reportedBep52 != null) },
+        createdAt = createdAt,
+        includeHistoricalDirectories = false
+    )
+
     /** Local status metadata alone also does not prove raw metainfo recoverability. */
     fun local(
         transfers: List<LocalTransferStatus>,
@@ -64,6 +75,8 @@ internal object SnapshotInventoryCaptureV1 {
         createdAt = createdAt,
         includeHistoricalDirectories = includeHistoricalDirectories
     )
+
+    internal const val MAX_CLIENT_TRANSFERS = MAX_INPUTS
 
     private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null,
                            val unresolved: Boolean = false)

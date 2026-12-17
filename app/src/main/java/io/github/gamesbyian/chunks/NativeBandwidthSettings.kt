@@ -188,6 +188,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
         NativeDiskCacheSettings(profile.label, kind, diskEditor,
             ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
+        if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile.label, client) {
+            latestWitness.value == boundWitness
+        }
         }
     }
 }
