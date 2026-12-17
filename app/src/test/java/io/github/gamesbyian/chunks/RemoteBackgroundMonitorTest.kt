@@ -1,0 +1,181 @@
+package io.github.gamesbyian.chunks
+
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private fun h(n: Int) = "%040x".format(n)
+
+@RunWith(RobolectricTestRunner::class)
+class RemoteBackgroundMonitorTest {
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private fun saved(endpoint: String, user: String = "user") = RememberedRemoteProtocolProfiles.Profile(
+        io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, endpoint, user, null).value,
+        RemoteBackendKind.QBITTORRENT, "Seedbox", RemoteCredentials(endpoint, user, "pass"), null, 1000L)
+    private val profile = saved("https://seedbox.example/")
+
+    /** Reads only: every other call fails the test. */
+    private class Client : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val listed = linkedMapOf<String, ClientTorrent>()
+        var down = false
+        var reads = 0
+        override suspend fun session() = error("read-only")
+        override suspend fun torrents(): List<ClientTorrent> { reads++; if (down) throw IOException("down"); return listed.values.toList() }
+        override suspend fun torrent(hash: String) = error("read-only")
+        override suspend fun files(hash: String) = error("read-only")
+        override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("read-only")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("read-only")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("read-only")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority>) = error("read-only")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("read-only")
+        override suspend fun recheck(hash: String) = error("read-only")
+        fun put(n: Int, done: Long = 10, state: ClientRunState = ClientRunState.SEEDING) {
+            listed[h(n)] = ClientTorrent(h(n), "private name $n", state, 10, done, 0, 0, "/dl")
+        }
+    }
+
+    private val notices = mutableListOf<RemoteBackgroundMonitor.Found>()
+    private var saved = listOf(profile)
+    private var locked = false
+    private var unread = false
+
+    @Before fun setUp() {
+        context.getSharedPreferences("chunks_remote_background_monitor_v1", 0).edit().clear().commit()
+    }
+
+    private fun run(client: Client) = runBlocking {
+        RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { locked },
+            shown = { unread }, notify = { notices += it })
+    }
+
+    private fun entry() = RemoteBackgroundMonitor.Store(context).entries().single()
+
+    @Test fun onlyEnabledClientsAreReadAndOnlyNewCompletionsAndErrorsNotify() {
+        val client = Client()
+        client.put(1)
+        run(client)
+        assertEquals(0, client.reads)
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(profile.id, CompletionHandoff.clientBinding(profile)))
+        // The first check records the client as it is.
+        run(client)
+        assertTrue(notices.isEmpty())
+        client.put(2, done = 5, state = ClientRunState.DOWNLOADING)
+        client.put(3)
+        client.put(4, done = 5, state = ClientRunState.ERROR)
+        run(client)
+        assertEquals(listOf(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 1, 1)), notices)
+        assertEquals("1 transfer finished, 1 new error on Seedbox.", RemoteBackgroundMonitor.notice(notices.single()))
+        unread = true
+        run(client)
+        assertEquals(1, notices.size)
+        assertEquals("4 transfers, 2 complete, 1 with errors", entry().summary)
+        assertFalse(RemoteBackgroundMonitor.notice(notices.single()).contains("private name"))
+        // While that notification is unread, the next one adds to it; a v2-only transfer counts too.
+        client.listed["b".repeat(64)] = ClientTorrent("b".repeat(64), "v2", ClientRunState.SEEDING, 10, 10, 0, 0, "/dl")
+        run(client)
+        assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 2, 1), notices.last())
+        unread = false
+        client.put(5)
+        run(client)
+        assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 1, 0), notices.last())
+    }
+
+    @Test fun anUnreachableChangedOrLockedClientIsReportedAndNotRead() {
+        val client = Client()
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(profile.id, CompletionHandoff.clientBinding(profile)))
+        client.down = true
+        run(client)
+        assertEquals("The last background check could not reach this client.", entry().problem)
+        assertEquals(0L, entry().lastSuccessMillis)
+        client.down = false
+        run(client)
+        assertNull(entry().problem)
+        val reads = client.reads
+        locked = true
+        run(client)
+        assertTrue(entry().problem!!.contains("transfer lock"))
+        locked = false
+        // The same saved ID with other details: its identity no longer matches, so it is not read.
+        saved = listOf(profile.copy(credentials = RemoteCredentials("https://other.example/", "user", "pass")))
+        run(client)
+        assertTrue(entry().problem!!.contains("no longer verified"))
+        assertEquals(reads, client.reads)
+        // A forgotten client loses its choice and the job is cancelled.
+        saved = emptyList()
+        run(client)
+        assertTrue(RemoteBackgroundMonitor.Store(context).entries().isEmpty())
+        assertNull(context.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(RemoteBackgroundMonitor.JOB_ID))
+        // An unreadable store is not rewritten by a toggle or a check.
+        context.getSharedPreferences("chunks_remote_background_monitor_v1", 0).edit().putString("entries", "[{}]").commit()
+        assertFalse(RemoteBackgroundMonitor.Store(context).set(profile.id, CompletionHandoff.clientBinding(profile)))
+        assertTrue(run(client).isEmpty())
+        assertTrue(RemoteBackgroundMonitor.Store(context).reset())
+    }
+
+    @Test fun theJobIsScheduledOnlyWhileAClientIsEnabledAndSurvivesARestart() {
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        assertTrue(RemoteBackgroundMonitor.sync(context))
+        assertNull(scheduler.getPendingJob(RemoteBackgroundMonitor.JOB_ID))
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(profile.id, CompletionHandoff.clientBinding(profile)))
+        assertTrue(RemoteBackgroundMonitor.sync(context))
+        val job = requireNotNull(scheduler.getPendingJob(RemoteBackgroundMonitor.JOB_ID))
+        assertTrue(job.isPersisted && job.isPeriodic && job.intervalMillis == RemoteBackgroundMonitor.INTERVAL_MS)
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(profile.id, null))
+        assertTrue(RemoteBackgroundMonitor.sync(context))
+        assertNull(scheduler.getPendingJob(RemoteBackgroundMonitor.JOB_ID))
+    }
+
+    /** qBittorrent from CHUNKS_INTEROP_QBITTORRENT_URL/USER/PASS saving to CHUNKS_INTEROP_QBITTORRENT_SAVE. */
+    @Test fun liveQBittorrentBackgroundCheckReportsANewCompletion() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
+        val save = System.getenv("CHUNKS_INTEROP_QBITTORRENT_SAVE").orEmpty()
+        org.junit.Assume.assumeTrue(url.isNotEmpty() && save.startsWith("/"))
+        val user = System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty()
+        val live = saved(url, user).copy(credentials = RemoteCredentials(url, user,
+            System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty()))
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(live.id, CompletionHandoff.clientBinding(live)))
+        fun check() = runBlocking { RemoteBackgroundMonitor.runOnce(context, profiles = { listOf(live) }, locked = { false },
+            shown = { false }, notify = { notices += it }) }
+        check()
+        assertNull(entry().problem)
+        val client = io.github.gamesbyian.chunks.rpc.QBittorrentClient(live.credentials)
+        val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(client, 40, 500)
+        val name = "chunks-monitor-" + System.nanoTime().toString(36)
+        val bytes = ByteArray(40_000).also(java.security.SecureRandom()::nextBytes)
+        val dir = java.io.File(save, name).apply { mkdirs() }
+        java.io.File(dir, "x.bin").writeBytes(bytes)
+        val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(name,
+                listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("x.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+                pieceLength = 16 * 1024))
+        ops.add(io.github.gamesbyian.chunks.rpc.ClientAddRequest(
+            io.github.gamesbyian.chunks.rpc.ClientAddSource.TorrentFile(built.torrent), null, startNow = false))
+        try {
+            client.recheck(built.infoHashV1)
+            repeat(40) {
+                val row = client.torrent(built.infoHashV1)
+                if (row != null && CompletionHandoff.complete(row, client.kind)) return@repeat
+                kotlinx.coroutines.delay(250)
+            }
+            check()
+            assertEquals(1, notices.single().completed)
+            println("PROBE monitor ${entry().summary} notice=${RemoteBackgroundMonitor.notice(notices.single())}")
+        } finally {
+            println("PROBE remove ${ops.remove(built.infoHashV1, deleteData = true)::class.simpleName}")
+            dir.deleteRecursively()
+        }
+    }
+}

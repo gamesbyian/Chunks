@@ -95,7 +95,11 @@ internal object CompletionHandoff {
      * error separately. Transmission keeps a stopped job with a local data error as stopped, so there only seeding counts.
      */
     fun complete(t: ClientTorrent, kind: io.github.gamesbyian.chunks.rpc.TorrentClientKind): Boolean =
-        t.hash.matches(HASH) && t.totalBytes != null && t.totalBytes > 0 && t.completedBytes == t.totalBytes &&
+        t.hash.matches(HASH) && finished(t, kind)
+
+    /** [complete] without the v1 hash requirement, for counting only. */
+    fun finished(t: ClientTorrent, kind: io.github.gamesbyian.chunks.rpc.TorrentClientKind): Boolean =
+        t.totalBytes != null && t.totalBytes > 0 && t.completedBytes == t.totalBytes &&
             (t.runState == ClientRunState.SEEDING || kind != io.github.gamesbyian.chunks.rpc.TorrentClientKind.TRANSMISSION &&
                 (t.runState == ClientRunState.STOPPED || t.runState == ClientRunState.QUEUED))
 

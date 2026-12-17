@@ -1,0 +1,142 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?)
+
+private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
+
+/** O097: per-client consent and status for background monitoring. */
+@Composable
+internal fun RemoteBackgroundMonitorSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var view by remember { mutableStateOf<MonitorView?>(null) }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { refresh++ }
+    var confirming by remember { mutableStateOf<MonitorRow?>(null) }
+    var notice by remember { mutableStateOf("") }
+    LaunchedEffect(refresh) {
+        view = withContext(Dispatchers.IO) {
+            val entries = RemoteBackgroundMonitor.Store(context).entriesOrNull()
+            // Keep the schedule in step with the saved choices, including after an app update.
+            RemoteBackgroundMonitor.sync(context)
+            val saved = try {
+                RememberedRemoteProtocolProfiles(context).list().filter(RemoteBackgroundMonitor::eligible).map { p ->
+                    MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id })
+                }
+            } catch (_: Exception) { emptyList() }
+            // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
+            val orphans = entries.orEmpty().filter { e -> saved.none { it.id == e.profileId } }
+                .map { MonitorRow(it.profileId, "Client no longer available", null, it) }
+            MonitorView(saved + orphans, entries != null, RemoteBackgroundMonitor.notificationsAllowed(context))
+        }
+    }
+    fun set(row: MonitorRow, on: Boolean) {
+        scope.launch {
+            notice = withContext(Dispatchers.IO) {
+                val store = RemoteBackgroundMonitor.Store(context)
+                when {
+                    !store.set(row.id, if (on) row.binding else null) -> "Could not save the background monitoring choice."
+                    RemoteBackgroundMonitor.sync(context) -> ""
+                    // Android refused the schedule: keep the switch truthful.
+                    on -> { store.set(row.id, null); "Android did not accept the background check, so monitoring stays off." }
+                    else -> "Monitoring is off, but Android has not cancelled the check yet. It reads nothing for this client."
+                }
+            }
+            refresh++
+        }
+    }
+    fun enable(row: MonitorRow) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        set(row, true)
+    }
+    val current = view ?: return
+    if (current.rows.isEmpty() && current.readable) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Background monitoring", style = MaterialTheme.typography.titleSmall)
+        Text("Off by default. Android checks a chosen client about every 30 minutes when a network is available, and " +
+            "may delay or skip checks to save battery. A check only reads the transfer list and notifies you of finished " +
+            "transfers and new errors. It never changes a transfer, and automatic intake and handoffs still run only " +
+            "while Chunks is open.", style = MaterialTheme.typography.bodySmall)
+        if (!current.readable) {
+            Text("Chunks cannot read its background monitoring choices, so no client is checked.",
+                color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = {
+                scope.launch {
+                    notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).reset() &&
+                            RemoteBackgroundMonitor.sync(context) }) "" else "Could not reset background monitoring."
+                    refresh++
+                }
+            }) { Text("Turn background monitoring off for all clients") }
+        }
+        if (current.rows.any { it.entry != null } && !current.notificationsAllowed)
+            Text("Notifications are off for Chunks, so background results show only here.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+        current.rows.forEach { row ->
+            val on = row.entry != null
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(on, enabled = on || row.binding != null && current.readable, role = Role.Switch) {
+                    if (it) confirming = row else set(row, false)
+                },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(row.label, Modifier.weight(1f))
+                Switch(on, onCheckedChange = null)
+            }
+            row.entry?.let { entry ->
+                val status = when {
+                    entry.problem != null -> entry.problem
+                    entry.lastSuccessMillis > 0 -> "Last background check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}"
+                    else -> "No background check yet."
+                }
+                Text(status, style = MaterialTheme.typography.bodySmall,
+                    color = if (entry.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (entry.problem != null && entry.lastSuccessMillis > 0)
+                    Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
+                        style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
+    }
+    confirming?.let { row ->
+        AlertDialog(onDismissRequest = { confirming = null },
+            title = { Text("Monitor ${row.label} in the background?") },
+            text = { Text("Chunks will sign in to this client with its saved login from the background and read its " +
+                "transfer list, using network data. Nothing is changed. Notifications show counts only, not names. " +
+                "Turning this off stops the checks.") },
+            confirmButton = { TextButton(onClick = { confirming = null; enable(row) }) { Text("Monitor") } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } })
+    }
+}
