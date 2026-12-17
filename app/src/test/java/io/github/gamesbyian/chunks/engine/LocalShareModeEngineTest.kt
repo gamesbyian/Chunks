@@ -118,4 +118,44 @@ class LocalShareModeEngineTest {
         assertEquals(LocalShareModeOutcome.NOT_STOPPED, durable.enterShareMode(durable.status(second.infoHash)!!))
         assertFalse(durable.shareMode(second.infoHash)!!.live)
     }
+
+    private fun handle(engine: LocalTorrentEngine, hash: String): org.libtorrent4j.TorrentHandle {
+        val field = LocalTorrentEngine::class.java.getDeclaredField("handles").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return (field.get(engine) as Map<String, org.libtorrent4j.TorrentHandle>).getValue(hash)
+    }
+
+    @Test fun aRecordFromAnEarlierRegistrationNeitherHoldsNorRestores() {
+        val state = temp.newFolder("state")
+        val engine = engine(state)
+        val hash = added(engine).infoHash
+        assertEquals(LocalShareModeOutcome.ENTERED, engine.enterShareMode(engine.status(hash)!!))
+        handle(engine, hash).unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+        // Rewrite the record as one left by an earlier registration (another added time).
+        val file = File(state.parentFile, "state-share-mode/$hash.share")
+        val lines = file.readLines().toMutableList()
+        lines[4] = "1"
+        file.writeText(lines.joinToString("\n"))
+        val status = engine.shareMode(hash)!!
+        assertFalse(status.live || status.recorded)
+        assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(engine.status(hash)!!))
+        assertEquals(LocalCommandOutcome.VERIFIED,
+            engine.setFileWanted(hash, engine.files(hash)!!.first { it.index == 0 }, true))
+    }
+
+    @Test fun unrecordedShareModeCanBeTurnedOffWithoutInventingChoices() {
+        val state = temp.newFolder("state")
+        val engine = engine(state)
+        val hash = added(engine).infoHash
+        handle(engine, hash).setFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+        Thread.sleep(200)
+        assertEquals(LocalShareModeStatus(live = true, recorded = false, durable = true), engine.shareMode(hash))
+        assertEquals(LocalCommandOutcome.REFUSED,
+            engine.setFileWanted(hash, engine.files(hash)!!.first { it.index == 0 }, true))
+        assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(engine.status(hash)!!))
+        assertEquals(LocalShareModeOutcome.CLEARED, engine.clearUnrecordedShareMode(engine.status(hash)!!))
+        assertFalse(engine.shareMode(hash)!!.live)
+        assertEquals(LocalCommandOutcome.VERIFIED,
+            engine.setFileWanted(hash, engine.files(hash)!!.first { it.index == 0 }, true))
+    }
 }

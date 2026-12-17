@@ -82,6 +82,11 @@ private fun ShareModeBody(
                 enabled = !locked,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_EXIT)
             ) { Text("Leave share mode and restore file choices") }
+            status.live -> OutlinedButton(
+                onClick = { change { port -> shareModeFeedback(port.clearShareMode(infoHash, registration)) } },
+                enabled = !locked,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_EXIT)
+            ) { Text("Turn off share mode without restoring choices") }
             !status.live && status.durable -> {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(consent, enabled = !locked, role = Role.Checkbox) { consent = it },
@@ -111,7 +116,8 @@ internal fun shareModeLine(status: LocalShareModeStatus?, read: Boolean): String
     !read || status == null -> "Share mode could not be read. The local engine may not be running."
     status.live && status.recorded -> "Share mode is on. Your original file choices are recorded."
     status.recorded -> "Leaving share mode was interrupted. Leave it again to restore your recorded file choices."
-    status.live -> "Share mode is on, but Chunks has no record of the earlier file choices. Review file priorities."
+    status.live -> "Share mode is on, but Chunks has no record of the earlier file choices. Turning it off keeps " +
+        "every file skipped until you choose files again."
     !status.durable -> "Share mode is unavailable because file choices cannot be recorded on this device."
     else -> "Share mode is off."
 }
@@ -119,6 +125,7 @@ internal fun shareModeLine(status: LocalShareModeStatus?, read: Boolean): String
 internal fun shareModeFeedback(outcome: LocalShareModeOutcome): String = when (outcome) {
     LocalShareModeOutcome.ENTERED -> "Share mode is on. Start the transfer to share. It may never finish."
     LocalShareModeOutcome.EXITED -> "Share mode is off and your file choices are restored."
+    LocalShareModeOutcome.CLEARED -> "Share mode is off. No earlier choices were recorded; choose this transfer's files again."
     LocalShareModeOutcome.NOT_STOPPED -> "Not changed. Stop this transfer first."
     LocalShareModeOutcome.NOT_FOUND -> "Not changed. This transfer is no longer in the local engine."
     LocalShareModeOutcome.CHANGED -> "Not changed. This transfer, its folder or its file choices changed. Refresh and review it again."

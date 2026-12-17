@@ -13,7 +13,8 @@ import java.nio.file.StandardOpenOption
  * Local locator: full identity, Place and every native file priority. App-private state only.
  */
 internal class LocalShareModeRecords(private val directory: File) {
-    data class Record(val identity: TorrentIdentity, val place: String, val priorities: List<Int>)
+    /** [added]: libtorrent's added time, kept in resume data; it binds the record to one registration. */
+    data class Record(val identity: TorrentIdentity, val place: String, val priorities: List<Int>, val added: Long)
 
     private val locator = Regex("[0-9a-f]{40}")
 
@@ -30,13 +31,13 @@ internal class LocalShareModeRecords(private val directory: File) {
 
     private fun parse(key: String): Record? {
         val lines = file(key).takeIf { it.isFile }?.readLines(Charsets.UTF_8) ?: return null
-        if (lines.size != 4 || lines[0] != HEADER) return null
+        if (lines.size != 5 || lines[0] != HEADER) return null
         val parts = lines[1].split(':')
         if (parts.size != 3 || parts[0] != "1") return null
         val identity = TorrentIdentity(parts[1].ifEmpty { null }, parts[2].ifEmpty { null })
         val priorities = if (lines[3].isEmpty()) emptyList() else lines[3].split(',').map { it.toInt() }
         return if (priorities.isEmpty() || priorities.any { it !in 0..7 } || identity.legacyLocator() != key) null
-        else Record(identity, lines[2], priorities)
+        else Record(identity, lines[2], priorities, lines[4].toLong().takeIf { it > 0 } ?: return null)
     }
 
     /** Exclusive temporary file, fsync, atomic rename and directory fsync; true only once durable. */
@@ -45,7 +46,7 @@ internal class LocalShareModeRecords(private val directory: File) {
         if (!directory.isDirectory && !directory.mkdirs()) false else {
             val temp = File(directory, "$key.share.tmp")
             temp.delete()
-            val text = listOf(HEADER, record.identity.encode(), record.place, record.priorities.joinToString(","))
+            val text = listOf(HEADER, record.identity.encode(), record.place, record.priorities.joinToString(","), record.added.toString())
                 .joinToString("\n")
             FileChannel.open(temp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
                 channel.write(java.nio.ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8)))
@@ -67,5 +68,5 @@ internal class LocalShareModeRecords(private val directory: File) {
         FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }
 
-    private companion object { const val HEADER = "chunks-share-mode-1" }
+    private companion object { const val HEADER = "chunks-share-mode-2" }
 }
