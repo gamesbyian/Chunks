@@ -59,3 +59,17 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
         )
     }
 }
+
+internal fun SnapshotManifestV1.Verified.addSource(
+    hash: String, row: SnapshotManifestV1.Bep52Inventory?
+): Pair<io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview, ByteArray> {
+    val bytes = if (row == null) SnapshotVerifiedTorrentDocumentV1.prepare(this, hash).copyVerifiedBytes()
+    else {
+        require(hash == row.identity.v2)
+        originalDefinition(row)
+    }
+    val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+    if (row == null) require(preview.v2InfoHash == null && preview.infoHashV1 == hash)
+    else require(preview.identity == row.identity)
+    return preview to bytes
+}

@@ -153,6 +153,14 @@ The separate device-private receipt is keyed by the target engine and full ident
 
 ## Restore one stopped rTorrent definition
 
+In **Inspect transfer snapshot**, choose **Review in Add** for one verified .torrent.
+Chunks checks the original bytes and full identity again and opens a new draft
+with this device selected. Choose the client, folder and Start behavior in Add.
+A remote Add sends the original definition, which can include private passkeys.
+No source grant, saved alias, priority or historical folder carries over.
+Finish any pending Add first. Opening the draft makes no registration and
+does not confirm a previous restore.
+
 In a connected rTorrent account, compare a verified snapshot against the
 complete session and choose **Review stopped remote restore** on a missing
 original. This action requires a successful authenticated challenge, advertised
