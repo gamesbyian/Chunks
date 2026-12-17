@@ -78,6 +78,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferDeviceAuthenticator
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+import io.github.gamesbyian.chunks.rpc.permitsSelection
 import io.github.gamesbyian.chunks.rpc.permitsLifecycle
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
@@ -1289,7 +1290,7 @@ internal fun CombinedTransfersScreen(
                 if (job?.reportedDirectory != null && fresh) BiglyRegistrationReports(reports, job) {
                     protocolOwnerCurrent(biglyRead)
                 }
-                if (job != null && reports.snapshot.permitsLifecycle(job)) {
+                if (job != null && (reports.snapshot.permitsLifecycle(job) || reports.snapshot.permitsSelection(job))) {
                     var reviewed by remember(biglyRead.identityWitness, reports.snapshot.instance, job.nativeId,
                         job.registeredAt, focusedKey, job.reportedDirectory, TransferPrivacyPolicyStore.revision,
                         TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }
@@ -1298,7 +1299,7 @@ internal fun CombinedTransfersScreen(
                         OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT controls") }
                     } else {
-                        Text("All other reported jobs must be stopped. Files offers priority changes while stopped. Start needs positive queue limits and may allocate files and contact peers.")
+                        Text("All other reported jobs must be stopped. Files offers priority changes and Skip for files without reported bytes while stopped. Start needs positive queue limits and may allocate files and contact peers.")
                         val factory = remember(reports, job) {
                             { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
                         }
@@ -1310,7 +1311,7 @@ internal fun CombinedTransfersScreen(
                             onRefreshList = { protocolSources.reload(biglyRead.environment) },
                             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                     }
-                } else Text("BiglyBT · Read-only transfer. Start and Stop need an incomplete, fully selected, unforced download with all other jobs stopped and a confirmed queue.")
+                } else Text("BiglyBT · Read-only transfer. Start and Stop need incomplete selected files, an unforced download with all other jobs stopped and a confirmed queue.")
             }
         }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,

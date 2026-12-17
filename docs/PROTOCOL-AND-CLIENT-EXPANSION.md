@@ -185,12 +185,29 @@ change and restoration against the actual daemon before exercising Start.
 ### O186 · BiglyBT Start, Stop and file priorities from Details
 
 **Review BiglyBT controls** opens the existing shared command panel
-for a fully selected incomplete public v1 download. The registration needs
+for a public v1 download whose selected files are incomplete, or for a stopped
+job whose file choices can be edited. The registration needs
 a known directory and an unforced, error-free queue with all other reported
 jobs stopped. Starting requires a fresh consistent positive download and
 total limit. The operation may allocate files, announce or contact peers.
-Stopping can leave partial files on the remote client. No force, Add or file selection
-write is available through this panel.
+Stopping can leave partial files on the remote client. No force or Add is
+available through this panel.
+
+A stopped job's Files review can skip files and add them back. Skip uses only
+the Vuze `files-dnd` key, which XMWebUI 1.3.3 maps to `setSkipped(true)`.
+Never send `files-unwanted`. With the plugin's uncheck mode set to delete,
+it deletes data. BiglyBT can also move or rename skipped files, using a
+DND subfolder or a prefix, so Skip is limited to files with zero reported
+bytes. Adding a file back sends `files-wanted` with its priority band in
+the same request. Keep at least one file wanted. Readback requires two matching file
+reads, the unchanged registration and a selected size equal to the sum of
+the wanted file lengths. A pinned 4.2.0.0 core with XMWebUI built from source
+verified Skip, refusal to skip every file, adding files back, persistence
+across a daemon restart, and Start and Stop of a partially selected job.
+Existing payload SHA-256 values were unchanged. The skipped file was still
+created as a sparse zero-filled placeholder. Per-transfer `uploadLimited`
+and `downloadLimited` stay disabled. XMWebUI 1.3.3 passes the key name,
+not its value, to `getBoolean`, so any write resets that limit to unlimited.
 
 **Remove, keep files** requires every reported transfer to be stopped.
 The selected registration must still be incomplete, fully selected and

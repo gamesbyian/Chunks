@@ -381,7 +381,8 @@ internal class BiglyBtRpc(
         }
         suspend fun files(row: Job) = inspectFiles(exact(row))
         suspend fun pieces(row: Job) = inspectPieces(exact(row))
-        private suspend fun confirm(session: Session, reviewed: Job, allowRemoval: Boolean = false): Job? {
+        private suspend fun confirm(session: Session, reviewed: Job, allowRemoval: Boolean = false,
+            selectionMayChange: Boolean = false): Job? {
             exact(reviewed)
             val fresh = transfers(session)
             val rows = fresh.jobs.associateBy(Job::nativeId)
@@ -402,7 +403,8 @@ internal class BiglyBtRpc(
                 val now = rows[before.nativeId] ?: throw IOException("Changed BiglyBT roster")
                 val expected = if (before === reviewed) before.copy(
                     reportedStatus = now.reportedStatus, nativeState = now.nativeState,
-                    selectedCompletedBytes = now.selectedCompletedBytes) else before
+                    selectedCompletedBytes = now.selectedCompletedBytes,
+                    selectedBytes = if (selectionMayChange) now.selectedBytes else before.selectedBytes) else before
                 if (now != expected.copy(downloadBytesPerSecond = now.downloadBytesPerSecond,
                         uploadBytesPerSecond = now.uploadBytesPerSecond))
                     throw IOException("Changed BiglyBT registration")
@@ -452,7 +454,7 @@ internal class BiglyBtRpc(
                 val fresh = authenticate()
                 if (start && limits(fresh).available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
                 val now = requireNotNull(confirm(fresh, row))
-                if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.totalBytes) refuse()
+                if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.selectedBytes) refuse()
                 fresh
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { refuse() }
@@ -464,12 +466,19 @@ internal class BiglyBtRpc(
             arguments(exchange(request, session.authorization, session.csrf), 24L)
             Unit
         }
+        /**
+         * Only the reviewed stopped job's selected size may differ from the snapshot,
+         * so a verified Skip can be read back. Its wanted files must account for it.
+         */
         private suspend fun priorityRoster(session: Session, row: Job): List<ClientFile> {
-            require(snapshot.permitsLifecycle(row) && row.lifecycleState == ClientRunState.STOPPED)
-            require(confirm(session, row) == row)
+            require(snapshot.permitsSelection(row))
+            fun same(now: Job?) = now != null &&
+                now.copy(selectedBytes = row.selectedBytes, selectedCompletedBytes = row.selectedCompletedBytes) == row
+            require(same(confirm(session, row, selectionMayChange = true)))
             val first = fileFacts(session, row, FILES_TAG, priorities = true)
             require(first == fileFacts(session, row, FILES_READBACK_TAG, priorities = true))
-            require(confirm(session, row) == row)
+            val now = confirm(session, row, selectionMayChange = true)
+            require(same(now) && requireNotNull(now).selectedBytes == first.filter { it.wanted }.sumOf { it.sizeBytes })
             return first.mapIndexed { index, fact ->
                 ClientFile(index, fact.path, fact.sizeBytes, fact.completedBytes, requireNotNull(fact.priority))
             }
@@ -482,16 +491,29 @@ internal class BiglyBtRpc(
                 fun refuse(): Nothing = throw ClientRefusedException("Review the stopped BiglyBT files again")
                 if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                     currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
+                lateinit var files: List<ClientFile>
                 val session = try {
                     val fresh = authenticate()
-                    val files = priorityRoster(fresh, row)
+                    files = priorityRoster(fresh, row)
                     if (changes.isEmpty() || changes.keys.any { it !in files.indices } ||
-                        ClientFilePriority.SKIP in changes.values || !validate(files)) refuse()
+                        files.all { (changes[it.index] ?: it.priority) == ClientFilePriority.SKIP } ||
+                        // BiglyBT can move or rename skipped files (DND subfolder or prefix).
+                        // Only files without reported bytes may become skipped.
+                        files.any { changes[it.index] == ClientFilePriority.SKIP &&
+                            it.priority != ClientFilePriority.SKIP && it.completedBytes != 0L } ||
+                        !validate(files)) refuse()
                     fresh
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { refuse() }
                 // Never send files-unwanted. XMWebUI can interpret that as deleting data.
+                // The Vuze files-dnd key only marks a file skipped and keeps its bytes.
                 val args = JSONObject().put("ids", JSONArray().put(row.nativeId))
+                val skipped = changes.filterValues { it == ClientFilePriority.SKIP }.keys.sorted()
+                val included = changes.filter { (index, band) ->
+                    band != ClientFilePriority.SKIP && files[index].priority == ClientFilePriority.SKIP
+                }.keys.sorted()
+                if (skipped.isNotEmpty()) args.put("files-dnd", JSONArray(skipped))
+                if (included.isNotEmpty()) args.put("files-wanted", JSONArray(included))
                 for ((band, field) in priorityFields) {
                     val indices = changes.filterValues { it == band }.keys.sorted()
                     if (indices.isNotEmpty()) args.put(field, JSONArray(indices))
@@ -588,7 +610,7 @@ internal class BiglyBtRpc(
             unaccounted -= size
             val band = if (!priorities) null else {
                 val level = selection.exactFileInteger("priority")
-                if (!wanted || row.getJSONArray("wanted").opt(index) != true || level == null ||
+                if (row.getJSONArray("wanted").opt(index) != wanted || level == null ||
                     exactWireInteger(row.getJSONArray("priorities").opt(index)) != level)
                     throw IOException("Inconsistent BiglyBT file priority")
                 when (level) {
@@ -596,7 +618,7 @@ internal class BiglyBtRpc(
                     0L -> ClientFilePriority.NORMAL
                     1L -> ClientFilePriority.HIGH
                     else -> throw IOException("Unknown BiglyBT file priority")
-                }
+                }.takeIf { wanted } ?: ClientFilePriority.SKIP
             }
             FileFact(path, size, completed, wanted, band)
         }

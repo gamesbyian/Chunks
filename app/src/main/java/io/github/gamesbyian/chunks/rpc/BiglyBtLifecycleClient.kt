@@ -15,9 +15,9 @@ internal class BiglyBtLifecycleClient(
             if (reports.snapshot.permitsLifecycle(target)) {
                 add(ClientCapability.START_STOP)
                 if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
-                if (target.lifecycleState == ClientRunState.STOPPED) add(ClientCapability.FILE_PRIORITIES)
             }
-        }, setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH))
+            if (reports.snapshot.permitsSelection(target)) add(ClientCapability.FILE_PRIORITIES)
+        }, setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH, ClientFilePriority.SKIP))
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (this.hash != hash) unsupported()
@@ -66,15 +66,26 @@ internal val BiglyBtRpc.Job.lifecycleState: ClientRunState get() = when {
     else -> ClientRunState.UNKNOWN
 }
 
+/** A partial selection is allowed; its selected files must still be incomplete. */
 internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boolean =
-    instance != null && jobs.any { it === target } && target.selectedBytes == target.totalBytes &&
-        target.selectedCompletedBytes?.let { it < (target.totalBytes ?: 0) } == true &&
-        jobs.all { job ->
-            job.forced == false && job.catalogIdentity?.v1 != null && job.registeredAt != null &&
-                job.queuePosition != null && job.reportedDirectory != null &&
-                (job.lifecycleState == ClientRunState.STOPPED ||
-                    (job === target && job.lifecycleState == ClientRunState.DOWNLOADING))
-        }
+    settledRoster(target) && target.selectedBytes?.let { selected ->
+        selected in 1..(target.totalBytes ?: 0) &&
+            target.selectedCompletedBytes?.let { it in 0 until selected } == true
+    } == true
+
+/** Wanted files and priorities of one stopped job, even when its selected files are complete. */
+internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boolean =
+    settledRoster(target) && target.lifecycleState == ClientRunState.STOPPED &&
+        target.selectedBytes?.let { it in 0..(target.totalBytes ?: -1) } == true
+
+private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job) =
+    instance != null && jobs.any { it === target } && jobs.all { job ->
+        job.forced == false && job.catalogIdentity?.v1 != null && job.registeredAt != null &&
+            job.queuePosition != null && job.reportedDirectory != null &&
+            (job.lifecycleState == ClientRunState.STOPPED ||
+                (job === target && job.lifecycleState == ClientRunState.DOWNLOADING))
+    }
 
 internal fun BiglyBtRpc.Snapshot.permitsRemoval(target: BiglyBtRpc.Job) =
-    permitsLifecycle(target) && target.lifecycleState == ClientRunState.STOPPED
+    permitsLifecycle(target) && target.lifecycleState == ClientRunState.STOPPED &&
+        target.selectedBytes == target.totalBytes
