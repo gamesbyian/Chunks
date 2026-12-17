@@ -90,16 +90,24 @@ internal object LocalArchiveInventory {
     /** One complete file: copied privately up to 128 MiB, otherwise verified and lent in place. */
     fun captureFileInputStage(engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
                               full: TorrentIdentity?, file: LocalTransferFile, privateCache: File,
-                              cancelled: () -> Boolean, current: () -> Boolean): LocalArchiveInputStage? {
+                              cancelled: () -> Boolean, current: () -> Boolean): LocalArchiveInputStage? =
+        captureFilesInputStage(engine, infoHash, nativeToken, savePath, full, listOf(file), privateCache, cancelled, current)
+
+    /** Ordered complete volumes: copied privately up to 128 MiB in total, otherwise verified and lent in place. */
+    fun captureFilesInputStage(engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+                               full: TorrentIdentity?, files: List<LocalTransferFile>, privateCache: File,
+                               cancelled: () -> Boolean, current: () -> Boolean): LocalArchiveInputStage? {
         val disk = LocalArchivePiecePlan.CaptureBudget.DISK
         val pinned = LocalArchivePiecePlan.CaptureBudget.PINNED
-        if (file.sizeBytes in 1L..disk.selectedBytes) {
-            captureVerifiedGroup(engine, infoHash, nativeToken, savePath, listOf(file), disk, LocalArchiveDiskStage::close,
+        val total = files.sumOf { it.sizeBytes }
+        if (files.isEmpty() || files.size > LocalArchivePiecePlan.MAX_SELECTED || files.any { it.sizeBytes <= 0 }) return null
+        if (total <= disk.selectedBytes) {
+            captureVerifiedGroup(engine, infoHash, nativeToken, savePath, files, disk, LocalArchiveDiskStage::close,
                 cancelled, full, current) { plan, source -> LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled) }
                 ?.let { return it }
         }
-        if (file.sizeBytes !in 1L..pinned.selectedBytes || cancelled()) return null
-        return captureVerifiedGroup(engine, infoHash, nativeToken, savePath, listOf(file), pinned,
+        if (total > pinned.selectedBytes || cancelled()) return null
+        return captureVerifiedGroup(engine, infoHash, nativeToken, savePath, files, pinned,
             LocalArchivePinnedStage::close, cancelled, full, current) { plan, boundary ->
             LocalArchivePinnedStage.stage(File(savePath), plan, boundary, cancelled)
         }

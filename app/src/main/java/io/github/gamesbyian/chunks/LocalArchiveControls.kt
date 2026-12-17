@@ -81,7 +81,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
         Text(if (!packaged) "This build does not include the Local RAR worker."
-            else "Approve automatic extraction in a Local transfer’s RAR review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
+            else "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
             style = MaterialTheme.typography.bodySmall)
         if (failed) Text("Could not confirm the archive settings.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -122,7 +122,7 @@ internal fun archiveTimingReport(saved: LocalArchiveAutomaticSettings.Values, wo
 }
 
 @Composable
-private fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+internal fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -285,7 +285,7 @@ internal fun LocalArchiveTransferActions(
     if (busy) Text("Checking the archive operation…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (candidate.volumes.size < 2) return
-    Text("Automatic extraction applies only to supported unencrypted multipart archives with one file and no folders.")
+    Text("Automatic extraction applies only to unencrypted multipart archives. It saves their top-level supported files; files in folders stay for review.")
     ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy && (!encrypted || approved)) { next ->
         busy = true
         scope.launch {

@@ -184,6 +184,22 @@ internal object LocalZipTransferExtraction {
         }
     }
 
+    /**
+     * Automatic extraction (O053) for an approved transfer: every supported file already at the ZIP's top
+     * level under its exact name, each with its own receipt. Nothing is renamed or flattened automatically;
+     * other files stay available to manual review. Null when nothing qualified.
+     */
+    fun extractAutomatically(context: Context, engine: LocalTorrentEngine, reviewed: Review, file: LocalTransferFile,
+                             authorized: () -> Boolean): Outcome? {
+        val verified = when (val inspected = inspect(context, engine, reviewed, file, authorized)) {
+            is Inspection.Verified -> inspected
+            is Inspection.Refused -> return Outcome.Refused(inspected.reason)
+        }
+        val chosen = verified.members.filter { it.supported && it.requestedName == it.path }.map { it.path }.toSet()
+        if (chosen.isEmpty() || !authorized()) return null
+        return save(context, engine, reviewed, verified, chosen, authorized)
+    }
+
     private class Tally(val requested: Int) {
         var saved = 0
         var previously = 0

@@ -110,6 +110,10 @@ internal object LocalRarDownloadsExtraction {
             val key = selected?.operationId ?: group
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (all == null && Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
+            // An automatic multi-file save that already completed is not decoded again.
+            if (request == null) LocalRarGroupOutputs.read(context, automaticId(group))?.let { done ->
+                return@use Outcome.PublishedAll(0, done.size, LocalRarGroupOutputs.read(context, group) != null)
+            }
             var outcome: Outcome = Outcome.Refused
             // Measured again after any private input copy. The private output and its
             // Downloads copy both need room on the shared volume.
@@ -135,7 +139,12 @@ internal object LocalRarDownloadsExtraction {
                         outcome = saveAll(context, group, manifest, all, bytes, ::stopped)
                         return@withVerifiedOutput true
                     }
-                    // Automatic extraction remains limited to one flat file under its exact name.
+                    if (request == null && manifest.members.size > 1) {
+                        outcome = saveAutomatically(context, reviewed.nativeToken, group, manifest, bytes, ::stopped)
+                            ?: return@withVerifiedOutput null
+                        return@withVerifiedOutput true
+                    }
+                    // A one-file automatic extraction keeps its exact name and the group's own key.
                     if (selected != null && !selected.matches(reviewed.nativeToken, group, manifest)) return@withVerifiedOutput null
                     val member = selected?.member ?: manifest.members.singleOrNull() ?: return@withVerifiedOutput null
                     val name = selected?.requestedName ?: member.path
@@ -162,6 +171,33 @@ internal object LocalRarDownloadsExtraction {
             outcome
         }
     }
+
+    /**
+     * Automatic save of a multi-file archive: the top-level files whose exact names have a supported
+     * type, each under the same operation ID as a manual save. Others are left for review. Once every
+     * chosen file has a receipt the subset is recorded, so later passes skip the decode.
+     */
+    private fun saveAutomatically(
+        context: Context, token: String, group: String, manifest: LocalArchiveOutputManifest.Manifest,
+        bytes: java.io.InputStream, stopped: () -> Boolean
+    ): Outcome? {
+        val choices = manifest.members.indices.map { LocalRarMember(token, group, manifest, it) }.filter {
+            '/' !in it.member.path && it.requestedName == it.member.path &&
+                OwnedMediaStoreDocumentPublication.zipMemberMime(it.member.path) != null
+        }
+        if (choices.isEmpty()) return null
+        val outcome = saveAll(context, group, manifest, choices, bytes, stopped)
+        // Every choice now has a receipt, verified or not, and receipts are never replayed:
+        // a later decode could publish nothing more.
+        if (outcome is Outcome.PublishedAll && outcome.saved + outcome.previously + outcome.unverified == choices.size)
+            LocalRarGroupOutputs.record(context, automaticId(group), choices.map { it.operationId })
+        return outcome
+    }
+
+    /** Distinct from every group and member ID, so it never stands for a whole-group record. */
+    private fun automaticId(group: String) = MessageDigest.getInstance("SHA-256")
+        .digest("rar-automatic-subset-v1:$group".toByteArray())
+        .take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
 
     /** Consumes the verified stage in manifest order; members not chosen are skipped unread. */
     private fun saveAll(
@@ -206,7 +242,7 @@ internal object LocalRarDownloadsExtraction {
         return Outcome.PublishedAll(saved, previously, whole, unverified)
     }
 
-    private fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
+    internal fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
         val buffer = ByteArray(64 * 1024)
         var left = size
         while (left > 0) {
@@ -218,7 +254,7 @@ internal object LocalRarDownloadsExtraction {
         return true
     }
 
-    private fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
+    internal fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
         private var left = size
         override fun read(): Int {
             if (left == 0L) return -1
@@ -251,7 +287,7 @@ internal object LocalRarDownloadsExtraction {
         }
     }
 
-    private fun outputBudget(privateCache: File): Long? = runCatching {
+    internal fun outputBudget(privateCache: File): Long? = runCatching {
         val space = android.os.StatFs(privateCache.absolutePath)
         outputBudget(space.availableBytes, space.totalBytes)
     }.getOrNull()

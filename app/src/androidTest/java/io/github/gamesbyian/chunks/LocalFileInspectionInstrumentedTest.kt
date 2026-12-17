@@ -145,7 +145,10 @@ class LocalFileInspectionInstrumentedTest {
         val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         try {
             local.start()
-            val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).generate().entry().bencode()
+            // Version 1: the legacy add carries no verified v2 identity, and since the full-identity
+            // piece-map check a hybrid without one is (correctly) refused its piece map.
+            val torrent = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(source).pieceSize(16 * 1024)
+                .generate().entry().bencode()
             val hash = (local.addStopped(torrent, root) as LocalAddResult.AddedStopped).status.infoHash
             local.resume(hash)
             val deadline = System.nanoTime() + 30_000_000_000L

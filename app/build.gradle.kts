@@ -186,14 +186,32 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
         }
     }
 
+    /** Transient network failures (timeouts, resets, 5xx, 429) are retried; the SHA-256 pin decides acceptance. */
     private fun download(url: String): ByteArray {
+        var attempt = 0
+        while (true) {
+            try { return downloadOnce(url) } catch (failure: Exception) {
+                val transient = failure is java.io.IOException ||
+                    (failure is RetryableDownload)
+                if (!transient || ++attempt >= 4) throw failure
+                logger.warn("$url attempt $attempt failed (${failure.javaClass.simpleName}); retrying")
+                Thread.sleep(15_000L * attempt)
+            }
+        }
+    }
+
+    private class RetryableDownload(message: String) : GradleException(message)
+
+    private fun downloadOnce(url: String): ByteArray {
         val limit = 64 * 1024 * 1024
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         connection.connectTimeout = 30_000
         connection.readTimeout = 60_000
         connection.instanceFollowRedirects = true
         try {
-            if (connection.responseCode != 200) throw GradleException("$url returned HTTP ${connection.responseCode}")
+            val code = connection.responseCode
+            if (code == 429 || code in 500..599) throw RetryableDownload("$url returned HTTP $code")
+            if (code != 200) throw GradleException("$url returned HTTP $code")
             connection.inputStream.use { input ->
                 val buffer = ByteArrayOutputStream()
                 val chunk = ByteArray(1 shl 16)

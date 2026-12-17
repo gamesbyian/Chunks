@@ -14,13 +14,13 @@ TASKS = ("--no-daemon", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
 
 
 class GradleMavenCentralRetryTest(unittest.TestCase):
-    def invoke(self, first_status, first_output, second_status=0):
+    def invoke(self, first_status, first_output, second_status=0, always=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             gradle = root / "gradle"
             gradle.write_text("""#!/usr/bin/env bash
 printf 'gradle %s\n' "$*" >> "$RETRY_TEST_CALLS"
-if [[ ! -e "$RETRY_TEST_FIRST" ]]; then
+if [[ -n "${RETRY_TEST_ALWAYS:-}" || ! -e "$RETRY_TEST_FIRST" ]]; then
   touch "$RETRY_TEST_FIRST"
   printf '%s\n' "$RETRY_TEST_OUTPUT" >&2
   exit "$RETRY_TEST_FIRST_STATUS"
@@ -40,6 +40,8 @@ printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
                 RETRY_TEST_OUTPUT=first_output, RETRY_TEST_FIRST_STATUS=str(first_status),
                 RETRY_TEST_SECOND_STATUS=str(second_status),
             )
+            if always:
+                env["RETRY_TEST_ALWAYS"] = "1"
             result = subprocess.run(
                 ["bash", str(SCRIPT), *TASKS], env=env, capture_output=True, text=True, timeout=5,
             )
@@ -70,7 +72,13 @@ printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
         self.assertNotIn('run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest',
                          workflow)
 
-    def test_retries_only_once_and_retains_original_failure(self):
+    def test_persistent_rate_limit_backs_off_a_bounded_number_of_times(self):
+        result, calls = self.invoke(22, MAVEN_FAILURE, always=True)
+        self.assertEqual(22, result.returncode)
+        build = "gradle " + " ".join(TASKS)
+        self.assertEqual([build, "sleep 30", build, "sleep 90", build, "sleep 180", build], calls)
+
+    def test_retries_after_rate_limit_and_retains_original_failure(self):
         for final_status in (0, 21):
             with self.subTest(final_status=final_status):
                 result, calls = self.invoke(20, MAVEN_FAILURE, final_status)

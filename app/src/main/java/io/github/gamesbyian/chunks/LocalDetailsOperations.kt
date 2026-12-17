@@ -164,6 +164,11 @@ internal interface LocalDetailsPort {
     ): LocalSevenZipDownloadsPublication.Outcome = LocalSevenZipDownloadsPublication.Outcome.Refused
     fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         SevenZipVolumeReview.Header.UNAVAILABLE
+    fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean): Boolean = false
+    fun publishSevenZipAll(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+        authorized: () -> Boolean): LocalSevenZipDownloadsPublication.AllOutcome? = null
     fun zipReview(infoHash: String): LocalZipTransferExtraction.Review? = null
     fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
@@ -185,6 +190,8 @@ internal interface LocalDetailsPort {
     /** O054: the same check for one complete ZIP whose every file was saved. */
     fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        group: SevenZipVolumeReview.Group, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     /** O054: the separately confirmed deletion of that exact archive group. */
     fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal? = null
@@ -297,6 +304,13 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     ) = LocalSevenZipDownloadsPublication.publish(context, engine, review, candidate, member, password, authorized)
     override fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         LocalSevenZipInventory.inspect(engine, review, candidate)
+    override fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean) =
+        LocalSevenZipDownloadsPublication.completeGroup(context, engine, review, candidate, password, authorized)
+    override fun publishSevenZipAll(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+        authorized: () -> Boolean) =
+        LocalSevenZipDownloadsPublication.publishAll(context, engine, review, candidate, password, authorized, members)
     override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
     override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean) =
@@ -322,6 +336,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean) =
         LocalArchiveSourceCleanup.checkZip(context, engine, review, file, cancelled)
+    override fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        group: SevenZipVolumeReview.Group, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.checkSevenZip(context, engine, review, group, cancelled)
     override fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean) = LocalArchiveSourceCleanup.remove(context, engine, eligible, cancelled)
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
@@ -749,6 +766,7 @@ private fun LocalDetailsRemove(
             }
         },
         onCancel = { reviewed = null })
+    LocalRemoveArchiveCleanup(shown.infoHash, locked, engine)
     if (fullReview != null && fullReview.key.identity.v1 == null) {
         VerifiedFileDeletionReview(shown, locked, engine) { reviewed = null }
         return
