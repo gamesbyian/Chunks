@@ -34,6 +34,12 @@ import org.json.JSONObject
  * private notification counts newly completed transfers and new errors, without names. The first check records
  * the client as it is. A client whose server or account changed, or that has a transfer lock, is skipped.
  */
+/** One automatic intake and handoff pass at a time per saved client, whether started in the foreground or background. */
+internal object AutomationGate {
+    private val gates = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+    fun forProfile(profileId: String): kotlinx.coroutines.sync.Mutex = gates.getOrPut(profileId) { kotlinx.coroutines.sync.Mutex() }
+}
+
 internal object RemoteBackgroundMonitor {
     const val JOB_ID = 4113
     const val CHANNEL_ID = "chunks_remote_monitor"
@@ -52,7 +58,9 @@ internal object RemoteBackgroundMonitor {
         val problem: String? = null,
         /** Counts in the notification currently shown, so a later check adds to them. */
         val shownCompleted: Int = 0,
-        val shownErrors: Int = 0
+        val shownErrors: Int = 0,
+        /** Separately consented: feed intake and completion handoffs for this client also run in the background. */
+        val automation: Boolean = false
     ) {
         override fun toString() = "Background monitor entry (redacted)"
     }
@@ -76,11 +84,19 @@ internal object RemoteBackgroundMonitor {
             write(if (binding == null) rest else rest + Entry(profileId, binding))
         }
 
-        /** Saves a check's result only if the entry was not changed meanwhile. */
+        /** Saves a check's result only if its observations were not changed meanwhile; the automation choice is kept as stored. */
         fun update(expected: Entry, next: Entry): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
-            if (all.none { it == expected }) return@synchronized false
-            write(all.map { if (it == expected) next else it })
+            val same: (Entry) -> Boolean = { it.copy(automation = expected.automation) == expected }
+            if (all.none(same)) return@synchronized false
+            write(all.map { if (same(it)) next.copy(automation = it.automation) else it })
+        }
+
+        /** Allow or stop background automation for a monitored client; its observations are kept. */
+        fun setAutomation(profileId: String, on: Boolean): Boolean = synchronized(LOCK) {
+            val all = entriesOrNull() ?: return@synchronized false
+            if (all.none { it.profileId == profileId }) return@synchronized false
+            write(all.map { if (it.profileId == profileId) it.copy(automation = on) else it })
         }
 
         /** Turns monitoring off for every client. */
@@ -92,7 +108,7 @@ internal object RemoteBackgroundMonitor {
 
         private fun encode(e: Entry) = JSONObject().put("profile", e.profileId).put("binding", e.binding)
             .put("attempt", e.lastAttemptMillis).put("success", e.lastSuccessMillis)
-            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).apply {
+            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).apply {
                 e.complete?.let { put("complete", JSONArray(it)) }
                 e.errors?.let { put("errors", JSONArray(it)) }
                 e.summary?.let { put("summary", it) }
@@ -104,7 +120,7 @@ internal object RemoteBackgroundMonitor {
             o.optJSONArray("errors")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("attempt"), o.getLong("success"),
             if (o.has("summary")) o.getString("summary") else null, if (o.has("problem")) o.getString("problem") else null,
-            o.optInt("shownCompleted"), o.optInt("shownErrors"))
+            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"))
 
         private companion object {
             val LOCK = Any()
@@ -149,10 +165,15 @@ internal object RemoteBackgroundMonitor {
             scope == null || TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER
         },
         shown: (String) -> Boolean = { id -> shown(context, id) },
-        notify: (Found) -> Unit = { notify(context, it) }
+        notify: (Found) -> Unit = { notify(context, it) },
+        automate: suspend (RememberedRemoteProtocolProfiles.Profile, TorrentClient, () -> Boolean) -> Unit = { p, c, owner ->
+            automate(context, p, c, owner)
+        }
     ): List<Found> {
         val store = Store(context)
         val found = mutableListOf<Found>()
+        // Automation acts only under the login generation in force before any saved client was read.
+        val generation = RemoteCredentialLock.capture()
         val saved = profiles()
         for (entry in store.entriesOrNull() ?: return found) {
             if (cancelled()) break
@@ -201,9 +222,50 @@ internal object RemoteBackgroundMonitor {
             if (store.update(entry, next) && notifying) {
                 Found(profile.id, profile.label, totalCompleted, totalErrors).also { found += it; notify(it) }
             }
+            if (entry.automation && !cancelled()) {
+                // The same exact saved client, login generation, unlocked state and consent must hold through every write.
+                val owner: () -> Boolean = {
+                    !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
+                        store.entriesOrNull()?.firstOrNull { it.profileId == profile.id }?.let {
+                            it.automation && it.binding == entry.binding
+                        } == true
+                }
+                // Never alongside the foreground's own intake and handoff for this client.
+                val gate = AutomationGate.forProfile(profile.id)
+                val unchanged = try {
+                    profiles().firstOrNull { it.id == profile.id }?.let { it == profile && eligible(it) } == true
+                } catch (_: Exception) { false }
+                if (!unchanged || !owner() || !gate.tryLock()) continue
+                try {
+                    kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(owner)) {
+                        automate(profile, client, owner)
+                    }
+                } catch (cancel: CancellationException) {
+                    if (!owner() && !cancelled()) continue
+                    throw cancel
+                } catch (_: Exception) {
+                    // Each runner keeps its own records; an unavailable feed or manager waits for the next check.
+                } finally {
+                    gate.unlock()
+                }
+            }
         }
         sync(context)
         return found
+    }
+
+    /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
+    private suspend fun automate(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
+                                 owner: () -> Boolean) {
+        val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(client)
+        try {
+            io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // The handoff still runs.
+        }
+        CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
     }
 
     fun notice(found: Found): String = listOfNotNull(
