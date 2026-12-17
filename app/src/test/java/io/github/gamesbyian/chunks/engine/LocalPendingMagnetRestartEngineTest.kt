@@ -431,9 +431,10 @@ class LocalPendingMagnetRestartEngineTest {
         val state = temp.newFolder("state")
         val destination = temp.newFolder("dest")
         var leecher = engine(state)
+        val orderId = "d".repeat(32)
         // No peers: metadata cannot arrive before the restart.
         assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&dn=Set&so=0,2", destination,
-            autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+            autoStartAfterMetadata = true, orderId = orderId) is LocalAddResult.FetchingMetadata)
         assertEquals(listOf("$hash.magnet"), records(state))
         val old = requireNotNull(leecher.status(hash)).nativeReviewToken
         val original = requireNotNull(leecher.pendingRequest(hash, old, destination.path))
@@ -445,6 +446,7 @@ class LocalPendingMagnetRestartEngineTest {
         val restored = requireNotNull(leecher.status(hash)) { "the fetching magnet was dropped by the restart" }
         assertTrue("restored jobs come back stopped", restored.stopped)
         assertFalse(restored.metadataKnown)
+        assertNull(leecher.confirmedOrderId(restored))
         assertEquals(destination.absolutePath, restored.savePath)
         assertNull(leecher.pendingRequest(hash, old, destination.path))
         assertNull(leecher.pendingRequest(hash, restored.nativeReviewToken, state.path))
@@ -478,6 +480,8 @@ class LocalPendingMagnetRestartEngineTest {
         leecher = restart(leecher, state)
         val again = requireNotNull(leecher.status(hash))
         assertTrue(again.metadataKnown)
+        assertEquals(orderId, leecher.confirmedOrderId(again))
+        assertNull(leecher.confirmedOrderId(restored))
         assertTrue(leecher.restoreProblems.isEmpty())
         assertTrue(records(state).isEmpty())
     }

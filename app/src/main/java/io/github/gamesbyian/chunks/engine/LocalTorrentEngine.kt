@@ -647,6 +647,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val uploadOnlyIntents = LocalUploadOnlyIntents(config.stateDirectory?.let { File(it, "upload-only") })
     private class UnopenedMagnet(val digest: ByteArray, val problem: String)
     private val unopenedMagnets = mutableMapOf<String, UnopenedMagnet>()
+    private val magnetOrderIds = ConcurrentHashMap<String, String>()
     private val pendingRequestWitnesses = ConcurrentHashMap<String, ByteArray>()
     private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
@@ -849,7 +850,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             val record = request.promotion ?: effectiveMaps[key]
                             val mapped = if (record == null) native else
                                 LocalRetainedFileMap.embed(native, record) ?: return@writeIfCurrent
-                            val reviewed = withSelectionReview(key, mapped) ?: return@writeIfCurrent
+                            val order = magnetOrderIds[key]
+                            val ordered = if (order == null) mapped else
+                                LocalRetainedFileMap.withOrderId(mapped, order) ?: return@writeIfCurrent
+                            val reviewed = withSelectionReview(key, ordered) ?: return@writeIfCurrent
                             val digest = pendingRequestWitnesses[key]
                             val bytes = if (digest == null) reviewed else
                                 LocalRetainedFileMap.withMagnetRequest(reviewed, digest) ?: return@writeIfCurrent
@@ -2214,8 +2218,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun addMagnet(
         magnet: String, saveDirectory: File,
         peers: List<InetSocketAddress> = emptyList(),
-        autoStartAfterMetadata: Boolean = false
-    ): LocalAddResult = admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata, restoring = false)
+        autoStartAfterMetadata: Boolean = false,
+        orderId: String? = null
+    ): LocalAddResult = admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata,
+        restoring = false, orderId = orderId)
+
+    /** Only a promoted, checkpointed registration can consume a deferred order. */
+    @Synchronized
+    internal fun confirmedOrderId(row: LocalTransferStatus): String? {
+        val key = row.infoHash
+        val id = magnetOrderIds[key] ?: return null
+        if (!registrationCurrent(row) || row.selectionHeld || !row.metadataKnown ||
+            pendingMagnets.present(key) || magnetSelectOnly.containsKey(key)) return null
+        val saved = try { resumeEvents?.current(key) } catch (_: Exception) { null } ?: return null
+        return id.takeIf { LocalRetainedFileMap.orderId(saved) == it }
+    }
 
     /**
      * One admission path for a person's magnet Add and for re-admitting, at engine start, a magnet
@@ -2225,7 +2242,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     private fun admitMagnet(
         magnet: String, saveDirectory: File, peers: List<InetSocketAddress>,
-        autoStartAfterMetadata: Boolean, restoring: Boolean, reviewedDigest: ByteArray? = null
+        autoStartAfterMetadata: Boolean, restoring: Boolean, reviewedDigest: ByteArray? = null, orderId: String? = null
     ): LocalAddResult {
         check(started) { "Engine not started" }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
@@ -2274,11 +2291,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         constrainPeerExchange(params)
         if (restoring) params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED))
         else effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
-        val request = LocalPendingMagnets.Entry(magnet, saveDirectory)
+        val request = LocalPendingMagnets.Entry(magnet, saveDirectory, orderId)
         val witness = if (pendingMagnets.durable) pendingMagnets.witness(request)
             ?: return LocalAddResult.Refused("The magnet folder could not be verified.") else null
         // Durable before the native Add: a restart before metadata must not silently drop this job.
-        if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory))
+        if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory, orderId))
             return LocalAddResult.Refused("Chunks could not save this magnet so that it survives a restart. Nothing was added.")
         if (reviewedDigest != null && (witness == null || !reviewedDigest.contentEquals(witness) ||
             pendingMagnets.unopenedDigest(hash)?.contentEquals(reviewedDigest) != true))
@@ -2290,10 +2307,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val raw = session.swig().add_torrent(params.swig(), error)
         if (error.value() != 0 || !raw.is_valid) {
             if (error.value() == 0 || raw.is_valid ||
-                !restoring && !pendingMagnets.clearRejected(hash, magnet, saveDirectory))
+                !restoring && !pendingMagnets.clearRejected(hash, magnet, saveDirectory, orderId))
                 throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
             return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
         }
+        if (orderId == null) magnetOrderIds.remove(hash) else magnetOrderIds[hash] = orderId
         if (witness != null) pendingRequestWitnesses[hash] = witness
         if (autoStartAfterMetadata && !restoring) startWhenMetadataArrives += hash
         if (selection.isEmpty) magnetSelectOnly.remove(hash) else magnetSelectOnly[hash] = selection
@@ -6493,6 +6511,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         uploadOwner?.let { uploadOnlyIntents.clear(it) }
         magnetSelectOnly.remove(key)
         pendingRequestWitnesses.remove(key)
+        magnetOrderIds.remove(key)
         unresolvedBacking.remove(key)
         storageFileErrors.remove(key)
         pendingFlushes.cancel(key, handle)
@@ -7369,6 +7388,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         awaitingMetadata.clear()
         unopenedMagnets.clear()
         pendingRequestWitnesses.clear()
+        magnetOrderIds.clear()
         rejectedMetadata.clear()
         startWhenMetadataArrives.clear()
         stopAfterMagnetCheck.clear()
@@ -7433,14 +7453,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     // Older snapshots can only reconcile a bare v1 request. Extra fields
                     // (especially a file subset) need proof of the exact original intent.
                     LocalRetainedFileMap.matchesMagnetRequest(checkpoint, digest,
-                        bareLegacy = entry.magnet == "magnet:?xt=urn:btih:$key") &&
+                        bareLegacy = entry.orderId == null && entry.magnet == "magnet:?xt=urn:btih:$key") &&
                         pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()), digest)
                 } catch (_: Exception) { false }
                 if (!cleared) problems += "$label: saved magnet conflicts with a restored registration"
                 continue
             }
             val result = try {
-                admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true)
+                admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true, orderId = entry.orderId)
             } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
             if (result is LocalAddResult.Refused) problems += "$label: ${result.reason}"
         }
@@ -7459,7 +7479,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** No native admission, contact, or record change during review. Only the original
-     * checksummed v3 record can match the digest of a missed cold registration. */
+     * folder-bound record can match the digest of a missed cold registration. */
     @Synchronized
     internal fun returningMagnets(): List<ReturningMagnet> = unopenedMagnets.mapNotNull { (key, record) ->
         val entry = returnedEntry(key, record) ?: return@mapNotNull null
@@ -7478,7 +7498,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Consume before JNI. An uncertain outcome never enables a second dispatch.
         unopenedMagnets.remove(key)
         val result = admitMagnet(entry.magnet, entry.saveDirectory, emptyList(),
-            autoStartAfterMetadata = false, restoring = true, reviewedDigest = record.digest)
+            autoStartAfterMetadata = false, restoring = true, reviewedDigest = record.digest, orderId = entry.orderId)
         if (result is LocalAddResult.Refused) return LocalCommandOutcome.REFUSED
         if (result !is LocalAddResult.FetchingMetadata || !result.status.stopped) return LocalCommandOutcome.UNCERTAIN
         val actual = pendingRequest(key, result.status.nativeReviewToken, entry.saveDirectory.path)
@@ -7552,6 +7572,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null }
         if (restored == null) return store.savedSourceName(key)
         nativeReviewTokens[key] = mintReviewToken()
+        LocalRetainedFileMap.orderId(bytes)?.let { magnetOrderIds[key] = it }
         if (record != null) effectiveMaps[key] = record else effectiveMaps.remove(key)
         if (LocalRetainedFileMap.needsSelectionReview(bytes)) {
             val requested = LocalRetainedFileMap.heldSelection(bytes)

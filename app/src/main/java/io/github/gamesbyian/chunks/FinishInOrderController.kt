@@ -73,11 +73,13 @@ internal class FinishInOrderStore(
     }
 
     /** Keep proposed topics separate from policy ownership until metadata verifies the pair. */
-    fun requestAfterMetadata(infoHash: String, expectedV2: String? = null): Boolean = synchronized(policyLock) {
+    fun requestAfterMetadata(infoHash: String, expectedV2: String? = null, orderId: String? = null): Boolean = synchronized(policyLock) {
         try {
             val locator = infoHash.lowercase(Locale.ROOT)
             require(hashPattern.matches(locator))
-            val request = expectedV2?.let { TorrentIdentity(locator, it).encode() } ?: locator
+            val topics = expectedV2?.let { TorrentIdentity(locator, it).encode() } ?: locator
+            require(orderId == null || Regex("[0-9a-f]{32}").matches(orderId))
+            val request = if (orderId == null) topics else "$orderId|$topics"
             val existing = pendingRequests()
             if (existing.any { pendingLocator(it) == locator && it != request }) return false
             prefs.edit().putStringSet(AFTER_METADATA, (existing + request).toHashSet()).commit()
@@ -95,18 +97,23 @@ internal class FinishInOrderStore(
 
     private fun pendingRequests() = prefs.getStringSet(AFTER_METADATA, emptySet()).orEmpty().toSet()
 
-    private fun pendingLocator(request: String) = TorrentIdentity.decode(request)?.v1 ?: request
+    private fun pendingLocator(request: String): String {
+        val topics = request.substringAfter('|')
+        return TorrentIdentity.decode(topics)?.v1 ?: topics
+    }
 
     /** A locator can block conflicting work but cannot authorize a hybrid policy. */
     fun afterMetadataRequests(): Set<String> = try {
         pendingRequests().mapTo(mutableSetOf(), ::pendingLocator)
     } catch (_: RuntimeException) { emptySet() }
 
-    fun matchingRequest(locator: String, verified: TorrentIdentity?): String? = try {
+    fun matchingRequest(locator: String, verified: TorrentIdentity?, orderId: String? = null): String? = try {
         pendingRequests().singleOrNull { pendingLocator(it) == locator }?.takeIf { request ->
-            val pair = TorrentIdentity.decode(request)
+            if (request.substringBefore('|', "") != orderId.orEmpty()) return@takeIf false
+            val topics = request.substringAfter('|')
+            val pair = TorrentIdentity.decode(topics)
             if (pair != null) pair.v2 != null && pair == verified
-            else request == locator && (verified == null || verified.v1 == locator)
+            else topics == locator && (verified == null || verified.v1 == locator)
         }
     } catch (_: RuntimeException) { null }
 
@@ -306,7 +313,8 @@ internal object FinishInOrderController {
         if (requested.isNotEmpty()) for (t in transfers) {
             val hash = t.infoHash.lowercase(Locale.ROOT)
             if (t.selectionHeld || hash !in requested || localTransferKey(t) == null) continue
-            val request = store.matchingRequest(hash, t.verifiedV2Identity) ?: continue
+            val orderId = engine.confirmedOrderId(t) ?: continue
+            val request = store.matchingRequest(hash, t.verifiedV2Identity, orderId) ?: continue
             if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
                 catch (_: Exception) { null }
