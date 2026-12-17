@@ -234,6 +234,45 @@ class LocalPayloadRelocationEngineTest {
         assertArrayEquals(f.extra, File(before, "notes.txt").readBytes())
     }
 
+    @Test fun renamedTargetsCopyEachSourceUnderItsReviewedName() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        File(from, "Show").mkdirs()
+        File(from, "Show/a.bin").writeBytes(ByteArray(10) { 1 })
+        File(from, "Show/b.bin").writeBytes(ByteArray(12) { 2 })
+        val result = LocalPayloadCopy.copy(from, to, listOf("Show/a.bin", "Show/b.bin"), listOf(10L, 12L),
+            targets = listOf("Other/x/last.bin", "Other/first.bin"), usableSpace = { Long.MAX_VALUE })
+        assertTrue(result is LocalPayloadCopy.Result.Copied)
+        result as LocalPayloadCopy.Result.Copied
+        assertArrayEquals(ByteArray(10) { 1 }, File(to, "Other/x/last.bin").readBytes())
+        assertArrayEquals(ByteArray(12) { 2 }, File(to, "Other/first.bin").readBytes())
+        assertFalse(File(to, "Show").exists())
+        assertEquals(listOf("Show/a.bin", "Show/b.bin"), result.originals.map { it.path })
+        assertTrue(result.created.filterNot { it.folder }.all { LocalPayloadCopy.intact(to.toPath(), it) })
+        assertTrue(result.originals.all { LocalPayloadCopy.originalIntact(from.toPath(), it) })
+        assertTrue(LocalPayloadCopy.cleanUp(to.toPath(), result.created))
+        assertTrue(to.listFiles()!!.isEmpty())
+    }
+
+    @Test fun unsafeOrCollidingRenamedTargetsWriteNothing() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        File(from, "a").writeText("aaaa")
+        File(from, "b").writeText("bbbb")
+        fun copy(vararg targets: String) = LocalPayloadCopy.copy(from, to, listOf("a", "b"), listOf(4L, 4L),
+            targets = targets.toList(), usableSpace = { Long.MAX_VALUE })
+        assertTrue(copy("same", "same") is LocalPayloadCopy.Result.Refused)
+        assertTrue(copy("dir", "dir/inner") is LocalPayloadCopy.Result.Refused)
+        assertTrue(copy("../escape", "b") is LocalPayloadCopy.Result.Refused)
+        assertTrue(copy("/abs", "b") is LocalPayloadCopy.Result.Refused)
+        File(to, "taken").writeText("keep")
+        assertTrue(copy("x", "taken") is LocalPayloadCopy.Result.Refused)
+        assertEquals("keep", File(to, "taken").readText())
+        assertEquals(listOf("taken"), to.list()!!.toList())
+        assertFalse(File(to.parentFile, "escape").exists())
+        assertEquals("aaaa", File(from, "a").readText())
+    }
+
     @Test fun linkedSourceParentCannotSupplyRelocationBytes() {
         val from = temp.newFolder("from")
         val to = temp.newFolder("to")
