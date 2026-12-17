@@ -939,6 +939,7 @@ internal fun ConnectionScreen(
         if (android.os.Build.VERSION.SDK_INT >= 37) item(key = "connection-network-access") {
             ConnectionNetworkAccess()
         }
+        if (rosterVisible) item(key = "remote-background-monitor") { RemoteBackgroundMonitorSection() }
         item { MediaManagerConnectionPanel() }
         if (rosterVisible && enableAdditionalProtocols) item(key = "additional-client-inspection") {
             AdditionalClientInspection()

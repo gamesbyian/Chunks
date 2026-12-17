@@ -48,6 +48,11 @@
             android:name=".discovery.DiscoveryWatchJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- O097: opt-in, per-client background reads of saved remote clients. Never changes a transfer. -->
+        <service
+            android:name=".RemoteBackgroundMonitorJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".LocalWatchedFolderJobService"
             android:exported="false"
