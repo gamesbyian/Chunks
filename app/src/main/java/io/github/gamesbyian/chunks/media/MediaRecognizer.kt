@@ -96,7 +96,7 @@ object MediaRecognizer {
     private val leadingGroup = Regex("^\\s*[\\[【][^\\]】]{1,48}[\\]】]\\s*[-_.]?\\s*")
     private val episodeRx = Regex("(?i)${B}S(\\d{1,2})[ ._-]?E(\\d{1,3})(?:[-._ ]?E?(\\d{1,3}))?$E")
     private val altEpisodeRx = Regex("(?i)${B}(\\d{1,2})x(\\d{2,3})$E")
-    private val seasonPackRx = Regex("(?i)${B}(?:S(\\d{1,2})(?:[-–]S?(\\d{1,2}))?|(?:Seasons?|Series|Saison|Staffel|Temporada|Stagione)[ ._-]?(\\d{1,2})(?:[ ._]?[-–][ ._]?(\\d{1,2}))?)$E")
+    private val seasonPackRx = Regex("(?i)${B}(?:S(\\d{1,2})(?:[-–]S?(\\d{1,2}))?|(?:Seasons?|Series|Saison|Staffel|Temporada|Stagione)[ ._-]?(\\d{1,2})(?:[-–](\\d{1,2}))?)$E")
     private val completeRx = Regex("(?i)${B}(?:complete(?:[ ._-]series)?|the[ ._-]complete[ ._-]series)$E")
     private val absoluteEpisodeRx = Regex("(?<=\\s)-\\s(\\d{2,4})(?:v\\d)?(?=\\s|$|\\[|\\()")
     private val yearRx = Regex("${B}\\(?((?:19|20)\\d{2})\\)?$E")
@@ -139,8 +139,8 @@ object MediaRecognizer {
     private val softwareArchRx = Regex("(?i)${B}(?:x64|x86|amd64|arm64|win(?:64|32))$E")
     // Several works in one transfer: a discography, box set, "50 Book Collection" or "Complete Saga".
     // Its name is not one work's title, so it is classified but never looked up as one.
-    private val multiWorkPackRx = Regex("(?i)${B}(?:discography|anthology|box[ ._-]?set|collection|complete[ ._-](?:saga|works)|" +
-        "\\d{1,4}[ ._-]?(?:books?|novels?|albums?|films?|movies?|games?|comics?)(?:[ ._-]+(?:pack|bundle))?)$E")
+    private val multiWorkPackRx = Regex("(?i)${B}(?:discography|anthology|box[ ._-]?set|complete[ ._-](?:saga|works|collection)|" +
+        "\\d{1,4}[ ._-]?(?:books?|novels?|albums?|films?|movies?|games?|comics?)(?:[ ._-]+(?:pack|bundle|collection))?)$E")
     private val versionRx = Regex("(?i)${B}v?\\d{1,4}(?:\\.\\d{1,4}){1,3}[a-z]?$E")
     // Game release groups, only as a trailing "-GROUP" suffix so title words ("Rune Factory") never match.
     private val gameGroupSuffixRx = Regex("(?i)-(?:rune|tenoke|flt|darksiders|razor1911|hoodlum|cpy|reloaded|prophet|tinyiso|dinobytes|kaos|simplex|doge|goldberg|skidrow|codex|plaza|empress|gog)\\s*$")
@@ -289,9 +289,9 @@ object MediaRecognizer {
             (effectiveBucket == null || effectiveBucket == Bucket.ARCHIVE) && !hasVideoTokens &&
                 (softwareArchRx.containsMatchIn(stem) || softwarePlatformRx.containsMatchIn(stem) && versionRx.containsMatchIn(stem)) -> MediaKind.SOFTWARE
             effectiveBucket == null && !hasVideoTokens && documentFormatRx.containsMatchIn(stem) -> MediaKind.DOCUMENT
+            // A date alone never makes a periodical: "Bank Statement 03-2024" is not looked up online.
             effectiveBucket == null && !hasVideoTokens && season == null &&
-                (magazineRx.containsMatchIn(stem) || datedIssue(stem) != null ||
-                    (issueWordRx.containsMatchIn(stem) && yearMatch != null)) -> MediaKind.MAGAZINE
+                (magazineRx.containsMatchIn(stem) || (issueWordRx.containsMatchIn(stem) && yearMatch != null)) -> MediaKind.MAGAZINE
             effectiveBucket == Bucket.DISC -> MediaKind.DISC_IMAGE
             effectiveBucket == Bucket.IMAGE -> MediaKind.IMAGE
             effectiveBucket == Bucket.ARCHIVE -> MediaKind.ARCHIVE
@@ -300,7 +300,7 @@ object MediaRecognizer {
         var issueDate: String? = null
         // Periodicals: an explicit magazine word, or a month/season dated issue, in a book or document.
         if (((kind == MediaKind.BOOK || kind == MediaKind.DOCUMENT) &&
-            (magazineRx.containsMatchIn(stem) || datedIssue(stem) != null ||
+            (magazineRx.containsMatchIn(stem) || datedIssueRx.containsMatchIn(stem) ||
                 (issueWordRx.containsMatchIn(stem) && yearMatch != null))) || kind == MediaKind.MAGAZINE) {
             kind = MediaKind.MAGAZINE
             issueDate = datedIssue(stem)?.value?.trim()
@@ -380,6 +380,8 @@ object MediaRecognizer {
      * verified catalog identity; the raw name and its spans are untouched.
      */
     fun withEmbeddedTags(r: MediaRecognition, tags: io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags): MediaRecognition {
+        // A discography or collection holds several works: one file's tags never name the whole transfer.
+        if ("multi-work-pack" in r.ambiguities) return r
         if (r.kind == MediaKind.ADULT || !tags.hasIdentity) return r
         if (tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO) {
             if (r.kind != MediaKind.COMIC && r.kind != MediaKind.UNKNOWN && r.kind != MediaKind.ARCHIVE) return r

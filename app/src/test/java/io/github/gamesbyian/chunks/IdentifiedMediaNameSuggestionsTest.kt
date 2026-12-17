@@ -45,7 +45,7 @@ class IdentifiedMediaNameSuggestionsTest {
             named(c(MediaKind.COMIC, "Daredevil", 2019, "Wikidata"), "Daredevil (2019) 001 (Digital) (Zone-Empire)"))
         // A magazine's match year is its founding; the issue keeps its own date or number.
         val economist = c(MediaKind.MAGAZINE, "The Economist", 1843, "Wikidata")
-        assertEquals(listOf("The Economist - 13 January 2024", "The Economist (1843)"), named(economist, "The Economist - 13 January 2024"))
+        assertEquals(listOf("The Economist - 13 January 2024", "The Economist (1843)"), named(economist, "The Economist - 13 January 2024.pdf"))
         assertEquals(listOf("Linux Format #310 (2024)", "Linux Format (2000)"),
             named(c(MediaKind.MAGAZINE, "Linux Format", 2000, "Wikidata"), "Linux Format Issue 310 2024"))
         // No issue in the name (or a whole run): the series name alone, as before.

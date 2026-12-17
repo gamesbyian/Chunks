@@ -150,8 +150,8 @@ class MediaRecognizerTest {
         fun k(n: String) = r(n).let { Triple(it.kind, it.title, it.year) }
         assertEquals(Triple(MediaKind.COMIC, "Saga", 2012), k("Saga v01 (2012) (Digital) (Zone-Empire)"))
         assertEquals(1, r("Saga v01 (2012) (Digital) (Zone-Empire)").volume)
-        assertEquals(Triple(MediaKind.MAGAZINE, "National Geographic USA", 2024), k("National Geographic USA - January 2024"))
-        assertEquals(Triple(MediaKind.MAGAZINE, "The Economist", 2024), k("The Economist - 13 January 2024"))
+        assertEquals(Triple(MediaKind.MAGAZINE, "National Geographic USA", 2024), k("National Geographic USA - January 2024.pdf"))
+        assertEquals(Triple(MediaKind.MAGAZINE, "The Economist", 2024), k("The Economist - 13 January 2024.pdf"))
         assertEquals(MediaKind.MAGAZINE to 310, r("Linux Format Issue 310 2024").let { it.kind to it.issue })
         assertEquals(Triple(MediaKind.SOFTWARE, "Blender", null), k("Blender 4.1 Linux x64"))
         assertEquals(MediaKind.SOFTWARE to "Adobe Photoshop", r("Adobe Photoshop 2024 v25.0 x64").let { it.kind to it.title })
@@ -186,6 +186,11 @@ class MediaRecognizerTest {
             assertTrue(name, MediaQuerySanitizer.fromRecognition(x) is MediaQueryDecision.Refused)
         }
         assertEquals(MediaKind.MUSIC_ALBUM, r("Pink Floyd - Discography (1967-2014) [FLAC]").kind)
+        // One file's tags never turn a discography into that one album.
+        val disco = r("Pink Floyd - Discography (1967-2014) [FLAC]")
+        assertEquals(disco, MediaRecognizer.withEmbeddedTags(disco, io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags(
+            io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.entries.first(), artist = "Pink Floyd",
+            album = "The Piper at the Gates of Dawn", year = 1967)))
         // A single show's complete pack is still that show.
         assertTrue("multi-work-pack" !in r("The Office (US) Complete Series 720p").ambiguities)
     }
@@ -196,8 +201,18 @@ class MediaRecognizerTest {
         val q = (MediaQuerySanitizer.fromRecognition(pack) as MediaQueryDecision.Allowed).query
         assertEquals(MediaKind.TV_SERIES, q.kind); assertNull(q.season)
         assertEquals(1, (MediaQuerySanitizer.fromRecognition(r("Breaking Bad Season 1 1080p")) as MediaQueryDecision.Allowed).query.season)
-        assertEquals(MediaKind.MAGAZINE to "The New Yorker", r("The New Yorker - March 4, 2024").let { it.kind to it.title })
-        assertEquals(MediaKind.MAGAZINE to "Wired USA", r("Wired USA - 05.2024").let { it.kind to it.title })
+        assertEquals(MediaKind.MAGAZINE to "The New Yorker", r("The New Yorker Magazine - March 4, 2024").let { it.kind to it.title })
+        assertEquals(MediaKind.MAGAZINE to "Wired USA", r("Wired USA Magazine - 05.2024").let { it.kind to it.title })
+        assertEquals("05.2024", r("Wired USA Magazine - 05.2024").issueDate)
+        // A date alone is not a periodical: personal documents are never promoted to an online lookup.
+        for (n in listOf("Bank Statement 03-2024.pdf", "Payslip 11.2023.pdf", "Invoice March 4, 2024.pdf", "Invoice March 4, 2024", "Statement 03-2024"))
+            assertTrue(n, r(n).kind != MediaKind.MAGAZINE)
+        // "Collection" alone, and an anime episode after a season word, are single works.
+        assertTrue("multi-work-pack" !in r("Seven Samurai 1954 Criterion Collection 1080p BluRay x264").ambiguities)
+        assertTrue("multi-work-pack" !in r("Halo The Master Chief Collection [FitGirl Repack]").ambiguities)
+        val anime = r("[Erai-raws] Mushoku Tensei Season 2 - 05 [1080p].mkv")
+        assertEquals(2, anime.season); assertNull(anime.lastSeason)
+        assertTrue("multi-season-pack" !in anime.ambiguities)
         assertEquals(MediaKind.SOFTWARE, r("Microsoft Office 2021 Pro Plus x64 Multilanguage").kind)
         val album = r("Daft Punk - Random Access Memories (10th Anniversary Edition) (2023) [24Bit-88.2kHz] FLAC")
         assertEquals("Random Access Memories", album.title); assertEquals(listOf("10th Anniversary Edition"), album.editions)
@@ -214,10 +229,10 @@ class MediaRecognizerTest {
         assertEquals(5, r("Breaking Bad Season 1-5 Complete 1080p").lastSeason)
         assertEquals("From name: Season 2 pack", facts("Breaking Bad Season 2 1080p"))
         assertEquals("From name: Volume 1", facts("Saga v01 (2012) (Digital) (Zone-Empire)"))
-        assertEquals("From name: Issue of 13 January 2024", facts("The Economist - 13 January 2024"))
+        assertEquals("From name: Issue of 13 January 2024", facts("The Economist - 13 January 2024.pdf"))
         assertEquals("From name: Episode 5", facts("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv"))
         assertTrue(facts("Pink Floyd - Discography (1967-2014) [FLAC]")!!.contains("Several works"))
-        assertTrue(r("The Economist - 13 January 2024").evidence.none { it.startsWith("Absolute episode") })
+        assertTrue(r("The Economist - 13 January 2024.pdf").evidence.none { it.startsWith("Absolute episode") })
         // Several episode files make a season pack: never labelled as one episode.
         val episode = r("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv")
         assertNull(io.github.gamesbyian.chunks.media.ui.recognizedFacts(TransferMediaUiState(MediaTransferKey("local|" + "a".repeat(40)),
