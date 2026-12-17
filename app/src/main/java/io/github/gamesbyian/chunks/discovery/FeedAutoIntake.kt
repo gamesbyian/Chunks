@@ -16,7 +16,8 @@ import org.json.JSONObject
  * Off until Discovery, **Allow automatic intake** and a per-feed rule are all enabled. Start additionally needs
  * **Start automatically after auto-add** and the rule's own Start choice. Runs only in the typed-client policy loop,
  * so only while Chunks is open and that client is verified. The first check records the feed as it is (no
- * backlog). Later new items that match the rule's saved filter and carry one exact v1 magnet are added once each:
+ * backlog). Later new items that match the rule's saved filter and carry one exact v1 magnet, or one HTTPS .torrent
+ * link whose downloaded v1-only file has the feed's stated hash, are added once each:
  * a journal record is committed before dispatch, a lost or interrupted reply is reconciled by reading the client
  * and is never sent again. Feed text and links are not stored; the journal keeps only the v1 hash and outcome.
  */
@@ -27,6 +28,23 @@ internal object FeedAutoIntake {
     const val MAX_JOURNAL = 200
     private const val STOPPED = "Automatic intake stopped before sending"
     private val TRANSIENT_REFUSALS = setOf("Client session unavailable", "Could not verify the client first")
+    /** Answers that say the file itself is not addable. Any other refusal (sign-in, site busy, offline) is retried later. */
+    private val FINAL_DOWNLOADS = with(io.github.gamesbyian.chunks.TorrentLinkResult) {
+        setOf(NOT_FOUND, NOT_TORRENT, WEB_PAGE, TOO_LARGE, LOCAL_NETWORK, DOWNGRADE, TOO_MANY_REDIRECTS)
+    }
+
+    private suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkResult =
+        when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
+            // Interrupted on cancellation; consent is rechecked before every request, redirects included.
+            is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable -> kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                io.github.gamesbyian.chunks.TorrentLinkFetcher().fetch(check, proceed = proceed)
+            }
+            else -> io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.UNEXPECTED)
+        }
+
+    /** A link on the feed's own HTTPS site; a feed never directs a download, or a saved sign-in, to another site. */
+    internal fun sameSite(link: String, feedUrl: String): Boolean =
+        io.github.gamesbyian.chunks.DownloadSignIn.origin(link)?.let { it == io.github.gamesbyian.chunks.DownloadSignIn.origin(feedUrl) } == true
 
     data class Rule(
         val feedId: String,
@@ -61,7 +79,26 @@ internal object FeedAutoIntake {
     private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
         .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-    /** One exact v1 magnet, as the feed states it. Hybrid, v2-only, conflicting and link-only items are left alone. */
+    /**
+     * An item with no magnet but one HTTPS .torrent link and a stated v1 hash. The downloaded file is added only if it
+     * is a v1-only torrent with exactly that hash.
+     */
+    internal fun exactV1Link(entry: FeedEntry): Pair<String, String>? {
+        if (entry.magnet != null || entry.conflictingIdentity) return null
+        val link = entry.torrentLink ?: return null
+        val hash = entry.infoHash?.takeIf { it.length == 40 } ?: return null
+        return hash to link
+    }
+
+    /** The downloaded bytes, only if they are a v1-only torrent with exactly [hash]. */
+    internal fun verifiedV1(result: io.github.gamesbyian.chunks.TorrentLinkResult, hash: String): ByteArray? {
+        val fetched = result as? io.github.gamesbyian.chunks.TorrentLinkResult.Fetched ?: return null
+        if (fetched.preview.v2InfoHash != null) return null
+        val strict = try { io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(fetched.bytes) } catch (_: Exception) { return null }
+        return fetched.bytes.takeIf { strict.v2InfoHash == null && strict.infoHashV1 == hash }
+    }
+
+    /** One exact v1 magnet, as the feed states it. Hybrid, v2-only and conflicting items are left alone. */
     internal fun exactV1(entry: FeedEntry): Pair<String, String>? {
         val identity = entry.magnetIdentity ?: return null
         val magnet = entry.magnet ?: return null
@@ -241,7 +278,9 @@ internal object FeedAutoIntake {
         private val sources: () -> List<FeedSubscription>,
         private val filters: () -> List<String>,
         private val fetch: (FeedSubscription, DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch,
-        private val clock: () -> Long = System::currentTimeMillis
+        private val clock: () -> Long = System::currentTimeMillis,
+        /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
+        private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = ::fetchTorrentLink
     ) {
         /** One pass for [profileId]. Returns the number of Add requests sent. */
         suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
@@ -294,17 +333,34 @@ internal object FeedAutoIntake {
             val filter = DiscoveryFilter.parse(filterText)
             val deferred = mutableSetOf<String>()
             var sent = 0
+            var downloads = 0
             for ((index, entry) in entries.withIndex()) {
                 val digest = digests[index]
                 if (digest in known) continue
-                val exact = exactV1(entry)
+                val exact = exactV1(entry) ?: exactV1Link(entry)?.takeIf { sameSite(it.second, sub.url) }
                 if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
-                val (hash, magnet) = exact
+                val hash = exact.first
                 val key = recordKey(rule.feedId, hash)
                 if (store.has(rule.feedId, hash)) continue
                 if (sent >= budget || !active()) {
                     deferred += digest
                     continue
+                }
+                val source = if (entry.magnet != null) ClientAddSource.Magnet(exact.second) else {
+                    // Only the .torrent file is downloaded, from the link's own HTTPS site. A file that is not exactly
+                    // this v1 torrent is never added; a network failure leaves the item for the next check.
+                    if (downloads >= MAX_PER_CHECK) { deferred += digest; continue }
+                    downloads++
+                    val fetched = fetchLink(exact.second, active)
+                    if (!active()) { deferred += digest; continue }
+                    val bytes = verifiedV1(fetched, hash)
+                    if (bytes == null) {
+                        // A file that is not exactly this v1 torrent, or a final refusal, is left alone for good.
+                        val refusal = (fetched as? io.github.gamesbyian.chunks.TorrentLinkResult.Refused)?.message
+                        if (refusal != null && refusal !in FINAL_DOWNLOADS) deferred += digest
+                        continue
+                    }
+                    ClientAddSource.TorrentFile(bytes)
                 }
                 val start = rule.start && gate.autoStartAllowed
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
@@ -316,7 +372,7 @@ internal object FeedAutoIntake {
                 // Consent and ownership are checked again right before the write. Until then nothing has been sent.
                 var attempted = false
                 val outcome = try {
-                    ops.add(ClientAddRequest(ClientAddSource.Magnet(magnet), null, startNow = start)) {
+                    ops.add(ClientAddRequest(source, null, startNow = start)) {
                         if (!active()) STOPPED else { attempted = true; null }
                     }
                 } catch (cancel: CancellationException) {

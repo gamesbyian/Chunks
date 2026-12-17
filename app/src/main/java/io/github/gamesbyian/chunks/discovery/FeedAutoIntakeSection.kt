@@ -73,8 +73,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic intake", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text("Add new matching feed items to a saved client without opening Add. Checks run about hourly, only while " +
-            "Chunks is open and that client is connected. The first check records the feed without adding anything. " +
-            "Only items with one exact v1 magnet are added, each once.", style = MaterialTheme.typography.bodySmall)
+            "Chunks is open and that client is connected, or in background checks you allow for that client. The first check records the feed without adding anything. " +
+            "Only items with one exact v1 magnet, or an HTTPS .torrent link whose file matches the feed's v1 hash, are added, each once.", style = MaterialTheme.typography.bodySmall)
         SwitchRow("Allow automatic intake", settings.automaticIntake) { on ->
             if (on) confirmIntake = true
             else save({ gate.setAutomaticIntake(false) }, "Could not save. Automatic intake is off for now.")
