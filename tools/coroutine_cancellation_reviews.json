@@ -594,7 +594,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
   "kind": "broad-catch",
-  "fingerprint": "aa140524572dc1102c2f0686",
+  "fingerprint": "9850a32e32c336e37b5d02fe",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Cancellation is caught first, recorded as an uncertain Add and rethrown. Other failures become an uncertain outcome that is reconciled only by reading the client, never resent."
@@ -634,7 +634,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitorSection.kt",
   "kind": "broad-catch",
-  "fingerprint": "fea87f3beedf2b477e500c0d",
+  "fingerprint": "04a9f98a29e70b31e3accdc3",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no clients."

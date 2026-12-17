@@ -235,4 +235,97 @@ class RemoteBackgroundMonitorTest {
             dir.deleteRecursively()
         }
     }
+
+    private fun aria(endpoint: String, secret: String = "secret") = RememberedRemoteProtocolProfiles.Profile(
+        io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(RemoteBackendKind.ARIA2, endpoint, "", null).value,
+        RemoteBackendKind.ARIA2, "aria2", RemoteCredentials(endpoint, "", secret), null, 1000L)
+
+    @Test fun aria2IsObservedReadOnlyAndNeverAutomated() {
+        val ariaProfile = aria("https://aria.example/jsonrpc")
+        assertTrue(RemoteBackgroundMonitor.eligible(ariaProfile))
+        assertFalse(RemoteBackgroundMonitor.automatable(ariaProfile))
+        assertFalse(RemoteBackgroundMonitor.eligible(ariaProfile.copy(delugeDaemonHostId = "x")))
+        saved = listOf(ariaProfile)
+        var seen = RemoteBackgroundMonitor.Observation(1, emptyList(), emptyList())
+        val automated = mutableListOf<String>()
+        fun go() = runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { error("no typed client for aria2") },
+                observeOther = { seen }, locked = { false }, shown = { false }, notify = { notices += it },
+                automate = { p, _, _ -> automated += p.id })
+        }
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(ariaProfile.id, CompletionHandoff.clientBinding(ariaProfile)))
+        // Even a stored automation choice never runs for aria2.
+        assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(ariaProfile.id, true))
+        go()
+        assertTrue(notices.isEmpty())
+        seen = RemoteBackgroundMonitor.Observation(2, listOf(h(1)), listOf(h(2)))
+        go()
+        assertEquals(1, notices.single().completed)
+        assertEquals(1, notices.single().errors)
+        assertEquals("2 transfers, 1 complete, 1 with errors", entry().summary)
+        assertTrue(automated.isEmpty())
+        // A client's own read deadline marks it unreachable and the check goes on to the next client.
+        val typed = saved("https://other.example/")
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(typed.id, CompletionHandoff.clientBinding(typed)))
+        saved = listOf(ariaProfile, typed)
+        val other = Client()
+        runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { other },
+                observeOther = { kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000) }; seen },
+                locked = { false }, shown = { false }, notify = { notices += it })
+        }
+        assertEquals("The last background check could not reach this client.",
+            RemoteBackgroundMonitor.Store(context).entries().first { it.profileId == ariaProfile.id }.problem)
+        assertEquals(1, other.reads)
+    }
+
+    /** aria2 1.37.0 from CHUNKS_INTEROP_ARIA2_URL/SECRET downloading into CHUNKS_INTEROP_ARIA2_DIR. */
+    @Test fun liveAria2BackgroundCheckReportsANewCompletion() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_ARIA2_URL").orEmpty()
+        val dir = System.getenv("CHUNKS_INTEROP_ARIA2_DIR").orEmpty()
+        org.junit.Assume.assumeTrue(url.isNotEmpty() && dir.startsWith("/"))
+        val secret = System.getenv("CHUNKS_INTEROP_ARIA2_SECRET").orEmpty()
+        val live = aria(url, secret)
+        saved = listOf(live)
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(live.id, CompletionHandoff.clientBinding(live)))
+        fun check() = runBlocking { RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, locked = { false },
+            shown = { false }, notify = { notices += it }) }
+        fun rpc(method: String, vararg params: Any): org.json.JSONObject {
+            val body = org.json.JSONObject().put("jsonrpc", "2.0").put("id", "t").put("method", method)
+                .put("params", org.json.JSONArray().put("token:$secret").apply { params.forEach { put(it) } })
+            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            connection.requestMethod = "POST"; connection.doOutput = true
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            return org.json.JSONObject(connection.inputStream.use { it.readBytes().decodeToString() })
+        }
+        check()
+        assertNull(entry().problem)
+        val name = "chunks-aria-monitor-" + System.nanoTime().toString(36)
+        val bytes = ByteArray(40_000).also(java.security.SecureRandom()::nextBytes)
+        val folder = java.io.File(dir, name).apply { mkdirs() }
+        java.io.File(folder, "x.bin").writeBytes(bytes)
+        val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(name,
+                listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("x.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+                pieceLength = 16 * 1024))
+        val gid = rpc("aria2.addTorrent", android.util.Base64.encodeToString(built.torrent, android.util.Base64.NO_WRAP),
+            org.json.JSONArray(), org.json.JSONObject().put("check-integrity", "true").put("dir", dir)).getString("result")
+        try {
+            repeat(40) {
+                val status = rpc("aria2.tellStatus", gid, org.json.JSONArray().put("completedLength").put("totalLength"))
+                    .getJSONObject("result")
+                if (status.getString("totalLength") != "0" && status.getString("completedLength") == status.getString("totalLength")) return@repeat
+                kotlinx.coroutines.delay(250)
+            }
+            check()
+            assertNull(entry().problem)
+            assertEquals(1, notices.single().completed)
+            println("PROBE aria2 monitor ${entry().summary} notice=${RemoteBackgroundMonitor.notice(notices.single())}")
+            check()
+            assertEquals(1, notices.size)
+        } finally {
+            println("PROBE remove ${rpc("aria2.forceRemove", gid).optString("result")}")
+            folder.deleteRecursively()
+        }
+    }
 }

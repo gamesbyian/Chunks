@@ -41,7 +41,7 @@ class FeedAutoIntakeTest {
         var registerOnLoss = false
         var sessionDown = false
         override suspend fun session() = if (sessionDown) throw IOException("down") else ClientSessionInfo(kind, "test", "/dl",
-            setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED))
+            setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED))
         override suspend fun torrents() = listed.values.toList()
         override suspend fun torrent(hash: String) = listed[hash]
         override suspend fun files(hash: String) = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
@@ -108,6 +108,90 @@ class FeedAutoIntakeTest {
         later()
         assertEquals(0, tick(client))
         assertEquals(1, client.adds.size)
+    }
+
+    private fun torrent(name: String): Pair<ByteArray, String> {
+        val bytes = name.toByteArray()
+        val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(name,
+                listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("x.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+                pieceLength = 16 * 1024))
+        return built.torrent to built.infoHashV1
+    }
+
+    @Test fun aLinkOnlyItemIsAddedOnlyWhenItsDownloadedFileIsExactlyTheStatedV1Torrent() {
+        val client = Client()
+        val (good, goodHash) = torrent("good")
+        val (other, _) = torrent("other")
+        val (late, lateHash) = torrent("late")
+        val downloads = mutableListOf<String>()
+        var lateOffline = true
+        var lateFailure = io.github.gamesbyian.chunks.TorrentLinkResult.signInExpired("feeds.example")
+        val served = mapOf("https://feeds.example/good.torrent" to good, "https://feeds.example/other.torrent" to other,
+            "https://feeds.example/late.torrent" to late)
+        fun link(n: Int, url: String, hash: String?) = FeedEntry("link-$n", "ubuntu link $n", null, url, hash, null, null, null)
+        val runner = FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) },
+            { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) }, clock = { now },
+            fetchLink = { url, proceed ->
+                assertTrue(proceed())
+                downloads += url
+                if (url.contains("late") && lateOffline) io.github.gamesbyian.chunks.TorrentLinkResult.Refused(lateFailure)
+                else served[url]?.let { io.github.gamesbyian.chunks.TorrentLinkResult.Fetched(it,
+                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewForAdd(it), "example.org") }
+                    ?: io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.NOT_FOUND)
+            })
+        fun run() = runBlocking { runner.tick("client-1", { true }) { ClientOperations(client, 2, 1) } }
+        entries = emptyList()
+        run()
+        later()
+        // Without the rule's own link choice nothing is downloaded.
+        entries = listOf(link(1, "https://feeds.example/good.torrent", goodHash))
+        assertEquals(0, run())
+        assertTrue(downloads.isEmpty())
+        val rule = store.rules().getValue(feed.id)
+        assertTrue(store.setRule(rule.copy(links = true, baseline = null), feed.id))
+        entries = emptyList()
+        run()
+        assertTrue(store.rules().getValue(feed.id).links)
+        later()
+        entries = listOf(link(1, "https://feeds.example/good.torrent", goodHash),
+            // The file's hash differs from the feed's claim, the link is gone, no hash is stated: never added.
+            link(2, "https://feeds.example/other.torrent", hash(77)),
+            link(3, "https://feeds.example/gone.torrent", hash(78)),
+            link(4, "https://feeds.example/good.torrent", null),
+            // Another site is never contacted for this feed.
+            link(6, "https://elsewhere.example/good.torrent", goodHash),
+            link(5, "https://feeds.example/late.torrent", lateHash))
+        assertEquals(1, run())
+        assertEquals(listOf(goodHash), client.adds.map { it.source.infoHash })
+        assertTrue(client.adds.single().source is io.github.gamesbyian.chunks.rpc.ClientAddSource.TorrentFile)
+        // At most three downloads per check: the last item waits.
+        assertEquals(3, downloads.size)
+        later()
+        assertEquals(0, run())
+        assertEquals(4, downloads.size)
+        // An expired sign-in or an offline site is retried; the refused and mismatched items are not downloaded again.
+        lateFailure = io.github.gamesbyian.chunks.TorrentLinkResult.OFFLINE
+        later()
+        assertEquals(0, run())
+        assertEquals(5, downloads.size)
+        lateOffline = false
+        later()
+        assertEquals(1, run())
+        assertEquals(listOf(goodHash, lateHash), client.adds.map { it.source.infoHash })
+        assertEquals(6, downloads.size)
+        later()
+        assertEquals(0, run())
+        assertEquals(6, downloads.size)
+        assertTrue(downloads.none { it.contains("elsewhere") })
+        // A refused link or sign-in is final; only an unavailable site or a renewable sign-in is tried again.
+        val r = io.github.gamesbyian.chunks.TorrentLinkResult
+        val url = "https://feeds.example/x.torrent"
+        assertFalse(FeedAutoIntake.retryable(r.REFUSED, url))
+        assertFalse(FeedAutoIntake.retryable(r.signInRefused("feeds.example"), url))
+        assertFalse(FeedAutoIntake.retryable(r.UNEXPECTED, url))
+        assertTrue(FeedAutoIntake.retryable(r.signInExpired("feeds.example"), url))
+        assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
     @Test fun startNeedsBothConsentsAndTheCapLeavesTheRestForLater() {
