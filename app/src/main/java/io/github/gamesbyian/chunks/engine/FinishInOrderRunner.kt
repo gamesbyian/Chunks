@@ -17,6 +17,8 @@ internal class FinishInOrderRunner(private val port: Port) {
         suspend fun apply(infoHash: String, record: FinishInOrderRecord,
                           changes: List<FinishInOrderPlanner.Change>): LocalFileBatchOutcome
         fun save(infoHash: String, record: FinishInOrderRecord): Boolean
+        /** A live match can outlast a failed checkpoint. Never repeat the priority edit. */
+        suspend fun confirmRecovered(infoHash: String, files: List<LocalTransferFile>): Boolean = true
         /** Best effort: persist native priorities so a restart restores them. */
         suspend fun persistNativeState() {}
         /** Engines with only off/normal/high priorities (rTorrent). */
@@ -61,7 +63,10 @@ internal class FinishInOrderRunner(private val port: Port) {
             val now = current.pending.map { byIndex[it.index]?.file?.priority }
             val reconciled = when {
                 current.pending.zip(now).all { (change, seen) -> seen == change.requestedPriority } ->
-                    current.copy(pending = emptyList(),
+                    if (!port.confirmRecovered(infoHash, observed.map { it.file }))
+                        current.copy(suspendedReason =
+                            "The priorities match, but saving them is still unconfirmed. Review the files before resuming.")
+                    else current.copy(pending = emptyList(),
                         lastApplied = current.lastApplied +
                             current.pending.associate { it.index to it.requestedPriority })
                 current.pending.zip(now).all { (change, seen) -> seen == change.expectedPriority } ->
