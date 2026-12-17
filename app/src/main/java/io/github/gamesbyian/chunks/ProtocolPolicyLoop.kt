@@ -83,6 +83,27 @@ internal suspend fun runProtocolPolicyLoop(
                             host.transientProfile() === expectedTransient
                     }
             }
+            // O093/O114: completion handoff for a saved aria2 client, from its identity-checked read-only inventory.
+            if (aria != null && expected != null && intakeJobs[profile.id]?.isActive != true) {
+                intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
+                    val gate = AutomationGate.forProfile(profile.id)
+                    if (!gate.tryLock()) return@launch
+                    try {
+                        io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
+                            io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                            io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) {
+                                CombinedReadOnlyProtocolAdmission.accept(profile, profile.inspect(), System.currentTimeMillis()).transfers
+                            }
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // Unreachable client or receiver: the rule's next due time decides the retry.
+                    } finally {
+                        gate.unlock()
+                    }
+                }
+            }
             try {
                 if (aria != null) withContext(Dispatchers.IO) {
                     val switch = RemoteSeeding.EnforcementSwitch(context)

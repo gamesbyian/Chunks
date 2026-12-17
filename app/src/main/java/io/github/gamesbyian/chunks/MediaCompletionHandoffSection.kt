@@ -67,7 +67,7 @@ internal fun MediaCompletionHandoffSection() {
             val clients = try {
                 RememberedRemoteProtocolProfiles(context).list().filter {
                     it.backend == RemoteBackendKind.QBITTORRENT || it.backend == RemoteBackendKind.TRANSMISSION ||
-                        it.backend == RemoteBackendKind.DELUGE
+                        it.backend == RemoteBackendKind.DELUGE || it.backend == RemoteBackendKind.ARIA2
                 }.map { HandoffClient(it.id, "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}",
                     CompletionHandoff.clientBinding(it)) }
             } catch (_: Exception) { emptyList() }

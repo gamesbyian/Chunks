@@ -136,11 +136,12 @@ internal fun RemoteBackgroundMonitorSection() {
                 if (entry.problem != null && entry.lastSuccessMillis > 0)
                     Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
                         style = MaterialTheme.typography.bodySmall)
-                if (row.binding != null && row.automatable) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                if (row.binding != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
                         if (it) automating = row else setAutomation(row, false)
                     }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Also run automatic intake and handoffs in the background", Modifier.weight(1f),
+                    Text(if (row.automatable) "Also run automatic intake and handoffs in the background"
+                        else "Also run completion handoffs in the background", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
                     Switch(entry.automation, onCheckedChange = null)
                 }
@@ -151,8 +152,10 @@ internal fun RemoteBackgroundMonitorSection() {
     automating?.let { row ->
         AlertDialog(onDismissRequest = { automating = null },
             title = { Text("Run automation for ${row.label} in the background?") },
-            text = { Text("During background checks, feed intake rules for this client can add transfers, and completion " +
-                "handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. Each still needs its own " +
+            text = { Text((if (row.automatable) "During background checks, feed intake rules for this client can add " +
+                "transfers, and completion handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. "
+                else "During background checks, completion handoff rules for this client can contact Sonarr, Radarr or a " +
+                    "webhook, without Chunks being open. ") + "Each still needs its own " +
                 "rule and consents, sends each item at most once and never resends an unconfirmed one. A transfer lock, a " +
                 "changed login or turning this off stops it.") },
             confirmButton = { TextButton(onClick = { automating = null; setAutomation(row, true) }) { Text("Allow") } },

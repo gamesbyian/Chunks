@@ -134,27 +134,18 @@ internal object RemoteBackgroundMonitor {
         p.id == io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
             p.backend, p.credentials.endpoint, p.credentials.username, p.delugeDaemonHostId).value
 
-    /** Feed intake and completion handoffs exist only for the typed clients; aria2 is observed read-only. */
+    /** Feed intake needs a typed command client. Completion handoffs also work for aria2, which is only read. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
 
-    /** One read of a client: how many transfers, and which are complete or in error. */
-    data class Observation(val count: Int, val complete: List<String>, val errors: List<String>)
-
     /** aria2 through the same authenticated read-only inventory as Transfers, bound to the saved exact identity. */
-    private suspend fun observeAria2(p: RememberedRemoteProtocolProfiles.Profile): Observation {
+    suspend fun readAria2(p: RememberedRemoteProtocolProfiles.Profile): List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> {
         val read = io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient().inspect(
             io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient.Configuration(p.backend, p.credentials, null))
         if (read.backend != p.backend || read.environment.value != p.id || !read.snapshot.canClaimCompleteLiveInventory)
             throw java.io.IOException("The client's answer could not be verified")
-        return observation(read.snapshot.transfers)
+        return read.snapshot.transfers
     }
-
-    /** Complete means every byte is present and the metadata is known; errors are the client's own error state. */
-    fun observation(transfers: List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>) = Observation(
-        transfers.size,
-        transfers.filter { it.progressPpm == 1_000_000 && it.metadataPending != true }.map { it.key.infoHash }.distinct(),
-        transfers.filter { it.hasError }.map { it.key.infoHash }.distinct())
 
     /** Schedule or cancel the job to match the saved choices. False when the schedule could not be made to match. */
     fun sync(context: Context): Boolean {
@@ -182,7 +173,7 @@ internal object RemoteBackgroundMonitor {
         clientFor: (RememberedRemoteProtocolProfiles.Profile) -> TorrentClient = {
             RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId)
         },
-        observeOther: suspend (RememberedRemoteProtocolProfiles.Profile) -> Observation = { observeAria2(it) },
+        readOther: suspend (RememberedRemoteProtocolProfiles.Profile) -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> = { readAria2(it) },
         locked: (RememberedRemoteProtocolProfiles.Profile) -> Boolean = { p ->
             val scope = CombinedReadOnlyProtocolAdmission.accountPrivacyScope(p.backend, p.id)
             scope == null || TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER
@@ -215,16 +206,14 @@ internal object RemoteBackgroundMonitor {
                 else -> null
             }
             if (problem != null) { store.update(entry, attempt.copy(problem = problem)); continue }
-            val client = if (!automatable(profile)) null else try { clientFor(profile) } catch (_: Exception) {
+            val client = if (!automatable(profile)) io.github.gamesbyian.chunks.media.InventoryReadClient(
+                io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) { readOther(profile) }
+            else try { clientFor(profile) } catch (_: Exception) {
                 store.update(entry, attempt.copy(problem = "This client cannot be read in the background."))
                 continue
             }
-            val seen = try {
-                if (client == null) observeOther(profile) else client.torrents().let { listed ->
-                    Observation(listed.size,
-                        listed.filter { CompletionHandoff.finished(it, client.kind) }.map { it.hash }.distinct(),
-                        listed.filter { it.runState == ClientRunState.ERROR }.map { it.hash }.distinct())
-                }
+            val listed = try {
+                client.torrents()
             } catch (slow: kotlinx.coroutines.TimeoutCancellationException) {
                 // A client's own read deadline is an unreachable client, not a stop of the whole check.
                 store.update(entry, attempt.copy(problem = "The last background check could not reach this client."))
@@ -236,11 +225,11 @@ internal object RemoteBackgroundMonitor {
                 continue
             }
             if (cancelled()) break
-            val complete = seen.complete
-            val errors = seen.errors
+            val complete = listed.filter { CompletionHandoff.finished(it, client.kind) }.map { it.hash }.distinct()
+            val errors = listed.filter { it.runState == ClientRunState.ERROR }.map { it.hash }.distinct()
             val newComplete = entry.complete?.toHashSet()?.let { seen -> complete.count { it !in seen } } ?: 0
             val newErrors = entry.errors?.toHashSet()?.let { seen -> errors.count { it !in seen } } ?: 0
-            val summary = "${seen.count} transfers, ${complete.size} complete, ${errors.size} with errors"
+            val summary = "${listed.size} transfers, ${complete.size} complete, ${errors.size} with errors"
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
             val unread = shown(profile.id)
             val totalCompleted = newComplete + if (unread) entry.shownCompleted else 0
@@ -253,7 +242,7 @@ internal object RemoteBackgroundMonitor {
             if (store.update(entry, next) && notifying) {
                 Found(profile.id, profile.label, totalCompleted, totalErrors).also { found += it; notify(it) }
             }
-            if (entry.automation && client != null && !cancelled()) {
+            if (entry.automation && !cancelled()) {
                 // The same exact saved client, login generation, unlocked state and consent must hold through every write.
                 val owner: () -> Boolean = {
                     !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
@@ -288,8 +277,8 @@ internal object RemoteBackgroundMonitor {
     /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
     private suspend fun automate(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
                                  owner: () -> Boolean) {
-        val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(client)
-        try {
+        if (automatable(profile)) try {
+            val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(client)
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
         } catch (cancel: CancellationException) {
             throw cancel
