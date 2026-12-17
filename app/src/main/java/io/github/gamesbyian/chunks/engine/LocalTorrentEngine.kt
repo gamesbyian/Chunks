@@ -1631,6 +1631,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
         if (!started || policy.bootstrap != config.announcePolicy.bootstrap) return false
+        // O108: browser signaling sits in its own tier and is reached only while every tier is announced.
+        if (!policy.allTiers && !endAllBrowserSharing()) return false
         return try {
             peerReview.invalidate()
             session.applySettings(SettingsPack().also { policy.applyTo(it) })
@@ -4709,7 +4711,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (current.any { !nativeTrackerUrlAdmitted(it.url()) } || current.size >= 50)
                     return LocalBrowserShareOutcome.CHANGED
                 // libtorrent skips later tiers once an earlier tracker works, unless every tier is announced.
-                if (current.isNotEmpty() && announcePolicy()?.allTiers != true)
+                // Required even with no trackers yet, so a tracker added later is never starved either.
+                if (announcePolicy()?.allTiers != true)
                     return LocalBrowserShareOutcome.NEEDS_ALL_TIERS
                 browserPeers.remove(key)
                 browserConnections.remove(key)

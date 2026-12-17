@@ -82,52 +82,12 @@ class LocalBrowserSharingEngineTest {
         return requireNotNull(engine.status(added.infoHash)) to torrent
     }
 
-    @Test fun aSharedTransferReachesAWebRtcPeerThroughWssSignalingAndStopsCleanly() {
-        val signaling = SignalingService().also { closers += it }
-        // An ordinary tracker already answering in the first tier must not keep browsers away.
-        val ordinary = LoopbackTracker().also { closers += it }
-        val seeder = engine()
-        trustTestCertificate(seeder)
-        val (row, torrent) = seeding(seeder, tracker = ordinary.announceUrl)
-        waitFor(30_000, "ordinary announce") { ordinary.announces.get() >= 1 }
-        assertEquals(LocalBrowserShareOutcome.NEEDS_ALL_TIERS, seeder.startBrowserSharing(row, signaling.url))
-        assertTrue(seeder.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
-        assertEquals(LocalBrowserShareOutcome.STARTED, seeder.startBrowserSharing(row, signaling.url))
-        waitFor(30_000, "seeder announce") { signaling.announcers.isNotEmpty() }
-
-        val target = temp.newFolder("browser")
-        val browser = SessionManager(false)
-        browser.start(SessionParams(SettingsPack().listenInterfaces("127.0.0.1:0").apply {
-            setEnableDht(false); setEnableLsd(false); setWebtorrentStunServer("")
-            setBoolean(settings_pack.bool_types.validate_https_trackers.swigValue(), false)
-        }))
-        closers += AutoCloseable { browser.stop() }
-        val params = AddTorrentParams()
-        params.setTorrentInfo(TorrentInfo(torrent))
-        params.setSavePath(target.absolutePath)
-        params.setTrackers(listOf(signaling.url))
-        params.setTrackerTiers(listOf(0))
-        params.setFlags(torrent_flags_t())
-        val error = error_code()
-        val handle = browser.swig().add_torrent(params.swig(), error)
-        assertEquals(0, error.value())
-        waitFor(90_000, "WebRTC download") { handle.status().is_seeding }
-        assertTrue(payload.contentEquals(File(target, "shared.bin").readBytes()))
-        val shared = requireNotNull(seeder.browserSharing(row.infoHash))
-        assertEquals("127.0.0.1", shared.host)
-        assertTrue("$shared", shared.browserConnections >= 1 && shared.requestedHere)
-        assertTrue(signaling.answersRelayed.get() >= 1)
-
-        val exported = requireNotNull(seeder.exportTorrentFile(row.infoHash))
-        assertFalse(String(exported, Charsets.ISO_8859_1).contains("wss://"))
-
-        assertEquals(LocalBrowserShareOutcome.STOPPED, seeder.stopBrowserSharing(row.infoHash))
-        assertNull(seeder.browserSharing(row.infoHash))
-        assertEquals(1, seeder.status(row.infoHash)?.trackers?.total)
-    }
+    @Test fun aSharedTransferReachesAWebRtcPeerThroughWssSignalingAndStopsCleanly() =
+        BrowserSharingFixture.run(temp)
 
     @Test fun refusedAddressesPrivateTorrentsAndProtectedNetworks() {
         val engine = engine()
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
         val (row, _) = seeding(engine)
         for (bad in listOf("ws://127.0.0.1:1/announce", "https://tracker.example/announce", "wss:///announce",
             "wss://user@tracker.example/announce", "wss://tracker.example/announce?k=1",
@@ -158,6 +118,7 @@ class LocalBrowserSharingEngineTest {
     @Test fun aRestartNeverResumesBrowserSharing() {
         val state = temp.newFolder("state")
         val first = engine(state)
+        assertTrue(first.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
         val (row, _) = seeding(first)
         assertEquals(LocalBrowserShareOutcome.STARTED, first.startBrowserSharing(row, "wss://tracker.example/announce"))
         assertTrue(first.saveResumeData() >= 1)
@@ -168,115 +129,4 @@ class LocalBrowserSharingEngineTest {
         assertEquals(0, restarted.status(row.infoHash)?.trackers?.total ?: 0)
     }
 
-    /**
-     * The WebTorrent signaling exchange (as bittorrent-tracker serves it) over TLS WebSockets:
-     * announces carry offers, which go to the other peers of the swarm; answers go back by peer id.
-     */
-    private inner class SignalingService : AutoCloseable {
-        private val socket: SSLServerSocket
-        val announcers = CopyOnWriteArrayList<String>()
-        val answersRelayed = java.util.concurrent.atomic.AtomicInteger()
-        private val swarms = ConcurrentHashMap<String, ConcurrentHashMap<String, Peer>>()
-        @Volatile private var open = true
-
-        init {
-            val dir = temp.newFolder("tls")
-            val store = File(dir, "k.p12")
-            val keytool = File(System.getProperty("java.home"), "bin/keytool").absolutePath
-            val made = ProcessBuilder(keytool, "-genkeypair", "-alias", "s", "-keyalg", "RSA", "-keysize", "2048",
-                "-validity", "1", "-dname", "CN=127.0.0.1", "-ext", "san=ip:127.0.0.1", "-storetype", "PKCS12",
-                "-keystore", store.absolutePath, "-storepass", "changeit", "-keypass", "changeit")
-                .redirectErrorStream(true).start()
-            check(made.waitFor() == 0) { made.inputStream.readBytes().decodeToString() }
-            val keys = KeyStore.getInstance("PKCS12").apply { store.inputStream().use { load(it, "changeit".toCharArray()) } }
-            val factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-                .apply { init(keys, "changeit".toCharArray()) }
-            val context = SSLContext.getInstance("TLS").apply { init(factory.keyManagers, null, null) }
-            socket = context.serverSocketFactory.createServerSocket(0, 16, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
-            Thread {
-                while (open) {
-                    val client = try { socket.accept() } catch (_: Exception) { break }
-                    Thread { serve(client) }.apply { isDaemon = true; start() }
-                }
-            }.apply { isDaemon = true; start() }
-        }
-
-        val url = "wss://127.0.0.1:${socket.localPort}/announce"
-
-        private inner class Peer(val socket: Socket) {
-            private val out = socket.getOutputStream()
-            @Synchronized fun send(text: String) {
-                val body = text.toByteArray(Charsets.UTF_8)
-                out.write(0x81)
-                when {
-                    body.size < 126 -> out.write(body.size)
-                    body.size < 65_536 -> { out.write(126); out.write(body.size shr 8); out.write(body.size and 0xff) }
-                    else -> { out.write(127); for (shift in 56 downTo 0 step 8) out.write((body.size.toLong() shr shift).toInt() and 0xff) }
-                }
-                out.write(body)
-                out.flush()
-            }
-        }
-
-        private fun serve(client: Socket) = client.use {
-            val input = client.getInputStream().buffered()
-            val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) head.append((input.read().takeIf { it >= 0 } ?: return).toChar())
-            val key = head.lines().first { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }.substringAfter(':').trim()
-            val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
-                .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
-            client.getOutputStream().apply {
-                write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                    "Sec-WebSocket-Accept: $accept\r\n\r\n").toByteArray()); flush()
-            }
-            val peer = Peer(client)
-            val message = java.io.ByteArrayOutputStream()
-            while (open) {
-                val first = input.read().takeIf { it >= 0 } ?: return
-                val second = input.read().takeIf { it >= 0 } ?: return
-                var length = (second and 0x7f).toLong()
-                if (length == 126L) length = ((input.read() shl 8) or input.read()).toLong()
-                else if (length == 127L) { length = 0; repeat(8) { length = (length shl 8) or input.read().toLong() } }
-                val mask = if (second and 0x80 != 0) ByteArray(4) { input.read().toByte() } else null
-                val data = ByteArray(length.toInt()).also { var at = 0; while (at < it.size) at += input.read(it, at, it.size - at) }
-                if (mask != null) for (i in data.indices) data[i] = (data[i].toInt() xor mask[i % 4].toInt()).toByte()
-                when (first and 0x0f) {
-                    0x8 -> return
-                    0x9 -> synchronized(peer) { client.getOutputStream().apply { write(0x8a); write(data.size); write(data); flush() } }
-                    0x0, 0x1 -> {
-                        message.write(data)
-                        if (first and 0x80 != 0) { handle(peer, message.toString(Charsets.UTF_8)); message.reset() }
-                    }
-                }
-            }
-        }
-
-        private fun handle(peer: Peer, text: String) {
-            val json = JSONObject(text)
-            if (json.optString("action") != "announce") return
-            val hash = json.getString("info_hash")
-            val id = json.getString("peer_id")
-            val swarm = swarms.getOrPut(hash) { ConcurrentHashMap() }
-            swarm[id] = peer
-            announcers += id
-            if (json.has("answer")) {
-                val to = swarm[json.getString("to_peer_id")] ?: return
-                to.send(JSONObject().put("action", "announce").put("answer", json.get("answer"))
-                    .put("offer_id", json.get("offer_id")).put("peer_id", id).put("info_hash", hash).toString())
-                answersRelayed.incrementAndGet()
-                return
-            }
-            peer.send(JSONObject().put("action", "announce").put("interval", 120).put("info_hash", hash)
-                .put("complete", 0).put("incomplete", swarm.size).toString())
-            val offers = json.optJSONArray("offers") ?: return
-            val others = swarm.filterKeys { it != id }.values.toList()
-            for (i in 0 until minOf(offers.length(), others.size)) {
-                val offer = offers.getJSONObject(i)
-                others[i].send(JSONObject().put("action", "announce").put("offer", offer.get("offer"))
-                    .put("offer_id", offer.get("offer_id")).put("peer_id", id).put("info_hash", hash).toString())
-            }
-        }
-
-        override fun close() { open = false; socket.close() }
-    }
 }

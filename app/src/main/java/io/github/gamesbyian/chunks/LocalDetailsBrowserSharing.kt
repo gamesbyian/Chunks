@@ -140,8 +140,8 @@ internal fun browserSharingFeedback(outcome: LocalBrowserShareOutcome): String =
     LocalBrowserShareOutcome.NETWORK_PROTECTED ->
         "Not started. Browser connections would not use the peer proxy, VPN required or anonymous mode that is on."
     LocalBrowserShareOutcome.PRIVATE -> "Not started. A private torrent is shared only through its own trackers."
-    LocalBrowserShareOutcome.NEEDS_ALL_TIERS -> "Not started. This transfer already has trackers, so the signaling " +
-        "service is only contacted when Announce to every tier is on in Local tracker settings."
+    LocalBrowserShareOutcome.NEEDS_ALL_TIERS -> "Not started. Turn on Announce to every tier in Local tracker settings " +
+        "first. Otherwise the signaling service is skipped once another tracker answers. Turning it off ends browser sharing."
     LocalBrowserShareOutcome.NO_V1 -> "Not started. Browsers can only download torrents that have a v1 identity."
     LocalBrowserShareOutcome.NOT_RUNNING -> "Not started. Start this transfer and wait for its files first."
     LocalBrowserShareOutcome.NOT_FOUND -> "Not changed. This transfer is no longer in the local engine."
