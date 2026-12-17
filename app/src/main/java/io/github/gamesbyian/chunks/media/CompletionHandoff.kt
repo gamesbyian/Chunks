@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -39,7 +40,8 @@ internal object CompletionHandoff {
         val profileId: String,
         /** [clientBinding] of the saved client when the rule was made: an edited endpoint or account pauses it. */
         val clientBinding: String,
-        val kind: MediaManagerKind,
+        /** The manager, or null for a webhook receiver at [address] pinned to [pins]. */
+        val kind: MediaManagerKind?,
         val address: String,
         /** Absolute POSIX folder as the client reports it (adapters report only POSIX folders). */
         val clientRoot: String,
@@ -49,7 +51,10 @@ internal object CompletionHandoff {
         val known: List<String>? = null,
         val nextDueMillis: Long = 0,
         val failures: Int = 0,
-        val lastIssue: String? = null
+        val lastIssue: String? = null,
+        /** Webhook only: the receiver name and the public addresses reviewed at setup. */
+        val label: String = "",
+        val pins: List<String> = emptyList()
     ) {
         override fun toString() = "Completion handoff rule (redacted)"
     }
@@ -60,6 +65,8 @@ internal object CompletionHandoff {
         COMPLETED("completed", "Scan finished"),
         FAILED("failed", "Scan failed. Not sent again"),
         REFUSED("refused", "Refused by the manager. Not sent again"),
+        DELIVERED("delivered", "Receiver acknowledged"),
+        UNACKNOWLEDGED("unacknowledged", "Receiver did not acknowledge. Not sent again"),
         EARLIER("earlier", "Already requested earlier for this folder"),
         UNMAPPED("unmapped", "Not sent: outside the mapped folder"),
         UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true)
@@ -70,6 +77,13 @@ internal object CompletionHandoff {
 
     fun clientBinding(p: io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile) = sha256("handoff-client-v1" +
         "\u0000${p.backend.name}\u0000${p.credentials.endpoint}\u0000${p.credentials.username}\u0000${p.delugeDaemonHostId}")
+
+    /** The webhook event ID and idempotency key: stable per rule and transfer, revealing neither. */
+    fun eventId(ruleId: String, hash: String) = sha256("chunks.webhook.remote.v1:$ruleId:$hash")
+
+    /** The whole webhook body: an event name, time and ID. No name, hash, path or client. */
+    fun webhookBody(ruleId: String, hash: String, at: Long) = "{\"event\":\"remote_transfer_complete\"," +
+        "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",\"id\":\"${eventId(ruleId, hash)}\"}"
 
     fun recordKey(ruleId: String, hash: String) = sha256("handoff-item-v1\u0000$ruleId\u0000$hash")
 
@@ -93,6 +107,14 @@ internal object CompletionHandoff {
      * root follow the manager root's style. Traversal segments are refused.
      */
     fun mapPath(rule: Rule, t: ClientTorrent): String? {
+        val parts = relativeParts(rule, t) ?: return null
+        val managerRoot = MediaManagerImport.normalPath(rule.managerRoot) ?: return null
+        val separator = if (managerRoot.startsWith('/')) "/" else "\\"
+        return MediaManagerImport.normalPath(managerRoot + separator + parts.joinToString(separator))
+    }
+
+    /** The job's own payload below [Rule.clientRoot], as path segments, or null when it is not strictly inside. */
+    fun relativeParts(rule: Rule, t: ClientTorrent): List<String>? {
         val folder = t.downloadDirectory ?: return null
         // Only the job's own payload, never the folder that holds other jobs.
         if (t.name.isBlank() || t.name == "." || t.name == ".." || t.name.any { it == '/' || it == '\\' || it.isISOControl() }) return null
@@ -101,9 +123,7 @@ internal object CompletionHandoff {
         if (root.isEmpty() || !payload.startsWith(root) || payload.length <= root.length + 1 || payload[root.length] != '/') return null
         val parts = payload.substring(root.length + 1).split('/', '\\').filter { it.isNotEmpty() }
         if (parts.isEmpty() || parts.any { it == "." || it == ".." }) return null
-        val managerRoot = MediaManagerImport.normalPath(rule.managerRoot) ?: return null
-        val separator = if (managerRoot.startsWith('/')) "/" else "\\"
-        return MediaManagerImport.normalPath(managerRoot + separator + parts.joinToString(separator))
+        return parts
     }
 
     /** One process-wide lock for every read-modify-write; any unreadable part blocks dispatch until reset. */
@@ -235,19 +255,22 @@ internal object CompletionHandoff {
 
         private fun encodeRules(rules: List<Rule>) = JSONArray().apply {
             rules.forEach { r ->
-                put(JSONObject().put("id", r.id).put("profile", r.profileId).put("kind", r.kind.name).put("address", r.address)
+                put(JSONObject().put("id", r.id).put("profile", r.profileId).put("kind", r.kind?.name ?: WEBHOOK).put("address", r.address)
                     .put("binding", r.clientBinding).put("client", r.clientRoot).put("manager", r.managerRoot).put("due", r.nextDueMillis)
                     .put("failures", r.failures).apply {
                         r.known?.let { put("known", JSONArray(it)) }
                         r.lastIssue?.let { put("issue", it) }
+                        if (r.kind == null) put("label", r.label).put("pins", JSONArray(r.pins))
                     })
             }
         }.toString()
 
         private fun decodeRule(o: JSONObject) = Rule(o.getString("id"), o.getString("profile"), o.getString("binding"),
-            MediaManagerKind.valueOf(o.getString("kind")), o.getString("address"), o.getString("client"), o.getString("manager"),
+            o.getString("kind").let { if (it == WEBHOOK) null else MediaManagerKind.valueOf(it) }, o.getString("address"),
+            o.getString("client"), o.getString("manager"),
             o.optJSONArray("known")?.let { a -> (0 until a.length()).map { a.getString(it) } },
-            o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null)
+            o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null,
+            o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty())
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
@@ -272,6 +295,7 @@ internal object CompletionHandoff {
             private const val K_JOURNAL = "journal"
             private const val K_SENT = "sent"
             private const val K_KEY = "key:"
+            private const val WEBHOOK = "WEBHOOK"
             private const val MAX_RULES = 20
             private const val MAX_OPEN = 50
             private const val MAX_SENT = 5000
@@ -281,7 +305,8 @@ internal object CompletionHandoff {
     class Runner(
         private val store: Store,
         private val importer: (MediaManagerKind) -> MediaManagerImport,
-        private val clock: () -> Long = System::currentTimeMillis
+        private val clock: () -> Long = System::currentTimeMillis,
+        private val webhook: io.github.gamesbyian.chunks.CompletionWebhook = io.github.gamesbyian.chunks.CompletionWebhook()
     ) {
         /**
          * One pass over [profileId]'s rules for the saved client whose [clientBinding] is [binding]. Returns the
@@ -321,7 +346,7 @@ internal object CompletionHandoff {
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null) continue
                     val record = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, clock())
-                    val path = mapPath(rule, t)
+                    val path = if (rule.kind == null) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
                     if (path == null) {
                         if (store.begin(record.copy(state = State.UNMAPPED))) handled += t.hash
                         else issue = OPEN_LIMIT
@@ -333,9 +358,10 @@ internal object CompletionHandoff {
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
-                        issue = dispatch(rule, t, record, apiKey, path)
+                        issue = if (rule.kind == null) deliver(rule, t, record, apiKey, ::current) else dispatch(rule, rule.kind, t, record, apiKey, path)
                         // A withdrawn item stays out of the known set so a later check tries it again.
                         if (issue == null) handled += t.hash
+                        if (issue == STOPPED) { issue = null; break }
                     } finally {
                         inFlight -= record.key
                     }
@@ -352,10 +378,11 @@ internal object CompletionHandoff {
         }
 
         /** Sends one scan. Returns a rule-level issue that pauses the rule, or null. */
-        private suspend fun dispatch(rule: Rule, t: ClientTorrent, record: Record, apiKey: String, path: String): String? {
+        private suspend fun dispatch(rule: Rule, kind: MediaManagerKind, t: ClientTorrent, record: Record, apiKey: String,
+                                     path: String): String? {
             var dispatched = false
             val outcome = try {
-                importer(rule.kind).request(rule.address, apiKey, path, t.hash.takeIf { t.reportedBep52 == null }) {
+                importer(kind).request(rule.address, apiKey, path, t.hash.takeIf { t.reportedBep52 == null }) {
                     dispatched = true
                 }
             } catch (cancel: CancellationException) {
@@ -388,8 +415,45 @@ internal object CompletionHandoff {
             }
             return null
         }
+
+        /** One webhook POST: only an event name, time and ID leave the device. */
+        private fun deliver(rule: Rule, t: ClientTorrent, record: Record, secret: String, current: () -> Boolean): String? {
+            val review = try {
+                io.github.gamesbyian.chunks.CompletionWebhook.Review(rule.label, URI(rule.address),
+                    rule.pins.map { pin ->
+                        // Only stored numeric addresses: an IPv4 dotted quad or text with ':' is parsed, never looked up.
+                        require(IPV4.matches(pin) && pin.split('.').all { it.toInt() <= 255 } ||
+                            ':' in pin && pin.all { it in "0123456789abcdefABCDEF:." })
+                        java.net.InetAddress.getByName(pin)
+                    }.toSet())
+            } catch (_: Exception) { store.withdraw(record); return ADDRESS_CHANGED }
+            when (webhook.recheck(review)) {
+                null -> { store.withdraw(record); return NO_ANSWER }
+                false -> { store.withdraw(record); return ADDRESS_CHANGED }
+                true -> Unit
+            }
+            val body = webhookBody(rule.id, t.hash, record.atMillis).toByteArray(Charsets.UTF_8)
+            val outcome = webhook.post(review, eventId(rule.id, t.hash), body, secret, current)
+            val state = when (outcome) {
+                io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> State.DELIVERED
+                io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNACKNOWLEDGED -> State.UNACKNOWLEDGED
+                io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN -> State.UNCERTAIN
+                else -> {
+                    // Nothing was sent: stopped, or refused before the request (a changed answer, proxy or network).
+                    store.withdraw(record)
+                    return if (current()) BLOCKED else STOPPED
+                }
+            }
+            store.settle(record.key, state, clock(), null)
+            return null
+        }
     }
 
+    private const val STOPPED = "\u0000stopped"
+    private const val NO_ANSWER = "The receiver's address could not be resolved now. Chunks tries again later."
+    private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
+    private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
+    private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
     private const val CLIENT_CHANGED = "The saved client now points at a different server or account. Remove and set up this handoff again."
     private const val OPEN_LIMIT = "Too many unconfirmed handoffs. Check the manager, then clear the records."
 
