@@ -1,0 +1,148 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome
+import io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus
+import io.github.gamesbyian.chunks.engine.LocalTrackerState
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * O108: share one running public transfer with WebTorrent browsers over WebRTC, through a wss
+ * signaling service the person types. Off by default and collapsed; never saved, and it ends when
+ * Chunks restarts. Status is read off the main thread.
+ */
+@Composable
+internal fun LocalDetailsBrowserSharing(
+    infoHash: String,
+    locked: Boolean,
+    engine: () -> LocalDetailsPort?,
+    change: (block: (LocalDetailsPort) -> String?) -> Unit,
+    expected: UnifiedTransferObservation? = null
+) {
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    var view by remember(infoHash) { mutableStateOf<Pair<LocalBrowserShareStatus?, Boolean>?>(null) }
+    var refresh by remember(infoHash) { mutableIntStateOf(0) }
+    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
+    LaunchedEffect(infoHash, expanded, revision, refresh) {
+        if (!expanded) return@LaunchedEffect
+        view = withContext(Dispatchers.IO) {
+            try { engine()?.let { it.browserSharing(infoHash) to true } }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+    }
+    OutlinedButton(onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag(ChunksSemantics.DETAILS_LOCAL_BROWSER_SHARING)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
+        Text(if (expanded) "Hide browser sharing" else "Share with browsers…")
+    }
+    if (expanded) BrowserSharingBody(infoHash, locked, view, change, expected) { refresh++ }
+}
+
+@Composable
+private fun BrowserSharingBody(
+    infoHash: String, locked: Boolean, view: Pair<LocalBrowserShareStatus?, Boolean>?,
+    change: (block: (LocalDetailsPort) -> String?) -> Unit, expected: UnifiedTransferObservation?,
+    refresh: () -> Unit
+) {
+    // Not saveable: a signaling address is the person's choice for this session only.
+    var address by remember(infoHash) { mutableStateOf("") }
+    val status = view?.first
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(BROWSER_SHARING_EXPLANATION, style = MaterialTheme.typography.bodySmall)
+        if (view == null) {
+            Text("Browser sharing could not be read. The local engine may not be running.",
+                style = MaterialTheme.typography.bodySmall)
+        } else if (status != null) {
+            Text(browserSharingLine(status), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick = { change { port -> browserSharingFeedback(port.stopBrowserSharing(infoHash)) } },
+                enabled = !locked,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_BROWSER_SHARING_STOP)
+            ) { Text("Stop sharing with browsers") }
+        } else {
+            OutlinedTextField(
+                value = address, onValueChange = { address = it.take(512) },
+                label = { Text("Signaling address (wss://…)") }, singleLine = true, enabled = !locked,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_LOCAL_BROWSER_SHARING_ADDRESS))
+            OutlinedButton(
+                onClick = {
+                    val proposed = address
+                    val registration = expected?.localRegistration
+                    change { port ->
+                        val outcome = port.startBrowserSharing(infoHash, registration, proposed)
+                        if (outcome == LocalBrowserShareOutcome.STARTED) address = ""
+                        browserSharingFeedback(outcome)
+                    }
+                },
+                enabled = !locked && address.isNotBlank() && expected?.localIdentityUnresolved != true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_BROWSER_SHARING_START)
+            ) { Text("Start sharing with browsers") }
+        }
+        OutlinedButton(onClick = refresh, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Refresh browser sharing")
+        }
+    }
+}
+
+internal const val BROWSER_SHARING_EXPLANATION =
+    "Lets web browsers that use WebTorrent download this transfer from this device over WebRTC, found " +
+        "through a signaling service you choose. The service and every browser that connects can see this " +
+        "device's IP address and which torrent it shares, and browsers can pass what they receive on to others. " +
+        "Not available for private torrents, or while a peer proxy, VPN required or anonymous mode is on. " +
+        "It ends when you stop it or Chunks restarts, and is never added to a shared .torrent file."
+
+internal fun browserSharingLine(status: LocalBrowserShareStatus): String {
+    val state = when (status.state) {
+        LocalTrackerState.WORKING -> "responding"
+        LocalTrackerState.CONTACTING -> "contacting"
+        LocalTrackerState.FAILING -> "not responding (${status.failures} failed ${if (status.failures == 1) "try" else "tries"})"
+        LocalTrackerState.NOT_CONTACTED -> "not announced to now"
+    }
+    val reply = status.message?.let { " The service replied: $it." }.orEmpty()
+    val origin = if (status.requestedHere) "" else " Sharing was found on this transfer without a request in this session."
+    return "Sharing through ${status.host.ifEmpty { "an unreadable address" }}: $state.$reply " +
+        "Browsers connected now: ${status.browserPeers}. Browser connections this session: ${status.browserConnections}. " +
+        "Stopping ends new browser connections; browsers already connected stay until they leave or this transfer stops.$origin"
+}
+
+internal fun browserSharingFeedback(outcome: LocalBrowserShareOutcome): String = when (outcome) {
+    LocalBrowserShareOutcome.STARTED -> "Sharing with browsers. Browser download is only available once a browser connects."
+    LocalBrowserShareOutcome.STOPPED -> "Browser sharing stopped. This transfer no longer announces to the signaling service."
+    LocalBrowserShareOutcome.INVALID_ADDRESS ->
+        "Not started. Enter a wss:// address with a host, and no user name, query or fragment."
+    LocalBrowserShareOutcome.NETWORK_PROTECTED ->
+        "Not started. Browser connections would not use the peer proxy, VPN required or anonymous mode that is on."
+    LocalBrowserShareOutcome.PRIVATE -> "Not started. A private torrent is shared only through its own trackers."
+    LocalBrowserShareOutcome.NO_V1 -> "Not started. Browsers can only download torrents that have a v1 identity."
+    LocalBrowserShareOutcome.NOT_RUNNING -> "Not started. Start this transfer and wait for its files first."
+    LocalBrowserShareOutcome.NOT_FOUND -> "Not changed. This transfer is no longer in the local engine."
+    LocalBrowserShareOutcome.CHANGED -> "Not changed. This transfer or its tracker list changed; refresh and review it again."
+    LocalBrowserShareOutcome.UNCONFIRMED -> "Requested, but the result could not be confirmed. Refresh to see the current state."
+}

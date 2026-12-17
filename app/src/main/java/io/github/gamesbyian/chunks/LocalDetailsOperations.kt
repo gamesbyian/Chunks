@@ -131,6 +131,14 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
+    /** O108: browser (WebTorrent) sharing as read back; null when not shared. */
+    fun browserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus? = null
+    /** O108: start sharing with browsers for the reviewed registration (when one was reviewed). */
+    fun startBrowserSharing(infoHash: String, registration: String?, url: String):
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
+    fun stopBrowserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
     /** O219: remove the exact reviewed tracker entry; refused for private torrents. */
     fun removeTracker(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
@@ -281,6 +289,15 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
         engine.promoteTrackerTier(infoHash, witness, tier)
     override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
+    override fun browserSharing(infoHash: String) = engine.browserSharing(infoHash)
+    override fun startBrowserSharing(infoHash: String, registration: String?, url: String):
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome {
+        val row = engine.status(infoHash) ?: return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
+        if (registration != null && row.nativeReviewToken != registration)
+            return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.CHANGED
+        return engine.startBrowserSharing(row, url)
+    }
+    override fun stopBrowserSharing(infoHash: String) = engine.stopBrowserSharing(infoHash)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
@@ -496,6 +513,7 @@ internal fun LocalDetailsOperations(
                     reviewedRegistration?.reportedSaveFolder) {
                     LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
                     LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
                 }
             }
             LocalDetailsCounters(infoHash, engine)

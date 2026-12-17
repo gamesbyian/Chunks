@@ -278,6 +278,19 @@ data class LocalTrackerEntry(
 )
 
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
+/** O108: result of starting or stopping browser (WebTorrent) sharing for one transfer. */
+enum class LocalBrowserShareOutcome {
+    STARTED, STOPPED, INVALID_ADDRESS, NETWORK_PROTECTED, NOT_FOUND, CHANGED, NOT_RUNNING, PRIVATE, NO_V1, UNCONFIRMED
+}
+
+/**
+ * O108: one transfer's browser signaling, as read back. [host] only, never the path; [message] is
+ * the signaling service's last reply; [browserPeers] counts connected WebRTC peers now and
+ * [browserConnections] every WebRTC connection this session made for the transfer.
+ */
+data class LocalBrowserShareStatus(val host: String, val state: LocalTrackerState, val failures: Int,
+    val browserPeers: Int, val browserConnections: Int, val message: String?, val requestedHere: Boolean)
+
 enum class LocalTrackerEditOutcome { UDP_ORDER, APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
 
 internal class LocalTrackerEditReview(
@@ -721,7 +734,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.METADATA_RECEIVED.swig(),
             AlertType.METADATA_FAILED.swig(), AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
-            AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig(), AlertType.URL_SEED.swig())
+            AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig(), AlertType.URL_SEED.swig(),
+            AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig())
         override fun alert(alert: Alert<*>) {
             // Removed handles disappear from handles[] before the async alert.
             // Consume exactly the matching v1 infohash without acquiring the
@@ -740,8 +754,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return
                 }
             }
+            val browserPeer = when (alert) {
+                is org.libtorrent4j.alerts.PeerConnectAlert ->
+                    if (alert.socketType() == org.libtorrent4j.alerts.SocketType.RTC) 1 else return
+                is org.libtorrent4j.alerts.PeerDisconnectedAlert ->
+                    if (alert.socketType() == org.libtorrent4j.swig.socket_type_t.rtc.swigValue()) -1 else return
+                else -> 0
+            }
             val handle = (alert as? TorrentAlert<*>)?.handle() ?: return
             val key = synchronized(handles) { handles.entries.firstOrNull { it.value == handle }?.key } ?: return
+            if (browserPeer != 0) {
+                browserPeers.merge(key, browserPeer) { a, b -> (a + b).coerceAtLeast(0) }
+                if (browserPeer > 0) browserConnections.merge(key, 1) { a, _ -> (a + 1).coerceAtMost(1_000_000) }
+                return
+            }
             if (alert is org.libtorrent4j.alerts.UrlSeedAlert) {
                 // Never retain or log the URL, redirect, HTTP response or native error message.
                 // Do not acquire the engine monitor from the alert thread.
@@ -1354,6 +1380,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.countSlowTransfers)
             pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
         config.transports.applyTo(pack)
+        // O108: browser (WebRTC) peers only through an explicit per-transfer opt-in, and never ask a
+        // third-party STUN server (upstream default) for this device's public address.
+        pack.setWebtorrentStunServer("")
         // Last, so nothing above re-enables a direct path.
         config.peerProxy?.let { proxyPack(pack, it) }
         config.requiredRoute?.let { routePack(pack, it) }
@@ -1561,6 +1590,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * requests made afterwards; peers already connected keep what they were told.
      */
     fun setAnonymousMode(on: Boolean): Boolean {
+        // O108: browser signaling would identify this device; end it before anonymous mode.
+        if (on && started && !endAllBrowserSharing()) return false
         try {
             synchronized(this) {
                 if (!started) return false
@@ -1673,6 +1704,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (proxy != null && list().any { !it.stopped }) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
         if (proxy != null && appliedRoute != null) return false
+        // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
+        val browserEnded = proxy == null || endAllBrowserSharing()
         peerReview.invalidate()
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
@@ -1683,7 +1716,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
-        return proxyReadsBack(proxy) && transportStatus()?.verified == true
+        return proxyReadsBack(proxy) && transportStatus()?.verified == true && browserEnded
     }
 
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
@@ -1745,6 +1778,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         if (appliedPeerProxy != null) return false
         session.pause()
+        // O108: WebRTC is not bound to the VPN; pausing above already closed browser connections.
+        val browserEnded = route == null || endAllBrowserSharing()
         peerReview.invalidate()
         session.applySettings(routePack(SettingsPack(), route))
         if (route == null) {
@@ -1761,7 +1796,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Resume only to verify listening, and pause again at once if the route does not read back.
             session.resume()
         }
-        if (routeReadsBack(route, readbackTimeoutMs)) return true
+        if (routeReadsBack(route, readbackTimeoutMs)) return browserEnded
         holdRoute()
         return false
     }
@@ -4170,7 +4205,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
         val params = AddTorrentParams()
         params.setTorrentInfo(info)
-        val trackers = handle.trackers()
+        val trackers = handle.trackers().filter { nativeTrackerUrlAdmitted(it.url()) }
         params.setTrackers(trackers.map { it.url() })
         params.setTrackerTiers(trackers.map { it.tier() })
         val seeds = handle.urlSeeds()
@@ -4588,6 +4623,139 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         digest.update("$index\u0000$tier\u0000$url".toByteArray(Charsets.UTF_8))
         return digest.digest().take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
+
+    /** O108: transfers this session announces to a browser signaling service; never persisted. */
+    private val browserShares = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** O108: connected WebRTC peers per transfer, from native connect and disconnect alerts. */
+    private val browserPeers = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val browserConnections = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /**
+     * O108: a WebTorrent signaling address a person may choose: wss with a host, no user info,
+     * query or fragment. Plain ws would expose the announce (and so the torrent) on the network.
+     */
+    internal fun browserSignalingUrlAdmitted(url: String): Boolean = url.length in 7..512 &&
+        url.none { it.isISOControl() || it.isWhitespace() } && try {
+            val uri = java.net.URI(url)
+            uri.scheme == "wss" && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null &&
+                uri.rawQuery == null && uri.rawFragment == null && uri.port in -1..65535
+        } catch (_: Exception) { false }
+
+    /**
+     * O108: share one exact, public, running transfer with WebTorrent browser peers through the
+     * wss signaling address the person chose. Refused under a peer proxy, a VPN-required route or
+     * anonymous mode, because WebRTC connections do not follow them. The address is added as a
+     * last tier and read back; it lasts until [stopBrowserSharing] or the app restarts (restore
+     * admits http(s) and udp trackers only), and is never exported.
+     */
+    internal fun startBrowserSharing(row: LocalTransferStatus, url: String,
+        readbackTimeoutMs: Long = 5_000L): LocalBrowserShareOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val address = url.trim()
+        if (!browserSignalingUrlAdmitted(address)) return LocalBrowserShareOutcome.INVALID_ADDRESS
+        val key = row.infoHash
+        val handle: TorrentHandle
+        try {
+            synchronized(this) {
+                if (!started) return LocalBrowserShareOutcome.NOT_FOUND
+                if (config.peerProxy != null || appliedPeerProxy != null || appliedRoute != null ||
+                    anonymousMode() != false) return LocalBrowserShareOutcome.NETWORK_PROTECTED
+                handle = handles[key]?.takeIf { it.isValid } ?: return LocalBrowserShareOutcome.NOT_FOUND
+                if (!registrationCurrent(row)) return LocalBrowserShareOutcome.CHANGED
+                val live = status(key) ?: return LocalBrowserShareOutcome.CHANGED
+                if (live.stopped || !live.metadataKnown || live.identityUnresolved || live.error != null)
+                    return LocalBrowserShareOutcome.NOT_RUNNING
+                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalBrowserShareOutcome.NOT_RUNNING
+                if (info.isPrivate) return LocalBrowserShareOutcome.PRIVATE
+                if (LocalResumeIdentity.read(info).v1 != key) return LocalBrowserShareOutcome.NO_V1
+                val current = handle.trackers()
+                if (current.any { it.url() == address }) {
+                    browserShares[key] = address
+                    return LocalBrowserShareOutcome.STARTED
+                }
+                if (current.any { !nativeTrackerUrlAdmitted(it.url()) } || current.size >= 50)
+                    return LocalBrowserShareOutcome.CHANGED
+                val tier = (current.maxOfOrNull { it.tier() } ?: -1) + 1
+                handle.addTracker(AnnounceEntry(address).also { it.tier(tier.toShort()) })
+            }
+        } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (true) {
+            val index = try {
+                synchronized(this) {
+                    handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.indexOfFirst { it.url() == address }
+                }
+            } catch (_: Exception) { null }
+            if (index != null && index >= 0) {
+                browserShares[key] = address
+                try { handle.forceReannounce(0, index) } catch (_: Exception) { }
+                return LocalBrowserShareOutcome.STARTED
+            }
+            if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+    }
+
+    /**
+     * O108: stop announcing [infoHash] to browser signaling: remove every ws/wss entry and read back
+     * their absence. Browsers already connected keep their connection until they or the transfer stop.
+     */
+    internal fun stopBrowserSharing(infoHash: String, readbackTimeoutMs: Long = 5_000L): LocalBrowserShareOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        val handle: TorrentHandle
+        try {
+            synchronized(this) {
+                handle = handles[key]?.takeIf { started && it.isValid } ?: run {
+                    browserShares.remove(key)
+                    return LocalBrowserShareOutcome.STOPPED
+                }
+                val current = handle.trackers()
+                if (current.all { nativeTrackerUrlAdmitted(it.url()) }) {
+                    browserShares.remove(key)
+                    return LocalBrowserShareOutcome.STOPPED
+                }
+                handle.replaceTrackers(current.filter { nativeTrackerUrlAdmitted(it.url()) }
+                    .map { entry -> AnnounceEntry(entry.url()).also { it.tier(entry.tier().toShort()) } })
+            }
+        } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (true) {
+            val clear = try {
+                synchronized(this) {
+                    handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.all { nativeTrackerUrlAdmitted(it.url()) }
+                }
+            } catch (_: Exception) { null }
+            if (clear == true) {
+                browserShares.remove(key)
+                return LocalBrowserShareOutcome.STOPPED
+            }
+            if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+    }
+
+    /** Ends browser sharing everywhere before a network protection applies; true when none remains. */
+    private fun endAllBrowserSharing(): Boolean {
+        val keys = synchronized(handles) { handles.keys.toList() }
+        return keys.all { stopBrowserSharing(it, 2_000L) == LocalBrowserShareOutcome.STOPPED }
+    }
+
+    /** O108: browser sharing as read back now; null when this transfer is not announced to one. */
+    internal fun browserSharing(infoHash: String): LocalBrowserShareStatus? = try {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            val entry = handle.trackers().firstOrNull { !nativeTrackerUrlAdmitted(it.url()) } ?: return null
+            val infos = entry.endpoints().filter { it.enabled() }.map { it.infohashV1().swig() }
+            val message = entry.endpoints().map { it.infohashV1().swig() }
+                .firstNotNullOfOrNull { it.message?.filterNot(Char::isISOControl)?.takeIf(String::isNotBlank) }
+            val host = try { java.net.URI(entry.url()).host.orEmpty() } catch (_: Exception) { "" }
+            LocalBrowserShareStatus(host, trackerState(infos), infos.maxOfOrNull { it.fails.toInt() } ?: 0,
+                browserPeers[key] ?: 0, browserConnections[key] ?: 0, message?.take(200), browserShares[key] == entry.url())
+        }
+    } catch (_: Exception) { null }
 
     /**
      * O219: add one tracker, as a new last tier, to one exact transfer. Refused for a private torrent
@@ -5673,7 +5841,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     val info = if (owner == null) null else handle.torrentFile()?.takeIf { it.isValid && status.hasMetadata() }
                     io.github.gamesbyian.chunks.seeding.SeedingController.Facts(
                         owner ?: "pending:" + row.nativeReviewToken, status.addedTime(),
-                        info?.let { handle.trackers().map { t -> t.url() } }, info?.isPrivate)
+                        info?.let { handle.trackers().map { t -> t.url() }.filter(::nativeTrackerUrlAdmitted) }, info?.isPrivate)
                 }
             }
         }
@@ -7961,8 +8129,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * signalling WebRTC data channels over DTLS). The shipped library is now
      * the pinned OpenSSL 3.5.10 rebuild (#2660), but WebTorrent peers remain
      * unreviewed attack surface and are not what Chunks reviews and shows at
-     * Add. Remove only with an owner decision to support WebTorrent peers
-     * (O108) and its own qualification.
+     * Add. The one exception is a person's explicit, session-only
+     * [startBrowserSharing] (O108); Add, magnet, resume and repair stay here.
      */
     internal fun nativeTrackerUrlAdmitted(url: String): Boolean =
         url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&
