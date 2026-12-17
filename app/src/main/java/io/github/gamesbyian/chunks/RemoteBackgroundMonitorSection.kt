@@ -45,6 +45,7 @@ internal fun RemoteBackgroundMonitorSection() {
     val permission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { refresh++ }
     var confirming by remember { mutableStateOf<MonitorRow?>(null) }
+    var automating by remember { mutableStateOf<MonitorRow?>(null) }
     var notice by remember { mutableStateOf("") }
     LaunchedEffect(refresh) {
         view = withContext(Dispatchers.IO) {
@@ -77,6 +78,13 @@ internal fun RemoteBackgroundMonitorSection() {
             refresh++
         }
     }
+    fun setAutomation(row: MonitorRow, on: Boolean) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setAutomation(row.id, on) }) ""
+                else "Could not save the background automation choice."
+            refresh++
+        }
+    }
     fun enable(row: MonitorRow) {
         if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -88,8 +96,8 @@ internal fun RemoteBackgroundMonitorSection() {
         Text("Background monitoring", style = MaterialTheme.typography.titleSmall)
         Text("Off by default. Android checks a chosen client about every 30 minutes when a network is available, and " +
             "may delay or skip checks to save battery. A check only reads the transfer list and notifies you of finished " +
-            "transfers and new errors. It never changes a transfer, and automatic intake and handoffs still run only " +
-            "while Chunks is open.", style = MaterialTheme.typography.bodySmall)
+            "transfers and new errors. It never changes a transfer unless you also allow automatic intake and handoffs " +
+            "for that client in the background.", style = MaterialTheme.typography.bodySmall)
         if (!current.readable) {
             Text("Chunks cannot read its background monitoring choices, so no client is checked.",
                 color = MaterialTheme.colorScheme.error)
@@ -126,9 +134,27 @@ internal fun RemoteBackgroundMonitorSection() {
                 if (entry.problem != null && entry.lastSuccessMillis > 0)
                     Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
                         style = MaterialTheme.typography.bodySmall)
+                if (row.binding != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
+                        if (it) automating = row else setAutomation(row, false)
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Also run automatic intake and handoffs in the background", Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium)
+                    Switch(entry.automation, onCheckedChange = null)
+                }
             }
         }
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
+    }
+    automating?.let { row ->
+        AlertDialog(onDismissRequest = { automating = null },
+            title = { Text("Run automation for ${row.label} in the background?") },
+            text = { Text("During background checks, feed intake rules for this client can add transfers, and completion " +
+                "handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. Each still needs its own " +
+                "rule and consents, sends each item at most once and never resends an unconfirmed one. A transfer lock, a " +
+                "changed login or turning this off stops it.") },
+            confirmButton = { TextButton(onClick = { automating = null; setAutomation(row, true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { automating = null }) { Text("Cancel") } })
     }
     confirming?.let { row ->
         AlertDialog(onDismissRequest = { confirming = null },

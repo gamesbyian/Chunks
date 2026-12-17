@@ -103,25 +103,32 @@ internal suspend fun runProtocolPolicyLoop(
                     // O027: automatic feed intake for this exact saved client, only when separately enabled.
                     if (expected != null && intakeJobs[profile.id]?.isActive != true) {
                         intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
+                            // A background check already running this client's automation finishes first.
+                            val gate = AutomationGate.forProfile(profile.id)
+                            if (!gate.tryLock()) return@launch
                             try {
-                                io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, ownerCurrent) {
-                                    intakeClients.getOrPut(profile.id) { factory() }
+                                try {
+                                    io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // Unreachable or refused: the rule's next due time decides the retry.
                                 }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                // Unreachable or refused: the rule's next due time decides the retry.
-                            }
-                            // O093: opt-in completion handoff to a media manager for this exact saved client.
-                            try {
-                                io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
-                                    io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                                    intakeClients.getOrPut(profile.id) { factory() }.client
+                                // O093: opt-in completion handoff to a media manager for this exact saved client.
+                                try {
+                                    io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }.client
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // Unreachable client or manager: the next check tries again.
                                 }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                // Unreachable client or manager: the next check tries again.
+                            } finally {
+                                gate.unlock()
                             }
                         }
                     }

@@ -125,6 +125,63 @@ class RemoteBackgroundMonitorTest {
         assertTrue(RemoteBackgroundMonitor.Store(context).reset())
     }
 
+    @Test fun backgroundAutomationRunsOnlyWithItsOwnConsentAndStopsWhenThatConsentEnds() {
+        val client = Client()
+        val calls = mutableListOf<String>()
+        var revokeDuring = false
+        fun go() = runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { locked },
+                shown = { false }, notify = {}, automate = { p, _, owner ->
+                    calls += p.id
+                    if (revokeDuring) RemoteBackgroundMonitor.Store(context).setAutomation(p.id, false)
+                    assertEquals(!revokeDuring, owner())
+                    // A write under the fence is refused once the consent is gone.
+                    if (revokeDuring) try {
+                        io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence.check()
+                        fail("fence must refuse")
+                    } catch (_: kotlinx.coroutines.CancellationException) { calls += "fenced" }
+                })
+        }
+        assertTrue(RemoteBackgroundMonitor.Store(context).set(profile.id, CompletionHandoff.clientBinding(profile)))
+        go()
+        assertTrue(calls.isEmpty())
+        assertFalse(RemoteBackgroundMonitor.Store(context).setAutomation("unknown", true))
+        assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(profile.id, true))
+        go()
+        assertEquals(listOf(profile.id), calls)
+        locked = true
+        go()
+        assertEquals(1, calls.size)
+        locked = false
+        revokeDuring = true
+        go()
+        assertEquals(listOf(profile.id, profile.id, "fenced"), calls)
+        assertFalse(entry().automation)
+        go()
+        assertEquals(3, calls.size)
+        assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(profile.id, true))
+        revokeDuring = false
+        // The foreground pass for this client holds the gate: the background never overlaps it.
+        val gate = AutomationGate.forProfile(profile.id)
+        assertTrue(gate.tryLock())
+        go()
+        gate.unlock()
+        assertEquals(3, calls.size)
+        // A saved client edited during the pass is not automated with the old reading.
+        runBlocking {
+            var reads = 0
+            RemoteBackgroundMonitor.runOnce(context, profiles = { if (reads++ == 0) saved else saved.map { it.copy(label = "edited") } },
+                clientFor = { client }, locked = { false }, shown = { false }, notify = {}, automate = { p, _, _ -> calls += p.id })
+        }
+        assertEquals(3, calls.size)
+        // An observation saved after the switch changed keeps the switch as the person left it.
+        val before = entry()
+        assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(profile.id, false))
+        assertTrue(RemoteBackgroundMonitor.Store(context).update(before, before.copy(summary = "later")))
+        assertEquals("later", entry().summary)
+        assertFalse(entry().automation)
+    }
+
     @Test fun theJobIsScheduledOnlyWhileAClientIsEnabledAndSurvivesARestart() {
         val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
         assertTrue(RemoteBackgroundMonitor.sync(context))
