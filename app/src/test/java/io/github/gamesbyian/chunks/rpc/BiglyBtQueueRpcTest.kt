@@ -235,7 +235,7 @@ class BiglyBtQueueRpcTest {
                 val session = client.session()
                 assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
                     else setOf(ClientCapability.START_STOP), session.capabilities)
-                assertTrue(ClientFilePriority.SKIP !in session.filePriorities)
+                assertTrue(ClientFilePriority.SKIP in session.filePriorities)
                 if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))
                 val result = ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
                 assertTrue(result is ClientOperationOutcome.Verified)
@@ -301,9 +301,13 @@ class BiglyBtQueueRpcTest {
         val snapshot = rpc.transfers()
         val job = snapshot.jobs.first()
         for (invalid in listOf(job.copy(nativeState = 65), job.copy(nativeState = null), job.copy(forced = true),
-                job.copy(hasError = true), job.copy(selectedBytes = 50), job.copy(selectedCompletedBytes = 100))) {
+                job.copy(hasError = true), job.copy(selectedBytes = 0), job.copy(selectedCompletedBytes = 100))) {
             assertTrue(!snapshot.copy(jobs = listOf(invalid)).permitsLifecycle(invalid))
         }
+        val partial = job.copy(selectedBytes = 50)
+        val partialRoster = snapshot.copy(jobs = listOf(partial))
+        assertTrue(partialRoster.permitsLifecycle(partial) && partialRoster.permitsSelection(partial))
+        assertTrue(!partialRoster.permitsRemoval(partial))
         val ops = ClientOperations(BiglyBtLifecycleClient(rpc.Reports(snapshot), job))
         assertTrue(ops.setStarted("a".repeat(40), true) is ClientOperationOutcome.Refused)
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
@@ -316,7 +320,45 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
-    @Test fun priorityEditChecksUntouchedFilesAndNeverSendsSkipOrReplaysALostReply() = runBlocking {
+    @Test fun skipUsesOnlyTheKeepBytesKeyReadsBackAndKeepsOneFileWanted() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val snapshot = rpc.transfers()
+        val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+        val ops = ClientOperations(client, readbackDelayMillis = 0)
+        val hash = "a".repeat(40)
+        val review = ops.files(hash)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            val skipAll = mapOf(0 to ClientFilePriority.SKIP, 1 to ClientFilePriority.SKIP)
+            assertTrue(ops.setReviewedFilePriorities(hash, review, skipAll) is ClientOperationOutcome.Refused)
+            fixture.completed = 1
+            assertTrue(ops.setReviewedFilePriorities(hash, ops.files(hash), mapOf(1 to ClientFilePriority.SKIP))
+                is ClientOperationOutcome.Refused)
+            fixture.completed = 0
+            assertTrue(fixture.writes.isEmpty())
+            assertTrue(ops.setReviewedFilePriorities(hash, review, mapOf(1 to ClientFilePriority.SKIP))
+                is ClientOperationOutcome.Verified)
+            assertEquals(listOf(true, false), fixture.wanted)
+            val skipped = ops.files(hash)
+            assertEquals(ClientFilePriority.SKIP, skipped[1].priority)
+            // A later review of the skipped file adds it back with an explicit band.
+            assertTrue(ops.setReviewedFilePriorities(hash, skipped, mapOf(1 to ClientFilePriority.HIGH))
+                is ClientOperationOutcome.Verified)
+            assertEquals(listOf(true, true), fixture.wanted)
+            assertEquals(listOf(0, 1), fixture.bands)
+            // A stale review of the old selection cannot write.
+            assertTrue(ops.setReviewedFilePriorities(hash, skipped, mapOf(0 to ClientFilePriority.LOW))
+                is ClientOperationOutcome.Refused)
+            assertEquals(2, fixture.writes.size)
+            // An acknowledged write that BiglyBT ignores is never called verified.
+            fixture.ignoreSelection = true
+            assertTrue(ops.setReviewedFilePriorities(hash, ops.files(hash), mapOf(0 to ClientFilePriority.SKIP))
+                is ClientOperationOutcome.Pending)
+            assertEquals(3, fixture.writes.size)
+        }
+    }
+
+    @Test fun priorityEditChecksUntouchedFilesAndNeverReplaysALostReply() = runBlocking {
         for (lost in listOf(true, false)) {
             val fixture = Fixture(lostAcknowledgement = lost)
             val rpc = fixture.client()
@@ -328,8 +370,6 @@ class BiglyBtQueueRpcTest {
             val change = mapOf(1 to ClientFilePriority.HIGH)
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
                 assertTrue(ops.setFilePriorities(hash, change) is ClientOperationOutcome.Refused)
-                assertTrue(ops.setReviewedFilePriorities(hash, review, mapOf(1 to ClientFilePriority.SKIP))
-                    is ClientOperationOutcome.Refused)
                 fixture.bands[0] = -1
                 assertTrue(ops.setReviewedFilePriorities(hash, review, change) is ClientOperationOutcome.Refused)
                 fixture.bands[0] = 0
@@ -411,6 +451,9 @@ class BiglyBtQueueRpcTest {
         var registrationTime = 1L
         var ignoreLifecycle = false
         val bands = mutableListOf(0, 0)
+        val wanted = mutableListOf(true, true)
+        var ignoreSelection = false
+        var completed = 0
 
         fun client() = BiglyBtRpc(RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral"),
             TransmissionReadOnlyRpc.Wire { request ->
@@ -457,10 +500,11 @@ class BiglyBtQueueRpcTest {
                         }
                         if (ids != null && args.getJSONArray("fields").toString().contains("fileStats")) {
                             rows.single().put("files", JSONArray(bands.indices.map {
-                                JSONObject().put("name", "file$it").put("length", 50).put("bytesCompleted", 0)
+                                JSONObject().put("name", "file$it").put("length", 50).put("bytesCompleted", if (it == 1) completed else 0)
                             })).put("fileStats", JSONArray(bands.map {
-                                JSONObject().put("wanted", true).put("priority", it).put("bytesCompleted", 0)
-                            })).put("wanted", JSONArray(listOf(true, true))).put("priorities", JSONArray(bands))
+                                JSONObject().put("priority", it)
+                            }.mapIndexed { index, stat -> stat.put("bytesCompleted", if (index == 1) completed else 0) }.mapIndexed { index, stat -> stat.put("wanted", wanted[index]) }))
+                                .put("wanted", JSONArray(wanted)).put("priorities", JSONArray(bands))
                         }
                         rows.firstOrNull { it.getLong("id") == 66L }?.let(alterSibling)
                         if (started) rows.first().put("status", 4).put("status.biglybt", 50)
@@ -478,11 +522,18 @@ class BiglyBtQueueRpcTest {
                         reply(tag, JSONObject().put("torrent-duplicate", JSONObject().put("id", 1)))
                     }
                     method == "torrent-set" -> {
-                        assertEquals(2, args.length())
                         assertEquals("[65]", args.getJSONArray("ids").toString())
-                        assertEquals("[1]", args.getJSONArray("priority-high").toString())
+                        assertTrue(!args.has("files-unwanted") && !args.has("files-delete"))
                         writes += method to 65L
-                        bands[1] = 1
+                        fun indices(key: String) = args.optJSONArray(key)?.let { list ->
+                            List(list.length()) { list.getInt(it) } } ?: emptyList()
+                        if (!ignoreSelection) {
+                            indices("files-dnd").forEach { wanted[it] = false }
+                            indices("files-wanted").forEach { wanted[it] = true }
+                        }
+                        listOf("priority-low" to -1, "priority-normal" to 0, "priority-high" to 1).forEach { (key, level) ->
+                            indices(key).forEach { bands[it] = level }
+                        }
                         if (lostAcknowledgement) throw IOException("Lost priority reply")
                         reply(tag, JSONObject())
                     }
@@ -535,9 +586,10 @@ class BiglyBtQueueRpcTest {
             put("error", 0)
             put("isForced", false)
             put("status.biglybt", 70)
+            val selected = if (letter == 'A') 50L * wanted.count { it } else 100L
             put("totalSize", 100)
-            put("sizeWhenDone", 100)
-            put("leftUntilDone", 100)
+            put("sizeWhenDone", selected)
+            put("leftUntilDone", selected)
             put("downloadedEver", 0)
             put("uploadedEver", 0)
         }
