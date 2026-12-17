@@ -278,6 +278,12 @@ data class LocalTrackerEntry(
 )
 
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
+/** O217: result of entering or leaving native share mode for one exact stopped transfer. */
+enum class LocalShareModeOutcome { ENTERED, EXITED, CLEARED, NOT_FOUND, NOT_STOPPED, CHANGED, NO_RECORD, UNAVAILABLE, UNCERTAIN }
+
+/** O217: [live] native flag; [recorded] original choices on record; [durable] the engine can record them. */
+data class LocalShareModeStatus(val live: Boolean, val recorded: Boolean, val durable: Boolean)
+
 /** O108: result of starting or stopping browser (WebTorrent) sharing for one transfer. */
 enum class LocalBrowserShareOutcome {
     STARTED, STOPPED, INVALID_ADDRESS, NETWORK_PROTECTED, NOT_FOUND, CHANGED, NOT_RUNNING, PRIVATE, NO_V1,
@@ -2994,6 +3000,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) {
                 if (checkedPayloadReservations.isRebinding(key))
                     return LocalMovedFolderRebind.Refused(unconfirmed)
+                handles[key]?.takeIf { it.isValid && shareModeHeld(key, it) }?.let {
+                    return LocalMovedFolderRebind.Refused("Leave share mode before changing this transfer's folder")
+                }
                 val layout = try { movedFolderLayout(key) } catch (_: Exception) { null }
                     ?: return LocalMovedFolderRebind.Refused("The transfer is not stopped with known files")
                 val (original, entries, token) = layout
@@ -3242,6 +3251,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
                     ?: return LocalOriginalRemoval.Refused("The transfer is no longer listed")
+                // O217: share mode sets every priority to skip; those files were not skipped by the person.
+                if (shareModeHeld(key, handle))
+                    return LocalOriginalRemoval.Refused("Leave share mode first. Its file choices are temporary")
                 if (reboundRegistration(copy.candidate) == null)
                     return LocalOriginalRemoval.Refused("The transfer registration changed during its check")
                 val now = runCatching { File(handle.savePath()).canonicalFile }.getOrNull()
@@ -3335,6 +3347,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
                     ?: return LocalOriginalRemoval.Refused("The transfer is no longer listed")
+                // O217: share mode sets every priority to skip; those files were not skipped by the person.
+                if (shareModeHeld(key, handle))
+                    return LocalOriginalRemoval.Refused("Leave share mode first. Its file choices are temporary")
                 val native = try {
                     readNativeFilePriorities(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
                 } catch (_: Exception) { null } ?: return LocalOriginalRemoval.Refused("The transfer's files cannot be confirmed")
@@ -5390,7 +5405,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // libtorrent can export their partfile pieces on re-selection.
                 if (LocalPayloadCollisionSurvey.inspect(File(candidate.savePath()),
                         before.files.map { it.path }) is LocalPayloadCollisionSurvey.Result.Unknown ||
-                    checkedPriorityMutationProblem(key, candidate) != null)
+                    checkedPriorityMutationProblem(key, candidate) != null || shareModeHeld(key, candidate))
                     return LocalFileBatchOutcome.STALE_REVIEW
 
                 for ((index, priority) in desired) {
@@ -5511,6 +5526,164 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return if (durable) LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
     }
 
+    /** O217: original file choices recorded before share mode; null without an engine state directory. */
+    private val shareModeRecords: LocalShareModeRecords? = config.stateDirectory?.let {
+        LocalShareModeRecords(File(it.parentFile ?: it, it.name + "-share-mode"))
+    }
+
+    /** O217: share mode is set or a pre-entry record exists; file priorities then stay unchanged. */
+    private fun shareModeHeld(key: String, handle: TorrentHandle): Boolean = try {
+        val records = shareModeRecords
+        val present = records != null && key in records.keys()
+        val record = if (present) records?.read(key) else null
+        // A record for an earlier registration of the same torrent (removed, then added again) is stale.
+        (present && (record == null || record.added == handle.status(TorrentHandle.QUERY_NAME).addedTime())) ||
+            handle.status(TorrentHandle.QUERY_NAME).flags().and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()
+    } catch (_: Exception) { true }
+
+    /** The record for this exact native registration (same libtorrent added time), or null. */
+    private fun currentShareRecord(key: String, handle: TorrentHandle): LocalShareModeRecords.Record? =
+        shareModeRecords?.read(key)?.takeIf { it.added == handle.status(TorrentHandle.QUERY_NAME).addedTime() }
+
+    /** O217: native share flag (fresh) and whether the original choices are recorded; null when unknown. */
+    internal fun shareMode(infoHash: String): LocalShareModeStatus? = try {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            val live = handle.status(TorrentHandle.QUERY_NAME).flags().and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()
+            LocalShareModeStatus(live, currentShareRecord(key, handle) != null, shareModeRecords != null)
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O217: put one exact stopped transfer into native share mode. Its every file priority, full
+     * identity and Place are first written durably; only then is the flag set, read back fresh and
+     * confirmed in the exact saved resume data. libtorrent then ignores the file choices and fetches
+     * only pieces it can pass on; the transfer may never complete. Refused while running, before
+     * metadata, during a folder change or when choices cannot be recorded.
+     */
+    internal fun enterShareMode(reviewed: LocalTransferStatus, readbackTimeoutMs: Long = 5_000L): LocalShareModeOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val records = shareModeRecords ?: return LocalShareModeOutcome.UNAVAILABLE
+        val key = reviewed.infoHash
+        val handle: TorrentHandle
+        val owner: SourceRegistration
+        try {
+            synchronized(this) {
+                handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalShareModeOutcome.NOT_FOUND
+                if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
+                if (!reviewed.metadataKnown || reviewed.identityUnresolved || reviewed.automaticallyManaged ||
+                    checkedPayloadReservations.isRebinding(key)) return LocalShareModeOutcome.CHANGED
+                if (shareModeHeld(key, handle)) return LocalShareModeOutcome.CHANGED
+                owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
+                if (owner.native.place != reviewed.savePath) return LocalShareModeOutcome.CHANGED
+                val priorities = handle.filePriorities().map { it.swig().toInt() }
+                val count = handle.torrentFile()?.files()?.numFiles() ?: return LocalShareModeOutcome.CHANGED
+                if (priorities.size != count) return LocalShareModeOutcome.CHANGED
+                val added = handle.status(TorrentHandle.QUERY_NAME).addedTime()
+                if (added <= 0L) return LocalShareModeOutcome.CHANGED
+                val record = LocalShareModeRecords.Record(owner.native.identity, owner.native.place, priorities, added)
+                if (!records.write(key, record)) return LocalShareModeOutcome.UNAVAILABLE
+                handle.setFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+            }
+        } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
+        if (!awaitShareFlag(key, handle, true, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
+        val saved = config.stateDirectory == null || saveAndVerifySources(handle, owner) {
+            it.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()
+        }
+        return if (saved) LocalShareModeOutcome.ENTERED else LocalShareModeOutcome.UNCERTAIN
+    }
+
+    /**
+     * O217: leave share mode for one exact stopped transfer: the recorded choices are applied, the
+     * flag is cleared, both read back fresh and in the exact saved resume data, and only then is the
+     * record removed. Safe to repeat after an interruption; refused without a matching record.
+     */
+    internal fun exitShareMode(reviewed: LocalTransferStatus, readbackTimeoutMs: Long = 5_000L): LocalShareModeOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val records = shareModeRecords ?: return LocalShareModeOutcome.UNAVAILABLE
+        val key = reviewed.infoHash
+        val handle: TorrentHandle
+        val owner: SourceRegistration
+        val record: LocalShareModeRecords.Record
+        try {
+            synchronized(this) {
+                handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalShareModeOutcome.NOT_FOUND
+                if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
+                if (checkedPayloadReservations.isRebinding(key)) return LocalShareModeOutcome.CHANGED
+                owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
+                record = currentShareRecord(key, handle) ?: return LocalShareModeOutcome.NO_RECORD
+                if (record.identity != owner.native.identity || record.place != owner.native.place ||
+                    record.priorities.size != handle.torrentFile()?.files()?.numFiles())
+                    return LocalShareModeOutcome.CHANGED
+                handle.unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+                handle.prioritizeFiles(record.priorities.map { Priority.fromSwig(it) }.toTypedArray())
+            }
+        } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
+        if (!awaitShareFlag(key, handle, false, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
+        fun restored(values: List<Int>?) = values == record.priorities
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (!restored(try { handle.filePriorities().map { it.swig().toInt() } } catch (_: Exception) { null })) {
+            if (System.nanoTime() >= deadline) return LocalShareModeOutcome.UNCERTAIN
+            Thread.sleep(25)
+        }
+        val saved = config.stateDirectory == null || saveAndVerifySources(handle, owner) { params ->
+            !params.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero() &&
+                restored(params.filePriorities()?.map { it.swig().toInt() })
+        }
+        if (!saved) return LocalShareModeOutcome.UNCERTAIN
+        return if (records.delete(key)) LocalShareModeOutcome.EXITED else LocalShareModeOutcome.UNCERTAIN
+    }
+
+    /**
+     * O217: turn off share mode that has no record of earlier choices (set outside Chunks or before
+     * records existed). The flag is cleared and confirmed live and saved; file choices stay as they
+     * are now, for the person to review. Refused when a current record exists: use [exitShareMode].
+     */
+    internal fun clearUnrecordedShareMode(reviewed: LocalTransferStatus, readbackTimeoutMs: Long = 5_000L): LocalShareModeOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = reviewed.infoHash
+        val handle: TorrentHandle
+        val owner: SourceRegistration
+        try {
+            synchronized(this) {
+                handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalShareModeOutcome.NOT_FOUND
+                if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
+                owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
+                val records = shareModeRecords
+                if (records != null && key in records.keys() && (records.read(key) == null || currentShareRecord(key, handle) != null))
+                    return LocalShareModeOutcome.CHANGED
+                handle.unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+            }
+        } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
+        if (!awaitShareFlag(key, handle, false, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
+        val saved = config.stateDirectory == null || saveAndVerifySources(handle, owner) {
+            !it.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()
+        }
+        if (!saved) return LocalShareModeOutcome.UNCERTAIN
+        // A stale record from an earlier registration no longer applies to anything.
+        synchronized(this) {
+            shareModeRecords?.takeIf { key in it.keys() && it.read(key) != null && currentShareRecord(key, handle) == null }
+                ?.delete(key)
+        }
+        return LocalShareModeOutcome.CLEARED
+    }
+
+    private fun awaitShareFlag(key: String, handle: TorrentHandle, on: Boolean, timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            val now = try {
+                synchronized(this) {
+                    handle.takeIf { handles[key] === it && it.isValid }?.status(TorrentHandle.QUERY_NAME)?.flags()
+                        ?.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE)?.non_zero()
+                }
+            } catch (_: Exception) { null }
+            if (now == on) return true
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(25)
+        }
+    }
+
     internal fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean): LocalCommandOutcome =
         when (setFilesWantedBatch(infoHash, listOf(reviewed), wanted, checkpoint = true)) {
             LocalFileBatchOutcome.VERIFIED, LocalFileBatchOutcome.UNCHANGED -> LocalCommandOutcome.VERIFIED
@@ -5528,7 +5701,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             dispatched = handle
             val files = handle.torrentFile()?.files() ?: return LocalCommandOutcome.NOT_FOUND
             require(index in 0 until files.numFiles() && !files.padFileAt(index)) { "No such file" }
-            if (checkedPayloadReservations.isRebinding(key) ||
+            if (checkedPayloadReservations.isRebinding(key) || shareModeHeld(key, handle) ||
                 (wanted && checkedPriorityMutationProblem(key, handle) != null))
                 return LocalCommandOutcome.REFUSED
             handle.filePriority(index, if (wanted) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE)
@@ -5578,6 +5751,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
                 checkedPayloadReservations.isRebinding(key)) return stale
             if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
+            if (shareModeHeld(key, handle)) return stale
             if (changes.values.any { it != 0 } && checkedPriorityMutationProblem(key, handle) != null) return stale
             desired = current.values.copyOf()
             for ((index, value) in changes) desired[index] = when (value) {
@@ -5641,7 +5815,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalFileBatchOutcome.STALE_REVIEW
             if (actual.priority == requestedPriority)
                 return LocalFileBatchOutcome.UNCHANGED
-            if (checkedPriorityMutationProblem(key, handle) != null)
+            if (checkedPriorityMutationProblem(key, handle) != null || shareModeHeld(key, handle))
                 return LocalFileBatchOutcome.STALE_REVIEW
             dispatched = handle
             val priority = when (requestedPriority) {
@@ -5778,7 +5952,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Finish in Order is an independent native filePriority writer.
             // Recheck destination path containment before priority-driven writes;
             // a completed read-only planner is not authorization to escape it.
-            if (checkedPriorityMutationProblem(key, handle) != null)
+            if (checkedPriorityMutationProblem(key, handle) != null || shareModeHeld(key, handle))
                 return LocalFileBatchOutcome.STALE_REVIEW
             submitted = handle
             owner = fileRegistration(key, handle)
@@ -6281,7 +6455,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         fresh.sizeBytes != change.reviewed.sizeBytes ||
                         fresh.priority != change.reviewed.priority
                 }) return LocalFileBatchOutcome.STALE_REVIEW
-            if (checkedPriorityMutationProblem(key, handle) != null)
+            if (checkedPriorityMutationProblem(key, handle) != null || shareModeHeld(key, handle))
                 return LocalFileBatchOutcome.STALE_REVIEW
             try {
                 val values = if (checkpoint) reviewedPriorities(key, handle, owner)
@@ -6340,7 +6514,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             selected = plan.indicesToChange
             if (selected.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
-            if (checkedPayloadReservations.isRebinding(key) ||
+            if (checkedPayloadReservations.isRebinding(key) || shareModeHeld(key, handle) ||
                 (wanted && checkedPriorityMutationProblem(key, handle) != null))
                 return LocalFileBatchOutcome.STALE_REVIEW
             dispatched = handle
@@ -7210,7 +7384,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (status.stopped || status.nativeReviewToken != demand.token || status.error != null) return null
             val binding = demand.binding
             if (status.savePath != binding.place || status.verifiedV2Identity != binding.definition?.identity ||
-                binding.token != demand.token || handle.filePriority(binding.file.index) == Priority.IGNORE) return null
+                binding.token != demand.token || handle.filePriority(binding.file.index) == Priority.IGNORE ||
+                shareModeHeld(demand.key, handle)) return null
             val count = handle.torrentFile()?.numPieces() ?: return null
             // A seek moves the demand: pieces this reader hurried for an earlier read and no longer needs get their
             // deadline reset and their priority back (unless another open preview still holds them), so an old
