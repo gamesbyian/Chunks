@@ -28,16 +28,22 @@ internal object FeedAutoIntake {
     const val MAX_JOURNAL = 200
     private const val STOPPED = "Automatic intake stopped before sending"
     private val TRANSIENT_REFUSALS = setOf("Client session unavailable", "Could not verify the client first")
-    /** Answers that say the file itself is not addable. Any other refusal (sign-in, site busy, offline) is retried later. */
-    private val FINAL_DOWNLOADS = with(io.github.gamesbyian.chunks.TorrentLinkResult) {
-        setOf(NOT_FOUND, NOT_TORRENT, WEB_PAGE, TOO_LARGE, LOCAL_NETWORK, DOWNGRADE, TOO_MANY_REDIRECTS)
+    /**
+     * Refusals worth another try at the next check: the site or network was unavailable, the check stopped, or a saved
+     * sign-in the person can renew was expired or unreadable (those make no request). Anything else is final.
+     */
+    internal fun retryable(refusal: String, link: String): Boolean = with(io.github.gamesbyian.chunks.TorrentLinkResult) {
+        val host = try { java.net.URI(link).host.orEmpty() } catch (_: Exception) { "" }
+        refusal in setOf(TIMEOUT, OFFLINE, BUSY, NO_HOST, PROXY, STOPPED) || refusal == signInExpired(host) ||
+            refusal == signInUnreadable(host)
     }
 
-    private suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkResult =
+    private suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean,
+                                         signIns: io.github.gamesbyian.chunks.DownloadSignInSource): io.github.gamesbyian.chunks.TorrentLinkResult =
         when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
             // Interrupted on cancellation; consent is rechecked before every request, redirects included.
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable -> kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                io.github.gamesbyian.chunks.TorrentLinkFetcher().fetch(check, proceed = proceed)
+                io.github.gamesbyian.chunks.TorrentLinkFetcher(signIns = signIns).fetch(check, proceed = proceed)
             }
             else -> io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.UNEXPECTED)
         }
@@ -57,7 +63,9 @@ internal object FeedAutoIntake {
         /** Null until the first successful check records the feed as it is. */
         val baseline: List<String>? = null,
         val nextDueMillis: Long = 0,
-        val failures: Int = 0
+        val failures: Int = 0,
+        /** Separately chosen: download .torrent links from the feed's own site, with any saved sign-in for it. */
+        val links: Boolean = false
     )
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
@@ -244,12 +252,12 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("links", r.links).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
-                baseline, o.getLong("due"), o.getInt("failures"))
+                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false))
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -280,7 +288,9 @@ internal object FeedAutoIntake {
         private val fetch: (FeedSubscription, DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch,
         private val clock: () -> Long = System::currentTimeMillis,
         /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
-        private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = ::fetchTorrentLink
+        private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = { link, proceed ->
+            fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
+        }
     ) {
         /** One pass for [profileId]. Returns the number of Add requests sent. */
         suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
@@ -337,7 +347,7 @@ internal object FeedAutoIntake {
             for ((index, entry) in entries.withIndex()) {
                 val digest = digests[index]
                 if (digest in known) continue
-                val exact = exactV1(entry) ?: exactV1Link(entry)?.takeIf { sameSite(it.second, sub.url) }
+                val exact = exactV1(entry) ?: exactV1Link(entry)?.takeIf { rule.links && sameSite(it.second, sub.url) }
                 if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
                 val hash = exact.first
                 val key = recordKey(rule.feedId, hash)
@@ -357,7 +367,7 @@ internal object FeedAutoIntake {
                     if (bytes == null) {
                         // A file that is not exactly this v1 torrent, or a final refusal, is left alone for good.
                         val refusal = (fetched as? io.github.gamesbyian.chunks.TorrentLinkResult.Refused)?.message
-                        if (refusal != null && refusal !in FINAL_DOWNLOADS) deferred += digest
+                        if (refusal != null && retryable(refusal, exact.second)) deferred += digest
                         continue
                     }
                     ClientAddSource.TorrentFile(bytes)
@@ -429,7 +439,10 @@ internal object FeedAutoIntake {
         val gate = DiscoveryRuntime.gate(context)
         val sources = DiscoveryRuntime.sources(context)
         val fetcher = DiscoveryFeedFetcher(gate)
+        // The saved sign-ins are read from storage here, so a background process without the app open uses them too.
+        val signIns = io.github.gamesbyian.chunks.DownloadSignInStore(context)
         return Runner(Store(context), gate, { sources.list() }, { DiscoverySavedFilterStore(context).list() },
-            { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) })
+            { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) },
+            fetchLink = { link, proceed -> fetchTorrentLink(link, proceed, signIns) })
     }
 }

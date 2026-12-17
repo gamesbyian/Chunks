@@ -31,7 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?)
+private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?,
+                         val automatable: Boolean = false)
 
 private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
 
@@ -54,7 +55,8 @@ internal fun RemoteBackgroundMonitorSection() {
             RemoteBackgroundMonitor.sync(context)
             val saved = try {
                 RememberedRemoteProtocolProfiles(context).list().filter(RemoteBackgroundMonitor::eligible).map { p ->
-                    MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id })
+                    MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id },
+                        RemoteBackgroundMonitor.automatable(p))
                 }
             } catch (_: Exception) { emptyList() }
             // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
@@ -134,7 +136,7 @@ internal fun RemoteBackgroundMonitorSection() {
                 if (entry.problem != null && entry.lastSuccessMillis > 0)
                     Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
                         style = MaterialTheme.typography.bodySmall)
-                if (row.binding != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                if (row.binding != null && row.automatable) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
                         if (it) automating = row else setAutomation(row, false)
                     }, verticalAlignment = Alignment.CenterVertically) {

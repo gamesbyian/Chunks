@@ -74,7 +74,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         Text("Automatic intake", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text("Add new matching feed items to a saved client without opening Add. Checks run about hourly, only while " +
             "Chunks is open and that client is connected, or in background checks you allow for that client. The first check records the feed without adding anything. " +
-            "Only items with one exact v1 magnet, or an HTTPS .torrent link whose file matches the feed's v1 hash, are added, each once.", style = MaterialTheme.typography.bodySmall)
+            "Only items with one exact v1 magnet, or, where a rule allows it, an HTTPS .torrent link whose file matches the " +
+            "feed's v1 hash, are added, each once.", style = MaterialTheme.typography.bodySmall)
         SwitchRow("Allow automatic intake", settings.automaticIntake) { on ->
             if (on) confirmIntake = true
             else save({ gate.setAutomaticIntake(false) }, "Could not save. Automatic intake is off for now.")
@@ -93,8 +94,9 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     current.rules[feed.id] != null && rule == null -> "Paused: this feed changed. Set it up again."
                     rule == null -> "Off"
                     client == null -> "Paused: its client is no longer saved."
-                    rule.baseline == null -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + " · first check pending"
-                    else -> "On · $client · " + (if (rule.start) "Start" else "Stopped")
+                    rule.baseline == null -> "On · $client · " + (if (rule.start) "Start" else "Stopped") +
+                        (if (rule.links) " · links" else "") + " · first check pending"
+                    else -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + (if (rule.links) " · links" else "")
                 }, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
@@ -171,6 +173,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }
+    var links by remember(feed) { mutableStateOf(existing?.links ?: false) }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Automatic intake from ${feed.label}") },
         text = {
@@ -198,6 +201,12 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Checkbox(start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
                 }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(links, onCheckedChange = null)
+                    Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
+                        "The file is added only if it is a v1 torrent with the hash the feed states.")
+                }
                 Text("The client's default folder is used. Saving starts again from the feed as it is now.")
             }
         },
@@ -207,7 +216,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
             TextButton(enabled = chosenFilter != null && chosenClient != null, onClick = {
                 if (chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start))
+                    chosenClient, start, links = links))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })

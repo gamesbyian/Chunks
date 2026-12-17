@@ -144,6 +144,16 @@ class FeedAutoIntakeTest {
         entries = emptyList()
         run()
         later()
+        // Without the rule's own link choice nothing is downloaded.
+        entries = listOf(link(1, "https://feeds.example/good.torrent", goodHash))
+        assertEquals(0, run())
+        assertTrue(downloads.isEmpty())
+        val rule = store.rules().getValue(feed.id)
+        assertTrue(store.setRule(rule.copy(links = true, baseline = null), feed.id))
+        entries = emptyList()
+        run()
+        assertTrue(store.rules().getValue(feed.id).links)
+        later()
         entries = listOf(link(1, "https://feeds.example/good.torrent", goodHash),
             // The file's hash differs from the feed's claim, the link is gone, no hash is stated: never added.
             link(2, "https://feeds.example/other.torrent", hash(77)),
@@ -174,6 +184,14 @@ class FeedAutoIntakeTest {
         assertEquals(0, run())
         assertEquals(6, downloads.size)
         assertTrue(downloads.none { it.contains("elsewhere") })
+        // A refused link or sign-in is final; only an unavailable site or a renewable sign-in is tried again.
+        val r = io.github.gamesbyian.chunks.TorrentLinkResult
+        val url = "https://feeds.example/x.torrent"
+        assertFalse(FeedAutoIntake.retryable(r.REFUSED, url))
+        assertFalse(FeedAutoIntake.retryable(r.signInRefused("feeds.example"), url))
+        assertFalse(FeedAutoIntake.retryable(r.UNEXPECTED, url))
+        assertTrue(FeedAutoIntake.retryable(r.signInExpired("feeds.example"), url))
+        assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
     @Test fun startNeedsBothConsentsAndTheCapLeavesTheRestForLater() {
