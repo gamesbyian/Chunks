@@ -40,7 +40,8 @@ internal sealed class MagnetDraftCheck {
         val displayName: String?,
         val trackerCount: Int,
         val normalized: String,
-        val convertedFromBase32: Boolean
+        val convertedFromBase32: Boolean,
+        val browserTrackerCount: Int = 0
     ) : MagnetDraftCheck()
 
     companion object {
@@ -118,7 +119,8 @@ internal sealed class MagnetDraftCheck {
                 displayName = name,
                 trackerCount = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerCount(normalized),
                 normalized = normalized,
-                convertedFromBase32 = converted
+                convertedFromBase32 = converted,
+                browserTrackerCount = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetBrowserTrackerCount(normalized)
             )
         }
 
@@ -190,6 +192,7 @@ internal fun MagnetDraftSummary(check: MagnetDraftCheck, modifier: Modifier = Mo
                 },
                 style = MaterialTheme.typography.bodySmall
             )
+            browserTrackerNotice(check.browserTrackerCount)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             TextButton(
                 onClick = { clipboard.copy(check.infoHash) },
                 modifier = Modifier.heightIn(min = 48.dp)
@@ -235,3 +238,11 @@ internal fun PasteMagnetButton(
         modifier = modifier.heightIn(min = 48.dp)
     ) { Text("Paste link") }
 }
+
+/**
+ * O212: honest copy for ws/wss (WebTorrent) trackers in a definition. The Local engine connects to
+ * ordinary BitTorrent peers only and never announces to them.
+ */
+internal fun browserTrackerNotice(count: Int): String? = if (count <= 0) null else
+    "Also lists $count browser (WebTorrent) ${if (count == 1) "tracker" else "trackers"}. This device's engine does not " +
+        "use them. To serve browsers after adding, open the running transfer in Details and choose Share with browsers."

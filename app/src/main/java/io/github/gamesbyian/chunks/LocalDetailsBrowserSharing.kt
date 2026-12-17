@@ -114,7 +114,7 @@ private fun BrowserSharingBody(
 internal const val BROWSER_SHARING_EXPLANATION =
     "Lets web browsers that use WebTorrent download this transfer from this device over WebRTC, found " +
         "through a signaling service you choose. The service and every browser that connects can see this " +
-        "device's IP address and which torrent it shares, and browsers can pass what they receive on to others. " +
+        "device's local network and public IP addresses and which torrent it shares, and browsers can pass what they receive on to others. " +
         "Not available for private torrents, or while a peer proxy, VPN required or anonymous mode is on. " +
         "It ends when you stop it or Chunks restarts, and is never added to a shared .torrent file."
 
@@ -140,6 +140,8 @@ internal fun browserSharingFeedback(outcome: LocalBrowserShareOutcome): String =
     LocalBrowserShareOutcome.NETWORK_PROTECTED ->
         "Not started. Browser connections would not use the peer proxy, VPN required or anonymous mode that is on."
     LocalBrowserShareOutcome.PRIVATE -> "Not started. A private torrent is shared only through its own trackers."
+    LocalBrowserShareOutcome.NEEDS_ALL_TIERS -> "Not started. This transfer already has trackers, so the signaling " +
+        "service is only contacted when Announce to every tier is on in Local tracker settings."
     LocalBrowserShareOutcome.NO_V1 -> "Not started. Browsers can only download torrents that have a v1 identity."
     LocalBrowserShareOutcome.NOT_RUNNING -> "Not started. Start this transfer and wait for its files first."
     LocalBrowserShareOutcome.NOT_FOUND -> "Not changed. This transfer is no longer in the local engine."

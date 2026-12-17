@@ -68,11 +68,13 @@ class LocalBrowserSharingEngineTest {
 
     private val payload = ByteArray(300_001).also { java.util.Random(7).nextBytes(it) }
 
-    private fun seeding(engine: LocalTorrentEngine, private: Boolean = false): Pair<LocalTransferStatus, ByteArray> {
+    private fun seeding(engine: LocalTorrentEngine, private: Boolean = false,
+                        tracker: String? = null): Pair<LocalTransferStatus, ByteArray> {
         val parent = temp.newFolder()
         val file = File(parent, "shared.bin").apply { writeBytes(payload) }
         val builder = TorrentBuilder().path(file).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
         if (private) builder.setPrivate(true)
+        if (tracker != null) builder.addTracker(tracker)
         val torrent = builder.generate().entry().bencode()
         val added = (engine.addStopped(torrent, parent) as LocalAddResult.AddedStopped).status
         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(added.infoHash).outcome)
@@ -82,9 +84,14 @@ class LocalBrowserSharingEngineTest {
 
     @Test fun aSharedTransferReachesAWebRtcPeerThroughWssSignalingAndStopsCleanly() {
         val signaling = SignalingService().also { closers += it }
+        // An ordinary tracker already answering in the first tier must not keep browsers away.
+        val ordinary = LoopbackTracker().also { closers += it }
         val seeder = engine()
         trustTestCertificate(seeder)
-        val (row, torrent) = seeding(seeder)
+        val (row, torrent) = seeding(seeder, tracker = ordinary.announceUrl)
+        waitFor(30_000, "ordinary announce") { ordinary.announces.get() >= 1 }
+        assertEquals(LocalBrowserShareOutcome.NEEDS_ALL_TIERS, seeder.startBrowserSharing(row, signaling.url))
+        assertTrue(seeder.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
         assertEquals(LocalBrowserShareOutcome.STARTED, seeder.startBrowserSharing(row, signaling.url))
         waitFor(30_000, "seeder announce") { signaling.announcers.isNotEmpty() }
 
@@ -116,7 +123,7 @@ class LocalBrowserSharingEngineTest {
 
         assertEquals(LocalBrowserShareOutcome.STOPPED, seeder.stopBrowserSharing(row.infoHash))
         assertNull(seeder.browserSharing(row.infoHash))
-        assertEquals(0, seeder.status(row.infoHash)?.trackers?.total ?: 0)
+        assertEquals(1, seeder.status(row.infoHash)?.trackers?.total)
     }
 
     @Test fun refusedAddressesPrivateTorrentsAndProtectedNetworks() {

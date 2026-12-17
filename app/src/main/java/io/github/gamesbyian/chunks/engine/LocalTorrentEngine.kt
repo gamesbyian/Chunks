@@ -280,7 +280,8 @@ data class LocalTrackerEntry(
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
 /** O108: result of starting or stopping browser (WebTorrent) sharing for one transfer. */
 enum class LocalBrowserShareOutcome {
-    STARTED, STOPPED, INVALID_ADDRESS, NETWORK_PROTECTED, NOT_FOUND, CHANGED, NOT_RUNNING, PRIVATE, NO_V1, UNCONFIRMED
+    STARTED, STOPPED, INVALID_ADDRESS, NETWORK_PROTECTED, NOT_FOUND, CHANGED, NOT_RUNNING, PRIVATE, NO_V1,
+    NEEDS_ALL_TIERS, UNCONFIRMED
 }
 
 /**
@@ -1594,11 +1595,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * requests made afterwards; peers already connected keep what they were told.
      */
     fun setAnonymousMode(on: Boolean): Boolean {
-        // O108: browser signaling would identify this device; end it before anonymous mode.
-        if (on && started && !endAllBrowserSharing()) return false
         try {
             synchronized(this) {
                 if (!started) return false
+                // O108: browser signaling would identify this device; end it before anonymous mode.
+                if (on && !endAllBrowserSharing()) return false
                 peerReview.invalidate()
                 session.applySettings(SettingsPack().apply {
                     setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
@@ -1709,7 +1710,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
         if (proxy != null && appliedRoute != null) return false
         // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
-        val browserEnded = proxy == null || endAllBrowserSharing()
+        if (proxy != null && !endAllBrowserSharing()) return false
         peerReview.invalidate()
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
@@ -1720,7 +1721,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
-        return proxyReadsBack(proxy) && transportStatus()?.verified == true && browserEnded
+        return proxyReadsBack(proxy) && transportStatus()?.verified == true
     }
 
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
@@ -1786,6 +1787,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val browserEnded = route == null || endAllBrowserSharing()
         peerReview.invalidate()
         session.applySettings(routePack(SettingsPack(), route))
+        if (!browserEnded) { holdRoute(); return false }
         if (route == null) {
             val s = session.settings()
             val cleared = s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == "" &&
@@ -1800,7 +1802,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Resume only to verify listening, and pause again at once if the route does not read back.
             session.resume()
         }
-        if (routeReadsBack(route, readbackTimeoutMs)) return browserEnded
+        if (routeReadsBack(route, readbackTimeoutMs)) return true
         holdRoute()
         return false
     }
@@ -4654,7 +4656,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return digest.digest().take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    /** O108: transfers this session announces to a browser signaling service; never persisted. */
+    /** O108: transfers this session announces to a browser signaling service; never restored at start. */
     private val browserShares = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** O108: connected WebRTC peers per transfer, from native connect and disconnect alerts. */
@@ -4706,6 +4708,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
                 if (current.any { !nativeTrackerUrlAdmitted(it.url()) } || current.size >= 50)
                     return LocalBrowserShareOutcome.CHANGED
+                // libtorrent skips later tiers once an earlier tracker works, unless every tier is announced.
+                if (current.isNotEmpty() && announcePolicy()?.allTiers != true)
+                    return LocalBrowserShareOutcome.NEEDS_ALL_TIERS
+                browserPeers.remove(key)
+                browserConnections.remove(key)
                 val tier = (current.maxOfOrNull { it.tier() } ?: -1) + 1
                 handle.addTracker(AnnounceEntry(address).also { it.tier(tier.toShort()) })
             }

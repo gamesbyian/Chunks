@@ -277,6 +277,7 @@ internal fun LocalAddReview(
                 style = MaterialTheme.typography.bodySmall)
             if (preview.trackerCount == 0) Text("This torrent lists no tracker, so peers can only be found through DHT (if turned on) or its web sources.",
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            browserTrackerNotice(preview.browserTrackerCount)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             OutlinedButton(onClick = onCancel, enabled = cancelEnabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel") }
         }
     }
