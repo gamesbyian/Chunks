@@ -947,7 +947,11 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(10001L, advanced[Aria2Limit.PEERS])
         assertTrue(edit.apply(advanced, Aria2Limit.SPLIT, 54) is SettingEditOutcome.Refused)
         assertEquals("0 bytes/s", Aria2Limit.PEER_SPEED.display(0))
-        assertEquals(defaults.map { it.key to if (it == Aria2Limit.MIN_SPLIT) "3145728" else "7" }, fixture.writes)
+        assertEquals(defaults.map { it.key to when (it) {
+            Aria2Limit.MIN_SPLIT -> "3145728"
+            Aria2Limit.SEED_RATIO -> "0.07"
+            else -> "7"
+        } }, fixture.writes)
     }
 
     @Test fun sharedOpenFileLimitRequiresIdleAndNeverChangesNewJobDefaults() = runBlocking {
@@ -966,6 +970,38 @@ class Aria2ReadOnlyRpcTest {
         assertTrue(edit.apply(before, field, 64) is SettingEditOutcome.Verified)
         assertEquals(20971520L, read.limits()[Aria2Limit.MIN_SPLIT])
         assertEquals(listOf("bt-max-open-files" to "64"), fixture.writes)
+    }
+
+    @Test fun seedingDefaultsUseExactDecimalTextAndSkipUnrepresentableReadings() = runBlocking {
+        val other = job("b123000000000001", "paused", false)
+            .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+        val fixture = Fixture(job(gid, "paused", true), other)
+        val options = JSONObject().put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0")
+            .put("max-overall-upload-limit", "0").put("seed-ratio", "1.0")
+        fixture.options = options
+        val read = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+        val edit = read.limitEditor { true }
+        val before = read.limits()
+        assertEquals(100L, before[Aria2Limit.SEED_RATIO])
+        // aria2 cannot unset seed-time, so an unreported value is never offered.
+        assertFalse(Aria2Limit.SEED_TIME in before.available)
+        assertTrue(edit.apply(before, Aria2Limit.SEED_TIME, 30) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(before, Aria2Limit.SEED_RATIO, 150) is SettingEditOutcome.Verified)
+        assertEquals("1.5", options.getString("seed-ratio"))
+        assertEquals(listOf("seed-ratio" to "1.5"), fixture.writes)
+        for ((raw, expected) in listOf("0.333" to null, "abc" to null, "01.5" to null, "2" to 200L, "0.0" to 0L)) {
+            options.put("seed-ratio", raw)
+            assertEquals(raw, expected, read.limits().takeIf { Aria2Limit.SEED_RATIO in it.available }?.get(Aria2Limit.SEED_RATIO))
+        }
+        for ((raw, expected) in listOf("30" to 30L, "1.5" to null, "0" to 0L)) {
+            options.put("seed-time", raw)
+            val limits = read.limits()
+            assertEquals(raw, expected, limits.takeIf { Aria2Limit.SEED_TIME in it.available }?.get(Aria2Limit.SEED_TIME))
+            assertEquals(5L, limits[Aria2Limit.CONCURRENT])
+        }
+        assertEquals("1", Aria2Limit.SEED_RATIO.wire(100))
+        assertEquals("0.05", Aria2Limit.SEED_RATIO.wire(5))
+        assertEquals(null, Aria2Limit.SEED_RATIO.parse("1.234"))
     }
 
     @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
