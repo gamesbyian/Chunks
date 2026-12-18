@@ -58,6 +58,7 @@ internal class DelugeClient(
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
         routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
+    override suspend fun trafficTotals() = routed { core.trafficTotals() }
     suspend fun queueLimitActivity(): DelugeQueueActivity? = routed {
         val first = core.queueLimitActivity()
         first.takeIf { it == core.queueLimitActivity() }
@@ -592,6 +593,17 @@ internal class DelugeClientCore(
         return DelugeQueueActivity.read(rows)
     }
 
+    /** The daemon's session payload counters; they restart with the daemon. */
+    override suspend fun trafficTotals(): ClientTrafficTotals? {
+        connect()
+        if ("core.get_session_status" !in daemonMethods.orEmpty()) return null
+        val result = call("core.get_session_status", JSONArray().put(JSONArray(listOf(DELUGE_PAYLOAD_DOWN, DELUGE_PAYLOAD_UP))))
+            as? JSONObject ?: return null
+        val down = exactWireInteger(result.opt(DELUGE_PAYLOAD_DOWN))?.takeIf { it >= 0 } ?: return null
+        val up = exactWireInteger(result.opt(DELUGE_PAYLOAD_UP))?.takeIf { it >= 0 } ?: return null
+        return ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.SESSION)
+    }
+
     /** The three active limits from one exact daemon config read (-1 = unlimited). */
     override suspend fun nativeQueue(): NativeQueue? {
         connect()
@@ -1057,3 +1069,6 @@ internal fun delugeLatestTrackerAnnounce(raw: Any?): LatestTrackerAnnounce? {
         else -> null
     }
 }
+
+private const val DELUGE_PAYLOAD_DOWN = "total_payload_download"
+private const val DELUGE_PAYLOAD_UP = "total_payload_upload"

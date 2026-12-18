@@ -29,6 +29,9 @@ internal interface TorrentClient {
     /** Fresh read of this authenticated client's global bandwidth configuration. */
     suspend fun nativeBandwidth(): NativeBandwidth? = null
 
+    /** O080: the client's own cumulative payload counters, or null when it reports none. Read-only. */
+    suspend fun trafficTotals(): ClientTrafficTotals? = null
+
     /** Fresh effective limits when the client cannot expose configured values separately. */
     suspend fun effectiveBandwidth(): EffectiveBandwidth? = null
 
@@ -596,3 +599,12 @@ internal data class ClientSeedingFacts(
  */
 internal fun trackerHostsOnly(urls: List<String>): List<String> =
     urls.asSequence().mapNotNull(io.github.gamesbyian.chunks.seeding.TrackerHosts::host).distinct().take(64).toList()
+
+/**
+ * Byte counters as one client reports them, in one read. [Scope.SESSION] counters restart when the client restarts;
+ * [Scope.ALL_TIME] counters persist across restarts. Never summed across clients.
+ */
+data class ClientTrafficTotals(val downloadedBytes: Long, val uploadedBytes: Long, val scope: Scope) {
+    enum class Scope { SESSION, ALL_TIME }
+    init { require(downloadedBytes >= 0 && uploadedBytes >= 0) }
+}

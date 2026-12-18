@@ -129,6 +129,14 @@ internal class QBittorrentClient(
      * The master queue switch and three active limits from the same exact, allowlisted
      * `app/preferences` read as the configured rates (-1 = unlimited). Nothing else is retained.
      */
+    /** qBittorrent's session payload counters from transfer/info; they restart with the client. */
+    override suspend fun trafficTotals(): ClientTrafficTotals? = optionalRead {
+        val info = ExactRpcJson.objectBody(request("GET", "transfer/info", maxResponseBytes = 4096))
+        val down = exactWireInteger(info.opt("dl_info_data"))?.takeIf { it >= 0 } ?: return@optionalRead null
+        val up = exactWireInteger(info.opt("up_info_data"))?.takeIf { it >= 0 } ?: return@optionalRead null
+        ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.SESSION)
+    }
+
     override suspend fun nativeQueue(): NativeQueue? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))

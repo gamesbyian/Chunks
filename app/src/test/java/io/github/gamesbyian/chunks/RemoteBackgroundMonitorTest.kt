@@ -32,6 +32,8 @@ class RemoteBackgroundMonitorTest {
         val listed = linkedMapOf<String, ClientTorrent>()
         var down = false
         var reads = 0
+        var totals: io.github.gamesbyian.chunks.rpc.ClientTrafficTotals? = null
+        override suspend fun trafficTotals() = totals
         override suspend fun session() = error("read-only")
         override suspend fun torrents(): List<ClientTorrent> { reads++; if (down) throw IOException("down"); return listed.values.toList() }
         override suspend fun torrent(hash: String) = error("read-only")
@@ -91,6 +93,83 @@ class RemoteBackgroundMonitorTest {
         client.put(5)
         run(client)
         assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 1, 0), notices.last())
+    }
+
+    @Test fun aTrafficHistoryIsKeptOnlyWhenChosenAndCountsOnlyUnbrokenRuns() {
+        val client = Client()
+        val store = RemoteBackgroundMonitor.Store(context)
+        val history = RemoteTrafficHistory.Store(context)
+        val binding = CompletionHandoff.clientBinding(profile)
+        val session = io.github.gamesbyian.chunks.rpc.ClientTrafficTotals.Scope.SESSION
+        var clock = 1_000_000_000L
+        fun check(down: Long, up: Long) = runBlocking {
+            client.totals = io.github.gamesbyian.chunks.rpc.ClientTrafficTotals(down, up, session)
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { locked },
+                shown = { unread }, notify = { notices += it }, now = { clock })
+        }
+        assertFalse(store.setTraffic(profile.id, true))
+        assertTrue(store.set(profile.id, binding))
+        check(100, 10)
+        assertTrue(history.samples(profile.id, binding).isEmpty())
+        assertTrue(store.setTraffic(profile.id, true))
+        val hour = 3_600_000L
+        check(1_000, 100)
+        clock += hour; check(3_000, 400)
+        // A restart: the counter drops and that step is not counted.
+        clock += hour; check(500, 50)
+        clock += hour; check(1_500, 150)
+        // A check that could not read the counters leaves a gap and nothing else.
+        clock += hour; client.totals = null
+        runBlocking { RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, now = { clock },
+            locked = { false }, shown = { false }, notify = {}) }
+        assertEquals(4, history.samples(profile.id, binding).size)
+        val day = RemoteTrafficHistory.report(history.samples(profile.id, binding), clock, 24 * hour)
+        assertEquals(3_000L, day.downloaded)
+        assertEquals(400L, day.uploaded)
+        assertEquals(2 * hour, day.coveredMillis)
+        assertEquals(1, day.resets)
+        val text = RemoteTrafficHistory.describe("Last 24 hours", day)
+        assertTrue(text, text.startsWith("Last 24 hours: at least 2.9 KiB downloaded, at least 400 bytes uploaded."))
+        assertTrue(text.contains("One client restart"))
+        // A clock moved back keeps the history; a sample only lands once the choice is still on.
+        val kept = history.samples(profile.id, binding)
+        assertFalse(store.addTraffic(profile.id, binding, RemoteTrafficHistory.Sample(clock - 10 * hour, 1, 1, session)))
+        assertEquals(kept, history.samples(profile.id, binding))
+        assertFalse(store.addTraffic(profile.id, "other", RemoteTrafficHistory.Sample(clock + 1, 1, 1, session)))
+        // Another account at the same saved id never sees these samples; a status update keeps the choice.
+        assertTrue(history.samples(profile.id, "other").isEmpty())
+        assertTrue(entry().traffic)
+        // Turning the history off deletes it.
+        assertTrue(store.setTraffic(profile.id, false))
+        assertTrue(history.samples(profile.id, binding).isEmpty())
+        assertFalse(store.addTraffic(profile.id, binding, RemoteTrafficHistory.Sample(clock + 1, 1, 1, session)))
+        assertTrue(history.samples(profile.id, binding).isEmpty())
+        assertTrue(store.setTraffic(profile.id, true))
+        clock += hour; check(2_000, 200)
+        assertEquals(1, history.samples(profile.id, binding).size)
+        assertTrue(store.set(profile.id, null))
+        assertTrue(history.samples(profile.id, binding).isEmpty())
+    }
+
+    /** Live qBittorrent (CHUNKS_INTEROP_QBITTORRENT_*) and Deluge (CHUNKS_INTEROP_DELUGE_URL/PASS) counters through the production clients. */
+    @Test fun liveClientsReportTheirOwnSessionCounters() = runBlocking {
+        val qb = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
+        val deluge = System.getenv("CHUNKS_INTEROP_DELUGE_URL").orEmpty()
+        org.junit.Assume.assumeTrue(qb.isNotEmpty() || deluge.isNotEmpty())
+        if (qb.isNotEmpty()) {
+            val totals = requireNotNull(io.github.gamesbyian.chunks.rpc.QBittorrentClient(RemoteCredentials(qb,
+                System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty(), System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty())).trafficTotals())
+            assertEquals(io.github.gamesbyian.chunks.rpc.ClientTrafficTotals.Scope.SESSION, totals.scope)
+            println("qBittorrent session totals: ${totals.downloadedBytes} down, ${totals.uploadedBytes} up")
+        }
+        if (deluge.isNotEmpty()) {
+            val credentials = RemoteCredentials(deluge, "", System.getenv("CHUNKS_INTEROP_DELUGE_PASS").orEmpty())
+            val daemon = io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds().single()
+            val totals = requireNotNull(io.github.gamesbyian.chunks.rpc.RemoteTorrentClients.create(RemoteBackendKind.DELUGE,
+                credentials, daemon).trafficTotals())
+            assertEquals(io.github.gamesbyian.chunks.rpc.ClientTrafficTotals.Scope.SESSION, totals.scope)
+            println("Deluge session totals: ${totals.downloadedBytes} down, ${totals.uploadedBytes} up")
+        }
     }
 
     @Test fun anUnreachableChangedOrLockedClientIsReportedAndNotRead() {

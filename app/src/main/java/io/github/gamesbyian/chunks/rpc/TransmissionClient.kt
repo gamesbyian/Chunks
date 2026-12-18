@@ -43,6 +43,14 @@ internal class TransmissionClient(
 
     override suspend fun nativeBandwidth(): NativeBandwidth? = readNativeBandwidth(requireChallenge = false)
 
+    /** Transmission's cumulative statistics, kept across daemon restarts. */
+    override suspend fun trafficTotals(): ClientTrafficTotals? {
+        val stats = call("session-stats", JSONObject(), mutating = false).optJSONObject("cumulative-stats") ?: return null
+        val down = exactWireInteger(stats.opt("downloadedBytes"))?.takeIf { it >= 0 } ?: return null
+        val up = exactWireInteger(stats.opt("uploadedBytes"))?.takeIf { it >= 0 } ?: return null
+        return ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.ALL_TIME)
+    }
+
     suspend fun authenticatedNativeBandwidth(): NativeBandwidth? = readNativeBandwidth(requireChallenge = true)
 
     private suspend fun readNativeBandwidth(requireChallenge: Boolean): NativeBandwidth? {
