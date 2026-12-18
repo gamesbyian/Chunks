@@ -40,7 +40,7 @@ internal object CompletionHandoff {
         val profileId: String,
         /** [clientBinding] of the saved client when the rule was made: an edited endpoint or account pauses it. */
         val clientBinding: String,
-        /** The manager, or null for a webhook receiver at [address] pinned to [pins]. */
+        /** The manager, or null for a Plex library ([plexSection]) or a webhook receiver at [address] pinned to [pins]. */
         val kind: MediaManagerKind?,
         val address: String,
         /** Absolute POSIX folder as the client reports it (adapters report only POSIX folders). */
@@ -54,8 +54,11 @@ internal object CompletionHandoff {
         val lastIssue: String? = null,
         /** Webhook only: the receiver name and the public addresses reviewed at setup. */
         val label: String = "",
-        val pins: List<String> = emptyList()
+        val pins: List<String> = emptyList(),
+        /** Plex only: the library section whose folders contain [managerRoot], found at setup. */
+        val plexSection: Int? = null
     ) {
+        val webhook get() = kind == null && plexSection == null
         override fun toString() = "Completion handoff rule (redacted)"
     }
 
@@ -69,7 +72,8 @@ internal object CompletionHandoff {
         UNACKNOWLEDGED("unacknowledged", "Receiver did not acknowledge. Not sent again"),
         EARLIER("earlier", "Already requested earlier for this folder"),
         UNMAPPED("unmapped", "Not sent: outside the mapped folder"),
-        UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true)
+        UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true),
+        PLEX_ACCEPTED("plex_accepted", "Plex accepted the scan request. Plex does not report its result")
     }
 
     data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
@@ -259,22 +263,25 @@ internal object CompletionHandoff {
 
         private fun encodeRules(rules: List<Rule>) = JSONArray().apply {
             rules.forEach { r ->
-                put(JSONObject().put("id", r.id).put("profile", r.profileId).put("kind", r.kind?.name ?: WEBHOOK).put("address", r.address)
+                put(JSONObject().put("id", r.id).put("profile", r.profileId)
+                    .put("kind", r.kind?.name ?: if (r.plexSection != null) PLEX else WEBHOOK).put("address", r.address)
                     .put("binding", r.clientBinding).put("client", r.clientRoot).put("manager", r.managerRoot).put("due", r.nextDueMillis)
                     .put("failures", r.failures).apply {
                         r.known?.let { put("known", JSONArray(it)) }
                         r.lastIssue?.let { put("issue", it) }
-                        if (r.kind == null) put("label", r.label).put("pins", JSONArray(r.pins))
+                        if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins))
+                        r.plexSection?.let { put("section", it) }
                     })
             }
         }.toString()
 
         private fun decodeRule(o: JSONObject) = Rule(o.getString("id"), o.getString("profile"), o.getString("binding"),
-            o.getString("kind").let { if (it == WEBHOOK) null else MediaManagerKind.valueOf(it) }, o.getString("address"),
+            o.getString("kind").let { if (it == WEBHOOK || it == PLEX) null else MediaManagerKind.valueOf(it) }, o.getString("address"),
             o.getString("client"), o.getString("manager"),
             o.optJSONArray("known")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null,
-            o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty())
+            o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+            if (o.getString("kind") == PLEX) o.getInt("section") else null)
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
@@ -300,6 +307,7 @@ internal object CompletionHandoff {
             private const val K_SENT = "sent"
             private const val K_KEY = "key:"
             private const val WEBHOOK = "WEBHOOK"
+            private const val PLEX = "PLEX"
             private const val MAX_RULES = 20
             private const val MAX_OPEN = 50
             private const val MAX_SENT = 5000
@@ -310,7 +318,8 @@ internal object CompletionHandoff {
         private val store: Store,
         private val importer: (MediaManagerKind) -> MediaManagerImport,
         private val clock: () -> Long = System::currentTimeMillis,
-        private val webhook: io.github.gamesbyian.chunks.CompletionWebhook = io.github.gamesbyian.chunks.CompletionWebhook()
+        private val webhook: io.github.gamesbyian.chunks.CompletionWebhook = io.github.gamesbyian.chunks.CompletionWebhook(),
+        private val plex: PlexLibraryScan = PlexLibraryScan()
     ) {
         /**
          * One pass over [profileId]'s rules for the saved client whose [clientBinding] is [binding]. Returns the
@@ -350,7 +359,7 @@ internal object CompletionHandoff {
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null) continue
                     val record = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, clock())
-                    val path = if (rule.kind == null) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
+                    val path = if (rule.webhook) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
                     if (path == null) {
                         if (store.begin(record.copy(state = State.UNMAPPED))) handled += t.hash
                         else issue = OPEN_LIMIT
@@ -362,7 +371,12 @@ internal object CompletionHandoff {
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
-                        issue = if (rule.kind == null) deliver(rule, t, record, apiKey, ::current) else dispatch(rule, rule.kind, t, record, apiKey, path)
+                        issue = when {
+                            rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path)
+                            rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
+                                plexFolder(torrentClient, rule, t, path), ::current)
+                            else -> deliver(rule, t, record, apiKey, ::current)
+                        }
                         // A withdrawn item stays out of the known set so a later check tries it again.
                         if (issue == null) handled += t.hash
                         if (issue == STOPPED) { issue = null; break }
@@ -416,6 +430,47 @@ internal object CompletionHandoff {
                 is MediaManagerImport.Outcome.AlreadyRequested -> store.settle(record.key, State.EARLIER, clock(), outcome.commandId)
                 is MediaManagerImport.Outcome.Candidate, MediaManagerImport.Outcome.Uncertain ->
                     store.settle(record.key, State.UNCERTAIN, clock(), null)
+            }
+            return null
+        }
+
+        /**
+         * Plex scans folders: a single-file payload is scanned through the folder that holds it, as Plex sees it. When
+         * the client cannot list files, the payload's own path is sent.
+         */
+        private suspend fun plexFolder(client: TorrentClient, rule: Rule, t: ClientTorrent, path: String): String {
+            val files = try {
+                client.files(t.hash)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) { null } ?: return path
+            val single = files.size == 1 && files[0].path.trim('/', '\\') == t.name
+            if (!single) return path
+            val cut = path.trimEnd('/', '\\').let { maxOf(it.lastIndexOf('/'), it.lastIndexOf('\\')) }
+            return if (cut > 0) path.substring(0, cut) else rule.managerRoot
+        }
+
+        /** One Plex scan of the mapped folder. Returns a rule-level issue that pauses the rule, or null. */
+        private suspend fun scan(rule: Rule, section: Int, record: Record, token: String, path: String,
+                                 current: () -> Boolean): String? {
+            var dispatched = false
+            val outcome = try {
+                plex.request(rule.address, token, section, path, current) { dispatched = true }
+            } catch (cancel: CancellationException) {
+                if (dispatched) store.settle(record.key, State.UNCERTAIN, clock(), null) else store.withdraw(record)
+                throw cancel
+            } catch (_: Exception) {
+                if (!dispatched) { store.withdraw(record); return "The handoff could not be prepared." }
+                PlexLibraryScan.Outcome.Uncertain
+            }
+            when (outcome) {
+                is PlexLibraryScan.Outcome.Refused -> {
+                    store.withdraw(record)
+                    if (!outcome.item) return if (current()) outcome.reason else STOPPED
+                    store.begin(record.copy(state = State.REFUSED, atMillis = clock()))
+                }
+                PlexLibraryScan.Outcome.Accepted -> store.settle(record.key, State.PLEX_ACCEPTED, clock(), null)
+                PlexLibraryScan.Outcome.Uncertain -> store.settle(record.key, State.UNCERTAIN, clock(), null)
             }
             return null
         }

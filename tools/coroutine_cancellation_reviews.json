@@ -670,5 +670,21 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The background pass rethrows cancellation when its job is stopped; a write-fence stop for one changed client ends only that client's attempt, which revert has already left for a later try."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
+  "kind": "broad-catch",
+  "fingerprint": "c44482ff0912d25d8c2fdb0a",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The Plex scan rethrows every CancellationException after settling the record: uncertain once dispatched, withdrawn when nothing was sent. Other failures before dispatch withdraw the record; after dispatch they read as uncertain and are never resent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/PlexLibraryScan.kt",
+  "kind": "broad-catch",
+  "fingerprint": "7c6aa655bf3f41d49e1c2724",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Parses Plex's section list already in memory with no suspension point; a malformed answer reads as not Plex and nothing is sent."
  }
 ]

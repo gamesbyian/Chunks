@@ -40,6 +40,7 @@ import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
 import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
 import io.github.gamesbyian.chunks.media.MediaManagerImport
 import io.github.gamesbyian.chunks.media.MediaManagerKind
+import io.github.gamesbyian.chunks.media.PlexLibraryScan
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.text.DateFormat
 import java.util.Date
@@ -84,7 +85,8 @@ internal fun MediaCompletionHandoffSection() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic handoff on completion", style = MaterialTheme.typography.titleSmall)
         Text("While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
-            "Sonarr or Radarr for one copy-only scan, or announced to a webhook. The seeding files are never moved or deleted.",
+            "Sonarr or Radarr for one copy-only scan, to Plex for one library scan of that folder, or announced to a webhook. " +
+            "The seeding files are never moved or deleted.",
             style = MaterialTheme.typography.bodySmall)
         if (!current.readable) {
             Text("Chunks cannot read its handoff records, so nothing is sent. Resetting keeps readable rules, which " +
@@ -95,7 +97,8 @@ internal fun MediaCompletionHandoffSection() {
         current.rules.forEach { rule ->
             val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
-                ?: "Webhook ${rule.label} · $client · ${rule.clientRoot}")
+                ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
+                else "Webhook ${rule.label} · $client · ${rule.clientRoot}")
             rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall) }
             OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).remove(rule.id) }, "Could not remove.") },
@@ -107,7 +110,7 @@ internal fun MediaCompletionHandoffSection() {
             Text("Recent handoffs", style = MaterialTheme.typography.titleSmall)
             val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
             current.journal.take(10).forEach { record ->
-                val webhook = current.rules.firstOrNull { it.id == record.ruleId }?.let { it.kind == null } == true
+                val webhook = current.rules.firstOrNull { it.id == record.ruleId }?.webhook == true
                 Text("${record.state.description} · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}" +
                     if (webhook) " · event ${CompletionHandoff.eventId(record.ruleId, record.hash)}" else "",
                     style = MaterialTheme.typography.bodySmall)
@@ -121,12 +124,12 @@ internal fun MediaCompletionHandoffSection() {
     if (adding) HandoffEditor(current.clients, close = { adding = false; refresh++ })
 }
 
-/** One destination choice: a media manager, or a webhook receiver when [kind] is null. */
-private class HandoffAction(val kind: MediaManagerKind?) {
-    val title get() = kind?.title ?: "Webhook"
+/** One destination choice: a media manager, Plex, or a webhook receiver when [kind] is null and not [plex]. */
+private class HandoffAction(val kind: MediaManagerKind?, val plex: Boolean = false) {
+    val title get() = kind?.title ?: if (plex) "Plex" else "Webhook"
 }
 
-private val HANDOFF_ACTIONS = MediaManagerKind.entries.map(::HandoffAction) + HandoffAction(null)
+private val HANDOFF_ACTIONS = MediaManagerKind.entries.map { HandoffAction(it) } + HandoffAction(null, plex = true) + HandoffAction(null)
 
 @Composable
 private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
@@ -141,7 +144,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var managerRoot by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    val webhook = action.kind == null
+    val webhook = action.kind == null && !action.plex
     val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() || !webhook && key.isNotBlank()) &&
         clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null &&
         (webhook || MediaManagerImport.normalPath(managerRoot) != null)
@@ -153,8 +156,11 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         message = ""
         val chosen = action
         scope.launch {
-            message = (if (chosen.kind == null) saveWebhook(context, profile, label, address, secret, clientRoot)
-                else saveManager(context, chosen.kind, profile, address, secret, clientRoot, managerRoot)) ?: run {
+            message = (when {
+                chosen.kind != null -> saveManager(context, chosen.kind, profile, address, secret, clientRoot, managerRoot)
+                chosen.plex -> savePlex(context, profile, address, secret, clientRoot, managerRoot)
+                else -> saveWebhook(context, profile, label, address, secret, clientRoot)
+            }) ?: run {
                 busy = false
                 close()
                 return@launch
@@ -170,6 +176,10 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                 Text(if (webhook) "Each newly completed transfer in the client folder sends one POST with only an event " +
                     "name, time and ID: no name, hash, path or client. It is never resent. The address is checked now and " +
                     "must keep resolving to the same public addresses. An optional signing secret is stored encrypted."
+                    else if (action.plex) "Each newly completed transfer in the client folder asks Plex to scan only that " +
+                    "transfer's folder, once. The Plex library is the one whose folders contain the folder you give. Plex " +
+                    "reports no scan result. The token is stored encrypted on this device. Plex must be reachable at a " +
+                    "public HTTPS address, such as its plex.direct address with remote access."
                     else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
                     "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
                 Text("Transfers already complete when you save are not sent.")
@@ -187,7 +197,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                     singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 OutlinedTextField(key, { if (it.length <= 128) key = it },
-                    label = { Text(if (webhook) "Signing secret (optional)" else "${action.title} API key") },
+                    label = { Text(if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key") },
                     singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 Text("Client", style = MaterialTheme.typography.titleSmall)
@@ -244,4 +254,23 @@ private suspend fun saveWebhook(context: android.content.Context, profile: Hando
         pins = review.pins.map { it.hostAddress.orEmpty() })
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, secret) }) null
         else "The secret could not be stored securely on this device, so nothing was saved."
+}
+
+/** Checks the token, finds the one library containing [managerRoot], then seals and saves. Returns a problem, or null. */
+private suspend fun savePlex(context: android.content.Context, profile: HandoffClient, address: String, token: String,
+                             clientRoot: String, managerRoot: String): String? {
+    val base = ProwlarrClient.normalBase(address) ?: return "Enter Plex's HTTPS address."
+    val listed = try { PlexLibraryScan().sections(base, token) } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) { PlexLibraryScan.Sections.Refused(PlexLibraryScan.UNREACHABLE) }
+    val sections = when (listed) {
+        is PlexLibraryScan.Sections.Refused -> return listed.reason + " Nothing was saved."
+        is PlexLibraryScan.Sections.Listed -> listed.sections
+    }
+    val section = PlexLibraryScan.sectionFor(sections, managerRoot)
+        ?: return "No single Plex library contains that folder. Use a folder inside exactly one library. Nothing was saved."
+    val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, base,
+        MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, plexSection = section.key)
+    return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, token) }) null
+        else "The token could not be stored securely on this device, so nothing was saved."
 }

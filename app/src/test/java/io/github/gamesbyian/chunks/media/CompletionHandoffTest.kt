@@ -73,7 +73,8 @@ class CompletionHandoffTest {
         override suspend fun session() = error("unused")
         override suspend fun torrents() = listed.values.toList()
         override suspend fun torrent(hash: String) = listed[hash]
-        override suspend fun files(hash: String) = error("unused")
+        val fileLists = mutableMapOf<String, List<io.github.gamesbyian.chunks.rpc.ClientFile>>()
+        override suspend fun files(hash: String) = fileLists[hash] ?: error("unused")
         override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("unused")
         override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
         override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
@@ -289,6 +290,135 @@ class CompletionHandoffTest {
         assertEquals(4, receiver.bodies.size)
         assertEquals(State.UNACKNOWLEDGED, store.journal().single { it.hash == hash(6) }.state)
         assertNull(store.rules().single().lastIssue)
+    }
+
+    /** Plex: the section list and one scan GET per request; nothing else is answered. */
+    private class Plex : ServiceHttp {
+        var folders = listOf("/data/tv")
+        var extra = emptyList<String>()
+        var status = 200
+        var loseReply = false
+        val scans = mutableListOf<String>()
+        override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+            check(uri.path == "/library/sections" && headers["X-Plex-Token"] == "plex-token-123")
+            if (status == 401) return 401 to ByteArray(0)
+            val locations = org.json.JSONArray().apply { folders.forEach { put(JSONObject().put("path", it)) } }
+            val other = org.json.JSONArray().apply { extra.forEach { put(JSONObject().put("path", it)) } }
+            return 200 to JSONObject().put("MediaContainer", JSONObject().put("Directory", org.json.JSONArray()
+                .put(JSONObject().put("key", "1").put("title", "TV").put("type", "show").put("Location", locations))
+                .put(JSONObject().put("key", "2").put("title", "Anime").put("type", "show").put("Location", other))))
+                .toString().toByteArray()
+        }
+        override fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean) = get(uri, headers)
+        override fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> {
+            check(uri.rawPath == "/library/sections/1/refresh" && headers["X-Plex-Token"] == "plex-token-123")
+            scans += java.net.URLDecoder.decode(uri.rawQuery.removePrefix("path="), "UTF-8")
+            if (loseReply) throw IOException("reset")
+            return status to ByteArray(0)
+        }
+    }
+
+    @Test fun aPlexHandoffScansEachNewCompletionsFolderOnceAndNeverClaimsTheResult() {
+        assertTrue(store.remove(rule.id))
+        val plexRule = CompletionHandoff.Rule("rule-p", "client-1", "binding-1", null, "https://plex.example", "/srv/dl",
+            "/data/tv", plexSection = 1)
+        assertTrue(store.add(plexRule, "plex-token-123"))
+        // The rule survives a reread as a Plex rule, not a webhook.
+        assertEquals(1, store.rules().single().plexSection)
+        assertFalse(store.rules().single().webhook)
+        val plex = Plex()
+        val runner = CompletionHandoff.Runner(store, { error("No manager") }, { now }, plex = PlexLibraryScan(plex))
+        fun tick(client: Client) = runBlocking { runner.tick("client-1", "binding-1", { true }) { client } }
+        val client = Client()
+        client.put(1)
+        assertEquals(0, tick(client))
+        client.put(2)
+        client.put(3, dir = "/elsewhere")
+        assertEquals(1, tick(client))
+        assertEquals(listOf("/data/tv/Show 2"), plex.scans)
+        assertEquals(State.PLEX_ACCEPTED, store.journal().single { it.hash == hash(2) }.state)
+        assertEquals(State.UNMAPPED, store.journal().single { it.hash == hash(3) }.state)
+        assertEquals(0, tick(client))
+        // A lost reply is not confirmed and never resent.
+        plex.loseReply = true
+        client.put(4)
+        assertEquals(1, tick(client))
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == hash(4) }.state)
+        plex.loseReply = false
+        now += 7 * 60 * 60_000
+        assertEquals(0, tick(client))
+        assertEquals(2, plex.scans.size)
+        // A refused token sends no scan, records nothing for the item and pauses the rule until it is retried.
+        plex.status = 401
+        client.put(5)
+        tick(client)
+        assertEquals(2, plex.scans.size)
+        assertTrue(store.journal().none { it.hash == hash(5) })
+        assertEquals(PlexLibraryScan.TOKEN_REFUSED, store.rules().single().lastIssue)
+        plex.status = 200
+        now += 7 * 60 * 60_000
+        assertEquals(1, tick(client))
+        assertEquals("/data/tv/Show 5", plex.scans.last())
+        // A library whose folders no longer contain the mapped folder refuses that item only; nothing is sent.
+        plex.folders = listOf("/data/movies")
+        client.put(6)
+        tick(client)
+        assertEquals(3, plex.scans.size)
+        assertEquals(State.REFUSED, store.journal().single { it.hash == hash(6) }.state)
+        assertNull(store.rules().single().lastIssue)
+        // A single-file payload is scanned through the folder that holds it.
+        plex.folders = listOf("/data/tv")
+        client.put(7, dir = "/srv/dl/show")
+        client.fileLists[hash(7)] = listOf(io.github.gamesbyian.chunks.rpc.ClientFile(0, "Show 7", 100, 100,
+            io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL))
+        assertEquals(1, tick(client))
+        assertEquals("/data/tv/show", plex.scans.last())
+        // A folder another library also holds is refused, not guessed.
+        plex.folders = listOf("/data/tv")
+        plex.extra = listOf("/data/tv/anime")
+        client.put(8, dir = "/srv/dl/anime")
+        tick(client)
+        assertEquals(4, plex.scans.size)
+        assertEquals(State.REFUSED, store.journal().single { it.hash == hash(8) }.state)
+    }
+
+    @Test fun thePlexLibraryIsFoundOnlyWhenExactlyOneContainsTheFolder() {
+        val tv = PlexLibraryScan.Section(1, "TV", "show", listOf("/data/tv"))
+        val anime = PlexLibraryScan.Section(2, "Anime", "show", listOf("/data/tv/anime"))
+        assertEquals(tv, PlexLibraryScan.sectionFor(listOf(tv, anime), "/data/tv/new"))
+        assertNull(PlexLibraryScan.sectionFor(listOf(tv, anime), "/data/tv/anime/new"))
+        assertNull(PlexLibraryScan.sectionFor(listOf(tv), "/data/tvshows"))
+        assertFalse(PlexLibraryScan.inside("/data/tv", "/data/tv"))
+        assertTrue(PlexLibraryScan.inside("D:\\Media\\TV\\Show", "D:\\Media\\TV"))
+    }
+
+    /** Live Plex Media Server at CHUNKS_INTEROP_PLEX_URL (loopback only) with a library at CHUNKS_INTEROP_PLEX_FOLDER. */
+    @Test fun liveplexAcceptsOneScanOfTheExactFolder() = runBlocking {
+        val base = System.getenv("CHUNKS_INTEROP_PLEX_URL").orEmpty().trimEnd('/')
+        org.junit.Assume.assumeTrue(base.startsWith("http://127.0.0.1:"))
+        val folder = System.getenv("CHUNKS_INTEROP_PLEX_FOLDER").orEmpty()
+        // A loopback-only test transport: production refuses anything but public HTTPS.
+        val loopback = object : ServiceHttp {
+            fun exchange(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+                require(uri.host == "127.0.0.1")
+                val c = uri.toURL().openConnection() as java.net.HttpURLConnection
+                c.instanceFollowRedirects = false
+                headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                return c.responseCode to (if (c.responseCode < 400) c.inputStream.readBytes() else ByteArray(0))
+            }
+            override fun get(uri: URI, headers: Map<String, String>) = exchange(uri, headers)
+            override fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean) = exchange(uri, headers)
+        }
+        val scan = PlexLibraryScan(loopback)
+        val sections = (scan.sections(base, "chunks-fixture-token") as PlexLibraryScan.Sections.Listed).sections
+        val section = requireNotNull(PlexLibraryScan.sectionFor(sections, folder))
+        println("Plex library ${section.key} ${section.type} ${section.folders}")
+        assertEquals(PlexLibraryScan.Outcome.Accepted, scan.request(base, "chunks-fixture-token", section.key, folder))
+        // Outside every folder of that library: refused before any scan request.
+        assertEquals(PlexLibraryScan.Outcome.Refused(PlexLibraryScan.OUTSIDE, item = true),
+            scan.request(base, "chunks-fixture-token", section.key, "/elsewhere/folder"))
+        assertEquals(PlexLibraryScan.Outcome.Refused(PlexLibraryScan.SECTION_GONE),
+            scan.request(base, "chunks-fixture-token", 999, folder))
     }
 
     @Test fun pathsMapOnlyInsideTheRootAndTheKeyIsNeverKeptUnsealed() {
