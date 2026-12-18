@@ -56,6 +56,7 @@ internal object LocalEngineHolder {
         val tuning = savedPeerTuning(context)
         val queuePolicy = savedQueuePolicy(context)
         val webLimit = savedWebSeedLimit(context)
+        val sslStore = LocalSslCredentialStore.open(context.applicationContext)
         val candidate = LocalTorrentEngine(
             LocalEngineConfig(
                 stateDirectory = stateDirectory(context),
@@ -74,7 +75,11 @@ internal object LocalEngineHolder {
                 peerTuning = tuning,
                 queuePolicy = queuePolicy,
                 countSlowTransfers = countsSlow(context),
-                webSeedLimit = webLimit
+                webSeedLimit = webLimit,
+                // O223: SSL listening from the start only when a certificate is stored; the engine asks for
+                // each one when an SSL torrent needs it.
+                sslListen = sslStore.any(),
+                sslCredentials = { key -> sslStore.read(key) }
             )
         )
         val verified = LocalEngineStartupSettings.open(
