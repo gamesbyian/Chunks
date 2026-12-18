@@ -87,6 +87,13 @@ internal fun RemoteBackgroundMonitorSection() {
             refresh++
         }
     }
+    fun setTraffic(row: MonitorRow, on: Boolean) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setTraffic(row.id, on) }) ""
+                else "Could not save the traffic history choice."
+            refresh++
+        }
+    }
     fun enable(row: MonitorRow) {
         if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -145,6 +152,15 @@ internal fun RemoteBackgroundMonitorSection() {
                         style = MaterialTheme.typography.bodyMedium)
                     Switch(entry.automation, onCheckedChange = null)
                 }
+                if (row.binding != null && row.automatable) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(entry.traffic, enabled = current.readable, role = Role.Switch) { setTraffic(row, it) },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Keep a traffic history from these checks", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(entry.traffic, onCheckedChange = null)
+                    }
+                    if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis)
+                }
             }
         }
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
@@ -170,4 +186,23 @@ internal fun RemoteBackgroundMonitorSection() {
             confirmButton = { TextButton(onClick = { confirming = null; enable(row) }) { Text("Monitor") } },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } })
     }
+}
+
+/** O080: this client's own counters over the last day and week, with what the checks could not cover. */
+@Composable
+private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long) {
+    val context = LocalContext.current
+    var lines by remember(profileId, binding) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(profileId, binding, checkedAt) {
+        lines = withContext(Dispatchers.IO) {
+            val samples = RemoteTrafficHistory.Store(context).samples(profileId, binding)
+            val now = System.currentTimeMillis()
+            val day = 24L * 60 * 60_000
+            listOf(RemoteTrafficHistory.describe("Last 24 hours", RemoteTrafficHistory.report(samples, now, day)),
+                RemoteTrafficHistory.describe("Last 7 days", RemoteTrafficHistory.report(samples, now, 7 * day)))
+        }
+    }
+    Text("Saved on this device from this client's own payload counters at each background check, for up to 35 days. " +
+        "Other clients are never added in. Turning this off deletes it.", style = MaterialTheme.typography.bodySmall)
+    lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
 }

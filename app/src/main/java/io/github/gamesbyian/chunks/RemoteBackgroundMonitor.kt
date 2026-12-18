@@ -60,7 +60,9 @@ internal object RemoteBackgroundMonitor {
         val shownCompleted: Int = 0,
         val shownErrors: Int = 0,
         /** Separately consented: feed intake and completion handoffs for this client also run in the background. */
-        val automation: Boolean = false
+        val automation: Boolean = false,
+        /** O080: separately chosen, each check also saves the client's own traffic counters. */
+        val traffic: Boolean = false
     ) {
         override fun toString() = "Background monitor entry (redacted)"
     }
@@ -68,6 +70,7 @@ internal object RemoteBackgroundMonitor {
     /** One lock for every read-modify-write. An unreadable store reads as null and is never rewritten except by [reset]. */
     class Store(context: Context) {
         private val prefs = context.applicationContext.getSharedPreferences("chunks_remote_background_monitor_v1", Context.MODE_PRIVATE)
+        private val traffic = RemoteTrafficHistory.Store(context)
 
         fun entriesOrNull(): List<Entry>? = synchronized(LOCK) {
             try {
@@ -81,15 +84,31 @@ internal object RemoteBackgroundMonitor {
         /** Turning on starts again from the client as it is; turning off forgets what was seen. */
         fun set(profileId: String, binding: String?): Boolean = synchronized(LOCK) {
             val rest = entriesOrNull()?.filter { it.profileId != profileId } ?: return@synchronized false
+            traffic.clear(profileId)
             write(if (binding == null) rest else rest + Entry(profileId, binding))
         }
 
         /** Saves a check's result only if its observations were not changed meanwhile; the automation choice is kept as stored. */
         fun update(expected: Entry, next: Entry): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
-            val same: (Entry) -> Boolean = { it.copy(automation = expected.automation) == expected }
+            val same: (Entry) -> Boolean = { it.copy(automation = expected.automation, traffic = expected.traffic) == expected }
             if (all.none(same)) return@synchronized false
-            write(all.map { if (same(it)) next.copy(automation = it.automation) else it })
+            write(all.map { if (same(it)) next.copy(automation = it.automation, traffic = it.traffic) else it })
+        }
+
+        /** Saves a traffic sample only while this client's history is still on under the same binding. */
+        fun addTraffic(profileId: String, binding: String, sample: RemoteTrafficHistory.Sample): Boolean = synchronized(LOCK) {
+            val entry = entriesOrNull()?.firstOrNull { it.profileId == profileId } ?: return@synchronized false
+            entry.traffic && entry.binding == binding && traffic.add(profileId, binding, sample)
+        }
+
+        /** Keep or stop a traffic history for a monitored client; its observations are kept. */
+        fun setTraffic(profileId: String, on: Boolean): Boolean = synchronized(LOCK) {
+            val all = entriesOrNull() ?: return@synchronized false
+            if (all.none { it.profileId == profileId }) return@synchronized false
+            // Turning the history off forgets it.
+            if (!on && !traffic.clear(profileId)) return@synchronized false
+            write(all.map { if (it.profileId == profileId) it.copy(traffic = on) else it })
         }
 
         /** Allow or stop background automation for a monitored client; its observations are kept. */
@@ -100,7 +119,7 @@ internal object RemoteBackgroundMonitor {
         }
 
         /** Turns monitoring off for every client. */
-        fun reset(): Boolean = synchronized(LOCK) { write(emptyList()) }
+        fun reset(): Boolean = synchronized(LOCK) { traffic.retain(emptySet()); write(emptyList()) }
 
         private fun write(all: List<Entry>) = try {
             prefs.edit().putString(K_ENTRIES, JSONArray().apply { all.forEach { put(encode(it)) } }.toString()).commit()
@@ -108,7 +127,7 @@ internal object RemoteBackgroundMonitor {
 
         private fun encode(e: Entry) = JSONObject().put("profile", e.profileId).put("binding", e.binding)
             .put("attempt", e.lastAttemptMillis).put("success", e.lastSuccessMillis)
-            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).apply {
+            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).put("traffic", e.traffic).apply {
                 e.complete?.let { put("complete", JSONArray(it)) }
                 e.errors?.let { put("errors", JSONArray(it)) }
                 e.summary?.let { put("summary", it) }
@@ -120,7 +139,7 @@ internal object RemoteBackgroundMonitor {
             o.optJSONArray("errors")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("attempt"), o.getLong("success"),
             if (o.has("summary")) o.getString("summary") else null, if (o.has("problem")) o.getString("problem") else null,
-            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"))
+            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"), o.optBoolean("traffic"))
 
         private companion object {
             val LOCK = Any()
@@ -239,9 +258,11 @@ internal object RemoteBackgroundMonitor {
                 summary = summary, problem = null,
                 shownCompleted = if (notifying) totalCompleted else if (unread) entry.shownCompleted else 0,
                 shownErrors = if (notifying) totalErrors else if (unread) entry.shownErrors else 0)
-            if (store.update(entry, next) && notifying) {
+            val updated = store.update(entry, next)
+            if (updated && notifying) {
                 Found(profile.id, profile.label, totalCompleted, totalErrors).also { found += it; notify(it) }
             }
+            if (updated && entry.traffic && !cancelled() && !locked(profile)) recordTraffic(store, profile, entry.binding, client, now)
             if (entry.automation && !cancelled()) {
                 // The same exact saved client, login generation, unlocked state and consent must hold through every write.
                 val owner: () -> Boolean = {
@@ -272,6 +293,21 @@ internal object RemoteBackgroundMonitor {
         }
         sync(context)
         return found
+    }
+
+    /** One read of the client's own counters into its traffic history. A failed read leaves a gap, nothing else. */
+    private suspend fun recordTraffic(store: Store, profile: RememberedRemoteProtocolProfiles.Profile, binding: String,
+                                      client: TorrentClient, now: () -> Long) {
+        val totals = try {
+            client.trafficTotals()
+        } catch (slow: kotlinx.coroutines.TimeoutCancellationException) {
+            null
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) { null } ?: return
+        // Rechecked under the store's lock: turning the history or monitoring off meanwhile keeps this sample out.
+        store.addTraffic(profile.id, binding,
+            RemoteTrafficHistory.Sample(now(), totals.downloadedBytes, totals.uploadedBytes, totals.scope))
     }
 
     /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
