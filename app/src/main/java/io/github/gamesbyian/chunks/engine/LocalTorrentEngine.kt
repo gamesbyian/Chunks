@@ -1858,6 +1858,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Native handle ids: alert handles must not be retained past their callback.
     private val sslInstalled = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    private fun forgetSsl(key: String) {
+        sslInstalled.remove(key)
+        sslNeedsCertificate.remove(key)
+    }
+
     private fun listenValue(base: String) = if (sslListening) LocalSslTorrents.withSslListeners(base) else base
 
     /** Turn on SSL listening and read the exact listen value back; never widens a held route or a proxy. */
@@ -3766,6 +3771,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingSaves.cancel(key, handle)
                 pendingFlushes.cancel(key, handle)
                 handles.remove(key)
+                forgetSsl(key)
             }
             if (move != null) {
                 val (renamed, outcome) = renameAndCommit(
@@ -3879,6 +3885,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingSaves.cancel(key, handle)
                 pendingFlushes.cancel(key, handle)
                 handles.remove(key)
+                forgetSsl(key)
             }
             try {
                 store.save(key, prior)
@@ -6978,6 +6985,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredThisSession += key
         retiredNativeHandles[key] = handle
         synchronized(handles) { handles.remove(key) }
+        forgetSsl(key)
         nativeReviewTokens.remove(key)
         awaitingMetadata.remove(key)
         rejectedMetadata.remove(key)
