@@ -118,8 +118,12 @@ internal class LocalSslCredentialStore(private val directory: File, private val 
     fun has(key: String): Boolean = locator.matches(key) && file(key).isFile
 
     /** The stored certificate for [key], bound to [rootPem] when given; null when absent or unreadable. */
-    fun read(key: String, rootPem: String? = null): LocalSslCredential? = try {
-        val sealed = file(key).takeIf { it.isFile && it.length() in 1..LocalSslCredentialImport.MAX_BYTES * 4L }
+    fun read(key: String, rootPem: String? = null): LocalSslCredential? = readFile(file(key), key, rootPem)
+
+    private fun staged(key: String) = File(directory, "${file(key).name}.new")
+
+    private fun readFile(source: File, key: String, rootPem: String?): LocalSslCredential? = try {
+        val sealed = source.takeIf { it.isFile && it.length() in 1..LocalSslCredentialImport.MAX_BYTES * 4L }
             ?.readBytes() ?: return null
         val plain = sealer.open(sealed)
         try {
@@ -136,8 +140,27 @@ internal class LocalSslCredentialStore(private val directory: File, private val 
         } finally { plain.fill(0) }
     } catch (_: Exception) { null }
 
-    /** Exclusive temporary file, fsync, atomic rename and directory fsync, then an exact readback. */
-    fun write(key: String, rootPem: String, credential: LocalSslCredential): Boolean = try {
+    /** Stage then replace; a failure leaves any earlier stored certificate in place. */
+    fun write(key: String, rootPem: String, credential: LocalSslCredential): Boolean =
+        stage(key, rootPem, credential) && commit(key, rootPem, credential)
+
+    /** Replace the stored record with the staged one only when it still holds exactly [credential]. */
+    fun commit(key: String, rootPem: String, credential: LocalSslCredential): Boolean = try {
+        val ready = readFile(staged(key), key, rootPem)?.let { stored ->
+            (stored.certificatePem.contentEquals(credential.certificatePem) &&
+                stored.privateKeyPem.contentEquals(credential.privateKeyPem)).also { stored.wipe() }
+        } == true
+        if (!ready) false else {
+            Files.move(staged(key).toPath(), file(key).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
+            true
+        }
+    } catch (_: Exception) { false }
+
+    fun discard(key: String): Boolean = try { Files.deleteIfExists(staged(key).toPath()); true } catch (_: Exception) { false }
+
+    /** Exclusive temporary file, fsync, atomic rename to a staged name, then an exact readback. */
+    fun stage(key: String, rootPem: String, credential: LocalSslCredential): Boolean = try {
         require(locator.matches(key))
         if (!directory.isDirectory && !directory.mkdirs()) false else {
             val head = "$HEADER\n$key\n${LocalSslCredentialImport.fingerprint(rootPem)}\n".toByteArray(Charsets.US_ASCII)
@@ -149,9 +172,9 @@ internal class LocalSslCredentialStore(private val directory: File, private val 
                 channel.write(java.nio.ByteBuffer.wrap(sealed))
                 channel.force(true)
             }
-            Files.move(temp.toPath(), file(key).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            Files.move(temp.toPath(), staged(key).toPath(), StandardCopyOption.ATOMIC_MOVE)
             FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
-            read(key, rootPem)?.let { stored ->
+            readFile(staged(key), key, rootPem)?.let { stored ->
                 (stored.certificatePem.contentEquals(credential.certificatePem) &&
                     stored.privateKeyPem.contentEquals(credential.privateKeyPem)).also { stored.wipe() }
             } == true

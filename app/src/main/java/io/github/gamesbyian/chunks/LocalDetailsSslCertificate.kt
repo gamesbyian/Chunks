@@ -131,19 +131,30 @@ private fun installFrom(app: android.content.Context, port: LocalDetailsPort, in
             out.toByteArray().takeIf { it.size <= limit }
         }
     } catch (_: Exception) { null } ?: return "Not changed. The file could not be read or is larger than 64 KB."
-    val accepted = when (val result = LocalSslCredentialImport.read(bytes, password, status.rootPem, name)) {
-        is LocalSslCredentialImport.Result.Refused -> return "Not changed. ${result.reason}"
-        is LocalSslCredentialImport.Result.Accepted -> result
-    }
-    bytes.fill(0)
+    val accepted = try {
+        when (val result = LocalSslCredentialImport.read(bytes, password, status.rootPem, name)) {
+            is LocalSslCredentialImport.Result.Refused -> return "Not changed. ${result.reason}"
+            is LocalSslCredentialImport.Result.Accepted -> result
+        }
+    } finally { bytes.fill(0) }
     val credential = accepted.credential
     val key = infoHash.lowercase()
     val store = LocalSslCredentialStore.open(app)
     try {
-        if (!store.write(key, status.rootPem, credential))
+        // Staged beside any earlier certificate, which stays stored unless this one is given to the engine.
+        if (!store.stage(key, status.rootPem, credential)) {
+            store.discard(key)
             return "Not changed. The certificate could not be stored securely on this device."
+        }
         val outcome = port.installSslCertificate(infoHash, expected?.localRegistration, status.rootPem, credential)
-        if (outcome != LocalSslOutcome.INSTALLED) store.delete(key)
+        if (outcome != LocalSslOutcome.INSTALLED) {
+            store.discard(key)
+            return sslFeedback(outcome)
+        }
+        if (!store.commit(key, status.rootPem, credential)) {
+            store.discard(key)
+            return "Certificate given to this transfer for now, but it could not be stored. Choose it again after Chunks restarts."
+        }
         return sslFeedback(outcome)
     } finally { credential.wipe() }
 }

@@ -783,13 +783,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (alert is org.libtorrent4j.alerts.TorrentNeedCertAlert) {
                 // The alert can precede this engine's own handle bookkeeping right after Add.
                 val key = synchronized(handles) { handles.entries.firstOrNull { it.value == handle }?.key }
-                    ?: try { handle.infoHash().toHex().lowercase() } catch (_: Exception) { return }
+                    ?: try { identity(handle.torrentFile() ?: return) } catch (_: Exception) { return }
                 // O223: never take the engine monitor here. A stored credential is applied directly.
                 val stored = if (sslListening) try { config.sslCredentials(key) } catch (_: Exception) { null } else null
                 if (stored != null) {
                     try {
                         if (applySslCredential(handle, stored)) {
-                            sslInstalled[key] = handle
+                            sslInstalled[key] = handle.swig().id()
                             sslNeedsCertificate.remove(key)
                             return
                         }
@@ -1855,7 +1855,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // plain listen value is route- or config-owned; the SSL entries follow it.
     @Volatile private var sslListening = false
     private val sslNeedsCertificate: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-    private val sslInstalled = java.util.concurrent.ConcurrentHashMap<String, TorrentHandle>()
+    // Native handle ids: alert handles must not be retained past their callback.
+    private val sslInstalled = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun listenValue(base: String) = if (sslListening) LocalSslTorrents.withSslListeners(base) else base
 
@@ -1891,7 +1892,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val handle = handles[key] ?: return null
         val root = LocalSslTorrents.rootCertificate(handle.torrentFile()) ?: return null
-        return LocalSslStatus(root, key in sslNeedsCertificate, sslInstalled[key] == handle,
+        // Retry a stored certificate the engine asked for when none could be applied then.
+        if (sslListening && sslInstalled[key] != handle.swig().id() && key in sslNeedsCertificate) {
+            val stored = try { config.sslCredentials(key) } catch (_: Exception) { null }
+            if (stored != null) try {
+                if (handles[key] == handle && applySslCredential(handle, stored)) {
+                    sslInstalled[key] = handle.swig().id()
+                    sslNeedsCertificate.remove(key)
+                }
+            } finally { stored.wipe() }
+        }
+        return LocalSslStatus(root, key in sslNeedsCertificate, sslInstalled[key] == handle.swig().id(),
             sslListening && sslListenPort() > 0, sslListenPort())
     }
 
@@ -1912,7 +1923,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (root != expectedRoot) return LocalSslOutcome.CHANGED
         if (!ensureSslListening()) return LocalSslOutcome.NOT_LISTENING
         if (handles[key] != handle || !applySslCredential(handle, credential)) return LocalSslOutcome.UNAVAILABLE
-        sslInstalled[key] = handle
+        sslInstalled[key] = handle.swig().id()
         sslNeedsCertificate.remove(key)
         return LocalSslOutcome.INSTALLED
     }

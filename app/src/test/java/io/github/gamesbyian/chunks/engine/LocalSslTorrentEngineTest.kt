@@ -90,15 +90,24 @@ class LocalSslTorrentEngineTest {
         assertTrue("SSL peer delivered the payload", waitFor(20_000) { recipient.status(hash)?.progressPpm == 1_000_000 })
         assertArrayEquals(payload, received.readBytes())
         assertEquals(listOf(hash), asked.distinct())
-        assertTrue(recipient.sslStatus(hash)!!.installed)
+        assertTrue(recipient.sslStatus(hash).toString().replace(SslTorrentFixture.ROOT, "ROOT"), recipient.sslStatus(hash)!!.installed)
 
         // No certificate: the engine reports the need and nothing arrives.
-        val bare = engine(sslListen = true)
-        val (bareHash, _) = receive(bare, torrent, port)
+        var stored = false
+        val bare = engine(sslListen = true) {
+            if (stored) credential(SslTorrentFixture.RECIPIENT_CERT, SslTorrentFixture.RECIPIENT_KEY) else null
+        }
+        val (bareHash, late) = receive(bare, torrent, port)
         assertTrue(waitFor(5_000) { bare.sslStatus(bareHash)?.needsCertificate == true })
         Thread.sleep(3_000)
         assertEquals(0, bare.status(bareHash)?.progressPpm)
         assertFalse(bare.sslStatus(bareHash)!!.installed)
+        // A certificate stored later is applied when the state is read again, with no restart.
+        stored = true
+        assertTrue(bare.sslStatus(bareHash)!!.installed)
+        assertTrue(bare.connectPeer(bareHash, InetSocketAddress("127.0.0.1", port)))
+        assertTrue(waitFor(20_000) { bare.status(bareHash)?.progressPpm == 1_000_000 })
+        assertArrayEquals(payload, late.readBytes())
 
         // A same-name certificate from another issuer is rejected by the seed.
         val foreign = engine(sslListen = true) { credential(SslTorrentFixture.FOREIGN_CERT, SslTorrentFixture.FOREIGN_KEY) }

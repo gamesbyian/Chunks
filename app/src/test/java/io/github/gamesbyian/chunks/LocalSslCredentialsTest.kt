@@ -65,6 +65,18 @@ class LocalSslCredentialsTest {
         // A record copied to another key's name is refused.
         dir.resolve("${"cd".repeat(20)}.cred").writeBytes(sealed)
         assertNull(store.read("cd".repeat(20)))
+        assertTrue(dir.resolve("${"cd".repeat(20)}.cred").delete())
+        // A staged replacement leaves the stored certificate until it is committed.
+        val other = LocalSslCredential(SslTorrentFixture.SOURCE_CERT.toByteArray(), SslTorrentFixture.SOURCE_KEY.toByteArray())
+        assertTrue(store.stage(key, SslTorrentFixture.ROOT, other))
+        assertArrayEquals(credential.privateKeyPem, store.read(key)!!.privateKeyPem)
+        assertTrue(store.discard(key))
+        assertArrayEquals(credential.privateKeyPem, store.read(key)!!.privateKeyPem)
+        assertFalse("Nothing staged to commit", store.commit(key, SslTorrentFixture.ROOT, other))
+        assertTrue(store.stage(key, SslTorrentFixture.ROOT, other))
+        assertFalse("Commit checks the exact staged credential", store.commit(key, SslTorrentFixture.ROOT, credential))
+        assertTrue(store.commit(key, SslTorrentFixture.ROOT, other))
+        assertArrayEquals(other.privateKeyPem, store.read(key)!!.privateKeyPem)
         assertTrue(store.delete(key))
         assertNull(store.read(key))
         assertFalse(store.has(key))
