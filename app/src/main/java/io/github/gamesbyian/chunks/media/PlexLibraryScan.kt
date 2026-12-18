@@ -1,0 +1,128 @@
+package io.github.gamesbyian.chunks.media
+
+import io.github.gamesbyian.chunks.discovery.PinnedServiceHttp
+import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+
+/**
+ * O093: one Plex Media Server library scan of exactly one folder, as Plex sees it.
+ *
+ * Plex's own `GET /library/sections/{key}/refresh?path=` queues a scan of that folder only. The token is checked
+ * against the section list immediately before the request, and the folder must lie strictly inside one of the
+ * section's own folders. The request is sent at most once and never retried; a lost reply is uncertain. Plex reports
+ * no result for the scan, so an accepted request is never shown as a finished scan or as media in the library.
+ */
+internal class PlexLibraryScan(private val http: ServiceHttp = PinnedServiceHttp()) {
+    data class Section(val key: Int, val title: String, val type: String, val folders: List<String>)
+
+    sealed interface Sections {
+        data class Listed(val sections: List<Section>) : Sections
+        data class Refused(val reason: String) : Sections
+    }
+
+    sealed interface Outcome {
+        /** Nothing was sent. [item]: this folder was refused, not the connection. */
+        data class Refused(val reason: String, val item: Boolean = false) : Outcome
+        /** Plex accepted the scan request. Its result is not reported. */
+        data object Accepted : Outcome
+        /** The request may have been received. It is never sent again automatically. */
+        data object Uncertain : Outcome
+    }
+
+    /** The libraries this token can see, with their folders. */
+    suspend fun sections(base: String, token: String, current: () -> Boolean = { true }): Sections {
+        if (!TOKEN.matches(token)) return Sections.Refused(TOKEN_FORMAT)
+        val (status, bytes) = try {
+            runInterruptible(Dispatchers.IO) { http.get(URI("$base/library/sections"), headers(token), current) }
+        } catch (e: IOException) {
+            return Sections.Refused(reason(e))
+        }
+        if (status == 401 || status == 403) return Sections.Refused(TOKEN_REFUSED)
+        if (status != 200) return Sections.Refused(NOT_PLEX)
+        return try {
+            val directories = ExactRpcJson.objectBody(String(bytes, Charsets.UTF_8))
+                .getJSONObject("MediaContainer").optJSONArray("Directory")
+            Sections.Listed((0 until (directories?.length() ?: 0)).map { i ->
+                val d = directories!!.getJSONObject(i)
+                val locations = d.getJSONArray("Location")
+                Section(d.getString("key").toInt(), d.getString("title"), d.getString("type"),
+                    (0 until locations.length()).mapNotNull { MediaManagerImport.normalPath(locations.getJSONObject(it).getString("path")) })
+            })
+        } catch (_: Exception) {
+            Sections.Refused(NOT_PLEX)
+        }
+    }
+
+    /** Sends one scan of [path] in section [key], after a fresh check that the folder is inside that section. */
+    suspend fun request(base: String, token: String, key: Int, path: String, current: () -> Boolean = { true },
+                        onDispatch: () -> Unit = {}): Outcome {
+        val folder = MediaManagerImport.normalPath(path) ?: return Outcome.Refused(OUTSIDE, item = true)
+        val listed = when (val read = sections(base, token, current)) {
+            is Sections.Refused -> return Outcome.Refused(read.reason)
+            is Sections.Listed -> read.sections
+        }
+        val section = listed.firstOrNull { it.key == key } ?: return Outcome.Refused(SECTION_GONE)
+        if (section.folders.none { it == folder || inside(folder, it) }) return Outcome.Refused(OUTSIDE, item = true)
+        // Another library holding the same folder could take the scan: refuse rather than guess.
+        if (listed.any { s -> s.key != key && s.folders.any { it == folder || inside(folder, it) } })
+            return Outcome.Refused(OTHER_LIBRARY, item = true)
+        val uri = URI("$base/library/sections/$key/refresh?path=" + URLEncoder.encode(folder, "UTF-8").replace("+", "%20"))
+        onDispatch()
+        val (status, _) = try {
+            runInterruptible(Dispatchers.IO) { http.sendGet(uri, headers(token), current) }
+        } catch (notSent: ServiceRequestNotSent) {
+            return Outcome.Refused(reason(notSent))
+        } catch (_: IOException) {
+            return Outcome.Uncertain
+        }
+        return when (status) {
+            in 200..299 -> Outcome.Accepted
+            401, 403 -> Outcome.Refused(TOKEN_REFUSED)
+            404 -> Outcome.Refused(SECTION_GONE)
+            // A refused or redirected request did not queue a scan.
+            in 300..499 -> Outcome.Refused(NOT_PLEX)
+            else -> Outcome.Uncertain
+        }
+    }
+
+    /** Only Chunks' own reasons are shown, in Plex's terms; anything else reads as unreachable. */
+    private fun reason(e: IOException) = when (e.message) {
+        io.github.gamesbyian.chunks.discovery.ProwlarrClient.LOCAL_NETWORK -> PRIVATE
+        io.github.gamesbyian.chunks.discovery.ProwlarrClient.NOT_HTTPS -> "Enter Plex's https:// address."
+        else -> UNREACHABLE
+    }
+
+    private fun headers(token: String) = mapOf("X-Plex-Token" to token, "Accept" to "application/json")
+
+    companion object {
+        private val TOKEN = Regex("[A-Za-z0-9_-]{8,128}")
+        const val TOKEN_FORMAT = "Enter the Plex token: letters, digits, '-' and '_' only."
+        const val TOKEN_REFUSED = "Plex refused this token."
+        const val UNREACHABLE = "Plex could not be reached."
+        const val PRIVATE = "That Plex address is on this device or a private network. Chunks connects only to public HTTPS " +
+            "addresses, such as Plex's plex.direct address with remote access."
+        const val NOT_PLEX = "That address did not answer as Plex Media Server."
+        const val SECTION_GONE = "The Plex library for this handoff no longer exists. Remove and set up this handoff again."
+        const val OUTSIDE = "This folder is not inside the Plex library's folders."
+        const val OTHER_LIBRARY = "Another Plex library also contains this folder, so no scan was requested."
+
+        /** [folder] is strictly below [root], comparing whole path segments. */
+        fun inside(folder: String, root: String): Boolean {
+            val r = root.trimEnd('/', '\\')
+            return r.isNotEmpty() && folder.length > r.length + 1 && folder.startsWith(r) && folder[r.length] in "/\\"
+        }
+
+        /** The one library whose folders contain [folder], or null when none or several do. */
+        fun sectionFor(sections: List<Section>, folder: String): Section? {
+            val path = MediaManagerImport.normalPath(folder) ?: return null
+            val matching = sections.filter { s -> s.folders.any { it == path || inside(path, it) } }
+            return matching.singleOrNull()
+        }
+    }
+}

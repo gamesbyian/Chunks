@@ -130,6 +130,13 @@ fun interface ServiceHttp {
      */
     fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
         throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
+
+    /**
+     * One GET that asks the service to act (such as a Plex library scan), never retried. Like [postJson],
+     * [ServiceRequestNotSent] proves nothing left the device; any other [IOException] means it may have been received.
+     */
+    fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
+        throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
 }
 
 /** Refused before any connection was opened: nothing was sent. */
@@ -149,11 +156,14 @@ internal class PinnedServiceHttp(
     override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
         exchange(uri, headers, body)
 
+    override fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
+        exchange(uri, headers, null, current, write = true)
+
     private fun exchange(uri: URI, headers: Map<String, String>, body: ByteArray?,
-                         current: () -> Boolean = { true }): Pair<Int, ByteArray> {
+                         current: () -> Boolean = { true }, write: Boolean = body != null): Pair<Int, ByteArray> {
         // Every refusal before the transport connects proves the request was not sent.
         fun notSent(reason: String): Nothing =
-            if (body == null) throw IOException(reason) else throw ServiceRequestNotSent(reason)
+            if (!write) throw IOException(reason) else throw ServiceRequestNotSent(reason)
         if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
         val check = TorrentLinkCheck.inspect(uri.toString()) as? TorrentLinkCheck.Fetchable
             ?: notSent(ProwlarrClient.NOT_HTTPS)
