@@ -134,6 +134,8 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_SHARE_MODE = "chunks.details.local.share_mode"
     const val DETAILS_LOCAL_SHARE_MODE_ENTER = "chunks.details.local.share_mode.enter"
     const val DETAILS_LOCAL_SHARE_MODE_EXIT = "chunks.details.local.share_mode.exit"
+    const val DETAILS_LOCAL_SSL_CERTIFICATE = "chunks.details.local.ssl_certificate"
+    const val DETAILS_LOCAL_SSL_CERTIFICATE_INSTALL = "chunks.details.local.ssl_certificate.install"
     const val DETAILS_LOCAL_BROWSER_SHARING_ADDRESS = "chunks.details.local.browser_sharing.address"
     const val DETAILS_LOCAL_BROWSER_SHARING_START = "chunks.details.local.browser_sharing.start"
     const val DETAILS_LOCAL_BROWSER_SHARING_STOP = "chunks.details.local.browser_sharing.stop"

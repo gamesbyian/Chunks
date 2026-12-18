@@ -133,6 +133,10 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     /** O217: native share flag and recorded original file choices; null when unknown. */
     fun shareMode(infoHash: String): io.github.gamesbyian.chunks.engine.LocalShareModeStatus? = null
+    fun sslStatus(infoHash: String): io.github.gamesbyian.chunks.engine.LocalSslStatus? = null
+    fun installSslCertificate(infoHash: String, registration: String?, root: String,
+                              credential: io.github.gamesbyian.chunks.engine.LocalSslCredential):
+        io.github.gamesbyian.chunks.engine.LocalSslOutcome = io.github.gamesbyian.chunks.engine.LocalSslOutcome.NOT_FOUND
     fun enterShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
         io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
     fun exitShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
@@ -299,6 +303,11 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
     override fun browserSharing(infoHash: String) = engine.browserSharing(infoHash)
     override fun shareMode(infoHash: String) = engine.shareMode(infoHash)
+    override fun sslStatus(infoHash: String) = engine.sslStatus(infoHash)
+    override fun installSslCertificate(infoHash: String, registration: String?, root: String,
+                                       credential: io.github.gamesbyian.chunks.engine.LocalSslCredential) =
+        reviewedRow(infoHash, registration)?.let { engine.installSslCertificate(it, root, credential) }
+            ?: io.github.gamesbyian.chunks.engine.LocalSslOutcome.CHANGED
     private fun reviewedRow(infoHash: String, registration: String?) =
         engine.status(infoHash)?.takeIf { registration == null || it.nativeReviewToken == registration }
     override fun enterShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
@@ -533,6 +542,7 @@ internal fun LocalDetailsOperations(
                     LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
                     LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
                     LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsSslCertificate(infoHash, locked, engine, ::change, reviewedRegistration)
                 }
             }
             LocalDetailsCounters(infoHash, engine)

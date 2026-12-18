@@ -147,7 +147,17 @@ data class LocalEngineConfig(
     val countSlowTransfers: Boolean = false,
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
-    val fileRenameRoots: () -> List<File> = { emptyList() }
+    val fileRenameRoots: () -> List<File> = { emptyList() },
+    /**
+     * O223: also listen for SSL torrent peers from the start (each plain listener gains a kernel-chosen
+     * SSL port). [LocalTorrentEngine.installSslCertificate] turns it on later when needed.
+     */
+    val sslListen: Boolean = false,
+    /**
+     * O223: a stored certificate for this transfer key, given to the native handle when the engine reports
+     * that an SSL torrent needs one (after Add or restart). Called on the alert thread; must not block long.
+     */
+    val sslCredentials: (String) -> LocalSslCredential? = { null }
 ) {
     init {
         require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
@@ -743,7 +753,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             AlertType.METADATA_FAILED.swig(), AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
             AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig(), AlertType.URL_SEED.swig(),
-            AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig())
+            AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig(), AlertType.TORRENT_NEED_CERT.swig())
         override fun alert(alert: Alert<*>) {
             // Removed handles disappear from handles[] before the async alert.
             // Consume exactly the matching v1 infohash without acquiring the
@@ -770,6 +780,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 else -> 0
             }
             val handle = (alert as? TorrentAlert<*>)?.handle() ?: return
+            if (alert is org.libtorrent4j.alerts.TorrentNeedCertAlert) {
+                // The alert can precede this engine's own handle bookkeeping right after Add.
+                val key = synchronized(handles) { handles.entries.firstOrNull { it.value == handle }?.key }
+                    ?: try { identity(handle.torrentFile() ?: return) } catch (_: Exception) { return }
+                // O223: never take the engine monitor here. A stored credential is applied directly.
+                val stored = if (sslListening) try { config.sslCredentials(key) } catch (_: Exception) { null } else null
+                if (stored != null) {
+                    try {
+                        if (applySslCredential(handle, stored)) {
+                            sslInstalled[key] = handle.swig().id()
+                            sslNeedsCertificate.remove(key)
+                            return
+                        }
+                    } finally { stored.wipe() }
+                }
+                sslNeedsCertificate.add(key)
+                return
+            }
             val key = synchronized(handles) { handles.entries.firstOrNull { it.value == handle }?.key } ?: return
             if (browserPeer != 0) {
                 browserPeers.merge(key, browserPeer) { a, b -> (a + b).coerceAtLeast(0) }
@@ -1377,7 +1405,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val store = if (resumeFiles != null) LocalResumeStore.open(
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
-        val pack = SettingsPack().listenInterfaces(config.listenInterfaces)
+        sslListening = config.sslListen
+        val pack = SettingsPack().listenInterfaces(listenValue(config.listenInterfaces))
         if (!config.allowListenPortFallback) {
             pack.setInteger(settings_pack.int_types.max_retry_port_bind.swigValue(), 0)
             pack.setBoolean(settings_pack.bool_types.listen_system_port_fallback.swigValue(), false)
@@ -1700,7 +1729,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
-                !session.isDhtRunning && listenPort() == 0
+                !session.isDhtRunning && listenPort() == 0 && sslListenPort() == 0
             if (ok) return true
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
@@ -1744,7 +1773,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun routePack(pack: SettingsPack, route: LocalRequiredRoute?): SettingsPack {
         val port = LocalRequiredRoute.portOf(config.listenInterfaces)
         pack.setString(settings_pack.string_types.listen_interfaces.swigValue(),
-            route?.listenInterfaces(port) ?: config.listenInterfaces)
+            listenValue(route?.listenInterfaces(port) ?: config.listenInterfaces))
         pack.setString(settings_pack.string_types.outgoing_interfaces.swigValue(), route?.outgoingInterfaces ?: "")
         // Local discovery multicasts on, and port mapping talks to, the physical network directly.
         pack.setEnableLsd(route == null && config.enableLsd)
@@ -1759,13 +1788,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (true) {
             val s = session.settings()
-            val ok = s.getString(settings_pack.string_types.listen_interfaces.swigValue()) == route.listenInterfaces(port) &&
+            val ok = s.getString(settings_pack.string_types.listen_interfaces.swigValue()) ==
+                listenValue(route.listenInterfaces(port)) &&
                 s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == route.outgoingInterfaces &&
                 !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
                 session.isPaused == route.held &&
-                (if (route.held) listenPort() == 0 else listenPort() > 0)
+                (if (route.held) listenPort() == 0 && sslListenPort() == 0 else listenPort() > 0)
             if (ok) return true
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
@@ -1799,7 +1829,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (route == null) {
             val s = session.settings()
             val cleared = s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == "" &&
-                s.getString(settings_pack.string_types.listen_interfaces.swigValue()) == config.listenInterfaces
+                s.getString(settings_pack.string_types.listen_interfaces.swigValue()) == listenValue(config.listenInterfaces)
             if (!cleared) { holdRoute(); return false }
             appliedRoute = null
             session.resume()
@@ -1817,6 +1847,91 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** The bound TCP listen port, or 0 if the session is not listening. */
     fun listenPort(): Int = session.swig()?.listen_port() ?: 0
+
+    /** O223: the bound SSL listen port, or 0 when no SSL peer can connect in. */
+    fun sslListenPort(): Int = session.swig()?.ssl_listen_port() ?: 0
+
+    // O223: SSL listeners stay for the rest of this session once on. Only the
+    // plain listen value is route- or config-owned; the SSL entries follow it.
+    @Volatile private var sslListening = false
+    private val sslNeedsCertificate: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    // Native handle ids: alert handles must not be retained past their callback.
+    private val sslInstalled = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun forgetSsl(key: String) {
+        sslInstalled.remove(key)
+        sslNeedsCertificate.remove(key)
+    }
+
+    private fun listenValue(base: String) = if (sslListening) LocalSslTorrents.withSslListeners(base) else base
+
+    /** Turn on SSL listening and read the exact listen value back; never widens a held route or a proxy. */
+    private fun ensureSslListening(): Boolean {
+        if (sslListening) return true
+        sslListening = true
+        val port = LocalRequiredRoute.portOf(config.listenInterfaces)
+        val wanted = listenValue(appliedRoute?.listenInterfaces(port) ?: config.listenInterfaces)
+        session.applySettings(SettingsPack().also {
+            it.setString(settings_pack.string_types.listen_interfaces.swigValue(), wanted)
+        })
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (System.nanoTime() < deadline) {
+            if (session.settings().getString(settings_pack.string_types.listen_interfaces.swigValue()) == wanted &&
+                (appliedPeerProxy != null || appliedRoute?.held == true || session.isPaused || sslListenPort() > 0))
+                return true
+            Thread.sleep(25)
+        }
+        return false
+    }
+
+    private fun applySslCredential(handle: TorrentHandle, credential: LocalSslCredential): Boolean = try {
+        handle.swig().set_ssl_certificate_buffer_ex(LocalSslTorrents.toVector(credential.certificatePem),
+            LocalSslTorrents.toVector(credential.privateKeyPem), org.libtorrent4j.swig.byte_vector())
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** O223: the transfer's SSL root and certificate state, or null for an ordinary torrent. */
+    fun sslStatus(infoHash: String): LocalSslStatus? {
+        val key = normal(infoHash)
+        val handle = handles[key] ?: return null
+        val root = LocalSslTorrents.rootCertificate(handle.torrentFile()) ?: return null
+        // Retry a stored certificate the engine asked for when none could be applied then.
+        if (sslListening && sslInstalled[key] != handle.swig().id() && key in sslNeedsCertificate) {
+            val stored = try { config.sslCredentials(key) } catch (_: Exception) { null }
+            if (stored != null) try {
+                if (handles[key] == handle && applySslCredential(handle, stored)) {
+                    sslInstalled[key] = handle.swig().id()
+                    sslNeedsCertificate.remove(key)
+                }
+            } finally { stored.wipe() }
+        }
+        return LocalSslStatus(root, key in sslNeedsCertificate, sslInstalled[key] == handle.swig().id(),
+            sslListening && sslListenPort() > 0, sslListenPort())
+    }
+
+    /**
+     * O223: give one reviewed SSL transfer the person's certificate and key, in memory only. The
+     * caller has checked that the certificate chains to [expectedRoot]; this checks the live root
+     * and registration again. libtorrent cannot read a certificate back, so INSTALLED means given.
+     */
+    @Synchronized
+    fun installSslCertificate(row: LocalTransferStatus, expectedRoot: String, credential: LocalSslCredential): LocalSslOutcome {
+        if (!started) return LocalSslOutcome.UNAVAILABLE
+        val key = normal(row.infoHash)
+        val handle = handles[key] ?: return LocalSslOutcome.NOT_FOUND
+        val live = status(key) ?: return LocalSslOutcome.NOT_FOUND
+        if (live.nativeReviewToken != row.nativeReviewToken || live.savePath != row.savePath)
+            return LocalSslOutcome.CHANGED
+        val root = LocalSslTorrents.rootCertificate(handle.torrentFile()) ?: return LocalSslOutcome.NOT_SSL
+        if (root != expectedRoot) return LocalSslOutcome.CHANGED
+        if (!ensureSslListening()) return LocalSslOutcome.NOT_LISTENING
+        if (handles[key] != handle || !applySslCredential(handle, credential)) return LocalSslOutcome.UNAVAILABLE
+        sslInstalled[key] = handle.swig().id()
+        sslNeedsCertificate.remove(key)
+        return LocalSslOutcome.INSTALLED
+    }
 
     /** F04.11: the exact addresses the session's IP filter blocks, as last applied and read back. */
     @Volatile private var appliedPeerBlocks: Set<String> = emptySet()
@@ -3656,6 +3771,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingSaves.cancel(key, handle)
                 pendingFlushes.cancel(key, handle)
                 handles.remove(key)
+                forgetSsl(key)
             }
             if (move != null) {
                 val (renamed, outcome) = renameAndCommit(
@@ -3769,6 +3885,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingSaves.cancel(key, handle)
                 pendingFlushes.cancel(key, handle)
                 handles.remove(key)
+                forgetSsl(key)
             }
             try {
                 store.save(key, prior)
@@ -6868,6 +6985,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredThisSession += key
         retiredNativeHandles[key] = handle
         synchronized(handles) { handles.remove(key) }
+        forgetSsl(key)
         nativeReviewTokens.remove(key)
         awaitingMetadata.remove(key)
         rejectedMetadata.remove(key)
