@@ -133,5 +133,14 @@ class LocalSslTorrentEngineTest {
         val open = engine(sslListen = true)
         assertTrue(waitFor(3_000) { open.sslListenPort() > 0 })
         assertNotNull(open.listenPort().takeIf { it > 0 })
+        // Turning on a proxy or a held route later closes the SSL listener too.
+        assertTrue(open.setPeerProxy(LocalPeerProxy("127.0.0.1", 9)))
+        assertEquals(0, open.sslListenPort())
+        assertTrue(open.setPeerProxy(null))
+        assertTrue(waitFor(3_000) { open.sslListenPort() > 0 })
+        assertTrue(open.setRequiredRoute(LocalRequiredRoute.HELD))
+        assertEquals(0, open.sslListenPort())
+        assertTrue(open.setRequiredRoute(null))
+        assertTrue(waitFor(3_000) { open.sslListenPort() > 0 })
     }
 }
