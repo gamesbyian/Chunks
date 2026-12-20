@@ -460,7 +460,14 @@ class InstalledSftpDeliveryTest {
             }
             assertEquals(quotaId.readText(), requireNotNull(limited.prior).id)
             assertFalse(limited.blocked)
-            assertTrue(LocalSftpDelivery.send(context, limited, password, soleWriter = true) { true })
+            val readings = mutableMapOf<SftpDelivery.Phase, Int>()
+            assertTrue(LocalSftpDelivery.deliver(context, limited, password, true, null, { phase, count ->
+                assertTrue(count >= (readings[phase] ?: 0))
+                readings[phase] = count
+            }) { true })
+            assertEquals(bytes.size, readings.getValue(SftpDelivery.Phase.PREFIX) + readings.getValue(SftpDelivery.Phase.WRITE))
+            assertEquals(bytes.size, readings.getValue(SftpDelivery.Phase.STAGE_CHECK))
+            assertEquals(bytes.size, readings.getValue(SftpDelivery.Phase.FINAL_CHECK))
             assertEquals(limited.id, LocalSftpDelivery.history(context, limited).single().id)
             assertNull(LocalSftpDelivery.review(context, source(), metered).prior)
             val killed = work.resolve("opened").readText()

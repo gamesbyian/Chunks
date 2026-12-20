@@ -155,11 +155,11 @@ internal object LocalSftpDelivery {
                   receipt: LocalWebDavReceiptJournal.Pending, active: () -> Boolean) : Origin(source, receipt, active)
 
     fun send(context: Context, review: Review, password: String, soleWriter: Boolean,
-             current: () -> Boolean) = deliver(context, review, password, soleWriter, null, current)
+             current: () -> Boolean) = deliver(context, review, password, soleWriter, null, allowed = current)
 
     @Synchronized
     fun deliver(context: Context, review: Review, password: String, soleWriter: Boolean,
-             from: Origin?, allowed: () -> Boolean): Boolean {
+             from: Origin?, report: (SftpDelivery.Phase, Int) -> Unit = { _, _ -> }, allowed: () -> Boolean): Boolean {
         fun current() = allowed() && (from == null || from.active())
         if (!soleWriter) return false
         val source = review.source
@@ -192,6 +192,7 @@ internal object LocalSftpDelivery {
 
         var handle: ExclusiveFsyncJournal? = null
         val receipt = object : SftpDelivery.Receipt {
+            override fun progress(phase: SftpDelivery.Phase, count: Int) = report(phase, count)
             override fun beforeCreate() {
                 check(prior == null && current())
                 val intent = LocalWebDavReceiptJournal.Intent(source.scope, place, review.name, source.size, digest)
