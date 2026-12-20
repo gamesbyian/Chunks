@@ -55,7 +55,9 @@ internal fun LocalSftpEntry(transfer: LocalTransferStatus, engine: () -> LocalTo
 
 @Composable
 internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                       revision: Int, from: LocalSftpDelivery.FromDav? = null, close: () -> Unit) {
+                       revision: Int, from: LocalSftpDelivery.FromDav? = null, dismiss: () -> Unit) {
+    val revoked = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val close: () -> Unit = { revoked.set(true); dismiss() }
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -76,7 +78,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
     var finished by remember { mutableStateOf(false) }
 
     val route = remember { WebTraffic.SFTP.lease() }
-    fun current() = (from == null || from.active()) && route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    fun current() = !revoked.get() && (from == null || from.active()) && route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
@@ -88,14 +90,14 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose { revoked.set(true); lifecycle.removeObserver(observer) }
     }
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (from != null) {
                 Text("Copy from WebDAV · ${from.place.place.collection} · ${from.place.place.principal}")
                 Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
-                Text("Sending reads WebDAV again and checks the completed Local file. Interrupted reads may resume from private cache. Existing verified SFTP deliveries block another copy.")
+                Text("Sending reads WebDAV again and checks the completed Local file. Interrupted reads may resume from private cache. Use the same host name, account, folder and fingerprint each time. Previous verified deliveries to that exact destination block another copy. Other aliases cannot be detected.")
             }
             val review = selected
             val members = choices
@@ -110,6 +112,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 OutlinedButton(enabled = !busy, onClick = {
                     val place = runCatching { sftpDestination(address, user, pin, route) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
+                    else if (from != null && !place.relayDestination()) status = "Use a lowercase host without a trailing dot, or a full decimal IPv4 address."
                     else {
                         busy = true
                         status = "Checking completed files and local receipts…"

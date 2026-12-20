@@ -542,6 +542,11 @@ class InstalledSftpDeliveryTest {
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
             assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
             val reverse = SftpDelivery("sftp://127.0.0.1:42224/reverse", "fixture", pin)
+            for (alias in listOf("HOST.example", "host.example.", "127.1", "2130706433", "127.0.0.01")) {
+                val candidate = runCatching { SftpDelivery("sftp://$alias/reverse", "fixture", pin) }.getOrNull()
+                assertFalse(candidate?.relayDestination() == true)
+            }
+            assertTrue(SftpDelivery("sftp://host.example/reverse", "fixture", pin).relayDestination())
             val davRecord = LocalWebDavReceiptJournal(context).verified(refreshed.source.scope, mirror.place.scope).single()
             fun reverseCopy(row: LocalWebDavReceiptJournal.Pending = davRecord, allowed: Boolean = true, sole: Boolean = true): Boolean {
                 val destinationReview = LocalSftpDelivery.review(context, refreshed.source, reverse)

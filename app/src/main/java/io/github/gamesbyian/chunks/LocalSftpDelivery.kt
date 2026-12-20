@@ -129,7 +129,7 @@ internal object LocalSftpDelivery {
         if (prior != null && attempts(context, prior) != stages) return false
         val bytes = if (from == null) LocalWebDavDelivery.read(source, ::current)?.captured else {
             val record = from.receipt
-            if (source !== from.source || record.size != source.size ||
+            if (!destination.relayDestination() || source !== from.source || record.size != source.size ||
                 record !in LocalWebDavReceiptJournal(context).verified(source.scope, from.place.place.scope) ||
                 receipts.verified(source.scope, place).isNotEmpty() || !current()) return false
             WebDavRetrieval.relayBytes(context, source, from.place, record, place, {}) {
