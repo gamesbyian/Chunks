@@ -16,10 +16,10 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
     fun resolve(host: String): List<InetAddress> = listOf(pins[host.lowercase(Locale.ROOT)]
         ?: throw UnknownHostException("No proxy route for this host"))
 
-    fun probe() {
+    fun probe(port: Int = 443) {
         val origin = pins.values.first()
-        PinnedTorrentSocketFactory(setOf(origin), 443, this).createSocket().use {
-            it.connect(InetSocketAddress(origin, 443), 5000)
+        PinnedTorrentSocketFactory(setOf(origin), port, this).createSocket().use {
+            it.connect(InetSocketAddress(origin, port), 5000)
         }
     }
 
@@ -81,7 +81,7 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
 internal enum class WebTraffic(val label: String) {
     LINKS("Added links and .torrent retrieval"), DISCOVERY("Feeds, indexers and Prowlarr"),
     MEDIA("Artwork and title lookup"), MANAGERS("Media managers and Plex"),
-    DELIVERY("WebDAV, publication and completion webhooks");
+    DELIVERY("WebDAV, publication and completion webhooks"), SFTP("OpenSSH file delivery");
 
     @Volatile private var generation = 0L
     @Volatile private var failed = false
