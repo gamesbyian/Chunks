@@ -4691,11 +4691,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val expected = try { LocalResumeIdentity.read(info) } catch (_: Exception) { return null }
         if (expected.legacyLocator() != normal(infoHash)) return null
         if (expected.v2 != null) {
-            // The native info hash can survive a sparse restart that loses
-            // layers during export. Check the emitted bytes against the live
-            // full identity, geometry and verified layers before exposing them.
-            val bytes = LocalResumeIdentity.exportNativeMetainfo(params) ?: return null
-            return bytes.takeIf { LocalResumeIdentity.verifyV2Definition(it, info)?.identity == expected }
+            val roster = trackers.map { it.url() to it.tier() }
+            return try {
+                fun complete() = LocalResumeIdentity.exportNativeMetainfo(params)?.takeIf {
+                    LocalResumeIdentity.verifyV2Definition(it, info)?.identity == expected
+                }
+                val bytes = complete() ?: run {
+                    // setTorrentInfo can omit piece layers. Recover only from the
+                    // live handle, never from retained source credentials or disk.
+                    val live = LocalPeerLayerRead.capture(info)?.read(handle) ?: return null
+                    if (LocalResumeIdentity.verifyV2Definition(live, info)?.identity != expected ||
+                        !LocalResumeIdentity.installPieceLayers(params, live, expected)) return null
+                    complete() ?: return null
+                }
+                val (urls, tiers) = trackerTiers(bytes)
+                bytes.takeIf {
+                    sameTrackerGroups(roster, urls.zip(tiers)) && webSeeds(it).toSet() == seeds.toSet() &&
+                        handle.trackers().map { t -> t.url() to t.tier() } == roster &&
+                        handle.urlSeeds().toSet() == seeds.toSet()
+                }
+            } catch (_: Exception) { null }
         }
         val bytes = Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
         val check = TorrentInfo.bdecode(bytes)
