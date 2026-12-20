@@ -202,6 +202,15 @@ internal fun LocalCompletionTemplatePicker(
                                     matches -> "This torrent, location and wanted files match the saved selection."
                                     else -> "This preview differs from the saved selection."
                                 })
+                                if (applyDraft == null && saved.size < LocalCompletionTemplates.LIMIT &&
+                                    saved.none { it.selection == null && it.rule == row.rule }) {
+                                    Text("Keep the existing restriction and create a separate disabled template without file details.")
+                                    OutlinedButton(enabled = !busy, onClick = {
+                                        submit("General template saved. The original selection is unchanged.") {
+                                            LocalCompletionTemplates.copyForAnySelection(context, saved, row)
+                                        }
+                                    }) { Text("Duplicate template ${index + 1} for any selection") }
+                                }
                                 if (applyDraft == null && saved.none { it.selection == null && it.rule == row.rule }) OutlinedButton(enabled = !busy, onClick = {
                                     submit("Restriction removed. No rule enabled.") {
                                         LocalCompletionTemplates.restrict(context, saved, row, null)
@@ -210,6 +219,13 @@ internal fun LocalCompletionTemplatePicker(
                             } else if (selection != null && row.rule.onError == onError &&
                                 !LocalCompletionTemplates.bound(saved, row.rule, selection)) {
                                 Text("Save a fingerprint of this torrent, location and wanted files for later review. This does not resume or enable a rule.")
+                                if (saved.size < LocalCompletionTemplates.LIMIT) {
+                                    OutlinedButton(enabled = !busy, onClick = {
+                                        submit("Selection saved separately. The original template is unchanged.") {
+                                            LocalCompletionTemplates.saveSelection(context, saved, row.rule, selection)
+                                        }
+                                    }) { Text("Duplicate template ${index + 1} for this selection") }
+                                }
                                 OutlinedButton(enabled = !busy, onClick = {
                                     submit("Selection saved. Reopen the same download to review after restart.") {
                                         LocalCompletionTemplates.restrict(context, saved, row, selection)

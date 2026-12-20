@@ -54,7 +54,8 @@ class GiteaReleaseInteropTest {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop = error("unexpected")
             override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                    headers: Map<String, String>): TorrentLinkHop {
-                require(uri.scheme == "https" && uri.host == "git.example.test" && uri.path.startsWith(base))
+                require(uri.scheme == "https" && uri.host == "git.example.test" &&
+                    (uri.path.startsWith(base) || uri.path.startsWith("/api/v1/repos/publisher/shares/releases")))
                 assertEquals(setOf("Accept", "Cache-Control"), headers.keys)
                 val call = HttpRequest.newBuilder(URI(loopback + uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")))
                     .timeout(Duration.ofMillis(timeoutMs.toLong()))
@@ -75,6 +76,11 @@ class GiteaReleaseInteropTest {
         val recipient = reader()
         assertEquals(Result.MATCH, publisher.inspect(repo, author, tag, entry) { true })
         assertEquals(Result.TAG_VISIBLE, publisher.inspect(repo, author, tag, entry, page = 100, checkMissingTag = true) { true })
+        val firstSite = PublicPublisherProfile(repo, author)
+        val secondSite = PublicPublisherProfile("https://git.example.test/publisher/shares", "publisher")
+        val targets = linkedMapOf(firstSite to tag, secondSite to tag)
+        assertEquals(mapOf(firstSite to Result.TAG_VISIBLE, secondSite to Result.ABSENT),
+            publisher.compareProfiles(entry, targets, mapOf(firstSite to 100), setOf(firstSite)) { true })
         assertNull(recipient.receive(url, "other") { true })
         val first = requireNotNull(recipient.receive(url, author) { true })
         assertEquals(entry.magnet, first.magnet)
@@ -91,6 +97,8 @@ class GiteaReleaseInteropTest {
         edit(revision, id, draft = true)
         assertEquals(Result.ABSENT, publisher.inspect(repo, author, tag, entry) { true })
         assertEquals(Result.TAG_NOT_FOUND, publisher.inspect(repo, author, tag, entry, checkMissingTag = true) { true })
+        assertEquals(mapOf(firstSite to Result.TAG_NOT_FOUND, secondSite to Result.TAG_NOT_FOUND),
+            publisher.compareProfiles(entry, targets, lookups = targets.keys) { true })
         assertNull(recipient.receive(url, author) { true })
     }
 }
