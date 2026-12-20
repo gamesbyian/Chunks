@@ -686,7 +686,7 @@ private fun SourceByteChecks(
             if (ACTIVE_IMPORT_QUALIFIED && target == null && stop != null && report != null &&
                 selected == null && match != null && match.inProgressPieces == 0 &&
                 match.bytes == match.coverage.missing && match.stopEvidence != null) {
-                key(match) { ActiveFinalPiece(engine, observation, match, current) }
+                key(match) { ActivePieceImport(engine, observation, match, current) }
             }
             if (target == null && stop != null && report != null && match != null &&
                 ((observation.completedPayloadBytes ?: 0L) > 0 || match.bytes.toLong() == observation.sizeBytes)) {
@@ -814,7 +814,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
 private const val ACTIVE_IMPORT_QUALIFIED = false
 
 @Composable
-private fun ActiveFinalPiece(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+private fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     row: UnifiedTransferObservation, match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean) {
     val app = LocalContext.current.applicationContext
     val receipt = mergeReceipt(row.key, row.localRegistration ?: return)
@@ -825,7 +825,7 @@ private fun ActiveFinalPiece(engine: io.github.gamesbyian.chunks.engine.LocalTor
     var notice by remember { mutableStateOf("") }
     val ready = task == null && LocalDetailsRuns.running[receipt] != true
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("For a running destination already set to upload-only, read both files to check the last missing piece.")
+    Text("For a running destination already set to upload-only, read both files to check the remaining pieces.")
     OutlinedButton({
         if (ready && allowed()) {
             review = null
@@ -847,7 +847,7 @@ private fun ActiveFinalPiece(engine: io.github.gamesbyian.chunks.engine.LocalTor
     if (task != null) OutlinedButton({ task?.cancel(); notice = "Check cancelled." }, touch) { Text("Cancel check") }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val approved = review ?: return
-    Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes the missing piece in place. Upload-only stays on. Once submitted, the write cannot be cancelled.")
+    Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes ${approved.missing.size} missing pieces in place. Upload-only stays on. Once submitted, the write cannot be cancelled.")
     OutlinedButton({
         if (ready && allowed() && review === approved) {
             review = null
@@ -859,7 +859,7 @@ private fun ActiveFinalPiece(engine: io.github.gamesbyian.chunks.engine.LocalTor
                 }
             }
         }
-    }, touch, enabled = ready) { Text("Import final piece while running") }
+    }, touch, enabled = ready) { Text("Import missing pieces while running") }
 }
 
 @Composable
@@ -878,6 +878,7 @@ private fun ActiveImportReceipt(engine: io.github.gamesbyian.chunks.engine.Local
             catch (_: Exception) { null }
         }
         if (access.current()) result = when (bytes) {
+            is LocalActiveMerge.Recovery.Partial -> "Interrupted import · ${bytes.remaining} bytes still missing. Disk and native pieces agree. No retry or recovered-byte credit."
             LocalActiveMerge.Recovery.NeedsRecheck -> "Import unconfirmed. Stop and recheck the file. No retry occurred."
             LocalActiveMerge.Recovery.CompleteUnattributed -> "File complete after an interrupted import. Recovered bytes unknown."
             is LocalActiveMerge.Recovery.Verified -> "Active import · ${bytes.bytes} verified bytes"

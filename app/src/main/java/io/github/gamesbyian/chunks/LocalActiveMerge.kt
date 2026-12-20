@@ -13,7 +13,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 
-/** One active final-piece attempt per backing. Only libtorrent opens the destination for writing.
+/** One active piece import attempt per backing. Only libtorrent opens the destination for writing.
  * A recovered intent is evidence to inspect, never authority to replay a native command. */
 internal object LocalActiveMerge {
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
@@ -27,7 +27,7 @@ internal object LocalActiveMerge {
     class Review internal constructor(
         val target: UnifiedTransferObservation, val match: LocalStoppedSwarmReview.Suggestion,
         val file: File, val physical: LocalPinnedReadIdentity, val before: String,
-        val missing: Int, val expected: String
+        val missing: List<Int>, val expected: String
     )
 
     private class Stage(val review: Review, val plan: StoppedPieceComparison, val image: ByteArray)
@@ -50,7 +50,7 @@ internal object LocalActiveMerge {
         if (entry.path != plan.name || !entry.wanted || entry.index != 0 || entry.sizeBytes != plan.size.toLong() ||
             entry.doneBytes + match.bytes != entry.sizeBytes || !proof.covers(plan, listOf(proof))) return null
         val have = engine.swarmSearchPieces(plan.identity, row.nativeReviewToken, row.savePath) ?: return null
-        val missing = have.indices.singleOrNull { !have[it] } ?: return null
+        val missing = have.indices.filterNot { have[it] }.takeIf { it.isNotEmpty() } ?: return null
         val root = File(row.savePath)
         val file = File(root, entry.path)
         val physical = pin(file)
@@ -60,7 +60,7 @@ internal object LocalActiveMerge {
         val original = LocalPinnedPayloadRead.captureForReview(root, file, physical, ::cancelled) {}
         val donor = source.readOriginal(::cancelled) {}
         val evidence = plan.compare(source.plan, donor, source.have, original, have, ::cancelled) ?: return null
-        if (evidence.pieces != listOf(missing) || evidence.compatible != match.bytes) return null
+        if (evidence.pieces != missing || evidence.compatible != match.bytes) return null
         val image = plan.reconstruct(donor, original, have, evidence, ::cancelled) ?: return null
         if (!current() || !proof.current(engine, row, source.job) || pin(file) != physical) return null
         return Stage(Review(target, match, file, physical, digest(original), missing, digest(image)), plan, image)
@@ -90,14 +90,18 @@ internal object LocalActiveMerge {
             FileChannel.open(root.toPath()).use { it.force(true) }
         }
         val scope = backingScope(target, review.file, review.physical)
-        val intent = listOf(scope, id(proof.source.job.key.storedIdentity()), review.missing,
+        if (!Files.notExists(folder.resolve(scope.take(32) + ".log"), LinkOption.NOFOLLOW_LINKS)) return refused
+        val intent = listOf(scope, id(proof.source.job.key.storedIdentity()), review.missing.joinToString(","),
             review.match.bytes, review.before, review.expected, row.payloadDownloadedBytes).joinToString(" ")
         var log: ExclusiveFsyncJournal? = null
         try {
-            val outcome = engine.importActiveFinalPiece(row, staged.plan, review.missing, staged.image, {
+            val outcome = engine.importActivePieces(row, staged.plan, review.missing, staged.image, { submitted ->
+                val observed = pin(review.file)
+                val sameBacking = observed.dev == review.physical.dev && observed.inode == review.physical.inode &&
+                    observed.size == review.physical.size && (submitted > 0 || observed == review.physical)
                 current() && target.matchesLocalLifecycle(row) && proof.current(engine, row, review.match.source) &&
                     review.file.usableSpace >= staged.plan.size + LocalPayloadCopy.SPACE_MARGIN_BYTES &&
-                    pin(review.file) == review.physical && current()
+                    sameBacking && current()
             }) {
                 log = ExclusiveFsyncJournal.create(folder, scope.take(32))
                 requireNotNull(log).append(intent)
@@ -135,6 +139,7 @@ internal object LocalActiveMerge {
     sealed interface Recovery {
         data class Verified(val bytes: Long) : Recovery
         data object CompleteUnattributed : Recovery
+        data class Partial(val remaining: Int) : Recovery
         data object NeedsRecheck : Recovery
     }
 
@@ -151,8 +156,26 @@ internal object LocalActiveMerge {
         val lines = ExclusiveFsyncJournal.readCompleteLines(path) ?: return Recovery.NeedsRecheck
         val intent = lines.firstOrNull() ?: return Recovery.NeedsRecheck
         val fields = intent.split(" ")
-        if (fields.size != 7 || fields.first() != scope ||
-            !confirmed(engine, target, file, scope, fields[5], current)) return Recovery.NeedsRecheck
+        if (fields.size != 7 || fields.first() != scope) return Recovery.NeedsRecheck
+        if (!confirmed(engine, target, file, scope, fields[5], current)) {
+            val owner = target.key.identity
+            val token = row.status.nativeReviewToken
+            val place = row.status.savePath
+            val plan = StoppedPieceComparison.review(engine.comparisonMetainfo(owner.legacyLocator())
+                ?: return Recovery.NeedsRecheck, owner) ?: return Recovery.NeedsRecheck
+            val have = engine.swarmSearchPieces(owner, token, place) ?: return Recovery.NeedsRecheck
+            val remaining = plan.missingBytes(have) ?: return Recovery.NeedsRecheck
+            val originalGaps = fields[2].split(",").map { it.toIntOrNull() ?: return Recovery.NeedsRecheck }
+            if (remaining == 0 || originalGaps.any { it !in have.indices } ||
+                have.indices.any { !have[it] && it !in originalGaps }) return Recovery.NeedsRecheck
+            val physical = pin(file)
+            if (backingScope(target, file, physical) != scope || physical.size != entry.sizeBytes)
+                return Recovery.NeedsRecheck
+            val bytes = LocalPinnedPayloadRead.captureForReview(File(place), file, physical, { !current() }) {}
+            return if (plan.verifiedOriginalMap(bytes, have) { !current() } &&
+                engine.swarmSearchPieces(owner, token, place) == have && current()) Recovery.Partial(remaining)
+                else Recovery.NeedsRecheck
+        }
         if (lines != listOf(intent, "VERIFIED " + id(intent))) return Recovery.CompleteUnattributed
         return fields[3].toLongOrNull()?.takeIf { it in 1L..entry.sizeBytes }
             ?.let { Recovery.Verified(it) } ?: Recovery.NeedsRecheck

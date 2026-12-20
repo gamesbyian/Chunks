@@ -50,7 +50,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
     test "$status" -eq 0
     echo "Cold native recheck passed for family $family after interrupted dispatch"
   done
-  for method in uploadOnlyActiveMergePreservesDonorAndPersistsCredit activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart \
+  for method in uploadOnlyActiveMergePreservesDonorAndPersistsCredit uploadOnlyPureV2ImportsTwoPieces uploadOnlyHybridInterruptsBetweenPieces activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart \
       partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer \
       liveHybridSeedDonatesOneMemberWithoutStoppingItsSiblings livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings \
       runningHybridMemberRequiresTwoSeparateStops runningHybridUsesRenamedMemberWhileSiblingIsMissing runningAlignedV1MemberRequiresTwoSeparateStops \

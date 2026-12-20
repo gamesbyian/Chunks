@@ -379,10 +379,16 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun uploadOnlyActiveMergePreservesDonorAndPersistsCredit() =
         reconstruct(false, false, active = true, activeMerge = true)
 
+    @Test fun uploadOnlyPureV2ImportsTwoPieces() =
+        reconstruct(false, false, targetV2 = true, active = true, activeMerge = true)
+
+    @Test fun uploadOnlyHybridInterruptsBetweenPieces() =
+        reconstruct(true, false, targetV2 = true, hybridTarget = true, active = true, activeMerge = true, interrupt = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
-                            activeMerge: Boolean = false, startPartial: Boolean = false, shortDonor: Boolean = false,
+                            activeMerge: Boolean = false, interrupt: Boolean = false, startPartial: Boolean = false, shortDonor: Boolean = false,
                             shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
@@ -400,7 +406,8 @@ class LocalStoppedSwarmInstrumentedTest {
             val identity = if (!v2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(left).identity
             original.writeBytes(bytes)
-            val right = if (!targetV2) torrent(32_768) else TorrentBuilder().path(original).pieceSize(32_768)
+            val targetWidth = if (activeMerge && targetV2) 16_384 else 32_768
+            val right = if (!targetV2) torrent(32_768) else TorrentBuilder().path(original).pieceSize(targetWidth)
                 .apply { if (!hybridTarget) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val destinationIdentity = if (!targetV2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
@@ -466,7 +473,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(pieces, pieces.indices.map { engine.hasVerifiedPiece(locator, it) })
                 }
                 verifyStopped(source, sourcePieces)
-                verifyStopped(target, List(bytes.size / 32_768) { !noTargetPieces && it == bytes.size / 32_768 - 1 })
+                verifyStopped(target, List(bytes.size / targetWidth) { !noTargetPieces && it * targetWidth >= bytes.size - 32_768 })
                 assertArrayEquals(first, a.readBytes())
                 checkOriginal()
                 readBackPair(engine, source, target)
@@ -487,6 +494,14 @@ class LocalStoppedSwarmInstrumentedTest {
                         assertTrue(fence.beginMutation())
                         assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { false })
                         checkOriginal()
+                        if (interrupt) {
+                            assertEquals(LocalCommandOutcome.UNCERTAIN, LocalActiveMerge.execute(storage, engine, review) {
+                                engine.hasVerifiedPiece(locator, 0) == false
+                            })
+                            assertEquals(LocalActiveMerge.Recovery.Partial(16384), LocalActiveMerge.recover(storage, engine, running) { true })
+                            assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, b.readBytes())
+                            return@use locator
+                        }
                         assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(storage, engine, review) { true })
                         assertArrayEquals(bytes, b.readBytes())
                         assertArrayEquals(first, a.readBytes())
@@ -658,6 +673,13 @@ class LocalStoppedSwarmInstrumentedTest {
                     val target = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
                         io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(hash)))
                     fun recovery() = LocalActiveMerge.recover(storage, cold, target) { true }
+                    if (interrupt) {
+                        assertEquals(LocalActiveMerge.Recovery.Partial(16384), recovery())
+                        assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, b.readBytes())
+                        assertArrayEquals(first, a.readBytes())
+                        assertEquals("unchanged", canary.readText())
+                        return
+                    }
                     assertEquals(LocalActiveMerge.Recovery.Verified(32768L), recovery())
                     val receipt = requireNotNull(File(storage, "active-piece-imports").listFiles()).single()
                     val intent = receipt.readLines().first() + "\n"

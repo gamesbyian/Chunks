@@ -29,7 +29,7 @@ class LocalActiveImportTest {
             fun status() = requireNotNull(engine.status(key))
             var intents = 0
             fun attempt(review: LocalTransferStatus = status(), image: ByteArray = bytes, allowed: Boolean = true) =
-                engine.importActiveFinalPiece(review, plan, 0, image, { allowed }) { intents++ }
+                engine.importActivePieces(review, plan, listOf(0), image, { allowed }) { intents++ }
             assertEquals(LocalCommandOutcome.REFUSED, attempt())
             assertEquals(LocalUploadOnlyOutcome.APPLIED, engine.setUploadOnly(key, true))
             val active = status()
