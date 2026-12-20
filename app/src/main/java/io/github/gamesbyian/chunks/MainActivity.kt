@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
 
 }
 
+internal data class VerifiedConnectionNotice(val label: String, val saved: Boolean?)
 
 /**
  * #2302/#1786 handoff trace: fixed stage tokens only, never a URI, name, magnet or content. Separates
@@ -1117,13 +1118,26 @@ internal fun ChunksApp(
     }
 
     connectionUi.verifiedConnectionNotice?.let { notice ->
-        VerifiedConnectionDialog(notice, remoteSession) { target ->
-            if (connectionUi.verifiedConnectionNotice === notice) {
-                catalogUi.clientSettingsRequested = target
+        AlertDialog(
+            onDismissRequest = {
                 connectionUi.verifiedConnectionNotice = null
                 section = Section.SERVER
+            },
+            title = { Text("Connection verified") },
+            text = {
+                Text(when (notice.saved) {
+                    true -> "${notice.label} is connected and saved. Open its transfers from Connections."
+                    false -> "${notice.label} is connected, but a saved profile was not confirmed. Check the Remember setting before restarting."
+                    null -> "${notice.label} is connected. Credential storage is still being confirmed; you can continue to Connections."
+                })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    connectionUi.verifiedConnectionNotice = null
+                    section = Section.SERVER
+                }) { Text("Continue to Connections") }
             }
-        }
+        )
     }
 
     val addTargetIsAuthenticated = addDestination == UniversalAddRouteTarget.RTorrent(aliasScope) &&
@@ -2584,7 +2598,7 @@ internal fun ChunksApp(
                                                 preferredConnectionName
                                                     ?: savedProfiles.firstOrNull { it.id == verifiedId }?.label
                                                     ?: RememberedRemoteProfileRoster.addressOf(verifiedSettings.endpoint),
-                                                remote = candidate, saved = null // persistence has not been observed yet
+                                                saved = null // persistence has not been observed yet
                                             )
                                         }
                                         // A startup read completing after explicit navigation

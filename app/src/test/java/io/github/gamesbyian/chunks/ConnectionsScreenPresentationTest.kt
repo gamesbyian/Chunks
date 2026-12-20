@@ -245,31 +245,23 @@ class ConnectionsScreenPresentationTest {
 
     @Test fun settingsAfterSignInRequireTheVerySameVerifiedSessionAndAnExplicitTap() {
         withBandwidthFixture { remote, reads ->
-            val session = RemoteSessionOwner()
-            session.server.value = remote
-            session.aliasScope.value = remote.addAccountScope()
-            val notice = VerifiedConnectionNotice("Studio", null, remote).copy(saved = true)
-            val opened = mutableListOf<NativeClientSettingsTarget.RTorrent?>()
-            rule.setContent { ChunksTheme { VerifiedConnectionDialog(notice, session) { opened.add(it) } } }
-            val button = "Review client settings"
-            rule.onNodeWithText(button).assertExists()
+            val id = requireNotNull(io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+                .serverIdOfAliasScope(remote.addAccountScope())).value
+            assertTrue(currentRTorrentSettingsTarget(remote, id, true, null)?.remote === remote)
+            assertEquals(null, currentRTorrentSettingsTarget(remote, id, false, null))
+            assertEquals(null, currentRTorrentSettingsTarget(remote, "other", true, null))
+            assertEquals(null, currentRTorrentSettingsTarget(remote, id, true, "other"))
+            val public = RTorrentRemote(RemoteCredentials("http://127.0.0.1:9090/RPC2", "", ""))
+            assertEquals(null, currentRTorrentSettingsTarget(public, null, true, null))
+            render(connected = "Studio", remote = remote)
+            rule.onNodeWithText("Review client settings").assertExists()
             assertEquals(0, reads.get())
-            assertTrue(opened.isEmpty())
-            rule.runOnIdle { session.stale.value = true }
-            rule.onNodeWithText(button).assertDoesNotExist()
-            rule.runOnIdle { session.stale.value = false; session.verifiedProtocolProfileId.value = "other" }
-            rule.onNodeWithText(button).assertDoesNotExist()
-            rule.runOnIdle { session.verifiedProtocolProfileId.value = null; session.aliasScope.value = "other" }
-            rule.onNodeWithText(button).assertDoesNotExist()
-            rule.runOnIdle { session.aliasScope.value = remote.addAccountScope() }
-            rule.onNodeWithText(button).performClick()
-            assertTrue(opened.single()?.remote === remote)
-            withBandwidthFixture { replacement, otherReads ->
-                rule.runOnIdle { session.server.value = replacement; session.aliasScope.value = replacement.addAccountScope() }
-                rule.onNodeWithText(button).assertDoesNotExist()
-                assertEquals(0, otherReads.get())
+            rule.onNodeWithText("Review client settings").performScrollTo().performClick()
+            rule.waitUntil(15_000) {
+                rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
+                    .fetchSemanticsNodes().isNotEmpty()
             }
-            assertEquals(0, reads.get())
+            assertEquals(1, reads.get())
         }
     }
 

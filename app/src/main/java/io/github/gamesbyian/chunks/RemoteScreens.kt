@@ -256,6 +256,9 @@ internal fun ConnectionScreen(
     var showNewConnectionForm by rememberSaveable { mutableStateOf(loginRequested) }
     LaunchedEffect(loginRequested) { if (loginRequested) showNewConnectionForm = true }
     var managedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    val settingsShortcut = currentRTorrentSettingsTarget(remoteForDefaultFolder, connectedProfileId,
+        connectedSessionName != null && connectedSessionVerified && !loading, readOnlyConnectedProfileId)
+    val currentShortcut = androidx.compose.runtime.rememberUpdatedState(settingsShortcut)
     val activeCardId = connectedProfileId ?: "transient-verified-session"
     val managingConnected = managedProfileId == activeCardId && connectedSessionName != null
     val rosterVisible = managedProfileId == null && !showNewConnectionForm
@@ -413,7 +416,13 @@ internal fun ConnectionScreen(
                             showNewConnectionForm = true
                         }
                     },
-                    onManage = { managedProfileId = entry.id })
+                    onManage = { managedProfileId = entry.id },
+                    onSettings = if (!entry.connected || entry.id != activeCardId || settingsShortcut == null) null else ({
+                        if (currentShortcut.value?.remote === settingsShortcut.remote) {
+                            settingsOpenFor = settingsShortcut
+                            managedProfileId = entry.id
+                        }
+                    }))
             }
             items(protocols, key = { "readonly-profile-" + it.id }) { profile ->
                 Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
