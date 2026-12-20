@@ -202,6 +202,7 @@ internal fun ConnectionScreen(
     onRenameReadOnlyProfile: suspend (RememberedRemoteProtocolProfiles.Profile, String) -> Boolean = { _, _ -> false },
     onForgetReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
     /** One-shot request from Options search: open the connected client's settings directly. */
+    setupImport: SetupImportReview? = null,
     openClientSettings: NativeClientSettingsTarget? = null,
     onClientSettingsOpened: () -> Unit = {}
 ) {
@@ -972,7 +973,7 @@ internal fun ConnectionScreen(
                         readOnlySavedProfiles.mapNotNull { p -> PortableSetup.address(p.credentials.endpoint)
                             ?.let { PortableSetup.Entry(p.backend, p.label, it) } }
                 }
-                PortableSetupPanel(portable, enableAdditionalProtocols) { entry ->
+                PortableSetupPanel(portable, enableAdditionalProtocols, setupImport, canUse = !loading) { entry ->
                     // Only a prefilled, unsaved form: the person signs in and connects themselves.
                     openNewConnection()
                     onChosenBackend(entry.client)
