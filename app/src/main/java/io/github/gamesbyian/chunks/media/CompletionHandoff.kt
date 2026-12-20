@@ -59,7 +59,8 @@ internal object CompletionHandoff {
         val label: String = "",
         val pins: List<String> = emptyList(),
         /** Plex only: the library section whose folders contain [managerRoot], found at setup. */
-        val plexSection: Int? = null
+        val plexSection: Int? = null,
+        val omitTime: Boolean = false
     ) {
         val webhook get() = kind == null && plexSection == null
         override fun toString() = "Completion handoff rule (redacted)"
@@ -80,7 +81,10 @@ internal object CompletionHandoff {
     }
 
     data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
-                      val commandId: Long? = null, val scanBinding: String? = null)
+                      val commandId: Long? = null, val scanBinding: String? = null,
+                      val webhookAt: Long? = null, val omitTime: Boolean = false) {
+        fun reservedBody() = webhookAt?.let { webhookBody(ruleId, hash, it, omitTime) }
+    }
 
     fun clientBinding(p: io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile) = sha256("handoff-client-v1" +
         "\u0000${p.backend.name}\u0000${p.credentials.endpoint}\u0000${p.credentials.username}\u0000${p.delugeDaemonHostId}")
@@ -88,9 +92,11 @@ internal object CompletionHandoff {
     /** The webhook event ID and idempotency key: stable per rule and transfer, revealing neither. */
     fun eventId(ruleId: String, hash: String) = sha256("chunks.webhook.remote.v1:$ruleId:$hash")
 
-    /** The whole webhook body: an event name, time and ID. No name, hash, path or client. */
-    fun webhookBody(ruleId: String, hash: String, at: Long) = "{\"event\":\"remote_transfer_complete\"," +
-        "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",\"id\":\"${eventId(ruleId, hash)}\"}"
+    /** Use the reservation time, even when a much later response changes the receipt time. */
+    fun webhookBody(ruleId: String, hash: String, at: Long, omitTime: Boolean = false) =
+        "{\"event\":\"remote_transfer_complete\"," +
+            (if (omitTime) "" else "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",") +
+            "\"id\":\"${eventId(ruleId, hash)}\"}"
 
     fun recordKey(ruleId: String, hash: String) = sha256("handoff-item-v1\u0000$ruleId\u0000$hash")
 
@@ -184,6 +190,7 @@ internal object CompletionHandoff {
 
         /** The rule's API key, or null when it cannot be opened (the person signs in again by replacing the rule). */
         fun apiKey(ruleId: String): String? = synchronized(LOCK) {
+            if (ruleId in rejected) return@synchronized null
             val packed = prefs.getString(K_KEY + ruleId, null) ?: return@synchronized null
             try {
                 val key = keys.decryptionKey() ?: return@synchronized null
@@ -195,12 +202,18 @@ internal object CompletionHandoff {
         fun add(rule: Rule, apiKey: String): Boolean = synchronized(LOCK) {
             if (!readable()) return@synchronized false
             val all = rules()
-            if (all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
+            if (rule.id in rejected || all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
             val sealed = try {
                 Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
             } catch (_: Exception) { return@synchronized false }
             val fresh = rule.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null)
-            write { putString(K_KEY + rule.id, sealed).putString(K_RULES, encodeRules(all + fresh)) }
+            val saved = write { putString(K_KEY + rule.id, sealed).putString(K_RULES, encodeRules(all + fresh)) }
+            if (saved && rulesOrNull() == all + fresh) return@synchronized true
+            // commit(false) may already have published both values in the process cache.
+            // Restore the previous grant set before another writer can flush that cache.
+            write { remove(K_KEY + rule.id).putString(K_RULES, encodeRules(all)) }
+            if (rulesOrNull()?.any { it.id == rule.id } != false) rejected.add(rule.id)
+            false
         }
 
         fun remove(ruleId: String): Boolean = synchronized(LOCK) {
@@ -268,6 +281,7 @@ internal object CompletionHandoff {
 
         /** Remove finished records, or with [includeUnconfirmed] all. Sent hashes stay, so nothing is resent. */
         fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
+            if (inFlight.isNotEmpty()) return@synchronized false
             val current = journalOrNull() ?: return@synchronized false
             val sent = retained(current) ?: return@synchronized false
             write {
@@ -278,6 +292,7 @@ internal object CompletionHandoff {
 
         /** For an unreadable store only: remaining rules start again from the client as it is. */
         fun reset(): Boolean = synchronized(LOCK) {
+            if (inFlight.isNotEmpty()) return@synchronized false
             val rules = rulesOrNull()?.map { it.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null) }
             val editor: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor = {
                 putString(K_JOURNAL, "[]").putString(K_SENT, "{}").putString(K_RULES, encodeRules(rules.orEmpty()))
@@ -297,7 +312,7 @@ internal object CompletionHandoff {
                     .put("failures", r.failures).apply {
                         r.known?.let { put("known", JSONArray(it)) }
                         r.lastIssue?.let { put("issue", it) }
-                        if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins))
+                        if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins)).put("omitTime", r.omitTime)
                         r.plexSection?.let { put("section", it) }
                     })
             }
@@ -309,12 +324,14 @@ internal object CompletionHandoff {
             o.optJSONArray("known")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null,
             o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
-            if (o.getString("kind") == PLEX) o.getInt("section") else null)
+            if (o.getString("kind") == PLEX) o.getInt("section") else null,
+            if (o.has("omitTime")) o.get("omitTime") as Boolean else false)
 
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
                 put(JSONObject().put("key", r.key).put("rule", r.ruleId).put("hash", r.hash).put("state", r.state.wire)
                     .put("at", r.atMillis).apply { r.commandId?.let { put("command", it) }
+                        r.webhookAt?.let { put("webhookAt", it).put("omitTime", r.omitTime) }
                         r.scanBinding?.let { put("scanBinding", it) } })
             }
         }.toString()
@@ -322,7 +339,9 @@ internal object CompletionHandoff {
         private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("rule"),
             o.getString("hash").also { require(it.matches(HASH)) }, State.entries.single { it.wire == o.getString("state") },
             o.getLong("at"), if (o.has("command")) o.getLong("command") else null,
-            (o.opt("scanBinding") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) })
+            (o.opt("scanBinding") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
+            if (o.has("webhookAt")) o.getLong("webhookAt") else null,
+            if (o.has("webhookAt")) o.get("omitTime") as Boolean else false)
 
         private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
             retainDispatches(sent, records.map { it.ruleId to it.hash })
@@ -341,6 +360,7 @@ internal object CompletionHandoff {
             /** Persisted alias; changing it strands every saved manager key. */
             const val ALIAS = "chunks_completion_handoff_key_v1"
             private val LOCK = Any()
+            private val rejected = mutableSetOf<String>()
             private const val K_RULES = "rules"
             private const val K_JOURNAL = "journal"
             private const val K_SENT = "sent"
@@ -399,7 +419,9 @@ internal object CompletionHandoff {
                     if (t.hash in knownSet || store.sent(rule.id, t.hash)) continue
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null) continue
-                    val record = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, clock())
+                    val at = clock()
+                    val record = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, at,
+                        webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime)
                     val path = if (rule.webhook) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
                     if (path == null) {
                         if (store.begin(record.copy(state = State.UNMAPPED))) handled += t.hash
@@ -408,7 +430,7 @@ internal object CompletionHandoff {
                     }
                     val apiKey = store.apiKey(rule.id)
                     if (apiKey == null) { issue = "The saved API key cannot be opened. Remove and add this handoff again."; break }
-                    inFlight += record.key
+                    if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
@@ -416,7 +438,9 @@ internal object CompletionHandoff {
                             rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
                                 plexFolder(torrentClient, rule, t, path), path, ::current)
-                            else -> deliver(rule, t, record, apiKey, ::current)
+                            else -> deliver(rule, t, record, apiKey) {
+                                current() && record in store.journal() && current()
+                            }
                         }
                         // A withdrawn item stays out of the known set so a later check tries it again.
                         if (issue == null) handled += t.hash
@@ -548,7 +572,7 @@ internal object CompletionHandoff {
             return null
         }
 
-        /** One webhook POST: only an event name, time and ID leave the device. */
+        /** One webhook POST: only an event name, optional time and ID leave the device. */
         private fun deliver(rule: Rule, t: ClientTorrent, record: Record, secret: String, current: () -> Boolean): String? {
             val review = try {
                 io.github.gamesbyian.chunks.CompletionWebhook.Review(rule.label, URI(rule.address),
@@ -564,7 +588,7 @@ internal object CompletionHandoff {
                 false -> { store.withdraw(record); return ADDRESS_CHANGED }
                 true -> Unit
             }
-            val body = webhookBody(rule.id, t.hash, record.atMillis).toByteArray(Charsets.UTF_8)
+            val body = requireNotNull(record.reservedBody()).toByteArray(Charsets.UTF_8)
             val outcome = webhook.post(review, eventId(rule.id, t.hash), body, secret, current)
             val state = when (outcome) {
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> State.DELIVERED
@@ -572,8 +596,9 @@ internal object CompletionHandoff {
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN -> State.UNCERTAIN
                 else -> {
                     // Nothing was sent: stopped, or refused before the request (a changed answer, proxy or network).
+                    val reason = if (current()) BLOCKED else STOPPED
                     store.withdraw(record)
-                    return if (current()) BLOCKED else STOPPED
+                    return reason
                 }
             }
             store.settle(record.key, state, clock(), null)

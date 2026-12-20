@@ -99,7 +99,7 @@ internal fun MediaCompletionHandoffSection() {
             val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
                 ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
-                else "Webhook ${rule.label} · $client · ${rule.clientRoot}")
+                else "Webhook ${rule.label} · $client · ${rule.clientRoot}" + if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
             if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
                 color = MaterialTheme.colorScheme.error)
             else rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
@@ -141,22 +141,33 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var managerRoot by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var omitTime by remember(action) { mutableStateOf(false) }
+    var unsigned by remember(action, address, profile, key, clientRoot, label) { mutableStateOf(false) }
     val webhook = action.kind == null && !action.plex
-    val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() || !webhook && key.isNotBlank()) &&
+    val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() && (key.isNotBlank() || unsigned) || !webhook && key.isNotBlank()) &&
         clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null &&
         (webhook || MediaManagerImport.normalPath(managerRoot) != null)
 
     fun submit() {
+        if (busy || !ready) return
+        val chosen = action
         val secret = key.trim()
+        val receiver = chosen.kind == null && !chosen.plex
+        if (secret.isEmpty() && (!receiver || !unsigned)) return
+        val client = profile
+        val endpoint = address
+        val sourceFolder = clientRoot
+        val targetFolder = managerRoot
+        val name = label
+        val omit = omitTime
         key = ""
         busy = true
         message = ""
-        val chosen = action
         scope.launch {
             message = (when {
-                chosen.kind != null -> saveManager(context, chosen.kind, profile, address, secret, clientRoot, managerRoot)
-                chosen.plex -> savePlex(context, profile, address, secret, clientRoot, managerRoot)
-                else -> saveWebhook(context, profile, label, address, secret, clientRoot)
+                chosen.kind != null -> saveManager(context, chosen.kind, client, endpoint, secret, sourceFolder, targetFolder)
+                chosen.plex -> savePlex(context, client, endpoint, secret, sourceFolder, targetFolder)
+                else -> saveWebhook(context, client, name, endpoint, secret, sourceFolder, omit)
             }) ?: run {
                 busy = false
                 close()
@@ -171,7 +182,7 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (webhook) "Each newly completed transfer in the client folder sends one POST with only an event " +
-                    "name, time and ID: no name, hash, path or client. It is never resent. The address is checked now and " +
+                    "name, optional time and ID. Transfer details stay on this device. It is never resent. The address is checked now and " +
                     "must keep resolving to the same public addresses. An optional signing secret is stored encrypted."
                     else if (action.plex) "Each newly completed transfer in the client folder asks Plex to scan only that " +
                     "transfer's folder, once. The Plex library is the one whose folders contain the folder you give. Plex " +
@@ -182,19 +193,27 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                 Text("Transfers already complete when you save are not sent.")
                 HANDOFF_ACTIONS.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .selectable(action === option, enabled = !busy, role = Role.RadioButton) { action = option },
+                        .selectable(action === option, enabled = !busy, role = Role.RadioButton) { if (action !== option) { key = ""; address = ""; action = option } },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(action === option, onClick = null)
                         Text(option.title)
                     }
                 }
+                if (webhook) Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(omitTime, { omitTime = it }, enabled = !busy)
+                    Text("Omit UTC time from the webhook body")
+                }
                 if (webhook) OutlinedTextField(label, { if (it.length <= 64) label = it }, label = { Text("Receiver name") },
                     singleLine = true, enabled = !busy)
-                OutlinedTextField(address, { if (it.length <= 2048) address = it }, label = { Text("${action.title} HTTPS address") },
+                OutlinedTextField(address, { if (it.length <= 2048 && it != address) { key = ""; address = it } }, label = { Text("${action.title} HTTPS address") },
                     singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 SecurePasswordInput(key, { if (it.length <= 128) key = it },
                     label = if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key", enabled = !busy)
+                if (webhook && key.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(unsigned, { unsigned = it }, enabled = !busy)
+                    Text("Allow unsigned events for this receiver")
+                }
                 Text("Client", style = MaterialTheme.typography.titleSmall)
                 clients.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -240,13 +259,13 @@ private suspend fun saveManager(context: android.content.Context, kind: MediaMan
 
 /** Reviews the receiver address (public HTTPS, no query) and pins it, then saves. Returns a problem, or null. */
 private suspend fun saveWebhook(context: android.content.Context, profile: HandoffClient, label: String, address: String,
-                                secret: String, clientRoot: String): String? {
+                                secret: String, clientRoot: String, omitTime: Boolean): String? {
     if (secret.length > 128 || secret.any { it.code !in 33..126 }) return "The signing secret must be printable ASCII without spaces."
     val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
         ?: return "Use a short name and a public HTTPS address without a query. Nothing was saved."
     val rule = CompletionHandoff.Rule(CompletionHandoff.newId(), profile.id, profile.binding, null, review.uri.toString(),
         MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
-        pins = review.pins.map { it.hostAddress.orEmpty() })
+        pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime)
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, secret) }) null
         else "The secret could not be stored securely on this device, so nothing was saved."
 }
@@ -362,6 +381,11 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
             val clipboard = rememberInformationClipboard(event, sensitive = true) {
                 current() && policy == TransferPrivacyPolicyStore.revision &&
                     foreground == TransferPrivacyRuntime.lifecycleRevision
+            }
+            record.reservedBody()?.let { body ->
+                Text("Reserved request body. Check the receiver log to confirm receipt.")
+                SelectableInformation(clipboard) { Text(body) }
+                OutlinedButton({ clipboard.copy(body) }, modifier = button) { Text("Copy reserved JSON") }
             }
             Text("Event $event", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { clipboard.copy(event) }, modifier = button) {
