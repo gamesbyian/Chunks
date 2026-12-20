@@ -142,10 +142,14 @@ internal object LocalSftpDelivery {
     }
 
     @Synchronized fun sync(context: Context, rows: List<Member>, password: String, soleWriter: Boolean,
-                           completed: (Int) -> Unit, current: () -> Boolean): Int {
+                           completed: (Int) -> Unit,
+                           selected: Set<String> = rows.map { it.review.source.scope }.toSet(),
+                           current: () -> Boolean): Int {
+        val chosen = rows.filter { it.review.source.scope in selected }
+        if (chosen.isEmpty() || chosen.size != selected.size) return 0
         if (!soleWriter || !current() || folder(context, rows.map { it.review }) != rows) return 0
         var count = 0
-        for ((review, saved) in rows) {
+        for ((review, saved) in chosen) {
             if (!current() || !LocalWebDavDelivery.matches(review.source)) break
             val verified = if (saved != null) recheck(context, review, saved, password, current)
                 else send(context, review, password, soleWriter, current)
