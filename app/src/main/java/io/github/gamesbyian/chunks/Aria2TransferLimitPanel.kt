@@ -118,7 +118,13 @@ internal fun Aria2TransferLimitForm(
                     Text("Seeding ends when either limit is met. The transfer stays paused until started.")
                 } else if (field == Aria2TransferLimit.STOP_TIMEOUT)
                     Text("After Start, aria2 can end this transfer with an error if its download speed stays at zero this long. Zero disables the timeout.")
-                else if (field.webSeed) Text("This affects HTTP and HTTPS web seed requests after Start. " +
+                else if (field.webConnections) {
+                    Text("After Start, aria2 may request several HTTP ranges at once. More connections can increase server load. " +
+                        "A range smaller than twice the minimum split size stays together.")
+                    before.available.filter { it.webConnections && it != field }.forEach { other ->
+                        Text("${other.label} stays at ${other.display(before[other])}.")
+                    }
+                } else if (field.webSeed) Text("This affects HTTP and HTTPS web seed requests after Start. " +
                     "A positive retry delay allows another attempt after HTTP 503. Zero attempts means unlimited retries. " +
                     "Exhausting web seed attempts can leave the torrent waiting for peers.")
                 else if (field == Aria2TransferLimit.PEER_SPEED)
@@ -137,6 +143,8 @@ internal fun Aria2TransferLimitForm(
                     Aria2TransferLimit.SEED_RATIO -> "Enter 0 to 1000 with up to two decimals. Zero removes the ratio limit."
                     Aria2TransferLimit.SEED_TIME -> "Enter 0 to 525,600 minutes. Zero stops seeding after completion."
                     Aria2TransferLimit.STOP_TIMEOUT -> "Enter 0 to 604,800 seconds. Zero disables the timeout."
+                    Aria2TransferLimit.WEB_SPLIT, Aria2TransferLimit.WEB_HOST -> "Enter 1 to 16 connections."
+                    Aria2TransferLimit.WEB_MIN_SPLIT -> "Enter 1,048,576 to 1,073,741,824 bytes."
                     Aria2TransferLimit.WEB_TRIES -> "Enter 0 to 1000 attempts. Zero is unlimited."
                     Aria2TransferLimit.WEB_RETRY -> "Enter 0 to 600 seconds. Zero disables retries after HTTP 503."
                     Aria2TransferLimit.WEB_CONNECT, Aria2TransferLimit.WEB_TIMEOUT,

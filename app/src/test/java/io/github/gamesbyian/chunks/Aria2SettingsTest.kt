@@ -164,6 +164,33 @@ class Aria2SettingsTest {
         assertEquals(io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.SEED_RATIO to 225L, sentTransfer)
     }
 
+    @Test fun webSeedReviewShowsBothUnchangedLimitsBeforeApplyingPortableSplitSize() {
+        val row = io.github.gamesbyian.chunks.rpc.Aria2Rpc.Torrent(
+            "1".repeat(16), "a".repeat(40), "test", "/tmp",
+            io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED, false, 128L, 0, 0, 0, 0)
+        val options = JSONObject().put("max-download-limit", "4096").put("max-upload-limit", "0")
+            .put("bt-max-peers", "50").put("split", "5").put("max-connection-per-server", "1").put("min-split-size", "20971520")
+        val global = JSONObject().put("max-overall-download-limit", "10000").put("max-overall-upload-limit", "20000")
+        val before = io.github.gamesbyian.chunks.rpc.Aria2TransferLimits.from(row, Any(), options, global)
+        val type = PortableNativeSettings.Client.ARIA2_TRANSFER
+        val text = PortableNativeSettings.export(type, PortableNativeSettings.capture(before))
+        assertEquals(20971520L, PortableNativeSettings.parse(type, text)?.get("min-split-size"))
+        var sentTransfer: Pair<io.github.gamesbyian.chunks.rpc.Aria2TransferLimit, Long>? = null
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Aria2TransferLimitForm(before, "Studio", {}, NativeSettingsDraft("min-split-size", 1048576L)) { field, target ->
+                    sentTransfer = field to target
+                }
+            }
+        } }
+        rule.onNodeWithText("Web seed minimum split size · 20971520 bytes → 1048576 bytes").assertExists()
+        rule.onNodeWithText("Web seed connections per file stays at 5.").assertExists()
+        rule.onNodeWithText("Web seed connections per server stays at 1.").assertExists()
+        assertNull(sentTransfer)
+        click("Apply transfer limit")
+        assertEquals(io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.WEB_MIN_SPLIT to 1048576L, sentTransfer)
+    }
+
     @Test fun blockerNavigationUsesOriginalPagesAndWraps() {
         val reasons = List(18) { if (it == 0 || it == 17) listOf("Waiting") else emptyList() }
         val pages = mutableListOf<Int>()
