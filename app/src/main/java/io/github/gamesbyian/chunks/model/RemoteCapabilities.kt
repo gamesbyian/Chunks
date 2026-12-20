@@ -38,7 +38,7 @@ internal object RemoteCapabilities {
     private val rates = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
     private val network = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
     private val disk = listOf("pieces.memory.max", "network.max_open_files")
-    val settingKeys = rates + network + disk
+    val settingKeys = rates + network + disk + "throttle.max_uploads"
 
     fun panel(probe: RemoteProbe): List<Graded> {
         val settings = buildList {
@@ -53,6 +53,8 @@ internal object RemoteCapabilities {
             family("Read network settings", network,
                 "Edit peer exchange" to "protocol.pex.set",
                 "Edit download peer limit" to "throttle.max_peers.normal.set")
+            add(Feature("Edit default upload slots", listOf("system.multicall") + network +
+                listOf("throttle.max_uploads", "throttle.max_uploads.set")))
             family("Read disk settings", disk, "Edit piece memory limit" to "pieces.memory.max.set")
             if (io.github.gamesbyian.chunks.rpc.openFileLimitReadOnlyReason(probe.version) == null)
                 add(Feature("Edit open-file limit", listOf("system.multicall") + disk + "network.max_open_files.set"))

@@ -50,6 +50,46 @@ class RTorrentRemoteFixtureTest {
            <member><name>faultString</name><value><string>$message</string></value></member>
         </struct></value></fault></methodResponse>"""
 
+    @Test fun uploadSlotDefaultRequiresFreshPositiveReadAndOneAuthenticatedWrite() = runBlocking {
+        val slots = java.util.concurrent.atomic.AtomicLong(50)
+        val setter = "<methodName>throttle.max_uploads.set</methodName>"
+        Fixture { request, auth ->
+            when {
+                auth == null -> Reply(401, "Credentials required")
+                "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
+                setter in request && "<i8>7</i8>" in request -> {
+                    slots.set(7)
+                    Reply(200, result("<int>0</int>"))
+                }
+                "system.multicall" in request && "throttle.max_uploads" in request -> {
+                    val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
+                        "<int>${slots.get()}</int>").joinToString("") {
+                        "<value><array><data><value>$it</value></data></array></value>"
+                    }
+                    Reply(200, result("<array><data>$rows</data></array>"))
+                }
+                else -> Reply(200, fault(404, "Unexpected RPC method"))
+            }
+        }.use { fixture ->
+            val client = RTorrentClientAdapter(RTorrentRemote(RemoteCredentials(fixture.endpoint, "demo", "fixture-secret")))
+            val editor = ClientNetworkEditor(client, 1, 0)
+            val field = NetworkField.UPLOAD_SLOTS_PER_TORRENT
+            val target = NetworkTarget.Count(7)
+            val initial = requireNotNull(client.nativeNetwork())
+            assertEquals(50L, initial.uploadSlotsPerTorrent?.count)
+            slots.set(0)
+            val unavailable = requireNotNull(client.nativeNetwork())
+            assertNull(unavailable.uploadSlotsPerTorrent)
+            assertEquals(200L, unavailable.peersPerTorrent?.count)
+            assertTrue(editor.apply(unavailable, field, target) is SettingEditOutcome.Refused)
+            assertTrue(editor.apply(initial, field, target) is SettingEditOutcome.ChangedSinceReview)
+            assertFalse(fixture.methods.any { setter in it })
+            slots.set(50)
+            assertTrue(editor.apply(initial, field, target) is SettingEditOutcome.Verified)
+            assertEquals(1, fixture.methods.count { setter in it })
+        }
+    }
+
     @Test fun readOnlyListingThroughAuthenticatedGateway() = runBlocking {
         val expectedAuth = "Basic " + Base64.getEncoder()
             .encodeToString("demo:fixture-secret".toByteArray(Charsets.UTF_8))

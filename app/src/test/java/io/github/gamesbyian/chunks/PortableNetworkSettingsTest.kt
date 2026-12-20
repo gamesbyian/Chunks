@@ -25,6 +25,20 @@ class PortableNetworkSettingsTest {
             PortableNetworkSettings.capture(Client.RTORRENT_NETWORK, fixed))
     }
 
+    @Test fun rtorrentSlotsRequireLiveSupportAndARepresentableCount() {
+        val client = Client.RTORRENT_NETWORK
+        val current = fixed.copy(uploadSlotsPerTorrent = NativeNetwork.Limit(true, 50), transferDefaults = true)
+        val values = PortableNetworkSettings.capture(client, current)
+        val key = "upload_slots_per_torrent"
+        assertEquals(50L, values[key])
+        assertEquals(values, PortableNativeSettings.parse(client, PortableNativeSettings.export(client, values)))
+        assertNull(PortableNetworkSettings.review(fixed, key, 7))
+        assertNull(PortableNetworkSettings.review(current, key, -1))
+        assertNull(PortableNetworkSettings.review(current, key, 0))
+        assertEquals(NetworkField.UPLOAD_SLOTS_PER_TORRENT to NetworkTarget.Count(7),
+            PortableNetworkSettings.review(current, key, 7))
+    }
+
     @Test fun onlyChangedExpressibleValuesReachReview() {
         assertNull(PortableNetworkSettings.review(fixed, "peers_global", -1))
         assertNull(PortableNetworkSettings.review(fixed, "peers_global", 500))

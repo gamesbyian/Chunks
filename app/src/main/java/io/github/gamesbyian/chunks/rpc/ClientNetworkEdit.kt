@@ -17,9 +17,10 @@ internal data class NativeNetwork(
     /** Whether the client encodes unlimited peers (-1 on qBittorrent and Deluge; Transmission cannot). */
     val unlimitedPeersExpressible: Boolean,
     val randomPortOnRestart: Boolean? = null,
-    /** O064 upload slots; null where the client has no RPC setting (Transmission, rTorrent here). */
+    /** O064 upload slots; null where the client has no RPC setting. */
     val uploadSlotsGlobal: Limit? = null,
-    val uploadSlotsPerTorrent: Limit? = null
+    val uploadSlotsPerTorrent: Limit? = null,
+    val transferDefaults: Boolean = false
 ) {
     /** A limit that is not limited is unlimited; [count] keeps the native value. */
     data class Limit(val limited: Boolean, val count: Long)
@@ -101,7 +102,8 @@ internal class ClientNetworkEditor(
         }
 
         fun unchangedExcept(reviewed: NativeNetwork, observed: NativeNetwork, field: NetworkField): Boolean =
-            observed.listenPort == reviewed.listenPort && observed.randomPortOnRestart == reviewed.randomPortOnRestart &&
+            observed.transferDefaults == reviewed.transferDefaults &&
+                observed.listenPort == reviewed.listenPort && observed.randomPortOnRestart == reviewed.randomPortOnRestart &&
                 observed.encryption == reviewed.encryption &&
                 NetworkField.entries.filter { it != field }.all {
                     switchOf(observed, it) == switchOf(reviewed, it) && limitOf(observed, it) == limitOf(reviewed, it)

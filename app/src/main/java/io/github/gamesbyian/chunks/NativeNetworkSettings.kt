@@ -148,7 +148,7 @@ internal fun NativeNetworkSettings(
                 if (ClientConnectionPreset.available(current)) {
                     Text("Connection preset", style = MaterialTheme.typography.titleSmall)
                     Text("Changes only this client's peer limits" +
-                        (if (ClientNetworkEditor.present(current, NetworkField.UPLOAD_SLOTS_GLOBAL)) " and upload slots" else "") +
+                        (if (current.uploadSlotsGlobal != null || current.uploadSlotsPerTorrent != null) " and upload slots" else "") +
                         ", one at a time, each confirmed by the client before the next.",
                         style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -264,7 +264,9 @@ private fun NetworkEditReview(
         val discovery = if (chosen is NetworkTarget.Switch && chosen.on &&
             field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
             " The client will find and announce to more peers; clients still keep this off for private torrents." else ""
-        Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
+        if (reviewed.transferDefaults && chosen is NetworkTarget.Count)
+            Text("Set ${networkFieldName(field)} on $label to $value? " + DEFAULT_LIMITS + restartNote?.let { " $it" }.orEmpty())
+        else Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
             "transfer on it, not only those added with Chunks.$discovery" + restartNote?.let { " $it" }.orEmpty())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
@@ -273,6 +275,8 @@ private fun NetworkEditReview(
         }
     }
 }
+
+private const val DEFAULT_LIMITS = "rTorrent uses these defaults when loading transfers. Existing jobs can keep their own limits."
 
 internal const val NETWORK_PRESET_TAG = "chunks.native_network.preset"
 
@@ -292,7 +296,8 @@ private fun PresetReview(
     plan.changes.forEach { (field, target) ->
         Text("${networkFieldTitle(field)} · ${limitText(ClientNetworkEditor.limitOf(reviewed, field))} → ${targetText(target)}")
     }
-    Text("This changes the client itself and applies to every transfer on it, not only those added with Chunks. " +
+    Text((if (reviewed.transferDefaults) "$DEFAULT_LIMITS " else
+        "This changes the client itself and applies to every transfer on it, not only those added with Chunks. ") +
         "Each change is confirmed by the client before the next is sent; if one is not confirmed, the rest are not sent." +
         restartNote?.let { " $it" }.orEmpty())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -350,6 +355,7 @@ internal fun networkLines(network: NativeNetwork): List<String> = buildList {
             NativeNetwork.Encryption.UNKNOWN -> "not recognised"
         } + " (read-only here)")
     }
+    if (network.transferDefaults) add(DEFAULT_LIMITS)
     for (field in NetworkField.entries) {
         ClientNetworkEditor.switchOf(network, field)?.let { add("${networkFieldTitle(field)} · ${if (it) "on" else "off"}") }
         ClientNetworkEditor.limitOf(network, field)?.let {

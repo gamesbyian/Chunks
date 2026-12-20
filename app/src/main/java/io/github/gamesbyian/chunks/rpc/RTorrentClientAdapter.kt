@@ -47,15 +47,19 @@ internal class RTorrentClientAdapter(
         }
     }
 
-    /** One peer-exchange or per-transfer peer-limit write; a fault is a processed refusal. */
+    /** A native default never dispatches a per-job command. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
-        val (pex, peers) = when {
-            field == NetworkField.PEX && target is NetworkTarget.Switch -> target.on to null
-            field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count -> null to target.count
-            else -> throw ClientRefusedException("rTorrent cannot change that network setting here")
-        }
         try {
-            remote.setNetworkValue(pex, peers)
+            when {
+                field == NetworkField.PEX && target is NetworkTarget.Switch -> remote.setNetworkValue(target.on, null)
+                field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count ->
+                    remote.setNetworkValue(null, target.count)
+                field == NetworkField.UPLOAD_SLOTS_PER_TORRENT && reviewed.transferDefaults &&
+                    reviewed.uploadSlotsPerTorrent != null && target is NetworkTarget.Count &&
+                    target.count in 1..ClientNetworkEditor.MAX_PEERS ->
+                    remote.call("throttle.max_uploads.set", listOf("", target.count))
+                else -> throw ClientRefusedException("rTorrent cannot change that network setting here")
+            }
         } catch (fault: RpcFault) {
             throw ClientRefusedException("rTorrent refused the network change")
         }
