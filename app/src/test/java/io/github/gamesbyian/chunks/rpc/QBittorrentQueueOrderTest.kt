@@ -387,6 +387,47 @@ class QBittorrentQueueOrderTest {
         }
     }
 
+    @Test fun forcedSeedAndMixedDownloadNeedFullCategoryAndExactBystanders() = runBlocking {
+        for (version in listOf("v5.1.0", "v5.3.1")) for (upload in listOf(false, true)) {
+            val d = "d".repeat(40)
+            val e = "e".repeat(40)
+            fun inventory(forced: Boolean = false, changed: Boolean = false): String {
+                val sibling = seed(b).apply { if (changed) put("added_on", 1711111122) }
+                val target = if (upload) seed(c, if (forced) "forcedUP" else "stoppedUP")
+                    else org.json.JSONObject(row(c, 3, if (forced) "forcedDL" else "stoppedDL"))
+                target.put("force_start", forced)
+                val others = if (upload) "${seed(d)},${seed(e)}" else row(d, 2, "downloading")
+                return "[${row(a, 1, "downloading")},$sibling,$others,$target]"
+            }
+            val before = inventory()
+            val after = inventory(forced = true)
+            for (stale in listOf(false, true)) {
+                val wire = Wire(before, before, inventory(changed = stale), after, after, version = version)
+                val client = client(wire)
+                val review = requireNotNull(client.reviewAdmission(c))
+                assertTrue(review.canForce)
+                assertFalse(review.canWait)
+                assertFalse(review.permits(RemoteAdmission.Mode.FORCE, setOf(b)))
+                val outcome = withContext(ClientOperationWriteBoundary { }) {
+                    client.applyAdmissionStep(review, RemoteAdmission.Mode.FORCE, emptySet(), emptySet())
+                }
+                if (stale) {
+                    assertTrue(outcome is ClientOperationOutcome.Refused)
+                    assertTrue(wire.writes.isEmpty())
+                } else {
+                    assertTrue(outcome is ClientOperationOutcome.Verified)
+                    assertEquals(listOf("hashes=$c&value=true"), wire.writes)
+                }
+            }
+            val oneSeed = "[${seed(b)},${seed(c, "stoppedUP")}]"
+            val one = NativeQueue.Limit(true, 1)
+            val totalOnly = RemoteAdmission.read(client(Wire()), Any(), c,
+                NativeQueue(true, one, NativeQueue.Limit(true, 3), one), true, org.json.JSONArray(oneSeed), version)
+            assertTrue(totalOnly.ready)
+            assertFalse(totalOnly.canForce || totalOnly.canWait)
+        }
+    }
+
     @Test fun forceNeedsTwoCoherentReadsAndDoesNotResendDuringNativeTransition() = runBlocking {
         fun forced(state: String) = full(last = state).replace(row(c, 3, state),
             row(c, 3, state).replace("false", "true"))
