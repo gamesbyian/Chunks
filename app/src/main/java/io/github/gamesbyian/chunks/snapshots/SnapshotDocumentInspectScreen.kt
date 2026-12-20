@@ -43,14 +43,28 @@ import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 
-/** Source only. No account, location, original-document permission or command. */
+/** Source and optionally a Chunks display name. No account, location, original-document permission or command. */
 internal sealed interface SnapshotAddDraft {
-    class Definition(val reviewed: PendingLocalAdd) : SnapshotAddDraft
-    class Magnet private constructor(val hash: String, val link: String) : SnapshotAddDraft {
+    val alias: String?
+    class Definition private constructor(val reviewed: PendingLocalAdd, override val alias: String?) : SnapshotAddDraft {
+        companion object {
+            fun prepare(source: SnapshotManifestV1.Verified, hash: String, row: SnapshotManifestV1.Bep52Inventory?,
+                        includeAlias: Boolean): Definition {
+                val (preview, bytes) = source.addSource(hash, row)
+                val alias = if (!includeAlias) null else {
+                    val name = if (row != null) row.displayAlias else
+                        source.manifest.items.single { it.infoHashV1 == hash }.settings?.displayAlias
+                    SnapshotManifestV1.validateAlias(requireNotNull(name))
+                }
+                return Definition(PendingLocalAdd(preview, bytes), alias)
+            }
+        }
+    }
+    class Magnet private constructor(val hash: String, val link: String, override val alias: String?) : SnapshotAddDraft {
         override fun toString() = "Snapshot magnet (redacted)"
 
         companion object {
-            fun prepare(source: SnapshotManifestV1.Verified, item: SnapshotManifestV1.Item): Magnet {
+            fun prepare(source: SnapshotManifestV1.Verified, item: SnapshotManifestV1.Item, includeAlias: Boolean = false): Magnet {
                 require(item.recovery == SnapshotManifestV1.Recovery.MAGNET &&
                     source.manifest.items.singleOrNull { it.infoHashV1 == item.infoHashV1 } === item)
                 val link = requireNotNull(item.magnet)
@@ -62,7 +76,8 @@ internal sealed interface SnapshotAddDraft {
                 val parsed = LocalAddAvailability.pendingDraft(link) as? MagnetDraftCheck.Valid
                 require(parsed != null && parsed.infoHash == item.infoHashV1 &&
                     TorrentMagnetTopics.parse(link).btmh == null)
-                return Magnet(parsed.infoHash, link)
+                val alias = if (includeAlias) SnapshotManifestV1.validateAlias(requireNotNull(item.settings?.displayAlias)) else null
+                return Magnet(parsed.infoHash, link, alias)
             }
         }
     }
@@ -119,7 +134,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
     val latest = androidx.compose.runtime.rememberUpdatedState(onReview)
     fun reviewDefinition(source: SnapshotManifestV1.Verified, hash: String,
                          row: SnapshotManifestV1.Bep52Inventory? = null,
-                         fallback: SnapshotManifestV1.Item? = null) {
+                         fallback: SnapshotManifestV1.Item? = null, includeAlias: Boolean = false) {
         val witness = guard.capture()
         if (busy || savingTorrent || inspected !== source || !witness.current()) return
         val selection = Triple(search, pageIndex, recoveryFilter)
@@ -130,10 +145,9 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 val draft = withContext(Dispatchers.Default) {
                     if (fallback != null) {
                         require(row == null && hash == fallback.infoHashV1)
-                        SnapshotAddDraft.Magnet.prepare(source, fallback)
+                        SnapshotAddDraft.Magnet.prepare(source, fallback, includeAlias)
                     } else {
-                        val (preview, bytes) = source.addSource(hash, row)
-                        SnapshotAddDraft.Definition(PendingLocalAdd(preview, bytes))
+                        SnapshotAddDraft.Definition.prepare(source, hash, row, includeAlias)
                     }
                 }
                 if (inspected !== source || !witness.current() || selection != Triple(search, pageIndex, recoveryFilter))
@@ -255,7 +269,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             if (manual > 0 || items.any { it.recovery == SnapshotManifestV1.Recovery.METAINFO }) {
                 Text("Review in Add opens one original definition on this device. It may contain private tracker passkeys. " +
                     "Choose a client, folder and Start option there. Adding to a remote client sends it the definition. " +
-                    "Saved settings, aliases, file choices and paths stay in the snapshot.")
+                    "File choices and paths stay in the snapshot. A saved Chunks name is optional.")
             }
             if (items.any { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
                 Text("Review magnet in Add opens one link on this device. Trackers can contain private keys. " +
@@ -300,6 +314,14 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             result.items.forEach { item ->
                 Text(item.originalName + "\n" + item.infoHashV1 + " · " +
                     item.recovery.wire, style = MaterialTheme.typography.bodySmall)
+                if (item.recovery == SnapshotManifestV1.Recovery.MAGNET || item.recovery == SnapshotManifestV1.Recovery.METAINFO)
+                    item.settings?.displayAlias?.let { alias ->
+                        SnapshotAliasButton(alias, !busy && !savingTorrent) {
+                            reviewDefinition(checked, item.infoHashV1, fallback = item.takeIf {
+                                it.recovery == SnapshotManifestV1.Recovery.MAGNET
+                            }, includeAlias = true)
+                        }
+                    }
                 if (item.recovery == SnapshotManifestV1.Recovery.MAGNET) {
                     OutlinedButton(
                         onClick = { reviewDefinition(checked, item.infoHashV1, fallback = item) },
@@ -325,7 +347,11 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                         else "Inventory only. No definition or restore permission.")
                 }, style = MaterialTheme.typography.bodySmall)
                 row.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
-                row.displayAlias?.let { Text("Saved display alias · $it") }
+                row.displayAlias?.let { alias ->
+                    SnapshotAliasButton(alias, !busy && !savingTorrent) {
+                        reviewDefinition(checked, requireNotNull(row.identity.v2), row, includeAlias = true)
+                    }
+                }
                 if (row.hasDefinition)
                     SnapshotAddButton(!busy && !savingTorrent) { reviewDefinition(checked, requireNotNull(row.identity.v2), row) }
                 if (row.hasDefinition) OutlinedButton(
@@ -364,4 +390,13 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
 private fun SnapshotAddButton(enabled: Boolean, review: () -> Unit) {
     OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         onClick = review) { Text("Review in Add") }
+}
+
+@Composable
+private fun SnapshotAliasButton(alias: String, enabled: Boolean, review: () -> Unit) {
+    Text("Saved display alias · $alias")
+    Text("You can edit this Chunks name in Add. It can affect routing suggestions. It won’t rename files.",
+        style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        onClick = review) { Text("Review in Add with saved display name") }
 }
