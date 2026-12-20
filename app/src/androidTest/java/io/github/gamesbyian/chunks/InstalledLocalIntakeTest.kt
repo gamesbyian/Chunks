@@ -72,6 +72,8 @@ class InstalledLocalIntakeTest {
             assertEquals(0, tick())
             assertEquals(row.nativeReviewToken, engine.status(hash)?.nativeReviewToken)
             assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(gate.setAutoStart(true))
+            assertTrue(gate.autoStartAllowed)
             fun link(name: String, digest: String = fileHash) = FeedEntry(name, "ubuntu $name", null,
                 "https://feeds.example/$name.torrent", digest, null, null, null)
             items = items + link("disabled")

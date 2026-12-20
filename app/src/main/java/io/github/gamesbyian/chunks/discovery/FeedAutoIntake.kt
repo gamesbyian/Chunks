@@ -46,7 +46,7 @@ internal object FeedAutoIntake {
         when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
             // Interrupted on cancellation; consent is rechecked before every request, redirects included.
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable -> kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                io.github.gamesbyian.chunks.TorrentLinkFetcher(signIns = signIns).fetch(check, proceed = proceed)
+                io.github.gamesbyian.chunks.TorrentLinkFetcher(signIns = signIns).fetch(check, sameSiteOnly = true, proceed = proceed)
             }
             else -> io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.UNEXPECTED)
         }
@@ -442,7 +442,7 @@ internal object FeedAutoIntake {
                     // this v1 torrent is never added; a network failure leaves the item for the next check.
                     if (downloads >= MAX_PER_CHECK || !selected()) { deferred += digest; continue }
                     downloads++
-                    val fetched = fetchLink(exact.second, active)
+                    val fetched = fetchLink(exact.second, ::selected)
                     if (!active()) { deferred += digest; continue }
                     val bytes = verifiedV1(fetched, hash)
                     if (bytes == null) {

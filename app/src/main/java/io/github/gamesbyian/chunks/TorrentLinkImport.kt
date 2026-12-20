@@ -181,7 +181,7 @@ internal class TorrentLinkFetcher(
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false,
-              qBittorrentDocument: Boolean = false, proceed: () -> Boolean = { true }): TorrentLinkResult {
+              qBittorrentDocument: Boolean = false, sameSiteOnly: Boolean = false, proceed: () -> Boolean = { true }): TorrentLinkResult {
         if ((!local && start.expectedV2 != null) || start.expectedV1 != null && (!local || start.expectedV2 == null)) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
@@ -207,6 +207,8 @@ internal class TorrentLinkFetcher(
                 is TorrentLinkCheck.Problem -> return TorrentLinkResult.Refused(check.message)
                 TorrentLinkCheck.NotALink -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             }
+            if (sameSiteOnly && (origin == null || DownloadSignIn.origin(hop.uri) != origin))
+                return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
             val host = hop.uri.host ?: return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             val addresses = try { resolve(host).toList() } catch (_: UnknownHostException) {
                 return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
@@ -221,7 +223,13 @@ internal class TorrentLinkFetcher(
                 return TorrentLinkResult.Refused(TorrentLinkResult.signInCrossSite(start.uri.host.orEmpty()))
             val headers = signIn?.let { mapOf(it.header()) } ?: emptyMap()
             try {
-                transport.getSigned(uri, addresses, timeoutMs, headers).use { response ->
+                fun current(): Boolean {
+                    if (!proceed()) return false
+                    if (!sameSiteOnly || signIn == null) return true
+                    return signIns.lookup(signIn.origin, clock()) == DownloadSignInLookup.Usable(signIn) && proceed()
+                }
+                if (!current()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
+                transport.getSigned(uri, addresses, timeoutMs, headers, ::current).use { response ->
                     when (response.status) {
                         in 300..399 -> {
                             val location = response.header("Location")

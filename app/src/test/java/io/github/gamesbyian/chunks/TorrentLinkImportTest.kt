@@ -248,6 +248,20 @@ class TorrentLinkImportTest {
         assertEquals(listOf(a), opened)
     }
 
+    @Test fun feedLinksStopBeforeAnotherSiteOrAfterRevocationDuringResolution() {
+        val first = "https://archive.org/start.torrent"
+        val result = fetcher(mapOf(first to { u ->
+            FakeConnection(u, 302, mapOf("Location" to "https://other.example/file.torrent"))
+        })).fetch(link(first), sameSiteOnly = true)
+        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.STOPPED), result)
+        assertEquals(listOf(first), opened)
+        var active = true
+        val withdrawn = TorrentLinkFetcher(resolve = { active = false; listOf(publicIp) },
+            transport = TorrentLinkTransport { _, _, _ -> error("opened after withdrawal") })
+            .fetch(link(first), sameSiteOnly = true, proceed = { active })
+        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.STOPPED), withdrawn)
+    }
+
     @Test fun everyRedirectReappliesCredentialPortAndBoundedUrlAdmission() {
         val first = "https://archive.org/download/first.torrent"
         fun blocked(location: String, expected: String) {
