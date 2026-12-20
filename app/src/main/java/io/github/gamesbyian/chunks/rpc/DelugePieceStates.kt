@@ -5,6 +5,7 @@ import org.json.JSONObject
 /** Deluge 2.2.0 distinguishes peer availability from checked pieces. A seed can omit its piece report. */
 internal object DelugePieceStates {
     const val VERSION = "2.2.0"
+    val versions = setOf(VERSION, "2.1.2.dev0")
     val fields = listOf("hash", "state", "num_pieces", "piece_length", "total_size", "time_added", "download_location")
 
     data class Torrent(

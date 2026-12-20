@@ -21,7 +21,8 @@ internal class SnapshotSettingsCapture(
             currentCoroutineContext().ensureActive()
             check(stillCurrent()) { "Snapshot source changed during settings capture" }
             val hash = item.infoHashV1
-            val alias = readOrUnavailable { readAlias(hash)?.let(SnapshotManifestV1::validateAlias) }
+            val alias = if (manifest.source == SnapshotManifestV1.Source.QBITTORRENT && hash !in metainfo) null
+                else readOrUnavailable { readAlias(hash)?.let(SnapshotManifestV1::validateAlias) }
             val priorities = metainfo[hash]?.let { bytes ->
                 val layout = TorrentMetainfoReader.preview(bytes)
                 val contentCount = SnapshotFilePriorities.layout(layout).size

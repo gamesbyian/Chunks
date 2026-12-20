@@ -74,6 +74,7 @@ internal object FeedAutoIntake {
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
         SUBMITTING("submitting", "Submission recorded, awaiting confirmation", open = true),
         ADDED("added", "Added and confirmed"),
+        OBSERVED("observed", "Requested state seen on a later check. Original Add unconfirmed"),
         PENDING("pending", "Requested state not confirmed"),
         PRESENT("present", "Already in this client"),
         REFUSED("refused", "Refused before sending"),
@@ -454,21 +455,22 @@ internal object FeedAutoIntake {
                 if (record.profileId != profileId || (record.state != State.SUBMITTING && record.state != State.UNCERTAIN)) continue
                 if (!ownerCurrent()) return
                 if (store.journalOrNull()?.singleOrNull { it.key == record.key } != record) continue
-                val present = try {
-                    val observed = ops.client.torrent(record.hash)
-                    observed != null && observed.hash.equals(record.hash, ignoreCase = true) &&
-                        observed.reportedBep52 == null
+                val observed = try {
+                    ops.client.torrent(record.hash)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    null
+                    continue
                 }
                 if (!ownerCurrent()) return
-                when (present) {
-                    true -> store.settleObserved(record, State.PENDING, clock())
-                    false -> if (record.state == State.SUBMITTING) store.settleObserved(record, State.UNCERTAIN, clock())
-                    null -> Unit
+                // This single later observation cannot prove which operation created the job.
+                val next = when {
+                    observed == null || !observed.hash.equals(record.hash, ignoreCase = true) ||
+                        observed.reportedBep52 != null -> if (record.state == State.SUBMITTING) State.UNCERTAIN else continue
+                    observed.runState.started == record.started -> State.OBSERVED
+                    else -> State.PENDING
                 }
+                store.settleObserved(record, next, clock())
             }
         }
     }

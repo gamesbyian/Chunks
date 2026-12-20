@@ -28,13 +28,18 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
     WEB_SPLIT("Web seed connections per file", Aria2Limit.SPLIT),
     WEB_HOST("Web seed connections per server", Aria2Limit.HOST),
     WEB_MIN_SPLIT("Web seed minimum split size", Aria2Limit.MIN_SPLIT),
+    WEB_KEEP_ALIVE("Web seed HTTP keep-alive", Aria2Limit.KEEP_ALIVE),
+    WEB_LOW_SPEED("Web seed minimum speed", Aria2Limit.LOW_SPEED),
+    WEB_NOT_FOUND("Web seed missing file limit", Aria2Limit.NOT_FOUND),
     // One-way, per-job only. An enabled reading (1) can never be a target.
     REMOVE_SKIPPED("bt-remove-unselected-file", "Removal of skipped files", 0L);
 
     constructor(label: String, option: Aria2Limit) : this(option.key, label, option.range.last, option)
 
     val webConnections get() = this == WEB_SPLIT || this == WEB_HOST || this == WEB_MIN_SPLIT
-    val webSeed get() = webConnections || this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
+    val webRetryPolicy get() = this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
+    val webSeed get() = webConnections || webRetryPolicy || this == WEB_KEEP_ALIVE ||
+        this == WEB_LOW_SPEED || this == WEB_NOT_FOUND
     val range get() = pausedOption?.range ?: 0L..maximum
     fun wire(value: Long): String {
         if (this == REMOVE_SKIPPED) {
@@ -99,7 +104,8 @@ internal class Aria2TransferLimits private constructor(
                     }
                 }
                 // A missing connection option must not hide a complete retry policy.
-                val groups = Aria2TransferLimit.entries.filter { it.webSeed }.groupBy { it.webConnections }
+                val groups = Aria2TransferLimit.entries.filter { it.webConnections || it.webRetryPolicy }
+                    .groupBy { it.webConnections }
                 for (group in groups.values) if (!keys.containsAll(group)) group.forEach { remove(it) }
                 // Either seed condition can end seeding. Never edit one around a malformed companion.
                 val ratio = Aria2TransferLimit.SEED_RATIO

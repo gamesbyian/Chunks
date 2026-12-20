@@ -23,7 +23,13 @@ internal object LocalSelectedFileSearch {
     private const val MAX_PAIRS = 32
     private const val MAX_PASS = 256L * 1024 * 1024
 
-    class Report(val matches: List<LocalFileReattachment.Offer>, val checked: Int, val outside: Int)
+    class Report(val matches: List<LocalFileReattachment.Offer>, val checked: Int, val outside: Int) {
+        // Never choose among alternatives, even when one path already has the declared name.
+        val together = matches.filter { it.relative != it.review.window.path }.takeIf {
+            it.size >= 2 && outside == 0 && matches.distinctBy { match -> match.relative }.size == matches.size &&
+                matches.distinctBy { match -> match.review.window.index }.size == matches.size
+        }
+    }
 
     fun check(resolver: ContentResolver, documents: List<Uri>, owner: LocalFolderOwner,
               port: () -> LocalDetailsPort?, cancelled: () -> Boolean): Report? {
@@ -72,7 +78,7 @@ internal object LocalSelectedFileSearch {
 
 @Composable
 internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: DetailCopyOwner,
-    engine: () -> LocalDetailsPort?, enabled: Boolean, choose: (LocalFileReattachment.Offer) -> Unit) {
+    engine: () -> LocalDetailsPort?, enabled: Boolean, choose: (List<LocalFileReattachment.Offer>) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val permitted by rememberUpdatedState(access)
@@ -111,7 +117,7 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
         work?.start()
     }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Choose up to 8 local documents. Check all same-size pairs with independently verifiable files, up to 32 pairs and 256 MiB per pass. Each reattachment needs separate confirmation.")
+    Text("Choose up to 8 local documents. Check all same-size pairs with independently verifiable files, up to 32 pairs and 256 MiB per pass. Review unique matches together or confirm individual files.")
     OutlinedButton({
         if (permitted.current() && !fence.blocksMutations()) {
             report = null
@@ -126,7 +132,16 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
     }, touch, enabled = enabled && pending == null && work == null) { Text("Find matches in selected files…") }
     if (work != null) OutlinedButton({ work?.cancel() }, touch) { Text("Cancel file search") }
     if (message.isNotEmpty()) Text(message)
-    val matches = report?.matches ?: return
+    val found = report ?: return
+    val matches = found.matches
+    val together = found.together
+    if (together != null) OutlinedButton({
+        if (permitted.current() && !fence.blocksMutations()) {
+            report = null
+            message = ""
+            choose(together)
+        }
+    }, touch, enabled = enabled) { Text("Review ${together.size} matches together") }
     for (offer in matches) {
         val ambiguous = matches.count { it.relative == offer.relative || it.review.window.index == offer.review.window.index } > 1
         if (ambiguous) Text("Multiple matches. Review the intended file and path.")
@@ -134,7 +149,7 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
             if (permitted.current() && !fence.blocksMutations()) {
                 report = null
                 message = ""
-                choose(offer)
+                choose(listOf(offer))
             }
         }, touch, enabled = enabled) {
             Text("Review ${offer.review.window.path} → ${offer.relative} · ${offer.review.window.length} bytes")
