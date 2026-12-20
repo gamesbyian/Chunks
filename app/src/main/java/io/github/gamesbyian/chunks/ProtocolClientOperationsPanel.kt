@@ -1251,12 +1251,20 @@ private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (Li
     if (files != null) editor(files)
 }
 
-private fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
+private suspend fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
                          current: () -> Boolean): String? {
     if (!current()) return null
-    val result = runCatching {
+    val result = try {
         io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller.carryJobArt(hash, source, target, current)
-    }.getOrDefault(CarriedArt.UNCONFIRMED)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: java.io.IOException) {
+        CarriedArt.UNCONFIRMED
+    } catch (_: IllegalStateException) {
+        CarriedArt.UNCONFIRMED
+    } catch (_: IllegalArgumentException) {
+        CarriedArt.UNCONFIRMED
+    }
     return when (result) {
         CarriedArt.IMPORT -> "Imported image linked."
         CarriedArt.CATEGORY -> "Category tile copied."

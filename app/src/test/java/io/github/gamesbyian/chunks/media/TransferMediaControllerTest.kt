@@ -447,7 +447,7 @@ class TransferMediaControllerTest {
         c.observe(local, name)
         val target = c.observe(server, name)
         c.importUserImage(local, png(Color.GREEN))
-        fun carry(current: Boolean) = c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { current }
+        fun carry(current: Boolean) = kotlinx.coroutines.runBlocking { c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { current } }
         assertEquals(TransferMediaController.CarriedArt.UNCONFIRMED, carry(false))
         assertNull(target.value.assignment)
         assertEquals(TransferMediaController.CarriedArt.IMPORT, carry(true))
@@ -460,6 +460,19 @@ class TransferMediaControllerTest {
         c.reset(server)
         assertEquals(TransferMediaController.CarriedArt.CATEGORY, carry(true))
         assertEquals(MediaKind.DOCUMENT, controller().observe(server, name).value.displayKind)
+        assertTrue(http.requests.isEmpty())
+    }
+
+    @Test fun missingDurableImportCannotBeLinkedFromMemoryWithoutTargetObserver() {
+        val c = controller()
+        c.observe(local, name)
+        c.importUserImage(local, png(Color.GREEN))
+        ArtworkDiskCache(File(dir, "art")).clear()
+        val outcome = kotlinx.coroutines.runBlocking {
+            c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { true }
+        }
+        assertEquals(TransferMediaController.CarriedArt.UNCONFIRMED, outcome)
+        assertNull(controller().observe(server, name).value.assignment)
         assertTrue(http.requests.isEmpty())
     }
 

@@ -314,21 +314,27 @@ class TransferMediaController(
 
     /** Copy only local presentation, never a provider URL, match, cached lookup or manual network consent.
      * Imported images have reference-counted cleanup through releaseIfUnreferenced. */
-    internal fun carryJobArt(hash: String, origin: String, destination: String, current: () -> Boolean): CarriedArt {
+    internal suspend fun carryJobArt(hash: String, origin: String, destination: String,
+                                     current: () -> Boolean): CarriedArt = kotlinx.coroutines.withContext(lookupDispatcher) {
+        carryOnLookupThread(hash, origin, destination, current)
+    }
+
+    private fun carryOnLookupThread(hash: String, origin: String, destination: String, current: () -> Boolean): CarriedArt {
         if (!current() || origin == destination || !hash.matches(Regex("[a-f0-9]{40}"))) return CarriedArt.UNCONFIRMED
         fun key(id: String) = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
             io.github.gamesbyian.chunks.model.EnvironmentId(id), hash))
         val source = key(origin)
         val target = key(destination)
+        val existing = store.get(source) ?: return CarriedArt.NONE
+        val imported = existing.userArtwork?.takeIf { it.provider == LOCAL_PROVIDER &&
+            existing.state == MediaAssignmentState.CHOSEN_BY_USER }
+        val category = existing.categoryOverride?.takeIf { existing.state == MediaAssignmentState.CATEGORY_ART_BY_USER }
+        if (imported == null && category == null) return CarriedArt.NONE
+        val cached = imported?.let { artwork.verifiedImport(it) ?: return CarriedArt.UNCONFIRMED }
         val targetFlow = flow(target)
         val copied = synchronized(assignmentLock) {
-            val existing = store.get(source) ?: return CarriedArt.NONE
-            val imported = existing.userArtwork?.takeIf { it.provider == LOCAL_PROVIDER &&
-                existing.state == MediaAssignmentState.CHOSEN_BY_USER }
-            val category = existing.categoryOverride?.takeIf { existing.state == MediaAssignmentState.CATEGORY_ART_BY_USER }
-            if (imported == null && category == null) return CarriedArt.NONE
             if (store.get(target) != null || targetFlow?.value?.assignment != null) return CarriedArt.ALREADY_SET
-            if (store.all().size >= 5000 || !current()) return CarriedArt.UNCONFIRMED
+            if (store.get(source) != existing || store.all().size >= 5000 || !current()) return CarriedArt.UNCONFIRMED
             val safe = TransferMediaAssignment(target, existing.state, userArtwork = imported,
                 categoryOverride = category, squareCrop = existing.squareCrop, updatedAtMs = clock())
             store.put(safe)
@@ -341,10 +347,8 @@ class TransferMediaController(
                     state.copy(assignment = copied, artwork = null, artworkSource = null, poster = null, banner = null)
                 else state
             }
-            val image = copied.userArtwork
-            if (image != null && current() && settings().showArtwork && targetFlow.value.displayKind != MediaKind.ADULT) {
-                val cached = artwork.loadOne(image, ArtworkRole.SQUARE, allowNetwork = false)
-                if (cached is ArtworkLoadResult.Loaded) targetFlow.update {
+            if (cached != null && current()) {
+                targetFlow.update {
                     if (current() && it.assignment == copied && settings().showArtwork && it.displayKind != MediaKind.ADULT)
                         it.copy(artwork = cached.bitmap, artworkSource = cached.source)
                     else it
