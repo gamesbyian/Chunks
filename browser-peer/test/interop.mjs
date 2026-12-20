@@ -602,6 +602,38 @@ async function exercise() {
   assert.equal(await expiry.evaluate(() => window.ice.length), attempts)
   assert.equal(await expiry.inputValue('#payload'), '')
   await expiry.close()
+  // Complete a disconnected receipt without giving the last copy to the swarm.
+  for (const wanted of [sums, '1'.repeat(64)]) {
+    const offline = await page('resume', damaged, null, wanted)
+    await offline.click('#start')
+    await offline.click('#pause', { timeout: 15000 })
+    await offline.waitForSelector('#lastCopy')
+    const before = await offline.evaluate(() => window.ice.length)
+    const fill = async buffer => {
+      await offline.setInputFiles('#lastCopy', { name: 'prefix.bin', mimeType: 'application/octet-stream', buffer })
+      await offline.click('#completeLocal')
+    }
+    await fill(prefix.subarray(0, prefix.length - 1))
+    await offline.waitForFunction(() => document.querySelector('#status').textContent.includes('Progress unchanged'))
+    assert.equal(await offline.getAttribute('#save', 'href'), null)
+    assert.equal(await offline.inputValue('#lastCopy'), '')
+    await fill(prefix)
+    if (wanted === sums) {
+      await offline.waitForSelector('#save')
+      assert.match(await offline.textContent('#status'), /without reconnecting.*Expected SHA-256 matched/)
+      assert.equal(await offline.isVisible('#start'), false)
+      const [saved] = await Promise.all([offline.waitForEvent('download'), offline.click('#save')])
+      assert.deepEqual(fs.readFileSync(await saved.path()), data)
+      await offline.click('#stop')
+    } else {
+      await offline.waitForFunction(() => document.querySelector('#status').textContent.includes('SHA-256 mismatch'))
+    }
+    assert.equal(await offline.getAttribute('#save', 'href'), null)
+    assert.equal(await offline.getAttribute('#saveDefinition', 'href'), null)
+    assert.equal(await offline.evaluate(() => window.ice.length), before)
+    await offline.close()
+  }
+  console.log('MATCH disconnected offline completion, short copy and SHA-256 refusal')
   // Neither partial peer can provide piece zero. Collect pieces 1–7 from a peer,
   // disconnect, then get only the missing piece from a different full seed.
   const localOnly = await page('resume', damaged, null, sums, prefix)
