@@ -477,6 +477,14 @@ internal object LocalStoppedSwarmReview {
             engine.reviewPeerDefinition(request, cache, layerSource = copies) { !cancelled() }
         }
 
+    /** No scratch handle or discovery. Only the magnet may supply tracker tiers. */
+    fun documentLayers(engine: LocalTorrentEngine, request: io.github.gamesbyian.chunks.engine.LocalPeerDefinition,
+                       document: ByteArray, selected: List<Sample>, documents: List<ByteArray>,
+                       current: () -> Boolean): ByteArray? =
+        withLayerCopies(engine, null, selected, documents, current) { copies, _ ->
+            request.matchDocument(document, copies)
+        }
+
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
         selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
