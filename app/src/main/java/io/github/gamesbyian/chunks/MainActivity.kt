@@ -801,7 +801,7 @@ internal fun ChunksApp(
                 addProtocolTargetId != null && protocolAddAttempt.profileId == addProtocolTargetId)
     }
 
-    fun reviewSnapshotSource(source: PendingLocalAdd): Boolean {
+    fun reviewSnapshotSource(source: io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft): Boolean {
         if (section != Section.SNAPSHOT_INSPECT || addSourceOccupied() ||
             !TransferPrivacyRuntime.session.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE) ||
             !retainedAddOwner.stageSnapshotSource(source)) return false
