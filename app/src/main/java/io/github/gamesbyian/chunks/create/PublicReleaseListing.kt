@@ -66,7 +66,7 @@ internal class PublicReleaseListing(
         val description = detail.opt("body") as? String ?: return Result.UNCONFIRMED
         if (onPublic != null) content(title, description)?.let { (magnet, text) ->
             if (!current()) return Result.UNCONFIRMED
-            onPublic(Received(title, magnet, revision("$repo/releases/tag/$tag", author, title, description), text))
+            onPublic(Received(title, magnet, revision("$repo/releases/tag/$tag", author, title, description), text, id))
         }
         onRelease(id)
         val sameBody = description.replace("\r\n", "\n") == body(entry)
@@ -106,7 +106,7 @@ internal class PublicReleaseListing(
         }
     }
 
-    class Received(val title: String, val magnet: String, val revision: String, val description: String) {
+    class Received(val title: String, val magnet: String, val revision: String, val description: String, val id: Long) {
         fun changesSince(first: Received): String = when {
             magnet != first.magnet -> "The torrent topics changed since the first check. Confirm the new hashes with the sender."
             title != first.title && description != first.description -> "Same torrent topics. The title and description changed."
@@ -138,7 +138,7 @@ internal class PublicReleaseListing(
         val detail = release("/$id") ?: return null
         if (!current() || exactWireInteger(detail.opt("id")) != id ||
             detail.opt("name") != title || detail.opt("body") != body) return null
-        return Received(title, magnet, revision(url, author, title, body), description)
+        return Received(title, magnet, revision(url, author, title, body), description, id)
     }
 
     companion object {

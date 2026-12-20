@@ -168,7 +168,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         ReleasePublishControls(target, login, releaseTag, selectedPage, entry, matched, enabled && !checking, {
             authorized() && expanded && latestEntry === entry && address == target && author == login && tag == releaseTag &&
                 page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
-        }, onWorking = { checking = it; remote = null }) { matched = it }
+        }, onWorking = { checking = it; remote = null }, reviewed = remote) { matched = it }
     }
 }
 
