@@ -760,7 +760,7 @@ internal fun DiscoverScreen(
                 if (showFilterHelp) {
                     Text("Use a title word to include it, or -word to exclude it. All included terms must match.",
                         style = MaterialTheme.typography.bodySmall)
-                    Text("Listing facts: provider:example.org, category:2000, minsize:500MiB, maxsize:2GiB, minseeds:5, age:7d. Use an underscore for a space in a category.",
+                    Text("Listing facts: provider:example.org, category:2000, minsize:500MiB, maxsize:2GiB, minseeds:5, age:7d. For a fixed publication date use age:2024-02-29 or age:2024-02-01..2024-02-29 (both days included, UTC). Use an underscore for a space in a category.",
                         style = MaterialTheme.typography.bodySmall)
                     Text("Title attributes: episode:s01e02, season:1, min:720p, max:2160p, res:1080p, codec:x265, audio:ddp, audio:flac, source:web, lang:french, hdr:yes.",
                         style = MaterialTheme.typography.bodySmall)
