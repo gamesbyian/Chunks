@@ -177,6 +177,35 @@ class LocalCompletionTemplatesTest {
         assertArrayEquals(old, file.readBytes())
     }
 
+    @Test fun separateGeneralAndRestrictedCopiesPreserveTheEventAndOriginalFingerprint() {
+        val key = LocalCompletionWatches.Key("a".repeat(40), "session", null, "/private/example")
+        val selected = LocalCompletionTemplates.Selection(key, 42, listOf(1))
+        val other = LocalCompletionTemplates.Selection(key, 42, listOf(2))
+        val error = Rule.DEFAULT.copy(onError = true, requireCharging = true, maximumSelectedMiB = 32)
+        val original = requireNotNull(store.saveSelection(context, emptyList(), error, selected))
+        val first = original.single()
+        val both = requireNotNull(store.copyForAnySelection(context, original, first))
+        assertEquals(first, both.first())
+        assertFalse(first.accepts(other))
+        val general = both.last()
+        assertTrue(general.accepts(null))
+        assertTrue(general.accepts(other))
+        assertFalse(first.id == general.id)
+        assertEquals(first.rule, general.rule)
+        assertEquals(both, store.read(context))
+        assertNull(store.copyForAnySelection(context, both, first))
+        assertNull(store.copyForAnySelection(context, both, general))
+        assertNull(store.copyForAnySelection(context, original, first))
+        assertNull(store.saveSelection(context, both, general.rule, selected))
+        val all = requireNotNull(store.saveSelection(context, both, general.rule, other))
+        assertEquals(both, all.take(2))
+        assertTrue(all.last().accepts(other))
+        assertFalse(all.last().accepts(selected))
+        assertEquals(all, store.read(context))
+        assertEquals(listOf(first, all.last()), store.remove(context, all, general))
+        assertFalse(file.readText().contains("/private/example"))
+    }
+
     @Test fun privacyAndCapacityFenceEveryChange() {
         var saved = store.read(context)!!
         repeat(store.LIMIT) {
