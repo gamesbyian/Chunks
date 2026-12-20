@@ -36,6 +36,14 @@ INIT
   echo "::notice::Using verified $group:$name:$version bytes for the remaining attempts."
 }
 
+stage_sandbox() {
+    stage_fixture org.robolectric sandbox 4.17 pom module jar <<'PINS' || :
+afd922c4b79db9b38d6eba6bd3e3e8ff2c4b01d5baf43c1178455cbfacaecc1e  sandbox-4.17.jar
+8da3412ec68a1969bb471037b708470718fa4f23a37f751bbd8daf2620739e59  sandbox-4.17.module
+7ff4517e1aea80b419395dabc763c1a4484bfd8037c3f2aa8d4f4126ab54995c  sandbox-4.17.pom
+PINS
+}
+
 stage_resources() {
     stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
 17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
@@ -54,6 +62,10 @@ for delay in 30 90 180 ""; do
   if [[ -z "$delay" ]] ||
      ! grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/[^']+'.*Received status code 429" "$build_log"; then
     exit "$build_status"
+  fi
+  if [[ ! -e "$work/sandbox.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/sandbox/4\.17/sandbox-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_sandbox
   fi
   if [[ ! -e "$work/resources.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/resources/4\.17/resources-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
@@ -120,6 +132,9 @@ c87b68b9ec1d61ebbd58a606061963226ced898d6a7fe2aa45a32666a8579a9d  junit-4.17.pom
 e498f1fa46d5b143a96c7e90c0fc6371f7f7bd0706c09f63907c4d3cd25ee6c0  junit-4.17.module
 33b836ebbfdf91ea24a6b074b859b97c8afbc6fe163751fc0cda9fa673d218e5  junit-4.17.jar
 PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/sandbox.gradle" ]]; then
+      stage_sandbox
     fi
     if [[ $family_ok == true && ! -e "$work/resources.gradle" ]]; then
       stage_resources

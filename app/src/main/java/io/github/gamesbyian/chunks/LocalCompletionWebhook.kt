@@ -18,8 +18,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class CompletionWebhook(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.WEBHOOKS),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.WEBHOOKS)
 ) {
     class Review internal constructor(val label: String, val uri: URI, internal val pins: Set<InetAddress>) {
         override fun toString() = "Completion webhook review"
