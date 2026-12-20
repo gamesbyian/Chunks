@@ -655,6 +655,7 @@ internal class DelugeClientCore(
             else -> throw ClientRefusedException("Deluge has no alternative limits")
         }
         val kib = when (target) {
+            is BandwidthTarget.Stored -> throw ClientRefusedException("No separate saved rate")
             BandwidthTarget.Unlimited -> -1.0
             is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
                 ?.let { (it / 1024L).toDouble() }

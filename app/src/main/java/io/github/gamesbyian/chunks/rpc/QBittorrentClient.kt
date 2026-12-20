@@ -110,6 +110,7 @@ internal class QBittorrentClient(
             BandwidthField.ALTERNATE_UPLOAD -> "alt_up_limit"
         }
         val bytes = when (target) {
+            is BandwidthTarget.Stored -> throw ClientRefusedException("No separate saved rate")
             BandwidthTarget.Unlimited -> 0L
             is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
                 ?: throw ClientRefusedException("qBittorrent stores limits in whole KiB/s")
