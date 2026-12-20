@@ -4173,7 +4173,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun complete() = synchronized(this) {
             val record = effectiveMaps[key] ?: return@synchronized false
             if (handles[key] !== handle || !registrationCurrent(row) || !registrationStillStopped(row) ||
-                key in indeterminateLayouts || key in promotingMaps || checkedPayloadReservations.isRebinding(key) ||
+                key in indeterminateLayouts || promotingMaps.containsKey(key) || checkedPayloadReservations.isRebinding(key) ||
                 !reviewedBackingForCheck(key, handle, true)) return@synchronized false
             val state = handle.status(TorrentHandle.QUERY_NAME)
             val files = handle.torrentFile()?.files() ?: return@synchronized false
