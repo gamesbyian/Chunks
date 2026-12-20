@@ -5,6 +5,24 @@ import org.junit.Test
 
 /** JVM policy contract; Android's actual FGS state requires API35 instrumentation. */
 class LocalServiceStartGateTest {
+    @Test fun earlierIdleAndDuplicateStopCannotRetireANewerForegroundRequest() {
+        val requests = LocalServiceStartGate.Requests()
+        requests.started()
+        val idlePoll = requests.generation
+        requests.started()
+        assertEquals(false, idlePoll == requests.generation)
+        val first = requireNotNull(requests.stop())
+        repeat(20) { assertEquals(null, requests.stop()) }
+        requests.started()
+        assertEquals(LocalServiceStartGate.Requests.Settlement.POLL_AGAIN, requests.settle(first))
+        assertEquals(LocalServiceStartGate.Requests.Settlement.SUPERSEDED, requests.settle(first))
+        val second = requireNotNull(requests.stop())
+        requests.started()
+        val latest = requireNotNull(requests.stop())
+        assertEquals(LocalServiceStartGate.Requests.Settlement.SUPERSEDED, requests.settle(second))
+        assertEquals(LocalServiceStartGate.Requests.Settlement.FINISH, requests.settle(latest))
+    }
+
     @Test fun initialAndOrdinaryRepeatedStartsStillPromote() {
         assertEquals(LocalServiceStartGate.Decision.PROMOTE,
             LocalServiceStartGate.decide(finished = false, timedOut = false))
