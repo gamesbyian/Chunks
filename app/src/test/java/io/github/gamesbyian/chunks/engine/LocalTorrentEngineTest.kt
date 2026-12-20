@@ -902,6 +902,32 @@ class LocalTorrentEngineTest {
         assertEquals("keep root sibling", rootSibling.readText())
     }
 
+    @Test fun restartingOneManagerDeliversEachDeleteAlertExactlyOnce() {
+        val source = fixture()
+        val instance = engine()
+        val tokens = mutableSetOf<String>()
+        repeat(3) { index ->
+            if (index > 0) {
+                for ((name, bytes) in source.files) File(source.root, name).apply { parentFile.mkdirs() }.writeBytes(bytes)
+                instance.start()
+            }
+            instance.start()
+            val row = added(instance.addStopped(source.torrent, source.root.parentFile))
+            assertTrue(tokens.add(row.nativeReviewToken))
+            for (old in tokens - row.nativeReviewToken)
+                assertEquals(LocalDeleteDataDispatch.REFUSED, instance.removeWithDataIfMatching(
+                    row.infoHash, row.name, row.savePath, old).dispatch)
+            val receipt = instance.removeWithDataIfMatching(row.infoHash, row.name, row.savePath, row.nativeReviewToken)
+            assertEquals(LocalDeleteDataDispatch.REQUESTED, receipt.dispatch)
+            val end = System.nanoTime() + 15_000_000_000L
+            while (receipt.payloadReadback() == LocalDeleteDataReadback.UNAVAILABLE && System.nanoTime() < end)
+                Thread.sleep(40)
+            assertEquals(LocalDeleteDataReadback.ABSENT, receipt.payloadReadback())
+            instance.close()
+            assertEquals(index + 1 to 0, instance.nativeDeletionAlertCounts())
+        }
+    }
+
     @Test fun userAuthorizedDeleteCompletesWithNativeSuccessAndExactFileAbsence() {
         val source = fixture()
         val destination = source.root.parentFile
