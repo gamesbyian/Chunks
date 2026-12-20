@@ -416,6 +416,22 @@ class LocalDonorGroupTest {
             assertArrayEquals(bytes.copyOf(32768), staged)
             assertEquals(4L * 32768, progress)
             assertNull(LocalStoppedSwarmReview.prepare(engine, approval, { true }) {})
+            val moved = File(folder, "picked.bin")
+            java.nio.file.Files.move(File(folder, "a.bin").toPath(), moved.toPath())
+            val index = requireNotNull(hint.source.member).index
+            val result = engine.relinkFiles(seed.infoHash, seed.nativeReviewToken, seed.savePath,
+                mapOf(index to "set/picked.bin"), mapOf(index to requireNotNull(LocalBackingIdentity.of(moved.toPath()))))
+            assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+            assertNull(pair(hint.source))
+            assertNull(LocalStoppedSwarmReview.prepare(engine, approval, { false }) {})
+            val selected = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).single().source
+            assertEquals("set/picked.bin", selected.member?.path)
+            assertNotNull(pair(selected))
+            val current = requireNotNull(LocalStoppedSwarmReview.review(engine, selected, job, { true }) {})
+            assertArrayEquals(staged, LocalStoppedSwarmReview.prepare(engine, current, { false }) {})
+            java.nio.file.Files.move(moved.toPath(), File(folder, "other.bin").toPath())
+            moved.writeBytes(bytes.copyOf(32768))
+            assertNull(LocalStoppedSwarmReview.prepare(engine, current, { false }) {})
             assertTrue(engine.list().all { it.stopped })
             assertArrayEquals(partial, file.readBytes())
         }
