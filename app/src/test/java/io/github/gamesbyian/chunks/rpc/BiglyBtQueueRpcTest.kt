@@ -300,7 +300,7 @@ class BiglyBtQueueRpcTest {
         assertTrue(runCatching { rpc.limits() }.isFailure)
     }
 
-    @Test fun mixedRanksOnlyAuthorizeLifecycleWithinExactGroups() = runBlocking {
+    @Test fun mixedRanksAuthorizeLifecycleWithinExactGroups() = runBlocking {
         val hash = "a".repeat(40)
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
             for (seed in listOf('A', 'B')) {
@@ -330,6 +330,38 @@ class BiglyBtQueueRpcTest {
                 assertFalse(partial.permitsRunControl(partial.jobs.first()))
                 assertEquals(2, fixture.writes.size)
             }
+        }
+    }
+
+    @Test fun mixedSequentialRequiresAnUncappedStoppedDownloadAndStableGroups() = runBlocking {
+        val hash = "a".repeat(40)
+        for (case in listOf("download", "seed", "changed", "capped", "active", "partial")) {
+            val fixture = Fixture().apply {
+                splitSeed = if (case == "seed") 'A' else 'B'
+                if (case == "active") started = true
+                if (case == "partial") wanted[1] = false
+                if (case == "capped") upCap = 1
+            }
+            val rpc = fixture.client()
+            val snapshot = rpc.transfers()
+            val job = snapshot.jobs.first()
+            val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
+            assertFalse(snapshot.permitsRemoval(job))
+            assertFalse(snapshot.permitsSelection(job))
+            if (case == "changed") fixture.splitSeed = 'A'
+            var writes = 0
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                val result = client.changeSequential(hash, true)
+                if (case == "download") {
+                    assertTrue(result is ClientOperationOutcome.Verified)
+                    val updated = rpc.transfers()
+                    val fresh = BiglyBtLifecycleClient(rpc.Reports(updated), updated.jobs.first())
+                    assertTrue(fresh.changeSequential(hash, false) is ClientOperationOutcome.Verified)
+                    assertEquals(false, fixture.sequential)
+                } else assertTrue(case, result is ClientOperationOutcome.Refused)
+            }
+            assertEquals(if (case == "download") 2 else 0, writes)
+            assertEquals(writes, fixture.writes.size)
         }
     }
 
