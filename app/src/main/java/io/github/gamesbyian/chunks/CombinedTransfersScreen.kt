@@ -1393,8 +1393,6 @@ internal fun CombinedTransfersScreen(
         }
         Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-        // A newly verified pair starts a fresh panel, including every remembered dialog.
-        key(focusedKey) {
         UnifiedTransferDetailPanel(
             detail = details,
             privateOwnerScope = renameScope,
@@ -1690,7 +1688,6 @@ internal fun CombinedTransfersScreen(
                     onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })
             }
         )
-        }
         }
         if (showNavigationFooter) AuthenticatedTransfersFooter(
             optionsOpen = null,
