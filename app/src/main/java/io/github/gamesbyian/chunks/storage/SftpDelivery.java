@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.storage;
 import java.io.IOException;
 import java.net.URI;
 import java.util.EnumSet;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import net.schmizz.sshj.SSHClient;
 import net.schmizz.sshj.sftp.*;
@@ -53,37 +55,97 @@ public final class SftpDelivery {
         try (SSHClient ssh = connect(login, current); SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             if (exists(sftp, target)) {
-                check(resume && !exists(sftp, stage));
+                check(resume);
             } else {
-                if (resume) regular(sftp.lstat(stage), uid);
-                else receipt.beforeCreate();
                 check(current.getAsBoolean());
-                try (RemoteFile file = resume ? sftp.open(stage, EnumSet.of(READ, WRITE, APPEND)) :
-                        sftp.open(stage, EnumSet.of(READ, WRITE, CREAT, EXCL),
-                                new FileAttributes.Builder().withPermissions(0600).build())) {
-                    long size = regular(file.fetchAttributes(), uid);
-                    check(size <= bytes.length && (resume || size == 0));
-                    if (!resume) receipt.created();
-                    compare(file, bytes, (int) size, current);
-                    for (int offset = (int) size; offset < bytes.length;) {
-                        int count = Math.min(16384, bytes.length - offset);
-                        check(file.length() == offset && current.getAsBoolean());
-                        file.write(offset, bytes, offset, count);
-                        offset += count;
+                checkSpace(sftp.getSFTPEngine(), bytes.length);
+                String output = stage;
+                if (resume) {
+                    // No inode binding in v3. A replaced stage (including a hard link) must
+                    // never be reopened for writing or renamed, even after a full prefix match.
+                    regular(sftp.lstat(stage), uid);
+                    output = root + "/.chunks-" + id + "-" + UUID.randomUUID() + ".part";
+                    try (CopyHandle old = open(sftp, stage, false)) {
+                        long size = regular(old.fetchAttributes(), uid);
+                        check(size <= bytes.length);
+                        compare(old, bytes, (int) size, current);
+                        check(current.getAsBoolean());
+                        try (CopyHandle fresh = open(sftp, output, true)) {
+                            check(regular(fresh.fetchAttributes(), uid) == 0 && current.getAsBoolean());
+                            if (size > 0) old.copyPrefix(fresh, size);
+                            compare(fresh, bytes, (int) size, current);
+                            writeTail(fresh, bytes, (int) size, current);
+                        }
+                    }
+                } else {
+                    receipt.beforeCreate();
+                    check(current.getAsBoolean());
+                    try (CopyHandle file = open(sftp, stage, true)) {
+                        check(regular(file.fetchAttributes(), uid) == 0);
+                        receipt.created();
+                        writeTail(file, bytes, 0, current);
                     }
                 }
-                verify(sftp, stage, uid, bytes, current);
+                verify(sftp, output, uid, bytes, current);
                 check(inspect(sftp) == uid && !exists(sftp, target) && current.getAsBoolean());
                 // Ordinary v3 RENAME only. The OpenSSH POSIX extension would replace bystanders.
-                sftp.rename(stage, target);
+                sftp.rename(output, target);
             }
             check(current.getAsBoolean());
             try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
-                check(inspect(remote) == uid && !exists(remote, stage));
+                check(inspect(remote) == uid && (resume || !exists(remote, stage)));
                 verify(remote, target, uid, bytes, current);
                 return current.getAsBoolean();
             }
         }
+    }
+
+    // Filesystem availability is only a preflight. Account quotas can still interrupt a write.
+    private void checkSpace(SFTPEngine engine, long bytes) throws IOException {
+        Request request = engine.newExtendedRequest("statvfs@openssh.com").putString(root);
+        Response stats = engine.request(request).retrieve(engine.getTimeoutMs(), TimeUnit.MILLISECONDS)
+                .ensurePacketTypeIs(PacketType.EXTENDED_REPLY);
+        stats.readUInt64(); // preferred block size
+        long unit = stats.readUInt64();
+        stats.readUInt64(); // total blocks
+        stats.readUInt64(); // free blocks including reserved space
+        long available = stats.readUInt64();
+        check(unit > 0 && available >= 1 + (bytes - 1) / unit);
+    }
+
+    private static void writeTail(RemoteFile file, byte[] bytes, int offset, BooleanSupplier current)
+            throws IOException {
+        while (offset < bytes.length) {
+            int count = Math.min(16384, bytes.length - offset);
+            check(file.length() == offset && current.getAsBoolean());
+            file.write(offset, bytes, offset, count);
+            offset += count;
+        }
+    }
+
+    // SSHJ exposes extended requests and protected file handles, but no copy-data wrapper.
+    private static final class CopyHandle extends RemoteFile {
+        CopyHandle(SFTPEngine engine, String path, byte[] handle) {
+            super(engine, path, handle);
+        }
+
+        void copyPrefix(CopyHandle destination, long length) throws IOException {
+            Request request = requester.newExtendedRequest("copy-data").putString(handle)
+                    .putUInt64(0).putUInt64(length).putString(destination.handle).putUInt64(0);
+            requester.request(request).retrieve(requester.getTimeoutMs(), TimeUnit.MILLISECONDS)
+                    .ensureStatusPacketIsOK();
+        }
+    }
+
+    private static CopyHandle open(SFTPClient client, String path, boolean create) throws IOException {
+        SFTPEngine engine = client.getSFTPEngine();
+        int modes = OpenMode.toMask(create ? EnumSet.of(READ, WRITE, CREAT, EXCL) : EnumSet.of(READ));
+        FileAttributes attrs = create ? new FileAttributes.Builder().withPermissions(0600).build()
+                : FileAttributes.EMPTY;
+        Request request = engine.newRequest(PacketType.OPEN).putString(path).putUInt32(modes).putFileAttributes(attrs);
+        byte[] handle = engine.request(request).retrieve(engine.getTimeoutMs(), TimeUnit.MILLISECONDS)
+                .ensurePacketTypeIs(PacketType.HANDLE).readBytes();
+        return new CopyHandle(engine, path, handle);
     }
 
     private SSHClient connect(Login login, BooleanSupplier current) throws IOException {

@@ -114,8 +114,8 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 }
             } else if (!finished && review != null) {
                 Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${review.name}")
-                Text("I reserve this folder for Chunks alone. Keep the local file and never replace a destination file.")
-                if (review.prior != null) Text("Check the final copy or continue the saved partial file only if its entire prefix matches.")
+                Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
+                if (review.prior != null) Text("Check the final copy or reuse the verified prefix in a new file. Requires OpenSSH copy-data and room for a full copy. Earlier partial files stay in the folder.")
                 OutlinedTextField(password, { password = it }, enabled = !busy, singleLine = true,
                     label = { Text("SFTP password for this delivery") }, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
