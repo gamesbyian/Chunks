@@ -82,17 +82,19 @@ internal fun RTorrentBandwidthSettingsEntry(
         val diskEditor = remember(adapter) { ClientDiskCacheEditor(adapter) }
         val boundIdentity = remember(adapter) { identity }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
-                remote.nativeBandwidth()?.let(BandwidthReading::Configured)
-            }
-            NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
-                ownerCurrent = { latestIdentity.value == boundIdentity },
-                presetJournalKey = "rtorrent:" + boundIdentity.value) {
-                remote.nativeNetwork()
-            }
-            NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
-                ownerCurrent = { latestIdentity.value == boundIdentity }) {
-                remote.nativeDiskCache()
+            GroupedNativeSettings("rTorrent", adapter, { latestIdentity.value == boundIdentity }) {
+                NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
+                    remote.nativeBandwidth()?.let(BandwidthReading::Configured)
+                }
+                NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
+                    ownerCurrent = { latestIdentity.value == boundIdentity },
+                    presetJournalKey = "rtorrent:" + boundIdentity.value) {
+                    remote.nativeNetwork()
+                }
+                NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
+                    ownerCurrent = { latestIdentity.value == boundIdentity }) {
+                    remote.nativeDiskCache()
+                }
             }
         }
     }
@@ -144,61 +146,63 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        val modeEditor = remember(client) { ClientSpeedModeEditor(client) }
-        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor, timed = timed) {
-            if (client is TransmissionClient) {
-                client.authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
-            } else {
-                // qBittorrent's configured rates are corroborated against its effective ones. A
-                // client that refuses that read can still report the active mode's effective rates.
-                client.nativeBandwidth()?.let(BandwidthReading::Configured)
-                    ?: if (profile.backend == RemoteBackendKind.QBITTORRENT)
-                        client.effectiveBandwidth()?.let(BandwidthReading::Effective) else null
+            GroupedNativeSettings(kind, client, { latestWitness.value == boundWitness }) {
+                val modeEditor = remember(client) { ClientSpeedModeEditor(client) }
+                NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor, timed = timed) {
+                    if (client is TransmissionClient) {
+                        client.authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
+                    } else {
+                        // qBittorrent's configured rates are corroborated against its effective ones. A
+                        // client that refuses that read can still report the active mode's effective rates.
+                        client.nativeBandwidth()?.let(BandwidthReading::Configured)
+                            ?: if (profile.backend == RemoteBackendKind.QBITTORRENT)
+                                client.effectiveBandwidth()?.let(BandwidthReading::Effective) else null
+                    }
+                }
+                NativeQueueSettings(profile.label, kind, queueEditor,
+                    ownerCurrent = { latestWitness.value == boundWitness },
+                    queueActivity = when (client) {
+                        is TransmissionClient -> client::queueLimitActivity
+                        is QBittorrentClient -> client::queueLimitActivity
+                        is DelugeClient -> client::queueLimitActivity
+                        else -> null
+                    }) { client.nativeQueue() }
+                val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                NativeSeedingLimitSettings(profile.label, kind, seedingEditor, ownerCurrent = { latestWitness.value == boundWitness }, explain = { limits ->
+                    // Saved rules are read off the main thread; the client's bandwidth is a fresh separate read.
+                    val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        io.github.gamesbyian.chunks.seeding.SeedingRuleStore(context).load()
+                    }
+                    if (snapshot.unreadable) null else {
+                        val environment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profile.id)
+                        val policy = snapshot.defaults[environment] ?: io.github.gamesbyian.chunks.seeding.SeedingPolicy()
+                        io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
+                            io.github.gamesbyian.chunks.seeding.SeedingResolution(policy,
+                                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null,
+                                listOf("Chunks default for this client")),
+                            kind, limits, try {
+                                client.nativeBandwidth()
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                null // Without the client's caps, the explanation shows Chunks' side only.
+                            })
+                    }
+                }) { client.nativeSeedingLimits() }
+                NativeNetworkSettings(profile.label, kind, networkEditor,
+                    ownerCurrent = { latestWitness.value == boundWitness },
+                    presetJournalKey = boundWitness) { client.nativeNetwork() }
+                if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
+                NativeScheduleSettings(profile.label, kind, scheduleEditor,
+                    ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
+                NativeDownloadsSettings(profile.label, kind, downloadsEditor,
+                    ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
+                NativeDiskCacheSettings(profile.label, kind, diskEditor,
+                    ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
+                if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile.label, client) {
+                    latestWitness.value == boundWitness
+                }
             }
-        }
-        NativeQueueSettings(profile.label, kind, queueEditor,
-            ownerCurrent = { latestWitness.value == boundWitness },
-            queueActivity = when (client) {
-                is TransmissionClient -> client::queueLimitActivity
-                is QBittorrentClient -> client::queueLimitActivity
-                is DelugeClient -> client::queueLimitActivity
-                else -> null
-            }) { client.nativeQueue() }
-        val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
-        NativeSeedingLimitSettings(profile.label, kind, seedingEditor, ownerCurrent = { latestWitness.value == boundWitness }, explain = { limits ->
-            // Saved rules are read off the main thread; the client's bandwidth is a fresh separate read.
-            val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                io.github.gamesbyian.chunks.seeding.SeedingRuleStore(context).load()
-            }
-            if (snapshot.unreadable) null else {
-                val environment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profile.id)
-                val policy = snapshot.defaults[environment] ?: io.github.gamesbyian.chunks.seeding.SeedingPolicy()
-                io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
-                    io.github.gamesbyian.chunks.seeding.SeedingResolution(policy,
-                        io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null,
-                        listOf("Chunks default for this client")),
-                    kind, limits, try {
-                        client.nativeBandwidth()
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        null // Without the client's caps, the explanation shows Chunks' side only.
-                    })
-            }
-        }) { client.nativeSeedingLimits() }
-        NativeNetworkSettings(profile.label, kind, networkEditor,
-            ownerCurrent = { latestWitness.value == boundWitness },
-            presetJournalKey = boundWitness) { client.nativeNetwork() }
-        if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
-        NativeScheduleSettings(profile.label, kind, scheduleEditor,
-            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
-        NativeDownloadsSettings(profile.label, kind, downloadsEditor,
-            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
-        NativeDiskCacheSettings(profile.label, kind, diskEditor,
-            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
-        if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile.label, client) {
-            latestWitness.value == boundWitness
-        }
         }
     }
 }

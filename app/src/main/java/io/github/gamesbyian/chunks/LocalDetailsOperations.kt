@@ -34,6 +34,7 @@ import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalTrackerRepairOutcome
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTrackerEditReview
@@ -111,6 +112,8 @@ internal interface LocalDetailsPort {
     /** O221: fresh native byte counters; null when unknown. */
     fun transferCounters(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferCounters? = null
     /** O219: redacted per-tracker readback; null when unknown. */
+    fun restoreTrackers(row: LocalTransferStatus, bytes: ByteArray, current: () -> Boolean) =
+        LocalTrackerRepairOutcome.REFUSED
     fun trackerEntries(infoHash: String): List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = null
     /** O219: the person's own announce request; keeps each tracker's minimum interval. */
     fun requestReviewedTrackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
@@ -287,6 +290,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
     override fun setReviewedUploadOnly(row: LocalTransferStatus, on: Boolean) =
         engine.setUploadOnly(row.infoHash, on, reviewed = row)
+    override fun restoreTrackers(row: LocalTransferStatus, bytes: ByteArray, current: () -> Boolean) =
+        engine.repairMissingTrackers(row, bytes, current)
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
     override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)

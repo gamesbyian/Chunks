@@ -30,7 +30,8 @@ data class TransferMediaUiState(
     val message: String? = null,
     val automaticLookupEnabled: Boolean = true,
     /** Transient, privacy-safe background status, separate from persisted provider identity. */
-    val automaticMessage: String? = null
+    val automaticMessage: String? = null,
+    val loadedPosterUrl: String? = null
 ) {
     val state: MediaAssignmentState get() = assignment?.state ?: MediaAssignmentState.NOT_LOOKED_UP
     val match: MediaCandidate? get() = assignment?.displayMatch
@@ -151,7 +152,7 @@ class TransferMediaController(
         // Provider-identified people (cast, writers, authors, artists) and the film/game series find it as well.
         a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + m.aliases.take(4) +
             m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
-            m.creatorRefs.map { it.name }.distinct().take(8) +
+            m.creatorRefs.take(32).map { it.name } +
             m.genres.take(5)) // provider-stated genres classify: "documentary", "jazz", "horror"
             .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()
@@ -733,6 +734,8 @@ class TransferMediaController(
                 suggestions = (listOfNotNull(prev?.match) + (prev?.suggestions ?: emptyList())).filter { it.ref != candidate.ref },
                 userArtwork = prev?.userArtwork, userPosterUrl = prev?.userPosterUrl?.takeIf { sameMatch },
                 userBannerUrl = prev?.userBannerUrl?.takeIf { sameMatch },
+                posterFocus = prev?.posterFocus?.takeIf { sameMatch },
+                bannerFocus = prev?.bannerFocus?.takeIf { sameMatch },
                 lastStatus = prev?.lastStatus, lastMessage = "Chosen by you", attempts = prev?.attempts ?: emptyList(), updatedAtMs = clock())
             store.put(a)
             commitUndo(key, a)
@@ -1327,7 +1330,7 @@ class TransferMediaController(
             beginUndo(key, prev)
             artwork.pin(candidate, ArtworkRole.POSTER)
             releasePoster(prev)
-            val a = prev.copy(userPosterUrl = candidate.url, updatedAtMs = clock())
+            val a = prev.copy(userPosterUrl = candidate.url, posterFocus = null, updatedAtMs = clock())
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, poster = null) }
@@ -1377,7 +1380,7 @@ class TransferMediaController(
             beginUndo(key, prev)
             artwork.pin(candidate, ArtworkRole.BANNER)
             releaseBanner(prev)
-            val a = prev.copy(userBannerUrl = candidate.url, updatedAtMs = clock())
+            val a = prev.copy(userBannerUrl = candidate.url, bannerFocus = null, updatedAtMs = clock())
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, banner = null) }
@@ -1392,10 +1395,30 @@ class TransferMediaController(
             val prev = store.get(key)?.takeIf { it.userBannerUrl != null } ?: return@launch
             beginUndo(key, prev)
             releaseBanner(prev)
-            val a = prev.copy(userBannerUrl = null, updatedAtMs = clock())
+            val a = prev.copy(userBannerUrl = null, bannerFocus = null, updatedAtMs = clock())
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, banner = null) }
+        }
+    }
+
+    /** Adjust only the reviewed transfer and image. Do not carry a stale preview to its replacement. */
+    fun setDetailFocus(expected: TransferMediaAssignment, role: ArtworkRole, position: Int?) {
+        if (position != null && !TileFocus.valid(position)) return
+        val f = flow(expected.key) ?: return
+        val next = when (role) {
+            ArtworkRole.POSTER -> if (expected.userPosterUrl != null) expected.copy(posterFocus = position) else return
+            ArtworkRole.BANNER -> if (expected.userBannerUrl != null) expected.copy(bannerFocus = position) else return
+            else -> return
+        }
+        if (next == expected || expected.displayMatch == null || expected.displayMatch?.kind == MediaKind.ADULT) return
+        scope.launch(lookupDispatcher) {
+            if (store.get(expected.key) != expected || f.value.assignment != expected) return@launch
+            beginUndo(expected.key, expected)
+            val saved = next.copy(updatedAtMs = clock())
+            store.put(saved)
+            commitUndo(expected.key, saved)
+            f.update { if (it.assignment == expected) it.copy(assignment = saved) else it }
         }
     }
 
@@ -1569,7 +1592,7 @@ class TransferMediaController(
             val r = chosen?.let { artwork.loadOne(it, ArtworkRole.POSTER, true, permitted) }?.takeIf { it is ArtworkLoadResult.Loaded }
                 ?: artwork.load(posters, ArtworkRole.POSTER, true, service.providerInfos().map { it.id }, permitted)
             if (r is ArtworkLoadResult.Loaded) f.update { now -> if (now.match?.ref == match.ref && now.userArtwork == null &&
-                now.assignment?.userPosterUrl == cur.assignment?.userPosterUrl) now.copy(poster = r.bitmap) else now }
+                now.assignment?.userPosterUrl == cur.assignment?.userPosterUrl) now.copy(poster = r.bitmap, loadedPosterUrl = r.source.url) else now }
         }
     }
 

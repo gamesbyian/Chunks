@@ -435,7 +435,7 @@ internal fun LocalEngineScreen(
     var repairSelection by remember { mutableStateOf<LocalTransferStatus?>(null) }
     var repairSelectionBusy by remember { mutableStateOf(false) }
     var repairReview by remember {
-        mutableStateOf<Pair<LocalTransferStatus, SharedTorrentDocument.Reviewed>?>(null)
+        mutableStateOf<Pair<LocalTransferStatus, PendingLocalAdd>?>(null)
     }
     // Read-only foreign partial-file offer for the reviewed .torrent and exact folder.
     // Reuse requires the person's explicit choice; it resets whenever either changes.
@@ -863,10 +863,11 @@ internal fun LocalEngineScreen(
         scope.launch {
             try {
                 val reviewed = withContext(Dispatchers.IO) {
-                    // Tracker repair keeps its qualified v1 contract.
-                    SharedTorrentDocument.readV1(context.contentResolver, uri)
+                    SharedTorrentDocument.readLocal(context.contentResolver, uri)
                 }
-                if (reviewed.preview.infoHashV1 != selectedRepair.infoHash || reviewed.preview.v2InfoHash != null) {
+                if (reviewed.preview.identity.legacyLocator() != selectedRepair.infoHash ||
+                    reviewed.preview.identity.takeIf { it.v2 != null } != selectedRepair.verifiedV2Identity ||
+                    reviewed.preview.v2InfoHash != null && reviewed.preview.isPrivate) {
                     noteProblem("This .torrent has a different infohash. The existing local transfer was untouched.")
                 } else if (reviewed.preview.trackerCount < 1) {
                     noteProblem("That .torrent contains no usable tracker announce endpoints. Nothing changed.")
@@ -1971,7 +1972,8 @@ internal fun LocalEngineScreen(
                             style = MaterialTheme.typography.titleMedium)
                         Text("Original: " + source.preview.name + " · " +
                             source.preview.trackerCount + " usable tracker(s)")
-                        Text("Matching exact infohash: " + hash + "\nFolder: " + chosen.savePath,
+                        Text(source.preview.trackerHosts.joinToString(" · "))
+                        Text("Matching topics · " + source.preview.identity.encode() + "\nFolder · " + chosen.savePath,
                             style = MaterialTheme.typography.bodySmall)
                         Text("Only the missing tracker list in this stopped local torrent " +
                             "will be restored, then saved to its existing resume record. " +
