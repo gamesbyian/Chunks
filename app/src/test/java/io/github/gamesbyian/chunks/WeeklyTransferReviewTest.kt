@@ -11,7 +11,7 @@ import org.junit.Test
 class WeeklyTransferReviewTest {
     private val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     private val local = EnvironmentSnapshots.LOCAL
-    private val rule = WeeklyTransferReview(UUID.randomUUID(), DayOfWeek.MONDAY, false, 1)
+    private val rule = WeeklyTransferReview(UUID.randomUUID(), setOf(DayOfWeek.MONDAY), false, 1)
     private val now = 4 * WeeklyTransferReview.DAY + 1000L
     private val stopped = UnifiedTransferObservation(UnifiedTransferKey.of(local, "a".repeat(40)),
         "Example", "Example", 5, 0, false, null, null, null)
@@ -29,6 +29,37 @@ class WeeklyTransferReviewTest {
         assertNull(rule.matches(snapshot, now + 16000))
         val tomorrow = now + WeeklyTransferReview.DAY
         assertNull(rule.matches(snapshot.copy(observedAtEpochMillis = tomorrow), tomorrow))
+    }
+
+    @Test fun migrateSingleDayAndEditPausedReviewWithoutLosingTodaysDismissal() {
+        val store = WeeklyTransferReview
+        val file = java.io.File(context.noBackupFilesDir, "weekly-transfer-review")
+        java.io.DataOutputStream(file.outputStream()).use {
+            it.writeInt(1)
+            it.writeBoolean(true)
+            it.writeLong(rule.id.mostSignificantBits)
+            it.writeLong(rule.id.leastSignificantBits)
+            it.writeInt(1)
+            it.writeBoolean(false)
+            it.writeInt(1)
+            it.writeLong(4)
+        }
+        val legacy = rule.copy(handled = 4)
+        assertEquals(legacy, store.read(context))
+        val paused = legacy.copy(paused = true)
+        assertTrue(store.change(context, legacy, paused) { true })
+        val edited = paused.copy(days = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.SUNDAY))
+        assertTrue(store.change(context, paused, edited) { true })
+        assertFalse(store.change(context, paused, legacy) { true })
+        val tomorrow = now + store.DAY
+        val fresh = snapshot.copy(observedAtEpochMillis = tomorrow)
+        val restored = requireNotNull(store.read(context))
+        assertEquals(edited, restored)
+        assertNull(restored.matches(fresh, tomorrow))
+        val resumed = restored.copy(paused = false)
+        assertTrue(store.change(context, restored, resumed) { true })
+        assertNull(resumed.matches(snapshot, now))
+        assertEquals(1, resumed.matches(fresh, tomorrow))
     }
 
     @Test fun persistedDismissalDoesNotClaimAnotherWeekOrOverwriteRevocation() {
