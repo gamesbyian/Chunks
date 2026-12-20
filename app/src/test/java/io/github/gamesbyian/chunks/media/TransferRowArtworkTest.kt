@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import androidx.compose.ui.test.performSemanticsAction
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -557,7 +558,15 @@ class TransferRowArtworkTest {
         val before = c.assignmentRevision.value
         c.lookup(k)
         assertTrue(c.assignmentRevision.value > before)
-        assertEquals("Babylon 5 Soul Mates Drama Action Science-Fiction", c.searchableTitles()[k])
+        val fields = c.searchableTitles()[k]
+        assertEquals("Babylon 5 Soul Mates 1993 S02 S02E07 E07 2x07 Drama Action Science-Fiction", fields)
+        fun finds(query: String) = LocalSearchQuery(query, LocalSearchQuery.Domain.TRANSFERS)
+            .matchesTransfer("a".repeat(40), "opaque", "opaque") { fields }
+        assertTrue(finds("Soul 1993 S02E07"))
+        assertTrue(finds("Babylon 2x07"))
+        assertTrue(finds("Drama S02 E07"))
+        assertTrue(!finds("Soul 1994 S02E07"))
+        assertTrue(!finds("Babylon S02E08"))
         c.useCategoryArt(k, MediaKind.MOVIE)
         assertNull("Category-only choices are not searchable titles", c.searchableTitles()[k])
     }
@@ -571,7 +580,7 @@ class TransferRowArtworkTest {
             creatorRefs = listOf(MediaCreatorRef("tmdb:cast:3", "Harrison Ford"), MediaCreatorRef("tmdb:writer:5", "Hampton Fancher")),
             franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), genres = listOf("Science Fiction", "Drama"))
         c.choose(k, film)
-        assertEquals("Blade Runner Blade Runner Collection Harrison Ford Hampton Fancher Science Fiction Drama", c.searchableTitles()[k])
+        assertEquals("Blade Runner Blade Runner Collection 1982 Harrison Ford Hampton Fancher Science Fiction Drama", c.searchableTitles()[k])
         c.choose(k, film.copy(creatorRefs = (1..12).map { MediaCreatorRef("tmdb:cast:$it", "Guest $it") }))
         assertTrue(requireNotNull(c.searchableTitles()[k]).contains("Guest 12"))
         c.useCategoryArt(k, MediaKind.MOVIE)
