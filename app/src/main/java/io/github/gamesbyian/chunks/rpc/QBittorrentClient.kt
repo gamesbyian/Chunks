@@ -474,11 +474,14 @@ internal class QBittorrentClient(
             unlimitedPeersExpressible = true,
             uploadSlotsGlobal = if (preferences.has("max_uploads")) peers("max_uploads") ?: return@optionalRead null else null,
             uploadSlotsPerTorrent = if (preferences.has("max_uploads_per_torrent"))
-                peers("max_uploads_per_torrent") ?: return@optionalRead null else null)
+                peers("max_uploads_per_torrent") ?: return@optionalRead null else null,
+            attemptsPerSecond = peers("connection_speed")?.takeIf { it.count in 1L..100L })
     }
 
     /** One `app/setPreferences` write of exactly one network key. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        if (field == NetworkField.ATTEMPTS_PER_SECOND && ClientNetworkEditor.representable(reviewed, field, target) != null)
+            throw ClientRefusedException("Unsupported connection attempt rate")
         val key = when (field) {
             NetworkField.DHT -> "dht"
             NetworkField.PEX -> "pex"
@@ -488,6 +491,7 @@ internal class QBittorrentClient(
             NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connec"
             NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
+            NetworkField.ATTEMPTS_PER_SECOND -> "connection_speed"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_uploads"
             NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "max_uploads_per_torrent"
         }
