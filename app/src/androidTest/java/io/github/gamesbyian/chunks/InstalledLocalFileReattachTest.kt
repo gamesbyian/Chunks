@@ -110,6 +110,24 @@ class InstalledLocalFileReattachTest {
                     context.contentResolver, uri(renamed), check, { port }, expected = unrelated))
                 assertArrayEquals(canary, declared.readBytes())
             }
+            val before = EngineLocalDetailsPort(device)
+            val saved = requireNotNull(LocalRenamedFileCheck.capture(before, hash, owner = reviewed)).single()
+            var offer: LocalFileReattachment.Offer? = null
+            val selected = uri(renamed)
+            assertEquals(LocalRenamedFileCheck.Result.MATCH, LocalRenamedFileCheck.check(
+                context.contentResolver, selected, saved, { before }, matched = { fd, pins ->
+                    offer = LocalFileReattachment.offer(saved, listOf(selected), before, fd, pins) { false }
+                }))
+            assertEquals(renamed.name, requireNotNull(offer).relative)
+            val previous = File(place, "previous.bin")
+            assertTrue(renamed.renameTo(previous))
+            previous.copyTo(renamed)
+            val blocked = LocalFileReattachment.reattach(context.contentResolver, requireNotNull(offer), { before })
+            assertTrue(blocked is LocalFileReattachment.Outcome.Refused)
+            assertEquals(reviewed.token, device.status(hash)?.nativeReviewToken)
+            assertEquals(listOf(declared.name), device.files(hash)?.map { it.path })
+            assertArrayEquals(bytes, previous.readBytes())
+            assertArrayEquals(canary, declared.readBytes())
             val activeOwner = androidx.compose.runtime.mutableStateOf(reviewed)
             rule.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
@@ -130,6 +148,7 @@ class InstalledLocalFileReattachTest {
                     rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
                 }
                 rule.onNodeWithText("Use this file for the transfer…").performClick()
+                rule.onNodeWithText("Use · ${chosen.name}", substring = true).assertExists()
                 readback.expectAfterDispatch(device, hash)
                 rule.onNodeWithText("Use this file").performClick()
                 // Wait for the terminal outcome (the engine's own check is bounded at 120 s) and
