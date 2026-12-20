@@ -15,8 +15,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
+internal fun rememberTransferComparison(client: Any, profile: String, generation: String, hash: String) =
+    rememberSettingsComparison(listOf(client, profile, generation, hash), "transfer")
+
+@Composable
 internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, hash: String, label: String,
     profileId: String, generation: String, ownerCurrent: () -> Boolean,
+    comparison: MutableState<Map<String, Long>?>,
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val format = when {
@@ -63,7 +68,10 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
             if (failed) Text("Couldn’t verify both limits. Check that this v1 transfer is stopped on $label." +
                 if (client is DelugeClient) " Deluge needs a dedicated Web UI and whole KiB/s rates." else "")
         } else {
-            StoppedRateForm(shown, format, label, { current() && review === shown }, { review = null }) { field, target ->
+            StoppedRateForm(shown, format, label, { current() && review === shown }, {
+                comparison.value = null
+                review = null
+            }, comparison) { field, target ->
                 if (current() && review === shown) {
                     review = null
                     val kind = when (field) {
@@ -93,7 +101,8 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
 
 @Composable
 internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNativeSettings.Client, label: String,
-    current: () -> Boolean, close: () -> Unit, submit: (String, Long) -> Unit
+    current: () -> Boolean, close: () -> Unit, comparison: MutableState<Map<String, Long>?>? = null,
+    submit: (String, Long) -> Unit
 ) {
     val touch = Modifier.heightIn(min = 48.dp)
     val unit = if (shown.step == 1000L) "kB/s" else "KiB/s"
@@ -145,7 +154,7 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
             }) }
         return
     }
-    PortableNativeSettingsControls(format, shown, settings, "Copy or compare transfer settings",
+    PortableNativeSettingsControls(format, shown, settings, "Copy or compare transfer settings", comparison,
         reviewable = { field, target -> shown.proposed(field, target) != null }, onReview = { draft = it }, current = current)
     TransmissionBandwidthControls(shown, current, { draft = it }, submit)
     shown.firstLast?.let { on ->

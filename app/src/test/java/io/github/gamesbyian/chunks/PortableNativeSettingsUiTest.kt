@@ -136,6 +136,56 @@ class PortableNativeSettingsUiTest {
         assertEquals(listOf(true), writes)
     }
 
+    @Test fun validatedComparisonSurvivesRetiredControlsOnlyForTheSameTransfer() {
+        val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        val client = Any()
+        val profile = mutableStateOf("account-a")
+        val hash = mutableStateOf("a".repeat(40))
+        val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
+        val before = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(client, hash.value, 1, "/data", 1, values, 1, true,
+            counts = mapOf("peers" to 50L))
+        val visible = mutableStateOf(true)
+        val observation = mutableStateOf(before)
+        val writes = mutableListOf<Pair<String, Long>>()
+        rule.setContent { ChunksTheme {
+            val comparison = rememberTransferComparison(client, profile.value, "generation", hash.value)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (visible.value) androidx.compose.runtime.key(profile.value, hash.value) {
+                    StoppedRateForm(observation.value, format, "Lab", { true }, {}, comparison) { key, value ->
+                        writes.add(key to value)
+                        visible.value = false
+                    }
+                }
+            }
+        } }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun compare() {
+            click("Copy or compare transfer settings")
+            rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+                .performTextReplacement(PortableNativeSettings.export(format, mapOf("peers" to 17L, "upload" to 24000L)))
+            click("Compare native settings")
+        }
+        compare()
+        click("Review saved Transfer peer limit: 17")
+        click("Apply saved peers · 17")
+        rule.waitForIdle()
+        rule.runOnIdle {
+            observation.value = requireNotNull(before.proposed("peers", 17))
+            visible.value = true
+        }
+        click("Continue settings transfer · Transmission transfer settings")
+        rule.onNodeWithText("Review saved Transfer peer limit: 17").assertDoesNotExist()
+        click("Review saved Transfer upload limit: 24000 B/s")
+        rule.onNodeWithText("Apply saved upload · 24 kB/s").assertExists()
+        rule.runOnIdle { profile.value = "account-b" }
+        rule.onNodeWithText("Continue settings transfer · Transmission transfer settings").assertDoesNotExist()
+        rule.onNodeWithText("Apply saved upload · 24 kB/s").assertDoesNotExist()
+        compare()
+        rule.runOnIdle { hash.value = "b".repeat(40) }
+        rule.onNodeWithText("Review saved Transfer upload limit: 24000 B/s").assertDoesNotExist()
+        assertEquals(listOf("peers" to 17L), writes)
+    }
+
     @Test fun stoppedTransferRestoreCanChangeDormantValueWithoutEnablingIt() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
