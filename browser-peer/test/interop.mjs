@@ -611,18 +611,18 @@ async function exercise() {
     await offline.click('#pause', { timeout: 15000 })
     await offline.waitForSelector('#lastCopy')
     const before = await offline.evaluate(() => window.ice.length)
-    const fill = async buffer => {
+    const fill = async (buffer, includeTail) => {
       await offline.setInputFiles('#lastCopy', [
         { name: 'prefix.bin', mimeType: 'application/octet-stream', buffer },
-        { name: 'tail.bin', mimeType: 'application/octet-stream', buffer: damaged }
+        ...(includeTail ? [{ name: 'tail.bin', mimeType: 'application/octet-stream', buffer: damaged }] : [])
       ])
       await offline.click('#completeLocal')
     }
-    await fill(prefix.subarray(0, prefix.length - 1))
-    await offline.waitForFunction(() => document.querySelector('#status').textContent.includes('Progress unchanged'))
+    await fill(prefix.subarray(0, prefix.length - 1), true)
+    await offline.waitForFunction(() => document.querySelector('#status').textContent.includes('First gap at bytes 0–16383'))
     assert.equal(await offline.getAttribute('#save', 'href'), null)
     assert.equal(await offline.inputValue('#lastCopy'), '')
-    await fill(prefix)
+    await fill(prefix, false)
     if (wanted === sums) {
       await offline.waitForSelector('#save')
       assert.match(await offline.textContent('#status'), /without reconnecting.*Expected SHA-256 matched/)
@@ -654,6 +654,14 @@ async function exercise() {
   await donor.waitForSelector('#start')
   assert.match(await donor.textContent('#details'), /Pieces used per copy in selection order · 1, 6/)
   assert.deepEqual(await donor.evaluate(() => window.ice), [])
+  // Add piece zero while disconnected. The sender below must still have to supply it.
+  await donor.click('#start')
+  await donor.click('#pause', { timeout: 15000 })
+  await donor.waitForSelector('#lastCopy')
+  await donor.setInputFiles('#lastCopy', { name: 'private-prefix.bin', mimeType: 'application/octet-stream', buffer: prefix })
+  await donor.click('#completeLocal')
+  await donor.waitForFunction(() => document.querySelector('#status').textContent.includes('First gap at bytes 131072–131072'))
+  assert.equal(await donor.getAttribute('#save', 'href'), null)
   await donor.click('#start')
   await donor.waitForTimeout(1200)
   const resumed = await page('resume', Buffer.alloc(data.length), null, sums)

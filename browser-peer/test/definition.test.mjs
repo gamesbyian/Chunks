@@ -196,7 +196,11 @@ test('offline finish combines complementary files without adding any bytes to a 
   other[0] ^= 1
   const tail = new Blob([other])
   const finish = files => completeFromCopy(plan, pieces, prefix, () => true, files)
-  assert.equal(await finish([prefix]), null)
+  const partial = await finish([prefix])
+  assert.equal(partial.missing, plan.length % plan.chunk || plan.chunk)
+  assert.equal(partial.data, undefined)
+  assert.deepEqual(pieces, snapshot)
+  assert.deepEqual((await completeFromCopy(plan, partial.offline, tail, () => true)).data, data)
   assert.deepEqual((await finish([tail])).data, data)
   await assert.rejects(finish([prefix, prefix, prefix, tail]))
   await assert.rejects(finish([new Blob([data, data])]))
