@@ -297,4 +297,33 @@ class MultiJobTaskTest {
         store.save(both, listOf(initial))
         assertEquals(initial, MultiJobStore(root).read().single())
     }
+
+    @Test fun listingIsHistoricalAndIndependentOfDataVerificationAndManualCompletion() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val store = MultiJobStore(root)
+        val job = jobs.first()
+        val row = UnifiedTransferObservation(job.key, "test", "test", 10L, 10000, true, null, null, null)
+        val source = EnvironmentTransferSnapshot(first, EnvironmentAvailability.LIVE, true, 123L, listOf(row))
+        store.save(emptyList(), listOf(task))
+        val old = store.read().single()
+        assertNull(old.jobs.first().listedAt)
+        val required = old.listingRequirement(job, true)
+        assertFalse(required.ready)
+        assertEquals(listOf(0), required.remainingIndices())
+        for (refused in listOf(source.copy(observedAtEpochMillis = null), source.copy(inventoryComplete = false),
+            source.copy(availability = EnvironmentAvailability.STALE), source.copy(transfers = emptyList()))) {
+            assertNull(job.refresh(mapOf(first to refused)).listedAt)
+        }
+        val linked = required.copy(jobs = required.jobs.map { it.refresh(mapOf(first to source)) })
+        assertTrue(linked.ready)
+        assertFalse(linked.marked)
+        assertNull(linked.jobs.first().verifiedAt)
+        assertNull(linked.jobs.last().listedAt)
+        assertFalse(linked.dataRequirement(linked.jobs.first(), true).ready)
+        store.save(listOf(old), listOf(linked))
+        val restored = MultiJobStore(root).read().single()
+        assertEquals(linked, restored)
+        assertEquals(123L, restored.jobs.first().refresh(emptyMap()).listedAt)
+        assertTrue(restored.receiptSummary().contains("inventory · required · listed at"))
+    }
 }
