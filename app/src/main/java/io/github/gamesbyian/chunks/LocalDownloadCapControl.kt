@@ -101,7 +101,7 @@ private fun TransferCapEditor(
             if (comparison.live != comparison.saved) {
                 Text("Save the stopped transfer’s current resume data, including both limits and file priorities. No limits will be applied again.")
                 OutlinedButton({
-                    if (current()) LocalDetailsRuns.run(expected.key.infoHash) {
+                    if (current()) LocalDetailsRuns.run(expected.key.infoHash, expected.key.storedIdentity()) {
                         when (engine.checkpointRates(owner, comparison, current)) {
                             LocalCapResult.SAVED -> "Saved resume data. Both transfer limits match the current engine."
                             LocalCapResult.REFUSED -> "The stopped transfer or its limits changed. Refresh before saving."
@@ -121,7 +121,7 @@ private fun TransferCapEditor(
     } else {
         Text("This transfer · ${rateDescription(reviewed.bytes)} → ${rateDescription(target)}")
         OutlinedButton({
-            if (current()) LocalDetailsRuns.run(expected.key.infoHash) {
+            if (current()) LocalDetailsRuns.run(expected.key.infoHash, expected.key.storedIdentity()) {
                 when (engine.applyTransferCap(reviewed, target) { manual() && current() }) {
                     LocalCapResult.SAVED -> "$title limit verified and saved · ${rateDescription(target)}."
                     LocalCapResult.LIVE -> "$title limit verified · ${rateDescription(target)}. Saving for restart was not confirmed."

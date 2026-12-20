@@ -488,6 +488,30 @@ class LocalDetailsOperationsTest {
         assertTrue("explaining writes nothing", port.calls.isEmpty())
     }
 
+    @Test fun removedHybridKeepsItsOwnReceiptSeparateFromItsV1AndOtherHybrid() {
+        val identity = TorrentIdentity(hash, "cd".repeat(32))
+        val other = identity.copy(v2 = "de".repeat(32))
+        val selected = androidx.compose.runtime.mutableStateOf(identity.encode())
+        LocalDetailsRuns.outcomes[hash] = "Earlier v1 result"
+        LocalDetailsRuns.outcomes[other.encode()] = "Other hybrid result"
+        assertTrue(LocalDetailsRuns.run(hash, identity.encode()) { "Reviewed hybrid result" })
+        settleFence()
+        rule.setContent {
+            ChunksTheme {
+                LocalDetailsOperations(hash, current = false, stale = true, outcomeKey = selected.value,
+                    engine = { null })
+            }
+        }
+        waitText("Reviewed hybrid result")
+        rule.onNodeWithText("Earlier v1 result").assertDoesNotExist()
+        rule.onNodeWithText("Other hybrid result").assertDoesNotExist()
+        rule.runOnIdle { selected.value = other.encode() }
+        waitText("Other hybrid result")
+        rule.runOnIdle { selected.value = hash }
+        waitText("Earlier v1 result")
+        assertEquals(null, LocalDetailsRuns.outcomes[identity.encode()])
+    }
+
     @Test fun anOutcomeOutlivesItsJobLeavingTheList() {
         // After Remove the job is gone: Details is no longer CURRENT but must still say what happened.
         LocalDetailsRuns.outcomes[hash] = "Native deletion finished but at least one reviewed payload file remains."
