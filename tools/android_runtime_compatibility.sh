@@ -194,7 +194,8 @@ if [[ "$scope" == browser-sharing ]]; then
 fi
 if [[ "$scope" == cross-seed-copy ]]; then
     cases=('LocalDetailsOperationsInstrumentedTest#independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback'
-           'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd')
+           'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd'
+           'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures')
 fi
 if [[ "$scope" == ssl-torrent ]]; then
     cases=('LocalSslTorrentInstrumentedTest#keystoreSealedCertificateReceivesFromACertifiedSeedAndABarePeerDoesNot')
