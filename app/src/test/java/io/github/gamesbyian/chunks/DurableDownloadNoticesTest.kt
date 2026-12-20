@@ -324,4 +324,23 @@ class DurableDownloadNoticesTest {
         assertEquals(1, posts)
         assertTrue(store.read(context)!!.single().either)
     }
+
+    @Test fun previewChecksTheSameLiveSelectionAndConflictsWithoutArming() {
+        val key = LocalCompletionWatches.key(downloading)
+        val selection = LocalCompletionTemplates.Selection(key, 100, listOf(0))
+        val template = LocalCompletionTemplates.saveSelection(context, emptyList(),
+            LocalCompletionWatches.Rule.DEFAULT, selection)!!.single()
+        val evidence = LocalCompletionObservation(downloading, listOf(0), false, 1, 0)
+        val draft = DurableDownloadNotices.Draft(uploadedMiB = 1)
+        val report = requireNotNull(store.preview(context, template, evidence, draft) { true })
+        assertTrue(report.contains(downloading.infoHash))
+        assertTrue(report.contains("Upload condition pending"))
+        assertNull(store.preview(context, template, evidence, draft) { false })
+        assertNull(store.preview(context, template, evidence.copy(selectedFiles = listOf(1)), draft) { true })
+        assertNull(store.preview(context, template, evidence, draft.copy(either = true)) { true })
+        assertTrue(store.read(context)!!.isEmpty())
+        assertTrue(store.enable(context, template, evidence, uploadedMiB = 1) { true })
+        assertNull(store.preview(context, template, evidence, draft) { true })
+        assertEquals(1, store.read(context)!!.size)
+    }
 }

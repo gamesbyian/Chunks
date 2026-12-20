@@ -183,6 +183,15 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                             if (either) "the same target or both." else "both targets.")
                     }
                 }
+                val draftValid = valid && (name.isEmpty() || required == name) &&
+                    if (files.isNotEmpty()) goal != null else (upload.isEmpty() || minimum != null) && (ratio.isEmpty() || percent != null)
+                if (draftValid) {
+                    val draft = DurableDownloadNotices.Draft(required, percent.takeIf { goal == null },
+                        minimum.takeIf { goal == null }, goal, nickname, either && goal == null)
+                    androidx.compose.runtime.key(draft, foreground, privacy) {
+                        TestSavedNotice(row, key, draft, enabled && !busy, readSelection, ::active)
+                    }
+                }
                 if (files.isNotEmpty()) OutlinedButton({
                     if (goal != null) recover(row, durable = true, collection = required, nickname = nickname, fileCount = goal)
                 }, button, enabled = enabled && !busy && valid && goal != null && (name.isEmpty() || required == name)) {
@@ -203,4 +212,36 @@ internal fun NoticeNameField(label: String, enabled: Boolean, change: (String) -
         enabled = enabled, isError = !DurableDownloadNotices.validLabel(label),
         label = { Text("Notice name") })
     Text("Use 1–48 characters without leading or trailing spaces. This name stays in Chunks on this device. Leave out secrets.")
+}
+
+
+@Composable
+private fun TestSavedNotice(template: LocalCompletionTemplates.Template, expected: LocalCompletionWatches.Key,
+                            draft: DurableDownloadNotices.Draft, enabled: Boolean,
+                            readSelection: () -> LocalCompletionObservation?, active: () -> Boolean) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var report by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    OutlinedButton({
+        if (!testing && active()) {
+            testing = true
+            report = null
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        if (!active()) return@withContext null
+                        val sample = readSelection() ?: return@withContext null
+                        if (LocalCompletionWatches.key(sample.status) != expected) return@withContext null
+                        DurableDownloadNotices.preview(context, template, sample, draft) { job.isActive && active() }
+                    }
+                    if (active()) report = result ?: "Cannot arm this draft. Check running job, selection, Collection, file count and existing notices."
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { if (active()) report = "Could not test this notice. Nothing was saved." }
+                finally { testing = false }
+            }
+        }
+    }, enabled = enabled && !testing) { Text(if (testing) "Reading Local job…" else "Test this notice without saving") }
+    if (enabled) report?.let { Text(it) }
 }
