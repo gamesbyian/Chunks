@@ -79,10 +79,12 @@ public class NativePeerTransportsTest {
     @Test public void utpOnly() throws Exception { exercise(false); }
 
     @Test public void negotiatedStream() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
         negotiated = settings_pack.enc_level.pe_rc4;
         exercise(true);
     }
     @Test public void negotiatedHeaderOnly() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
         negotiated = settings_pack.enc_level.pe_plaintext;
         exercise(true);
     }
