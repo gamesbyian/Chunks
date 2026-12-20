@@ -67,7 +67,7 @@ class ProwlarrConnectTest {
         {"id":4,"name":"Private Four","protocol":"torrent","enable":true,"privacy":"private"}]"""
 
     private class Http(val replies: Map<String, Pair<Int, String>>) : ServiceHttp {
-        val seen = ArrayList<Pair<URI, Map<String, String>>>()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<URI, Map<String, String>>>()
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
             seen += uri to headers
             val (code, body) = replies[uri.toString()] ?: throw IOException("unexpected")
