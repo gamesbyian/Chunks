@@ -66,8 +66,43 @@ internal object LocalMemberRecovery {
         return java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).toHexString()
     }
 
+    class Interrupted(val id: String, val file: LocalTransferFile, val witness: String)
+
+    private fun confirmations(root: File) = File(root, "member-recovery-checkpoints")
+
+    /** A second, explicit checkpoint never supplies attribution for a lost completion. */
+    fun checkpoint(root: File, engine: LocalTorrentEngine, row: UnifiedTransferObservation,
+                   reviewed: Interrupted, current: () -> Boolean): Boolean {
+        val hash = row.key.identity.legacyLocator()
+        fun stillCurrent(): Boolean {
+            if (!current()) return false
+            var found = false
+            history(root, engine, row) {
+                if (it.id == reviewed.id && it.file == reviewed.file && it.witness == reviewed.witness) found = true
+            }
+            return found && current()
+        }
+        return try {
+            if (row.started != false || !stillCurrent()) return false
+            val before = engine.status(hash)?.takeIf(row::matchesLocalLifecycle) ?: return false
+            val check = engine.recheckRegistration(before)
+            if (check.outcome != io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) return false
+            val live = check.status?.takeIf(row::matchesLocalLifecycle) ?: return false
+            if (!live.stopped || live.progressPpm != 1_000_000 || !stillCurrent()) return false
+            val pieces = engine.swarmSearchPieces(row.key.identity, live.nativeReviewToken, live.savePath) ?: return false
+            if (!pieces.all { it } || !engine.checkpointStoppedReconstruction(live, pieces) || !stillCurrent()) return false
+            val directory = confirmations(root)
+            if (directory.mkdir()) sync(root)
+            if (directory.canonicalFile != directory || !current()) return false
+            ExclusiveFsyncJournal.create(directory.toPath(), reviewed.id).use { it.append(reviewed.witness) }
+            ExclusiveFsyncJournal.readCompleteLines(File(directory, "${reviewed.id}.log").toPath()) ==
+                listOf(reviewed.witness) && engine.registrationCurrent(live)
+        } catch (_: Exception) { false }
+    }
+
     /** Only an exact retained mapping can display this historical credit. It grants no write authority. */
-    fun history(root: File, engine: LocalTorrentEngine, row: UnifiedTransferObservation): List<String> {
+    fun history(root: File, engine: LocalTorrentEngine, row: UnifiedTransferObservation,
+                pending: (Interrupted) -> Unit = {}): List<String> {
         val directory = records(root)
         if (!directory.isDirectory || directory.canonicalFile != directory) return emptyList()
         val hash = row.key.identity.legacyLocator()
@@ -77,7 +112,8 @@ internal object LocalMemberRecovery {
         val registration = files.firstOrNull()?.registration ?: return emptyList()
         if (registration.token != row.localRegistration || registration.identity != row.key.identity) return emptyList()
         val declared = engine.declaredRelinkRoster(registration, files) ?: return emptyList()
-        return files.zip(declared).mapNotNull { (file, original) ->
+        val offers = mutableListOf<Interrupted>()
+        val messages = files.zip(declared).mapNotNull { (file, original) ->
             val id = file.path.substringBefore('/').removePrefix("merged-")
             if (file.path == original.path || !id.matches(Regex("[a-f0-9]{32}")) ||
                 file.path != "merged-$id/${original.path.substringAfterLast('/')}" || file.doneBytes != file.sizeBytes)
@@ -94,9 +130,22 @@ internal object LocalMemberRecovery {
             val path = File(current.savePath, file.path)
             val pin = LocalPinnedReadIdentity.from(Os.lstat(path.path))
             if (lines.getOrNull(1) != "ATTACH " + stamp(lines.first(), path.canonicalPath, file.index, pin)) return@mapNotNull null
-            if (lines.size != 3 || lines.last() != "VERIFIED") "Recovery of ${file.path} was interrupted. No recovery credit confirmed."
-            else "${file.path} · $gain recovered bytes from " + donors.joinToString { it.encode() }
-        }.takeIf { engine.registrationCurrent(current) } ?: emptyList()
+            if (lines.size == 3 && lines.last() == "VERIFIED")
+                return@mapNotNull "${file.path} · $gain recovered bytes from " + donors.joinToString { it.encode() }
+            if (lines.size != 2) return@mapNotNull null
+            val witness = "CHECKPOINT " + stamp(lines.joinToString("\n"), path.canonicalPath, file.index, pin)
+            val directory = confirmations(root)
+            val saved = File(directory, "$id.log")
+            if (directory.canonicalFile == directory && saved.isFile &&
+                ExclusiveFsyncJournal.readCompleteLines(saved.toPath()) == listOf(witness))
+                return@mapNotNull "${file.path} · Saved after a separate recheck. No recovery credit confirmed."
+            if (current.stopped && current.progressPpm == 1_000_000 &&
+                LocalExclusiveRename.absent(saved.toPath())) offers += Interrupted(id, file, witness)
+            "Recovery of ${file.path} was interrupted. No recovery credit confirmed."
+        }
+        if (!engine.registrationCurrent(current)) return emptyList()
+        offers.forEach(pending)
+        return messages
     }
 
     fun run(engine: LocalTorrentEngine, plan: Plan, privateRoot: File,

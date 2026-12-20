@@ -416,19 +416,34 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
     key(engine, receipt, place, observation.started, LocalDetailsRuns.revisions[receipt]) {
         var history by remember { mutableStateOf(emptyList<String>()) }
         var pending by remember { mutableStateOf<LocalStoppedReconstruction.Interrupted?>(null) }
+        var mapped by remember { mutableStateOf<LocalMemberRecovery.Interrupted?>(null) }
         LaunchedEffect(Unit) {
             var candidate: LocalStoppedReconstruction.Interrupted? = null
+            var member: LocalMemberRecovery.Interrupted? = null
             history = withContext(Dispatchers.IO) {
                 try {
                     LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine,
                         observation.key.identity, token, place) { candidate = it } +
-                        LocalMemberRecovery.history(app.noBackupFilesDir.canonicalFile, engine, observation)
+                        LocalMemberRecovery.history(app.noBackupFilesDir.canonicalFile, engine, observation) { member = it }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
             }
             pending = candidate
+            mapped = member
         }
         history.forEach { Text(it) }
+        val interrupted = mapped
+        if (interrupted != null && observation.started == false && access != null && run == null) {
+            Text("Recheck the whole stopped transfer and save its current pieces for ${interrupted.file.path}. No files will be copied or switched. Recovered bytes will remain unknown.")
+            OutlinedButton(onClick = {
+                fun current() = access.current() && engine === LocalEngineHolder.current()
+                if (current()) LocalDetailsRuns.run(receipt) {
+                    if (LocalMemberRecovery.checkpoint(app.noBackupFilesDir.canonicalFile, engine, observation, interrupted, ::current))
+                        "Verified and saved the current stopped layout."
+                    else "Could not confirm the current layout. Refresh Details before another check."
+                }
+            }, modifier = touch) { Text("Recheck and save current layout") }
+        }
         val reviewed = pending
         if (reviewed != null && observation.started == false && access != null && run == null) {
             if (reviewed.originalFolder) Text("Verify the original file in ${reviewed.place} and keep this folder. " +
