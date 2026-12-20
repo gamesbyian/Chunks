@@ -547,6 +547,14 @@ internal fun ProtocolAddScreen(
             isError = !folderValid, singleLine = true, enabled = !attempt.busy,
             modifier = Modifier.fillMaxWidth()
         )
+        if (useCustom && capabilities.customFolder && session != null && mine && !attempt.busy && !unresolved &&
+            operations.client.kind in setOf(io.github.gamesbyian.chunks.rpc.TorrentClientKind.TRANSMISSION,
+                io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT,
+                io.github.gamesbyian.chunks.rpc.TorrentClientKind.DELUGE)) {
+            ReportedAddFolders(placeOwner, read = { operations.client.torrents().map { it.downloadDirectory } }) {
+                if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
+            }
+        }
         if (useCustom && capabilities.customFolder && defaultFolder != null &&
             protocolFolderSeed(customFolder, defaultFolder) != null) {
             OutlinedButton(enabled = !attempt.busy && mine && !unresolved,
