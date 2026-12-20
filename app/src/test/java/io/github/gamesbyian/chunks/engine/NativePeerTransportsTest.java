@@ -33,17 +33,23 @@ public class NativePeerTransportsTest {
         config.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false);
         config.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
         config.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
-        if (negotiated != null) {
+        if (negotiated == settings_pack.enc_level.pe_rc4) {
+            transports = new LocalPeerTransports(transports.getAcceptTcp(), transports.getAcceptUtp(),
+                transports.getDialTcp(), transports.getDialUtp(), LocalHandshake.REQUIRE);
+        }
+        transports.applyTo(config);
+        if (negotiated == settings_pack.enc_level.pe_plaintext) {
             config.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), settings_pack.enc_policy.pe_forced.swigValue());
             config.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), settings_pack.enc_policy.pe_forced.swigValue());
             config.setInteger(settings_pack.int_types.allowed_enc_level.swigValue(), negotiated.swigValue());
         }
-        transports.applyTo(config);
         SessionManager session = new SessionManager(false);
         sessions.add(session);
         session.start(new SessionParams(config));
         session.resume();
-        assertEquals(transports, LocalPeerTransports.read(session.settings()));
+        if (negotiated != settings_pack.enc_level.pe_plaintext)
+            assertEquals(transports, LocalPeerTransports.read(session.settings()));
+        else assertThrows(IllegalArgumentException.class, () -> LocalPeerTransports.read(session.settings()));
         AddTorrentParams params = new AddTorrentParams();
         params.setTorrentInfo(TorrentInfo.bdecode(metainfo));
         params.setSavePath(root.getAbsolutePath());
