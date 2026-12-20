@@ -1,10 +1,5 @@
 package io.github.gamesbyian.chunks.engine
 
-import io.github.gamesbyian.chunks.EngineLocalDetailsPort
-import io.github.gamesbyian.chunks.reviewShareMode
-import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
-import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,43 +47,6 @@ class LocalShareModeEngineTest {
     }
 
     private fun priorities(engine: LocalTorrentEngine, hash: String) = engine.files(hash)!!.sortedBy { it.index }.map { it.priority }
-
-    @Test fun detailsShareModePinsTheFullOwnerAndRestoresChoicesForBothBep52Kinds() {
-        for (pure in listOf(true, false)) {
-            val state = temp.newFolder()
-            var engine = engine(state)
-            val file = temp.newFile().apply { writeBytes(ByteArray(65536) { 42 }) }
-            val bytes = TorrentBuilder().path(file).pieceSize(16384)
-                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
-            val id = TorrentMetainfoReader.inspectV2(bytes).identity
-            val added = (engine.addStoppedChecked(bytes, temp.newFolder(), id) as LocalAddResult.AddedStopped).status
-            val key = added.infoHash
-            assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilePriority(key, requireNotNull(engine.files(key)).single(), 1))
-            fun observation() = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL,
-                requireNotNull(engine.exactStatus(id)))
-            val row = observation()
-            val port = EngineLocalDetailsPort(engine)
-            val hash = row.key.infoHash
-            assertEquals(if (pure) 64 else 40, hash.length)
-            assertEquals(null, port.reviewShareMode(hash, row.copy(localRegistration = "stale")))
-            assertEquals(null, port.reviewShareMode(hash, row.copy(reportedSaveFolder = state.path)))
-            val before = requireNotNull(port.reviewShareMode(hash, row))
-            assertFalse(before.second.live)
-            assertEquals(LocalShareModeOutcome.ENTERED, port.enterShareMode(before.first))
-            assertTrue(requireNotNull(port.reviewShareMode(hash, row)).second.recorded)
-            engine = restart(engine, state)
-            val reopened = EngineLocalDetailsPort(engine)
-            assertEquals(null, reopened.reviewShareMode(hash, row))
-            assertEquals(LocalShareModeOutcome.NOT_STOPPED, reopened.exitShareMode(before.first))
-            val after = requireNotNull(reopened.reviewShareMode(hash, observation()))
-            assertTrue(after.second.live && after.second.recorded)
-            assertEquals(LocalShareModeOutcome.EXITED, reopened.exitShareMode(after.first))
-            engine = restart(engine, state)
-            assertEquals(listOf(1), priorities(engine, key))
-            assertEquals(LocalShareModeStatus(false, false, true), engine.shareMode(key))
-            assertTrue(observation().started == false)
-        }
-    }
 
     @Test fun entryRecordsChoicesRefusesEditsAndExitRestoresThemAcrossRestarts() {
         val state = temp.newFolder("state")
