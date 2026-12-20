@@ -90,6 +90,27 @@ class PortableNativeSettingsUiTest {
         assertEquals(listOf("stored-download" to 24000L), writes)
     }
 
+    @Test fun restorePeerCountRequiresExplicitConfirmationAndKeepsNativeUnits() {
+        val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
+        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true,
+            counts = mapOf("peers" to 50L))
+        val writes = mutableListOf<Pair<String, Long>>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+            }
+        } }
+        rule.onNodeWithText("Copy or compare transfer limits").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(format, mapOf("peers" to 17L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Transfer peer limit: 17").performScrollTo().performClick()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Apply saved peers · 17").performScrollTo().performClick()
+        assertEquals(listOf("peers" to 17L), writes)
+    }
+
     @Test fun transferRestoreUsesOnlyTheReviewedDirectionAndRequiresApply() {
         val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
         val review = QBittorrentClient.CapReview(0L) { error("The form cannot issue RPCs") }

@@ -256,8 +256,11 @@ internal fun RemoteFilesOnThisDevice(
     var busy by remember(hash, clientId) { mutableStateOf(false) }
     var status by remember(hash, clientId) { mutableStateOf<String?>(null) }
     var found by remember(hash, clientId) { mutableStateOf<List<MappingCheck.Found>>(emptyList()) }
-    var mediaRoot by remember(hash, clientId) { mutableStateOf<Pair<RemotePathRule, String>?>(null) }
+    var checkedRoot by remember(hash, clientId) { mutableStateOf<Pair<RemotePathRule, String>?>(null) }
     var reviewing by remember(hash, clientId) { mutableStateOf<MappingCheck.Found?>(null) }
+    val latestCurrent by rememberUpdatedState(current)
+    val latestOwner by rememberUpdatedState(copyOwner)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val draft = folderPicker.draft
     LaunchedEffect(clientId, generation) { rules = withContext(Dispatchers.IO) { store.read(clientId) } }
 
@@ -274,7 +277,7 @@ internal fun RemoteFilesOnThisDevice(
         val saved = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
         fun find(allPieces: Boolean) {
             if (busy || !current) return
-            busy = true; status = null; found = emptyList(); mediaRoot = null; reviewing = null
+            busy = true; status = null; found = emptyList(); checkedRoot = null; reviewing = null
             scope.launch {
                 try {
                     val (torrent, metainfo) = readTransfer()
@@ -293,7 +296,7 @@ internal fun RemoteFilesOnThisDevice(
                             }
                         }) {
                             is MappingCheck.Verified -> {
-                                if (allPieces && dir != null) mediaRoot = rule to dir
+                                if (dir != null) checkedRoot = rule to dir
                                 found = check.files
                                 status = "Found ${check.files.size} " +
                                 (if (check.files.size == 1) "file" else "files") +
@@ -322,7 +325,7 @@ internal fun RemoteFilesOnThisDevice(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (current && !busy && found.isNotEmpty()) key(clientId, hash, found) {
-            val binding = mediaRoot
+            val binding = checkedRoot
             val selected = reviewing
             val canReview = binding != null && copyOwner != null
             if (binding != null && selected != null && copyOwner != null && selected in found) {
@@ -333,14 +336,40 @@ internal fun RemoteFilesOnThisDevice(
                     }
                 }
             }
-            MappedFileResults(found, copyOwner, if (canReview) ({ file -> reviewing = file }) else null) { file ->
-                val open = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.node.uri), file.node.mime ?: "*/*")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                try { context.startActivity(open) } catch (_: ActivityNotFoundException) {
-                    status = "No app on this device opens ${file.path.substringAfterLast('/')}."
-                } catch (_: SecurityException) {
-                    found = emptyList()
-                    status = "Access to the folder changed. Check it again."
+            val openScope = rememberCoroutineScope()
+            var opening by remember { mutableStateOf(false) }
+            MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null) { file ->
+                if (binding != null && !opening && !busy && file in found) {
+                    val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+                    val (rule, directory) = binding
+                    fun allowed() = !busy && reviewing == null && latestCurrent && latestOwner?.generation == copyOwner?.generation &&
+                        latestOwner?.current?.invoke() != false && checkedRoot == binding && file in found &&
+                        foreground == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision &&
+                        lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+                    opening = true
+                    openScope.launch {
+                        try {
+                            val verified = withContext(Dispatchers.IO) {
+                                fun mapped() = rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                                mapped() && RemotePathMapper.sameNode(rule, directory,
+                                    treeFactory(context, rule.treeUri), file, ::mapped)
+                            }
+                            if (!verified || !allowed()) {
+                                found = emptyList()
+                                status = "Could not confirm the mapped file. Check the folder again."
+                            } else {
+                                val open = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.node.uri), file.node.mime ?: "*/*")
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(open)
+                            }
+                        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
+                        } catch (_: ActivityNotFoundException) {
+                            status = "No app on this device opens ${file.path.substringAfterLast('/')}."
+                        } catch (_: Exception) {
+                            found = emptyList()
+                            status = "Access to the folder changed. Check it again."
+                        } finally { opening = false }
+                    }
                 }
             }
         }
@@ -399,15 +428,17 @@ internal fun RemoteFilesOnThisDevice(
                                 AndroidTreeReadGrants.whileUsing(context, tree) {
                                     val result = RemotePathMapper.check(root, treeFactory(context, tree.toString()), torrent, metainfo)
                                     val stored = if (result is MappingCheck.Verified) {
-                                        store.add(clientId, RemotePathRule(root, tree.toString(),
-                                            RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock())))
-                                    } else false
+                                        RemotePathRule(root, tree.toString(),
+                                            RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock()))
+                                            .takeIf { store.add(clientId, it) }
+                                    } else null
                                     result to stored
                                 }
                             }
                             when (check) {
                                 is MappingCheck.Verified -> {
-                                    if (stored) {
+                                    if (stored != null) {
+                                        checkedRoot = torrent.downloadDirectory?.let { stored to it }
                                         draft.expanded = false; found = check.files; generation++
                                         "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
                                     } else {

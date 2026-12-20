@@ -42,6 +42,8 @@ class DelugeReviewedQueueTest {
         var logins = 0
         var seedingWrites = 0
         var download = -1.0
+        var peers = -1
+        var slots = -1
 
         override suspend fun exchange(request: DelugeReadOnlyRpc.Request): DelugeReadOnlyRpc.Response {
             val rpc = JSONObject(request.body.toString(Charsets.UTF_8))
@@ -124,13 +126,20 @@ class DelugeReviewedQueueTest {
                 "core.get_torrent_status" -> {
                     assertEquals(second, args.getString(0))
                     result("""{"hash":"$second","time_added":123,"save_path":"/data","state":"Paused",
-                        "total_size":1,"max_download_speed":$download,"max_upload_speed":-1}""")
+                        "total_size":1,"max_connections":$peers,"max_upload_slots":$slots,"max_download_speed":$download,"max_upload_speed":-1}""")
                 }
                 "core.set_torrent_options" -> {
                     assertEquals("""["$second"]""", args.getJSONArray(0).toString())
                     assertEquals(1, args.getJSONObject(1).length())
-                    download = args.getJSONObject(1).getDouble("max_download_speed")
-                    writes += method to download.toString()
+                    val option = args.getJSONObject(1)
+                    val name = option.keys().next()
+                    when (name) {
+                        "max_connections" -> peers = option.getInt(name)
+                        "max_upload_slots" -> slots = option.getInt(name)
+                        "max_download_speed" -> download = option.getDouble(name)
+                        else -> error("Unknown setting")
+                    }
+                    writes += method to if (name == "max_download_speed") download.toString() else option.get(name).toString()
                     result("true")
                 }
                 "core.get_magnet_uri" -> {
@@ -179,6 +188,16 @@ class DelugeReviewedQueueTest {
             wire.multipleHosts = false
             assertTrue(apply(client.stoppedRates(second), 0) is ClientOperationOutcome.Verified)
             assertEquals(listOf("24.0", "-1.0"), wire.writes.map { it.second })
+            for (field in listOf("peers", "upload-slots")) {
+                suspend fun count(n: Long) = client.changeStoppedRate(client.stoppedRates(second), field, n)
+                assertTrue(count(0) is ClientOperationOutcome.Refused)
+                assertTrue(count(65_536) is ClientOperationOutcome.Refused)
+                assertTrue(count(17) is ClientOperationOutcome.Verified)
+                assertEquals(if (field == "peers") 17 else -1, wire.peers)
+                assertEquals(if (field == "upload-slots") 17 else -1, wire.slots)
+                assertTrue(count(-1) is ClientOperationOutcome.Verified)
+            }
+            assertEquals(6, wire.writes.size)
         }
     }
 

@@ -277,10 +277,18 @@ class RemoteFilesOnThisDeviceTest {
         assertEquals("another client has no folders", RemotePathRuleStore.Read.Rules(emptyList()), RemotePathRuleStore(context).read("qb-other"))
 
         rule.onAllNodesWithTag("$tag.open")[0].assertHeightIsAtLeast(48.dp).performClick()
-        val opened = shadowOf(context as Application).nextStartedActivity
+        val app = shadowOf(context as Application)
+        rule.waitUntil(5_000) { app.peekNextStartedActivity() != null }
+        val opened = app.nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, opened.action)
         assertTrue(opened.data.toString().endsWith("tv/Show/e1.mkv"))
         assertTrue(opened.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+
+        folder = wrong
+        rule.onAllNodesWithTag("$tag.open")[0].performClick()
+        waitForStatus("Could not confirm the mapped file")
+        assertEquals(null, app.peekNextStartedActivity())
+        folder = share
 
         // Find repeats the proof each time: the folder changing under the rule is caught.
         rule.onNodeWithTag("$tag.find").assertIsEnabled().performClick()

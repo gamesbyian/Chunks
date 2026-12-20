@@ -61,6 +61,41 @@ class AddFileChoiceTest {
         }
     }
 
+    @Test fun remoteSelectionOnlyKeepsWantedDraftPrioritiesAndClearsFilter() {
+        val info = "d4:infod5:filesl" + (1..6).joinToString("") { "d6:lengthi2e4:pathl1:${it}ee" } +
+            "e4:name4:root12:piece lengthi16384e6:pieces20:01234567890123456789ee"
+        val bytes = info.toByteArray()
+        val preview = TorrentMetainfoReader.preview(bytes)
+        val hash = preview.infoHashV1
+        val item = SnapshotManifestV1.Item(hash, "root", SnapshotManifestV1.Recovery.METAINFO,
+            settings = SnapshotManifestV1.Settings(filePriorities =
+                listOf(Level.LOW, Level.SKIP, Level.HIGH, Level.NORMAL, Level.NORMAL, Level.SKIP)))
+        val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-11-23T00:00:00Z",
+            SnapshotManifestV1.Source.LOCAL, listOf(item))
+        val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, mapOf(hash to bytes)))
+        val suggestion = requireNotNull(SnapshotAddDraft.Definition.prepare(archive, hash, null, false).reviewed.snapshotChoices)
+        val layout = requireNotNull(AddFileChoices.declared(preview))
+        assertNull(suggestion.matchingLayout(layout.reversed()))
+        assertNull(suggestion.matchingLayout(layout.dropLast(1)))
+        var skipped by mutableStateOf(setOf(2))
+        var levels by mutableStateOf(mapOf(0 to ClientFilePriority.HIGH, 1 to ClientFilePriority.HIGH))
+        rule.setContent { ChunksTheme {
+            AddFileChoice(layout, skipped, expanded = true, enabled = true, onExpanded = {},
+                priorityLevels = listOf(ClientFilePriority.HIGH), priorities = levels, snapshotChoices = suggestion,
+                onPriorityChange = { _, _ -> error("No priority import") },
+                onSkippedChange = { skipped = it; levels = levels - it })
+        } }
+        rule.onNodeWithText("Use saved file choices").assertDoesNotExist()
+        rule.onNodeWithText("Filter by file or folder").performTextReplacement("4")
+        rule.onNodeWithText("Skip shown").performClick()
+        assertEquals(setOf(2, 3), skipped)
+        rule.onNodeWithText("Use saved selection only").performClick()
+        rule.onNodeWithText("Clear file filter").assertDoesNotExist()
+        rule.onNodeWithText("File selection matches snapshot").assertIsNotEnabled()
+        assertEquals(setOf(1, 5), skipped)
+        assertEquals(mapOf(0 to ClientFilePriority.HIGH), levels)
+    }
+
     @Test fun archivedChoicesAreOptionalExactAndEditableBeforeAdd() {
         val bytes = ("d4:infod5:filesl" +
             "d6:lengthi2e4:pathl1:aee" +

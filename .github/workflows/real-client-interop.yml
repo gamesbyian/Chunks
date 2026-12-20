@@ -373,11 +373,14 @@ jobs:
           trap 'kill "$fixture" 2>/dev/null || true' EXIT
           curl --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
             --output /dev/null http://127.0.0.1:20896/collection/
-          gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
             --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'
+          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
           python - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
@@ -386,5 +389,9 @@ jobs:
           assert len(cases) == 1
           assert cases[0].get('name') == 'authenticatedCollectionCreatesOneIndependentCopyAndRefusesASecondWrite'
           assert all(cases[0].find(tag) is None for tag in ('skipped', 'failure', 'error'))
-          print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran')
+          folder = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest.xml')).getroot()
+          case, = folder.iter('testcase')
+          assert case.get('name') == 'reopenedFolderReadsOnlyMatchingLocalReceipts'
+          assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
+          print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran with reopened folder and changed version')
           PY

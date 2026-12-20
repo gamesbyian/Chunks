@@ -7,19 +7,30 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Values are bytes/s. Only Transmission retains a dormant rate independently of the switch. */
 internal data class StoppedTransferRates(
     val generation: Any, val hash: String, private val added: Long, private val path: String, private val size: Long,
-    val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null
+    val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null,
+    val counts: Map<String, Long> = emptyMap()
 ) {
     val step = if (transmissionId == null) 1024L else 1000L
+    val allowsUnlimitedCount get() = transmissionId == null
     private val consumed = AtomicBoolean()
 
     init {
         require(added > 0 && size > 0 && path.isNotBlank())
+        require(counts.all { (name, count) ->
+            (name == "peers" || allowsUnlimitedCount && name == "upload-slots") &&
+                (count in 1..ClientNetworkEditor.MAX_PEERS || allowsUnlimitedCount && count == -1L)
+        })
         require(values.values.all { it in 0..Int.MAX_VALUE.toLong() && it % step == 0L })
         require(values.keys == if (transmissionId == null) setOf("download", "upload")
             else setOf("download", "upload", "stored-download", "stored-upload"))
     }
 
     fun proposed(field: String, target: Long): StoppedTransferRates? {
+        if (field in counts) {
+            if (target == counts[field] ||
+                target !in 1..ClientNetworkEditor.MAX_PEERS && !(allowsUnlimitedCount && target == -1L)) return null
+            return copy(counts = counts + (field to target))
+        }
         if (field !in values || target == values[field] || target !in 0..Int.MAX_VALUE.toLong() ||
             target % step != 0L || field.startsWith("stored-") && values[field.removePrefix("stored-")] != 0L) return null
         val updated = values + (field to target)
@@ -47,7 +58,7 @@ internal data class StoppedTransferRates(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(hash, "Check both transfer limits before continuing.") else refused()
+            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the transfer limits before continuing.") else refused()
         }
     }
 
