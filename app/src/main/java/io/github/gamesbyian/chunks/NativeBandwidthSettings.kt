@@ -268,12 +268,21 @@ internal fun NativeBandwidthSettings(
         }
         val portableClient = PortableBandwidthSettings.client(kind)
         if (portableClient != null && configured != null && editing == null && modeTarget == null && !loading && !applying) {
+            val saved = comparisonReport.value
+            val savedMode = if (modeEditor != null) PortableBandwidthSettings.mode(configured, saved) else null
             PortableNativeSettingsControls(portableClient, Triple(identity, editor, configured),
                 PortableBandwidthSettings.capture(configured),
                 comparison = comparisonReport,
-                reviewable = { key, value -> editor != null && PortableBandwidthSettings.review(configured, key, value) != null },
+                reviewable = { key, value ->
+                    if (key == "alternate-active") savedMode != null
+                    else editor != null && PortableBandwidthSettings.review(configured, key, value, saved) != null
+                },
                 onReview = { draft ->
-                    PortableBandwidthSettings.review(configured, draft.key, draft.value)?.let { (field, target) ->
+                    if (draft.key == "alternate-active") {
+                        duration = null
+                        result = null
+                        modeTarget = savedMode
+                    } else PortableBandwidthSettings.review(configured, draft.key, draft.value, saved)?.let { (field, target) ->
                         result = null
                         importedTarget = target
                         editing = field
@@ -386,9 +395,13 @@ private fun BandwidthEditReview(
     } else {
         val value = when (chosen) {
             BandwidthTarget.Unlimited -> "unlimited"
+            is BandwidthTarget.Stored -> "${chosen.bytesPerSecond / step} $stepName (saved only)"
             is BandwidthTarget.Limit -> rate(chosen.bytesPerSecond)
         }
-        Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
+        if (chosen is BandwidthTarget.Stored) {
+            Text("Restore the ${fieldName(field)} on $label to $value? The normal limit stays off. " +
+                "Alternative speeds and their schedule stay unchanged.")
+        } else Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks." + restartNote?.let { " $it" }.orEmpty())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }

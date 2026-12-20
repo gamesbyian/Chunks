@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.reviewShareMode
 import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
+import io.github.gamesbyian.chunks.watchdogRegistration
 import io.github.gamesbyian.chunks.LocalRenamedFileCheck
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
@@ -89,6 +90,12 @@ class LocalV2DiskCheckTest {
             val mapped = fresh.single { it.window.index == index }
             assertEquals(first, requireNotNull(mapped.bep52).second)
             assertTrue(mapped.current(port))
+            val donor = requireNotNull(LocalStoppedSwarmReview.source(device, id.encode()))
+            fun choices() = LocalStoppedSwarmReview.choices(device, donor)
+            assertEquals(setOf(name, "set/b.bin"), choices().map { it.member?.path }.toSet())
+            java.nio.file.Files.move(moved, first.toPath())
+            java.nio.file.Files.copy(first.toPath(), moved)
+            assertTrue(choices().isEmpty())
         }
     }
 
@@ -386,6 +393,10 @@ class LocalV2DiskCheckTest {
         LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true) }
     }
 
+    @Test fun preAddHybridRebuildsFromStoppedLocalBytesWithoutAddingOrDisclosingOtherTrackers() {
+        LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true, useLocal = true) }
+    }
+
     @Test fun stoppedHybridCanRecoverLayersFromAnIndependentStoppedV1Member() =
         checkTrackerRecovery(null, useLocal = true)
 
@@ -434,12 +445,35 @@ class LocalV2DiskCheckTest {
                 assertEquals(setOf(0), selected.selected)
                 assertEquals(listOf(tracker.announceUrl), selected.reviewedParameters(receiver)?.trackers)
                 val before = tracker.starts.get()
-                val definition = requireNotNull(receiver.reviewPeerDefinition(selected, cache) { true })
+                val definition = if (!useLocal) requireNotNull(receiver.reviewPeerDefinition(selected, cache) { true })
+                else {
+                    val root = temp.newFolder("draft-copy")
+                    val copy = file.copyTo(File(root, "different.bin"))
+                    val torrent = TorrentBuilder().path(copy).pieceSize(32768).flags(TorrentBuilder.V1_ONLY)
+                        .generate().entry().bencode()
+                    val donor = (receiver.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped).status
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(donor).outcome)
+                    fun options() = LocalStoppedSwarmReview.layerSources(receiver, null, donor.infoHash) { true }
+                    val choice = options().single()
+                    assertNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, listOf(choice)) { false })
+                    assertNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, listOf(choice, choice)) { true })
+                    copy.writeBytes(ByteArray(65536))
+                    assertNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, options()) { true })
+                    assertEquals(before, tracker.starts.get())
+                    copy.writeBytes(file.readBytes())
+                    val rebuilt = requireNotNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, options()) { true })
+                    val only = receiver.list().single()
+                    assertEquals(donor.infoHash, only.infoHash)
+                    assertTrue(only.stopped)
+                    assertEquals(0L, only.payloadDownloadedBytes)
+                    assertArrayEquals(file.readBytes(), copy.readBytes())
+                    rebuilt
+                }
                 assertTrue(tracker.starts.get() > before)
                 assertEquals(0, requireNotNull(other).starts.get())
                 assertEquals(identity, reader.inspectV2(definition).identity)
                 assertEquals(2, reader.reviewLocalFile(definition).trackerCount)
-                assertTrue(receiver.list().isEmpty())
+                if (!useLocal) assertTrue(receiver.list().isEmpty())
                 assertTrue(cache.listFiles()?.isEmpty() == true)
                 return
             }
@@ -777,6 +811,28 @@ class LocalV2DiskCheckTest {
         second.close()
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
+    }
+
+    @Test fun watchdogSettingsNeverFollowAReplacementOrAnEarlierDigest() {
+        for (kind in 1..3) {
+            val engine = engine(temp.newFolder())
+            val file = temp.newFile().apply { writeBytes(ByteArray(65536) { 42 }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (kind == 1) flags(TorrentBuilder.V1_ONLY)
+                if (kind == 2) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val owner = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes).identity
+            val place = temp.newFolder()
+            val added = if (kind == 1) engine.addStoppedChecked(bytes, place)
+                else engine.addStoppedChecked(bytes, place, owner)
+            val row = (added as LocalAddResult.AddedStopped).status
+            val key = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row).key.storedIdentity()
+            val expected = LocalFolderOwner(owner, row.nativeReviewToken, row.savePath)
+            assertEquals(expected.token, engine.watchdogRegistration(key, expected))
+            assertNull(engine.watchdogRegistration(key, expected.copy(token = "earlier")))
+            assertNull(engine.watchdogRegistration(key, expected.copy(place = temp.newFolder().path)))
+            if (kind != 1) assertNull(engine.watchdogRegistration(row.infoHash, expected))
+        }
     }
 
     @Test fun detailsShareModePinsTheFullOwnerAndRestoresChoicesForBothBep52Kinds() {

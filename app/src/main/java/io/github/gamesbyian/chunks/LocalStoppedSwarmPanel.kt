@@ -94,7 +94,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 if (allowed() && prefs.getBoolean(ENABLED, false)) {
                     handoff.value = null
                     LocalDetailsRuns.run(receipt) {
-                        val result = engine.stopForSwarmReview(observation, source, match.bytes.toLong()) {
+                        val result = engine.stopForSwarmReview(observation, source, match) {
                             allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
                         }
                         if (result == LocalSwarmHandoff.READY) handoff.value = source

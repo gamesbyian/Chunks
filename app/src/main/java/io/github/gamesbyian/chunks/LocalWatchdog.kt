@@ -27,6 +27,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
@@ -338,16 +341,24 @@ internal interface LocalWatchdogPort {
     fun setNotifyWhenEnded(infoHash: String, registration: String, checked: Boolean): Boolean
 }
 
-internal class StoreLocalWatchdogPort(private val context: Context) : LocalWatchdogPort {
+/** Polling must not silently adopt a replacement registration or a relocated folder. */
+internal fun LocalTorrentEngine.watchdogRegistration(hash: String, expected: LocalFolderOwner?): String? {
+    val identity = watchdogIdentity(hash) ?: return null
+    if (expected != null && expected.identity != identity) return null
+    val row = status(identity.legacyLocator()) ?: return null
+    if (expected != null && (expected.token != row.nativeReviewToken || expected.place != row.savePath)) return null
+    return row.nativeReviewToken.takeIf { it.isNotBlank() && row.watchdogKey() == hash && registrationCurrent(row) }
+}
+
+internal class StoreLocalWatchdogPort(private val context: Context,
+    private val expected: LocalFolderOwner? = null, private val permitted: () -> Boolean = { true }
+) : LocalWatchdogPort {
     private val store get() = LocalWatchdogStore(context)
-    override fun watch(infoHash: String) = store.read()[infoHash]
+    override fun watch(infoHash: String) = if (permitted()) store.read()[infoHash] else null
     override fun currentRegistration(infoHash: String): String? {
-        val owner = watchdogIdentity(infoHash) ?: return null
+        if (!permitted()) return null
         val engine = LocalEngineHolder.current() ?: return null
-        val row = engine.status(owner.legacyLocator()) ?: return null
-        return row.nativeReviewToken.takeIf {
-            it.isNotBlank() && row.watchdogKey() == infoHash && engine.registrationCurrent(row)
-        }
+        return engine.watchdogRegistration(infoHash, expected)?.takeIf { engine === LocalEngineHolder.current() && permitted() }
     }
     override fun setWatched(infoHash: String, registration: String, watched: Boolean): Boolean {
         if (currentRegistration(infoHash) != registration) return false
@@ -360,11 +371,26 @@ internal class StoreLocalWatchdogPort(private val context: Context) : LocalWatch
         currentRegistration(infoHash) == registration && LocalWatchdog.setNotifyWhenEnded(store, infoHash, registration, checked)
 }
 
+@Composable
+internal fun ReviewedLocalWatchdog(row: UnifiedTransferObservation, access: DetailCopyOwner?) {
+    if (row.key.environment != EnvironmentSnapshots.LOCAL || row.localIdentityUnresolved ||
+        row.metadataPending != false || access == null) return
+    val token = row.localRegistration?.takeIf { it.isNotBlank() } ?: return
+    val place = row.reportedSaveFolder?.takeIf { it.isNotBlank() } ?: return
+    val owner = LocalFolderOwner(row.key.identity, token, place)
+    androidx.compose.runtime.key(owner) {
+        val latest by androidx.compose.runtime.rememberUpdatedState(access)
+        LocalDetailsWatchdog(row.key.storedIdentity(), portFactory = { context ->
+            StoreLocalWatchdogPort(context, owner) { latest.current() && !LocalMutationFence.revision.blocksMutations() }
+        }, copyOwner = access)
+    }
+}
+
 /** Local Details: turn the watchdog on or off for this exact transfer, and see what it is doing. */
 @Composable
 internal fun LocalDetailsWatchdog(
     infoHash: String,
-    portFactory: (Context) -> LocalWatchdogPort = ::StoreLocalWatchdogPort,
+    portFactory: (Context) -> LocalWatchdogPort = { StoreLocalWatchdogPort(it) },
     copyOwner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current.applicationContext

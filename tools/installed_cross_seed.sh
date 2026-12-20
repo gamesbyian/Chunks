@@ -27,7 +27,30 @@ adb install --no-incremental -r -t "$dir/test.apk" | grep -Fx Success
 
 # Keep the isolated native capability probe off normal app regression runs.
 if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cross-seed ]]; then
-  for method in activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart; do
+  [[ "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
+  [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+  nonce="$(cat /proc/sys/kernel/random/uuid)"
+  for family in V1 V2 Hybrid; do
+    active="$pkg.LocalStoppedSwarmInstrumentedTest#active${family}Death"
+    args=(-e class "$active" -e chunksActiveRun "$nonce")
+    raw="$RUNNER_TEMP/active-death-$family.txt"
+    status=0
+    timeout 120 adb shell am instrument -w -r "${args[@]}" -e chunksActivePhase dispatch \
+      "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    # An instrumentation failure alone never establishes that the dispatch ran.
+    [[ "$status" == 0 || "$status" == 1 ]]
+    grep -Fq 'Process crashed' "$raw" || { cat "$raw"; exit 1; }
+    for _ in {1..50}; do adb shell pidof "$pkg" >/dev/null 2>&1 || break; sleep 0.2; done
+    if adb shell pidof "$pkg" >/dev/null 2>&1; then exit 1; fi
+    status=0
+    timeout 120 adb shell am instrument -w -r "${args[@]}" -e chunksActivePhase recover \
+      "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-active-death-$family.xml" \
+      --require-case "$active"
+    test "$status" -eq 0
+    echo "Cold native recheck passed for family $family after interrupted dispatch"
+  done
+  for method in activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#$method"
     raw="$RUNNER_TEMP/chunks-$method-status.txt"
     status=0

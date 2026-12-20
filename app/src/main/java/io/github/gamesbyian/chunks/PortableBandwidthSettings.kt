@@ -5,7 +5,7 @@ import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 
-/** Exact configured rates and dormant values; mode and dormant values are comparison only. */
+/** Exact configured rates and dormant values; mode changes require matching destination rates. */
 internal object PortableBandwidthSettings {
     fun client(kind: String) = when (kind) {
         "rTorrent" -> PortableNativeSettings.Client.RTORRENT_BANDWIDTH
@@ -34,18 +34,37 @@ internal object PortableBandwidthSettings {
         value.nativeStepBytes?.takeIf { it > 0 }?.let { put("native-step", it) }
     }
 
-    fun review(value: NativeBandwidth, key: String, bytes: Long): Pair<BandwidthField, BandwidthTarget>? {
+    /** Restore the switch last, once the rates that will take effect match the report. */
+    fun mode(value: NativeBandwidth, report: Map<String, Long>?): Boolean? {
+        val alternate = value.alternate ?: return null
+        val enabled = when (report?.get("alternate-active")) {
+            1L -> true
+            0L -> false
+            else -> return null
+        }
+        if (enabled == alternate.enabled) return null
+        val actual = capture(value)
+        val fields = if (enabled) listOf("alternate-download", "alternate-upload", "alternate-zero-unlimited")
+            else listOf("download-policy", "upload-policy")
+        return enabled.takeIf { fields.all { field -> actual[field] != null && actual[field] == report?.get(field) } }
+    }
+
+    fun review(value: NativeBandwidth, key: String, bytes: Long, report: Map<String, Long>? = null): Pair<BandwidthField, BandwidthTarget>? {
         if (bytes < 0 || value.nativeStepBytes?.let { it <= 0 } == true) return null
+        val unlimitedAlternate = value.alternate?.zeroIsUnlimited == true &&
+            report?.get("alternate-zero-unlimited") == 1L
         val field = when (key) {
-            "download-policy" -> BandwidthField.DOWNLOAD
-            "upload-policy" -> BandwidthField.UPLOAD
-            // Zero has different semantics across alternate-mode implementations. Only a
-            // finite positive imported alternate cap can be prefilled in an existing review.
-            "alternate-download" -> BandwidthField.ALTERNATE_DOWNLOAD.takeIf { bytes > 0 }
-            "alternate-upload" -> BandwidthField.ALTERNATE_UPLOAD.takeIf { bytes > 0 }
+            "download-policy", "download-stored" -> BandwidthField.DOWNLOAD
+            "upload-policy", "upload-stored" -> BandwidthField.UPLOAD
+            "alternate-download" -> BandwidthField.ALTERNATE_DOWNLOAD.takeIf { bytes > 0 || unlimitedAlternate }
+            "alternate-upload" -> BandwidthField.ALTERNATE_UPLOAD.takeIf { bytes > 0 || unlimitedAlternate }
             else -> null
         } ?: return null
-        val target = if (bytes == 0L) BandwidthTarget.Unlimited else BandwidthTarget.Limit(bytes)
+        val target = when {
+            key.endsWith("-stored") -> BandwidthTarget.Stored(bytes)
+            bytes == 0L -> BandwidthTarget.Unlimited
+            else -> BandwidthTarget.Limit(bytes)
+        }
         if (ClientBandwidthEditor.representable(value, field, target) != null ||
             ClientBandwidthEditor.satisfies(value, field, target)) return null
         return field to target

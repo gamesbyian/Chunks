@@ -17,9 +17,12 @@ internal enum class LocalSwarmHandoff(val message: String) {
 
 internal fun LocalTorrentEngine.stopForSwarmReview(
     target: UnifiedTransferObservation, source: LocalStoppedSwarmReview.Job,
-    matchedBytes: Long? = null, current: () -> Boolean
+    match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean
 ): LocalSwarmHandoff {
     val refused = LocalSwarmHandoff.REFUSED
+    val proof = match.stopEvidence ?: return refused
+    if (match.source != source || match.bytes <= 0) return refused
+    val matchedBytes = match.bytes.toLong()
     val uncertain = LocalSwarmHandoff.UNCERTAIN
     if (!current() || target.started != true || target.key == source.key || target.localIdentityUnresolved ||
         (target.sizeBytes ?: 0L) !in 1L..StoppedPieceComparison.LIMIT.toLong()) return refused
@@ -40,7 +43,9 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
         if (disk.check(java.io.File(roster.status.savePath), listOf(file)).count(
                 io.github.gamesbyian.chunks.engine.LocalFileDiskCheck.Status.PRESENT) != 1) return refused
     }
-    val paused = pauseIfMatching(roster.status) { eligible(it) && current() }
+    val paused = pauseIfMatching(roster.status) {
+        eligible(it) && current() && proof.current(this, it, source) && current()
+    }
     if (paused.outcome == LocalCommandOutcome.REFUSED) return refused
     val row = paused.status
     if (paused.outcome != LocalCommandOutcome.VERIFIED || row == null || !row.stopped ||

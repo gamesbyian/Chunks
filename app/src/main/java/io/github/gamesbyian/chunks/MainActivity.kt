@@ -377,7 +377,9 @@ internal fun ChunksApp(
     // accepted read, client transport or authentication ticket never does.
     var chosenBackend by rememberSaveable { mutableStateOf(RemoteBackendKind.RTORRENT) }
     val setupImport = rememberSetupImportReview()
-    val connectionUi = remember(retainedAddOwner) { ConnectionUiState(retainedAddOwner.savedAddReconnect) }
+    val connectionUi = remember(retainedAddOwner, remoteSession) {
+        ConnectionUiState(retainedAddOwner.savedAddReconnect, remoteSession)
+    }
     // The verified typed (Transmission/qBittorrent/Deluge) connection is
     // retained with the rTorrent session through recreation (A2611-02).
     var verifiedReadOnlyProfileId by remoteSession.verifiedProtocolProfileId
@@ -3421,14 +3423,14 @@ private fun eligibleSeedingEnvironments(
     }.distinctBy { it.id }
 
 /** Composition lifetime only. Never saved or retained across Activity recreation. */
-private class ConnectionUiState(val addLogin: SavedAddProfileReconnect) {
+private class ConnectionUiState(val addLogin: SavedAddProfileReconnect, session: RemoteSessionOwner) {
     var delugeDaemonHostId by mutableStateOf("")
     var readOnlyBackendError by mutableStateOf<String?>(null)
     var readOnlyConnectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
     // A cold launch may attempt ONE read-only authenticated connection using the last
     // verified saved login. A failed 401/timeout does not start a retry loop, and
     // Disconnect/Cancel never automatically reconnect within the same app session.
-    var startupReconnectAttempted by mutableStateOf(false)
+    var startupReconnectAttempted by session.startupReconnectAttempted
     // Startup reconnect is one read-only probe; manual connection creation
     // returns to Connections with an explicit verified-result acknowledgement.
     var returnFromStartupConnectToCanonical by mutableStateOf(false)

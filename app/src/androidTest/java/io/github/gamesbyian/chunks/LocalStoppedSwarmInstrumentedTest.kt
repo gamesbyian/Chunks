@@ -36,6 +36,46 @@ class LocalStoppedSwarmInstrumentedTest {
         assertFalse(fence.blocksMutations())
     }
 
+    /** Only the manual emulator runner sets the disposable process and family arguments. */
+    @Test fun activeV1Death() = activeNativePieceDeath(1)
+    @Test fun activeV2Death() = activeNativePieceDeath(2)
+    @Test fun activeHybridDeath() = activeNativePieceDeath(3)
+
+    private fun activeNativePieceDeath(family: Int) {
+        val args = InstrumentationRegistry.getArguments()
+        val phase = args.getString("chunksActivePhase")
+        org.junit.Assume.assumeTrue(phase == "dispatch" || phase == "recover")
+        val nonce = requireNotNull(args.getString("chunksActiveRun"))
+        require(nonce.matches(Regex("[0-9a-f-]{36}")))
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = File(parent, "active-$nonce-$family")
+        val witness = File(root, "dispatched")
+        val pid = android.os.Process.myPid()
+        if (phase == "dispatch") {
+            check(root.mkdir())
+            io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(root, family) {
+                witness.writeText(pid.toString())
+                android.os.Process.killProcess(pid)
+                error("Expected process termination")
+            }
+            fail("No active dispatch")
+        } else {
+            assertNotEquals(pid, witness.readText().toInt())
+            io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(root, family, recovering = true)
+            check(root.deleteRecursively())
+        }
+    }
+
+    @Test fun activeNativePeerContention() {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
+        temp.create()
+        try {
+            for (family in 1..3) io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(
+                temp.newFolder(), family, contention = true)
+        } finally { temp.delete() }
+    }
+
     @Test fun activeNativePiecePause() {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
@@ -304,10 +344,10 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(32_768, checked.bytes)
                     assertTrue(fence.beginMutation())
                     assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
-                        running.copy(localRegistration = "stale"), source) { true })
+                        running.copy(localRegistration = "stale"), source, checked) { true })
                     assertFalse(requireNotNull(engine.status(locator)).stopped)
-                    assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, source) { true })
-                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source) { true })
+                    assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, source, checked) { true })
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source, checked) { true })
                     readBackPair(engine, source, target)
                     verifyStopped(source, sourcePieces)
                     verifyStopped(target, listOf(false, true))

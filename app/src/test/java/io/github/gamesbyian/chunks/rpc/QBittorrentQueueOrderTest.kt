@@ -24,6 +24,7 @@ class QBittorrentQueueOrderTest {
         private val queueEnabled: Boolean = true
     ) : QBittorrentReadOnlyRpc.Wire {
         private val remaining = inventories.iterator()
+        var extra = ""
         val calls = mutableListOf<String>()
         val writes = mutableListOf<String>()
 
@@ -35,12 +36,12 @@ class QBittorrentQueueOrderTest {
             assertNotNull(request.cookie)
             return when (path) {
                 "app/version" -> QBittorrentReadOnlyRpc.Response(200, version)
-                "app/preferences" -> QBittorrentReadOnlyRpc.Response(200, """{"queueing_enabled":$queueEnabled,"max_active_downloads":2,"max_active_uploads":3,"max_active_torrents":5,"dont_count_slow_torrents":false}""")
+                "app/preferences" -> QBittorrentReadOnlyRpc.Response(200, """{"queueing_enabled":$queueEnabled,"max_active_downloads":2,"max_active_uploads":3,"max_active_torrents":5,"dont_count_slow_torrents":false$extra}""")
                 "torrents/info" -> {
                     assertEquals("limit=513", request.url.query)
                     QBittorrentReadOnlyRpc.Response(200, remaining.next())
                 }
-                "torrents/start", "torrents/stop", "torrents/setForceStart", "torrents/delete",
+                "app/setPreferences", "torrents/start", "torrents/stop", "torrents/setForceStart", "torrents/delete",
                 "torrents/topPrio", "torrents/bottomPrio", "torrents/increasePrio", "torrents/decreasePrio" -> {
                     assertEquals("POST", request.method)
                     writes += requireNotNull(request.body).toString(Charsets.UTF_8)
@@ -53,6 +54,36 @@ class QBittorrentQueueOrderTest {
 
     private fun client(wire: Wire) =
         QBittorrentClient(RemoteCredentials("https://example.invalid/", "fixture", "disposable"), wire)
+
+    @Test fun slowThresholdsUseExactSingleKeyAndRefuseDriftOrInvalidUnits(): Unit = runBlocking {
+        val wire = Wire()
+        val client = client(wire)
+        val fields = listOf(QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS)
+        val blank = requireNotNull(client.nativeQueue())
+        fun settings(value: String) = ""","slow_torrent_dl_rate_threshold":2,"slow_torrent_ul_rate_threshold":3,"slow_torrent_inactive_timer":$value"""
+        wire.extra = settings("60")
+        val before = requireNotNull(client.nativeQueue())
+        for (field in fields) {
+            val target = QueueTarget.Threshold(23)
+            assertNotNull(ClientQueueEditor.representable(blank, field, target))
+            assertNotNull(ClientQueueEditor.representable(before, field, QueueTarget.Slots(23)))
+            assertNotNull(ClientQueueEditor.representable(before, field, QueueTarget.Threshold(field.thresholdRange.last + 1)))
+            assertNull(ClientQueueEditor.representable(before, field, QueueTarget.Threshold(0)))
+            client.setNativeQueue(before, field, target)
+            assertEquals("""json={"${field.thresholdKey}":23}""", java.net.URLDecoder.decode(wire.writes.last(), "UTF-8"))
+            val after = before.copy(thresholds = before.thresholds + (field to 23L))
+            assertTrue(ClientQueueEditor.satisfies(after, field, target))
+            assertTrue(ClientQueueEditor.unchangedExcept(before, after, field))
+            assertFalse(ClientQueueEditor.unchangedExcept(before, after.copy(exemptSlow = true), field))
+        }
+        wire.extra = settings("61")
+        val editor = ClientQueueEditor(client, 1, 0)
+        assertTrue(editor.apply(before, QueueField.SLOW_DOWNLOAD, QueueTarget.Threshold(23))
+            is SettingEditOutcome.ChangedSinceReview)
+        wire.extra = settings("\"60\"")
+        assertNull(client.nativeQueue())
+        assertEquals(3, wire.writes.size)
+    }
 
     @Test fun limitImpactRequiresStableCompleteReadsAndKeepsForcedJobsDistinct(): Unit = runBlocking {
         fun job(hash: String, state: String) = row(hash, 1, state)

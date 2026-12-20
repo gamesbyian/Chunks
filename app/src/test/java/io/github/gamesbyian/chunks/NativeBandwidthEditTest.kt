@@ -164,6 +164,34 @@ class NativeBandwidthEditTest {
             "applies to every transfer on it, not only those added with Chunks. $RTORRENT_LIVE_ONLY_NOTE").assertExists()
         assertTrue(daemon.writes.isEmpty())
     }
+    @Test fun importedModeOpensTheOrdinaryReviewAndSwitchesOnlyAfterApply() {
+        val daemon = Daemon(initial)
+        val editor = ClientBandwidthEditor(daemon, 2, 0)
+        val mode = ClientSpeedModeEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeBandwidthSettings("Studio", "qBittorrent", null, editor, modeEditor = mode) {
+                        BandwidthReading.Configured(daemon.nativeBandwidth())
+                    }
+                }
+            }
+        }
+        waitForText("Upload limit off")
+        rule.onNodeWithText("Transfer native settings").performScrollTo().performClick()
+        val kind = requireNotNull(PortableBandwidthSettings.client("qBittorrent"))
+        val saved = PortableNativeSettings.export(kind,
+            PortableBandwidthSettings.capture(initial) + ("alternate-active" to 1L))
+        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Alternative mode: Active").performScrollTo().performClick()
+        assertTrue(daemon.modeWrites.isEmpty())
+        rule.onNodeWithTag("chunks.native_bandwidth.mode.apply").performScrollTo().performClick()
+        waitForText("Alternative limits active")
+        assertEquals(listOf(true), daemon.modeWrites)
+        assertTrue(daemon.writes.isEmpty())
+    }
+
     @Test fun importedUploadOpensExistingConfirmationAndWritesOnlyAfterApply() {
         val daemon = Daemon(initial)
         val editor = ClientBandwidthEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)

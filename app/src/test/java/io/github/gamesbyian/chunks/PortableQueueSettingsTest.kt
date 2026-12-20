@@ -10,6 +10,20 @@ class PortableQueueSettingsTest {
     private val two = NativeQueue.Limit(true, 2)
     private val off = NativeQueue.Limit(false, 15)
 
+    @Test fun slowThresholdsTravelOnlyWithTheQbittorrentQueue() {
+        val queue = NativeQueue(true, two, two, two, exemptSlow = false,
+            thresholds = mapOf(QueueField.SLOW_DOWNLOAD to 2, QueueField.SLOW_UPLOAD to 2, QueueField.SLOW_SECONDS to 60))
+        val captured = PortableQueueSettings.capture(queue)
+        val kind = PortableNativeSettings.Client.QBITTORRENT_QUEUE
+        val report = PortableNativeSettings.export(kind, captured)
+        assertEquals(captured, PortableNativeSettings.parse(kind, report))
+        assertEquals(QueueField.SLOW_SECONDS to QueueTarget.Threshold(0),
+            PortableQueueSettings.review(queue, "slow_seconds", 0))
+        assertNull(PortableQueueSettings.review(queue, "slow_download", -1))
+        assertNull(PortableQueueSettings.review(queue, "slow_upload", 2))
+        assertNull(PortableQueueSettings.review(queue.copy(queueing = null), "slow_upload", 10))
+    }
+
     @Test fun disabledCountsStaySeparateAndRequireAnUnlimitedDestination() {
         val transmission = PortableNativeSettings.Client.TRANSMISSION_QUEUE
         val queue = NativeQueue(null, off, two, null)

@@ -5,6 +5,7 @@ internal enum class BandwidthField { DOWNLOAD, UPLOAD, ALTERNATE_DOWNLOAD, ALTER
 
 /** The requested state of ONE field. [Unlimited] keeps a client's saved value where it has one. */
 internal sealed interface BandwidthTarget {
+    data class Stored(val bytesPerSecond: Long) : BandwidthTarget
     data object Unlimited : BandwidthTarget
     data class Limit(val bytesPerSecond: Long) : BandwidthTarget
 }
@@ -67,9 +68,19 @@ internal class ClientBandwidthEditor(
             if (alternate && reviewed.alternate == null) return "This client has no alternative limits"
             if (alternate && target == BandwidthTarget.Unlimited && reviewed.alternate?.zeroIsUnlimited != true)
                 return "This client's alternative limits cannot be unlimited"
-            val bytes = (target as? BandwidthTarget.Limit)?.bytesPerSecond ?: return null
             val step = reviewed.nativeStepBytes ?: 1024L
-            if (bytes <= 0 || bytes % step != 0L || bytes / step > Int.MAX_VALUE)
+            val bytes = when (target) {
+                BandwidthTarget.Unlimited -> return null
+                is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 }
+                    ?: return "Choose a positive limit"
+                is BandwidthTarget.Stored -> {
+                    val current = if (field == BandwidthField.DOWNLOAD) reviewed.download else reviewed.upload
+                    if (alternate || !reviewed.canStoreDisabledRate || current.enabled || reviewed.nativeStepBytes == null)
+                        return "Only disabled normal limits with a separate saved rate can be restored"
+                    target.bytesPerSecond
+                }
+            }
+            if (step <= 0 || bytes < 0 || bytes % step != 0L || bytes / step > Int.MAX_VALUE)
                 return "Choose a limit in whole steps of $step bytes per second"
             return null
         }
@@ -83,17 +94,20 @@ internal class ClientBandwidthEditor(
             }
 
         private fun limitIs(limit: NativeBandwidth.Limit, target: BandwidthTarget) = when (target) {
+            is BandwidthTarget.Stored -> !limit.enabled && limit.bytesPerSecond == target.bytesPerSecond
             BandwidthTarget.Unlimited -> !limit.enabled
             is BandwidthTarget.Limit -> limit.enabled && limit.bytesPerSecond == target.bytesPerSecond
         }
 
         private fun alternateIs(alternate: NativeBandwidth.Alternate, bytes: Long, target: BandwidthTarget) = when (target) {
+            is BandwidthTarget.Stored -> false
             BandwidthTarget.Unlimited -> alternate.zeroIsUnlimited && bytes == 0L
             is BandwidthTarget.Limit -> bytes == target.bytesPerSecond
         }
 
         /** Every field other than [field], and the alternate mode, must still read as reviewed. */
         fun unchangedExcept(reviewed: NativeBandwidth, observed: NativeBandwidth, field: BandwidthField): Boolean {
+            if (reviewed.canStoreDisabledRate != observed.canStoreDisabledRate) return false
             if (reviewed.nativeStepBytes != observed.nativeStepBytes) return false
             if ((reviewed.alternate == null) != (observed.alternate == null)) return false
             if (field != BandwidthField.DOWNLOAD && observed.download != reviewed.download) return false

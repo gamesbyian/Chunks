@@ -110,6 +110,7 @@ internal class QBittorrentClient(
             BandwidthField.ALTERNATE_UPLOAD -> "alt_up_limit"
         }
         val bytes = when (target) {
+            is BandwidthTarget.Stored -> throw ClientRefusedException("No separate saved rate")
             BandwidthTarget.Unlimited -> 0L
             is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
                 ?: throw ClientRefusedException("qBittorrent stores limits in whole KiB/s")
@@ -154,7 +155,14 @@ internal class QBittorrentClient(
             // Absent on qBittorrent before 4.4: then there is no checking limit to show or change.
             if (preferences.has("max_active_checking_torrents"))
                 limit("max_active_checking_torrents") ?: return null else null,
-            exemptSlow = preferences.opt("dont_count_slow_torrents") as? Boolean)
+            exemptSlow = preferences.opt("dont_count_slow_torrents") as? Boolean,
+            thresholds = buildMap {
+                for (field in QueueField.entries) {
+                    val key = field.thresholdKey ?: continue
+                    if (preferences.has(key)) put(field, exactWireInteger(preferences.opt(key))
+                        ?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null)
+                }
+            })
     }
 
     private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean,
@@ -503,6 +511,13 @@ internal class QBittorrentClient(
             QueueField.DOWNLOADS -> "max_active_downloads"
             QueueField.SEEDS -> "max_active_uploads"
             QueueField.TOTAL -> "max_active_torrents"
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> {
+                if (target !is QueueTarget.Threshold || ClientQueueEditor.representable(reviewed, field, target) != null)
+                    throw ClientRefusedException("Review the slow transfer thresholds first")
+                val setting = JSONObject().put(requireNotNull(field.thresholdKey), target.count)
+                form("app/setPreferences", "json" to setting.toString())
+                return
+            }
             QueueField.STALLED_MINUTES -> throw ClientRefusedException("Transmission setting only")
             QueueField.CHECKING -> if (reviewed.checking != null) "max_active_checking_torrents"
                 else throw ClientRefusedException("This qBittorrent has no checking limit")
@@ -519,7 +534,7 @@ internal class QBittorrentClient(
                 throw ClientRefusedException("Choose a number of checking transfers") else -1L
             is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
-            is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }

@@ -22,6 +22,9 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
  * beyond what [RTorrentRemote] already holds for the live session.
  */
 internal class RemoteSessionOwner : ViewModel() {
+    // Consumed before the one automatic read or by an explicit account choice.
+    // A failed or cancelled Connect has no server to signal that it already ran.
+    val startupReconnectAttempted = mutableStateOf(false)
     val server = mutableStateOf<RTorrentRemote?>(null)
     val version = mutableStateOf("")
     val transfers = mutableStateOf<List<RemoteTransfer>>(emptyList())

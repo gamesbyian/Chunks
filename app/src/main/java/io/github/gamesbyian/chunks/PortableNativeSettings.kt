@@ -121,7 +121,9 @@ internal object PortableNativeSettings {
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
             PortableQueueSettings.fields(client).associate { field ->
                 val key = field.name.lowercase()
-                key to if (field == QueueField.STALLED_MINUTES)
+                key to if (field.thresholdKey != null)
+                    Field(queueFieldName(field), { it in 0..Int.MAX_VALUE.toLong() }, { "$it ${field.thresholdUnit}" })
+                else if (field == QueueField.STALLED_MINUTES)
                     Field(queueFieldName(field), { it in 1L..Int.MAX_VALUE.toLong() }, { "$it minutes" })
                 else if (field.isSwitch)
                     Field(if (key == "queueing") "Queueing" else queueFieldName(field), { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
@@ -142,7 +144,7 @@ internal object PortableNativeSettings {
         "upload-stored" to Field("Normal stored upload rate", { it >= 0 }, ::bandwidthBytes),
         "alternate-download" to Field("Alternative download rate", { it >= 0 }, ::bandwidthBytes),
         "alternate-upload" to Field("Alternative upload rate", { it >= 0 }, ::bandwidthBytes),
-        "alternate-active" to Field("Alternative mode (comparison only)", { it in 0..1 }, { if (it == 1L) "Active" else "Inactive" }),
+        "alternate-active" to Field("Alternative mode", { it in 0..1 }, { if (it == 1L) "Active" else "Inactive" }),
         "alternate-zero-unlimited" to Field("Alternative zero means unlimited", { it in 0..1 }, { if (it == 1L) "Yes" else "No" }),
         "native-step" to Field("Native rate step", { it > 0 }, ::bandwidthBytes)
     )
@@ -303,6 +305,9 @@ internal fun PortableNativeSettingsControls(
         saved?.let { report ->
             Text("Review each difference separately. Comparing settings makes no changes.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
+            if ("alternate-active" in report && report["alternate-active"] != values["alternate-active"]) {
+                Text("To restore the speed mode, first match the saved download and upload limits for that mode.")
+            }
             // A portable file never authorizes a write. The caller can open only its existing
             // exact-account single-setting confirmation form, using the current observed limits.
             report.forEach { (key, value) ->
