@@ -46,7 +46,8 @@ internal data class DiscoverListing(
     val earlier: Boolean,
     val authority: FeedSubscriptionStore.SourceTicket?,
     val reviewKey: String,
-    val watchMatch: Boolean = false
+    val watchMatch: Boolean = false,
+    val subscriptionId: String? = null
 ) {
     override fun toString(): String = "DiscoverListing(private)"
 }
@@ -440,7 +441,7 @@ internal object DiscoveryResults {
                 byKey.getOrPut(key, ::mutableListOf).add(
                     DiscoverListing(entry, sub.label, sub.host, updated,
                         earlier = state is FeedRefreshState.Failed, authority = authority, reviewKey = entry.reviewKey(sub.id),
-                        watchMatch = index in updated.watchMatches)
+                        watchMatch = index in updated.watchMatches, subscriptionId = sub.id)
                 )
             }
         }
@@ -457,15 +458,29 @@ internal object DiscoveryResults {
             .thenByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE })
     }
 
+    /** Keep the exact provider facts together, even when two indexers report the same magnet. */
     internal fun filterRows(rows: List<DiscoverRow>, filter: DiscoveryFilter, now: Long, sort: DiscoverSort,
-        hiddenByHistory: (DiscoverListing) -> Boolean): List<DiscoverRow> {
+        providerId: String? = null, latestOnly: Boolean = false, watchOnly: Boolean = false,
+        source: DiscoverySourceFilter = DiscoverySourceFilter.ALL,
+        hiddenByHistory: (DiscoverListing) -> Boolean): Pair<List<DiscoverRow>, List<Pair<DiscoverListing, String>>> {
+        fun reason(listing: DiscoverListing) = when {
+            providerId != null && listing.subscriptionId != providerId -> "from another subscription"
+            latestOnly && listing.earlier -> "earlier results retained after a failed refresh"
+            !source.accepts(listing.entry) -> "outside ${source.label}"
+            watchOnly && !listing.watchMatch -> "no background match"
+            hiddenByHistory(listing) -> "already reviewed"
+            else -> filter.explain(listing.entry, now, listing.host)
+        }
+        val hidden = mutableListOf<Pair<DiscoverListing, String>>()
         val filtered = rows.mapNotNull { row ->
             val matching = row.listings.filter { listing ->
-                filter.matches(listing.entry, now, listing.host) && !hiddenByHistory(listing)
+                val exclusion = reason(listing)
+                if (exclusion != null) hidden += listing to exclusion
+                exclusion == null
             }
             matching.takeIf { it.isNotEmpty() }?.let { row.copy(listings = it) }
         }
-        return sortRows(filtered, sort)
+        return sortRows(filtered, sort) to hidden
     }
 
 }
