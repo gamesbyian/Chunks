@@ -310,6 +310,23 @@ class InstalledSftpDeliveryTest {
             assertEquals(2, LocalSftpDelivery.sync(context, afterStop, password, true, {}) { true })
             assertEquals(2, LocalSftpDelivery.sync(context, plan(), password, true, {}) { true })
             val complete = plan()
+            val siblingSource = complete.single { it.review.source.name == "One.bin" }
+            val sibling = SftpDelivery("sftp://127.0.0.1:42224/sibling", "fixture", pin)
+            val receipt = requireNotNull(siblingSource.verified)
+            fun relaySibling(place: SftpDelivery = sibling, active: Boolean = true, sole: Boolean = true,
+                             proof: LocalWebDavReceiptJournal.Pending = receipt): Boolean {
+                val target = LocalSftpDelivery.review(context, siblingSource.review.source, place)
+                return LocalSftpDelivery.deliver(context, target, password, sole,
+                    LocalSftpDelivery.FromSftp(siblingSource.review, proof) { active }) { true }
+            }
+            assertFalse(relaySibling(account))
+            assertFalse(relaySibling(SftpDelivery("sftp://127.0.0.1:42224/sibling", "other", pin)))
+            assertFalse(relaySibling(SftpDelivery("sftp://127.0.0.1:42224/batch/sub", "fixture", pin)))
+            assertFalse(relaySibling(active = false))
+            assertFalse(relaySibling(sole = false))
+            assertFalse(relaySibling(proof = receipt.copy(digest = "0".repeat(64))))
+            assertTrue(relaySibling())
+            assertFalse(relaySibling())
             val copies = mutableListOf<SftpRetrieval.Copy>()
             assertEquals(0, SftpRetrieval.copyFolder(context, afterStop, password, { fail() }) { true })
             assertEquals(0, SftpRetrieval.copyFolder(context, complete.reversed(), password, { fail() }) { true })

@@ -55,7 +55,7 @@ internal fun LocalSftpEntry(transfer: LocalTransferStatus, engine: () -> LocalTo
 
 @Composable
 internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                       revision: Int, from: LocalSftpDelivery.FromDav? = null, dismiss: () -> Unit) {
+                       revision: Int, from: LocalSftpDelivery.Origin? = null, dismiss: () -> Unit) {
     val revoked = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val close: () -> Unit = { revoked.set(true); dismiss() }
     val context = LocalContext.current.applicationContext
@@ -95,7 +95,12 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
     }
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (from != null) {
+            if (from is LocalSftpDelivery.FromSftp) {
+                Text("Copy from this SFTP account to a different folder under the same parent")
+                Text(from.review.destination.identity())
+                Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
+                Text("Enter the same host, account and fingerprint. Chunks uses this password for separate sign-ins to read, write and verify the copy. Chunks reads the saved file through private cache and checks it against Local before writing. Choose a separate dedicated folder without aliases. A verified delivery there blocks a second copy.")
+            } else if (from is LocalSftpDelivery.FromDav) {
                 Text("Copy from WebDAV · ${from.place.place.collection} · ${from.place.place.principal}")
                 Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
                 Text("Sending reads WebDAV again and checks the completed Local file. Interrupted reads may resume from private cache. Use the same host name, account, folder and fingerprint each time. Previous verified deliveries to that exact destination block another copy. Other aliases cannot be detected.")
@@ -115,6 +120,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     if (busy || choices != null || !current()) return@OutlinedButton
                     val place = runCatching { sftpDestination(address, user, pin, route) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
+                    else if (from is LocalSftpDelivery.FromSftp && !place.siblingOf(from.review.destination))
+                        status = "Choose another sibling folder on this exact account and server."
                     else if (from != null && !place.relayDestination()) status = "Use a lowercase host without a trailing dot, or a full decimal IPv4 address."
                     else {
                         busy = true
@@ -199,7 +206,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 DeliverySelection(listOf(review.source), !busy) {
                     current() && !busy && selected === review && checking === record && engine() === review.source.engine
                 }
-                if (record != null) Text("Check the saved file without changes, or copy its bytes to shared Downloads or a separate WebDAV folder. An interrupted download can resume from a private cache while available. Chunks verifies the result against the original receipt. These actions do not write to SFTP.")
+                if (record != null) Text("Check the saved file or copy it to another destination. Interrupted reads may resume from private cache. Chunks verifies the result against the original receipt. Only a separately confirmed SFTP copy writes to another SFTP folder.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
                 if (record == null && review.prior != null) {
                     val count = review.attempts.orEmpty().size
@@ -284,6 +291,19 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 }
                 val ready = !busy && password.length in 1..512
                 if (record != null) {
+                    var sibling by remember(review, record) { mutableStateOf<LocalSftpDelivery.FromSftp?>(null) }
+                    OutlinedButton(enabled = !busy && review.destination.relayDestination(), onClick = {
+                        if (!busy && current() && selected === review && checking === record) {
+                            password = ""
+                            sibling = LocalSftpDelivery.FromSftp(review, record) {
+                                sibling != null && !busy && !finished && current() && selected === review &&
+                                    checking === record && engine() === review.source.engine
+                            }
+                        }
+                    }) { Text("Copy to another folder on this SFTP account…") }
+                    sibling?.let { grant ->
+                        SftpDialog(transfer, engine, revision, grant) { sibling = null }
+                    }
                     CopyToDav(review.source, "$user · $address\n$pin", record,
                         "Copy or resume SFTP file to WebDAV…", !busy, {
                             current() && selected === review && checking === record && engine() === review.source.engine
@@ -367,7 +387,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     var dedicated by remember(rows) { mutableStateOf(false) }
     Text(target)
     Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
-    Text("One sign-in per member with this password. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
+    Text("Each file uses this password for separate connections to the same account. New uploads require another sign-in for verification. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
     rows.forEach {
         Text("${it.review.source.memberPath} · ${it.review.source.size} bytes\n" +
             (if (it.verified == null) "Create " else "Recheck ") + it.name)
