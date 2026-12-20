@@ -35,13 +35,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TransferAnnotationsSection(scope: String, hash: String, owner: DetailCopyOwner) =
-    key(scope, hash, owner.generation) {
+internal fun TransferAnnotationsSection(scope: String, hash: String, owner: DetailCopyOwner, token: String?) =
+    key(scope, hash, owner.generation, token) {
         var open by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { if (owner.current()) open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (open) "Hide private annotations" else "Private annotations…")
         }
-        if (open) TransferAnnotationEditor(scope, hash, owner)
+        if (open) TransferAnnotationEditor(scope, hash, owner, token)
     }
 
 private data class AnnotationDraft(
@@ -50,7 +50,7 @@ private data class AnnotationDraft(
 )
 
 @Composable
-private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailCopyOwner) {
+private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailCopyOwner, token: String?) {
     val context = LocalContext.current
     val store = remember(context) { TransferNotesStore(context) }
     val latestOwner by rememberUpdatedState(owner)
@@ -186,7 +186,15 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                         AnnotationAction("Done reviewing export", !busy) { review = null }
                     }
                     else -> {
-                        if (shown.isEmpty()) Text("No private annotations")
+                        if (shown.isEmpty()) {
+                            Text("No private annotations")
+                            if (!busy && scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && !token.isNullOrBlank()) {
+                                EarlierLocalRecordReview(hash, token, owner, "annotations", store::earlierAnnotations,
+                                    store::copyEarlierAnnotations, { reload++ }) { earlier ->
+                                    for (row in earlier.rows) Text("${row.name} · ${row.type.label} · ${row.displayValue}")
+                                }
+                            }
+                        }
                         shown.forEachIndexed { index, row ->
                             Text(row.name, style = MaterialTheme.typography.titleSmall)
                             Text("${row.type.label} · ${row.displayValue}")

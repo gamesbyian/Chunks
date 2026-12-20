@@ -62,6 +62,28 @@ internal class TransferNotesStore(context: Context) {
             .status == SaveStatus.VERIFIED
     }
 
+    class EarlierAnnotations(val owner: LocalVerifiedInfohashes, val rows: List<TransferAnnotation>) {
+        override fun toString() = "Earlier Local annotations"
+    }
+
+    fun earlierAnnotations(owner: LocalVerifiedInfohashes): EarlierAnnotations? = synchronized(lock) {
+        val v1 = owner.identity.v1 ?: return@synchronized null
+        if (owner.identity.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val target = key(scope, owner.identity.encode(), "annotations")
+        if (target in unverifiedKeys || prefs.contains(target)) return@synchronized null
+        val source = readAnnotations(scope, v1)
+        if (source.writeUnverified || source.values.isEmpty()) null else EarlierAnnotations(owner, source.values)
+    }
+
+    fun copyEarlierAnnotations(selection: EarlierAnnotations, current: LocalVerifiedInfohashes?,
+                               allowed: () -> Boolean): Boolean = synchronized(lock) {
+        if (current == null || current != selection.owner || earlierAnnotations(current)?.rows != selection.rows)
+            return@synchronized false
+        saveAnnotations(TransferCollectionStore.LOCAL_ENGINE_SCOPE, current.identity.encode(),
+            emptyList(), selection.rows, allowed) == SaveStatus.VERIFIED
+    }
+
     fun sharingAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "note"))
     fun annotationExportAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "annotations"))
 
