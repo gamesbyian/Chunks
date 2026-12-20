@@ -255,6 +255,22 @@ internal class StoppedPieceComparison private constructor(
             verifiedMap(it, expected, cancelled) }
     }
 
+    /** Recreate the journaled staging image in memory after later downloads.
+     * Only a newly verified whole piece can replace a previously zero-filled gap.
+     * Keep every still-missing byte for the caller's exact receipt digest check. */
+    fun stagedImage(bytes: ByteArray, recorded: List<Boolean>, live: List<Boolean>,
+                    cancelled: () -> Boolean): ByteArray? {
+        if (recorded.size != count || live.size != count || recorded.indices.any { recorded[it] && !live[it] } ||
+            !verifiedMap(bytes, live, cancelled)) return null
+        if (recorded == live) return bytes
+        val original = bytes.copyOf()
+        for (piece in recorded.indices) {
+            if (cancelled()) return null
+            if (live[piece] && !recorded[piece]) original.fill(0, start(piece), end(piece))
+        }
+        return original.takeIf { verifiedMap(it, recorded, cancelled) }
+    }
+
     fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
         if (size > LIMIT || bytes.size != size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")

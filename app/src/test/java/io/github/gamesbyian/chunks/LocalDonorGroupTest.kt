@@ -57,7 +57,13 @@ class LocalDonorGroupTest {
         }
     }
 
-    @Test fun laterMergeCanSettleAnInterruptedPartialSwitchOnlyAfterAnExactSavedMap() {
+    @Test fun laterMergeCanSettleAnInterruptedPartialSwitchOnlyAfterAnExactSavedMap() =
+        interruptedPartialSwitch(false)
+
+    @Test fun interruptedPartialSwitchPreservesNewVerifiedPiecesAcrossRestart() =
+        interruptedPartialSwitch(true)
+
+    private fun interruptedPartialSwitch(advanced: Boolean) {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("private").canonicalFile
         val id = LocalStoppedReconstruction.newId()
@@ -66,10 +72,11 @@ class LocalDonorGroupTest {
         val file = File(folder, "partial.bin").apply { writeBytes(payload) }
         val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
         val owner = TorrentMetainfoReader.inspectV2(definition).identity
-        payload.fill(0, 32768)
+        val staged = payload.copyOf().apply { fill(0, 32768) }
+        payload.fill(0, if (advanced) 49152 else 32768)
         file.writeBytes(payload)
         val logs = File(root, "stopped-merge-receipts").apply { check(mkdir()) }
-        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(payload).toHexString()
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(staged).toHexString()
         val source = io.github.gamesbyian.chunks.model.TorrentIdentity(null, "a".repeat(64))
         val receipt = "R2 ${source.encode()} ${owner.encode()} 16384 65536 $sha 1100 32768\nSWITCH\n"
         val valid = File(logs, "$id.log").apply { writeText(receipt) }
@@ -89,8 +96,19 @@ class LocalDonorGroupTest {
             assertFalse(proof.exists())
             valid.writeText(receipt)
             val row = requireNotNull(engine.exactStatus(owner))
-            assertEquals(32768L, row.doneBytes)
-            val expected = listOf(true, true, false, false)
+            assertEquals(if (advanced) 49152L else 32768L, row.doneBytes)
+            if (advanced) {
+                // A still-missing block may have changed without a new native have bit.
+                file.writeBytes(payload.copyOf().apply { this[lastIndex] = 1 })
+                assertFalse(ready())
+                file.writeBytes(payload.copyOf().apply { this[0]++ })
+                assertFalse(ready())
+                file.writeBytes(staged)
+                assertFalse(ready())
+                assertFalse(proof.exists())
+                file.writeBytes(payload)
+            }
+            val expected = listOf(true, true, advanced, false)
             assertEquals(expected, expected.indices.map { engine.hasVerifiedPiece(row.infoHash, it) })
             val history = LocalStoppedReconstruction.history(root, engine, owner, token, folder.path)
             assertTrue(history.single().contains("independently verifies"))
