@@ -126,6 +126,7 @@ private fun ScopedSelectedFileSearch(
                     filters.minimum.takeIf { it.isNotEmpty() }?.let { "at least $it bytes" },
                     filters.maximum.takeIf { it.isNotEmpty() }?.let { "up to $it bytes" },
                     filters.priority?.label(),
+                    filters.progress?.label,
                     filters.owner?.let { key ->
                         val index = targets.indexOfFirst { it.key == key }
                         targets.getOrNull(index)?.let { "only ${index + 1} · ${it.clientLabel} · ${it.transferName}" }
@@ -197,6 +198,13 @@ private fun ScopedSelectedFileSearch(
             if (current != null) {
                 Text("${current.matches.size} matches in observed file metadata.",
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (current.matches.isNotEmpty()) {
+                    Text("${current.matchedBytes} bytes across matched files. Repeated files count separately.")
+                    if (current.unknownProgress < current.matches.size)
+                        Text("${current.reportedRemaining} bytes remaining in files with reported progress.")
+                    if (current.unknownProgress > 0)
+                        Text("Files without reported progress · ${current.unknownProgress}")
+                }
                 if (current.hasCoverageGap) Text("Some selected transfers were not fully searched.",
                     color = MaterialTheme.colorScheme.error)
                 Text("Coverage is limited to reported metadata; completeness is not independently verified.",
@@ -326,6 +334,20 @@ private fun FileSearchFilters(
     OutlinedTextField(filters.maximum, {
         if (it.length <= 19 && it.none(Char::isISOControl)) change(filters.copy(maximum = it))
     }, full, enabled = enabled, label = { Text("Maximum bytes") }, singleLine = true)
+    var progress by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton({ progress = true }, control, enabled = enabled) {
+            Text("Reported progress · " + (filters.progress?.label ?: "Any"))
+        }
+        DropdownMenu(progress, { progress = false }) {
+            for (value in listOf<SelectedFileSearch.Progress?>(null) + SelectedFileSearch.Progress.entries) {
+                DropdownMenuItem(text = { Text(value?.label ?: "Any progress") }, onClick = {
+                    progress = false
+                    change(filters.copy(progress = value))
+                })
+            }
+        }
+    }
     var priorities by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         OutlinedButton({ priorities = true }, control, enabled = enabled) {

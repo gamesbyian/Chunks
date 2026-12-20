@@ -55,10 +55,20 @@ class RTorrentRemoteFixtureTest {
         val setter = "<methodName>throttle.max_uploads.set</methodName>"
         val downloads = java.util.concurrent.atomic.AtomicLong(50)
         val downloadSetter = "<methodName>throttle.max_downloads.set</methodName>"
+        val seed = java.util.concurrent.atomic.AtomicLong(-1)
+        val seedSetter = "<methodName>throttle.max_peers.seed.set</methodName>"
         Fixture { request, auth ->
             when {
                 auth == null -> Reply(401, "Credentials required")
                 "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
+                seedSetter in request -> {
+                    seed.set(when {
+                        "<i8>151</i8>" in request -> 151L
+                        "<i8>-1</i8>" in request -> -1L
+                        else -> error("Unexpected seed cap")
+                    })
+                    Reply(200, result("<int>0</int>"))
+                }
                 downloadSetter in request && "<i8>12</i8>" in request -> {
                     downloads.set(12)
                     Reply(200, result("<int>0</int>"))
@@ -69,7 +79,8 @@ class RTorrentRemoteFixtureTest {
                 }
                 "system.multicall" in request && "throttle.max_uploads" in request && "throttle.max_downloads" in request -> {
                     val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
-                        "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>").joinToString("") {
+                        "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>",
+                        "<int>${seed.get()}</int>", "<int>-1</int>", "<int>100</int>").joinToString("") {
                         "<value><array><data><value>$it</value></data></array></value>"
                     }
                     Reply(200, result("<array><data>$rows</data></array>"))
@@ -98,6 +109,18 @@ class RTorrentRemoteFixtureTest {
             assertTrue(editor.apply(requireNotNull(client.nativeNetwork()), downloadField, count) is SettingEditOutcome.Verified)
             assertEquals(7L, slots.get())
             assertEquals(1, fixture.methods.count { downloadSetter in it })
+            val live = requireNotNull(client.nativeNetwork())
+            val seedField = NetworkField.SEED_PEERS
+            assertEquals(-1L, live.seedPeerLimit)
+            assertEquals(100L, live.seedPeerMinimum)
+            assertTrue(editor.apply(live, seedField, NetworkTarget.Unlimited) is SettingEditOutcome.Refused)
+            assertTrue(editor.apply(live, seedField, NetworkTarget.Count(99)) is SettingEditOutcome.Refused)
+            assertTrue(editor.apply(live, seedField, NetworkTarget.Count(151)) is SettingEditOutcome.Verified)
+            assertTrue(editor.apply(live, seedField, NetworkTarget.Count(152)) is SettingEditOutcome.ChangedSinceReview)
+            assertTrue(editor.apply(requireNotNull(client.nativeNetwork()), seedField, NetworkTarget.Inherit)
+                is SettingEditOutcome.Verified)
+            assertEquals(live, client.nativeNetwork())
+            assertEquals(2, fixture.methods.count { seedSetter in it })
             assertEquals(1, fixture.methods.count { setter in it })
         }
     }

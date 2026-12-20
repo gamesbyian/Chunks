@@ -20,13 +20,14 @@ internal object PortableNetworkSettings {
     private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT)
     fun fields(client: Client) = when (client) {
         Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT,
-            NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT)
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT, NetworkField.SEED_PEERS)
         Client.TRANSMISSION_NETWORK -> peers
         Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
         else -> emptyList()
     }
 
     fun capture(client: Client, network: NativeNetwork): Map<String, Long> = buildMap {
+        if (client == Client.RTORRENT_NETWORK) network.seedPeerLimit?.let { put("seed_peers", it) }
         for (field in fields(client)) {
             val limit = ClientNetworkEditor.limitOf(network, field) ?: continue
             put(field.name.lowercase(), if (limit.limited) limit.count else -1L)
@@ -34,8 +35,12 @@ internal object PortableNetworkSettings {
     }
 
     fun review(network: NativeNetwork, key: String, value: Long): Pair<NetworkField, NetworkTarget>? {
-        val field = (limits + NetworkField.DOWNLOAD_SLOTS_PER_TORRENT).singleOrNull { it.name.lowercase() == key } ?: return null
-        val target = if (value == -1L) NetworkTarget.Unlimited else NetworkTarget.Count(value)
+        val field = (limits + NetworkField.DOWNLOAD_SLOTS_PER_TORRENT + NetworkField.SEED_PEERS).singleOrNull { it.name.lowercase() == key } ?: return null
+        val target = when {
+            value != -1L -> NetworkTarget.Count(value)
+            field == NetworkField.SEED_PEERS -> NetworkTarget.Inherit
+            else -> NetworkTarget.Unlimited
+        }
         if (ClientNetworkEditor.representable(network, field, target) != null ||
             ClientNetworkEditor.satisfies(network, field, target)) return null
         return field to target
