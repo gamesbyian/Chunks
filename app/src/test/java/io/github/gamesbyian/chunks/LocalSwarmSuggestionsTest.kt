@@ -14,6 +14,24 @@ import org.libtorrent4j.TorrentBuilder
 class LocalSwarmSuggestionsTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun progressDuringSearchCanOnlyRemovePreviouslyMatchedPieces() {
+        val first = java.util.BitSet().apply { set(0); set(2) }
+        val second = java.util.BitSet().apply { set(0) }
+        val before = listOf(false, true, false)
+        val after = listOf(true, true, false)
+        fun update(have: List<Boolean>, keep: Boolean = false) =
+            LocalStoppedSwarmReview.remainingMatches(before, have, listOf("a" to first, "b" to second), keep)
+        assertEquals(listOf("a" to java.util.BitSet().apply { set(2) }), update(after))
+        assertTrue(requireNotNull(update(after, true)).last().second.isEmpty)
+        assertEquals(2, first.cardinality())
+        assertEquals(1, second.cardinality())
+        assertNull(update(listOf(true, false, false)))
+        assertNull(update(after.dropLast(1)))
+        assertNull(update(List(3) { true }))
+        first.set(3)
+        assertNull(update(after))
+    }
+
     @Test fun pastedTopicsDiscardAddressesAndPreserveTheHybridPair() {
         val v1 = "c".repeat(40)
         val v2 = "a".repeat(64)
