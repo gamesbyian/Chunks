@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.discovery.PinnedServiceHttp
+import io.github.gamesbyian.chunks.managerHttp
 import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
 import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
@@ -28,7 +28,7 @@ import org.json.JSONObject
  */
 internal class MediaManagerImport(
     private val kind: MediaManagerKind,
-    private val http: ServiceHttp = PinnedServiceHttp(),
+    private val http: ServiceHttp = managerHttp(),
     private val receipts: Receipts = Receipts(),
     private val pollDelayMs: Long = 1_000L,
     private val polls: Int = 30

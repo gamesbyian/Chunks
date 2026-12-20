@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -181,4 +181,27 @@ test('resume combines verified offsets without counting duplicates or filling a 
   let live = true
   const interrupted = { size: second.size, slice(...args) { live = false; return second.slice(...args) } }
   await assert.rejects(resumePieces(plan, first, () => live, [interrupted]))
+})
+
+test('offline finish combines complementary files without adding any bytes to a reconnect', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  const damaged = data.slice()
+  damaged[0] ^= 1
+  damaged[plan.length - 1] ^= 1
+  const { pieces } = await resumePieces(plan, new Blob([damaged]), () => true)
+  const snapshot = new Map(pieces)
+  const prefix = new Blob([data.slice(0, plan.chunk)])
+  const other = data.slice()
+  other[0] ^= 1
+  const tail = new Blob([other])
+  const finish = files => completeFromCopy(plan, pieces, prefix, () => true, files)
+  assert.equal(await finish([prefix]), null)
+  assert.deepEqual((await finish([tail])).data, data)
+  await assert.rejects(finish([prefix, prefix, prefix, tail]))
+  await assert.rejects(finish([new Blob([data, data])]))
+  let live = true
+  const interrupted = { size: tail.size, slice(...args) { live = false; return tail.slice(...args) } }
+  await assert.rejects(completeFromCopy(plan, pieces, prefix, () => live, [interrupted]))
+  assert.deepEqual(pieces, snapshot)
 })

@@ -21,16 +21,19 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner, close: () -> Unit,
-                               load: suspend (() -> Boolean) -> MediaByteSource?) {
+                               load: suspend (Boolean, () -> Boolean) -> MediaByteSource?) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policy = remember { TransferPrivacyPolicyStore.revision }
     val foreground = remember { TransferPrivacyRuntime.lifecycleRevision }
     val scope = rememberCoroutineScope()
     var source by remember(file, owner.generation) { mutableStateOf<MediaByteSource?>(null) }
     var preview by remember(file, owner.generation) { mutableStateOf<String?>(null) }
+    var seeking by remember { mutableStateOf(false) }
+    val admitted = remember(file, owner.generation) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    DisposableEffect(admitted) { onDispose { admitted.set(false) } }
     var reading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    fun allowed() = lifecycle.currentState == Lifecycle.State.RESUMED && owner.current() &&
+    fun allowed() = admitted.get() && lifecycle.currentState == Lifecycle.State.RESUMED && owner.current() &&
         policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) close() }
@@ -42,19 +45,43 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
             Text(file.path)
             val checked = source
             val large = (file.node.size ?: 0L) > RemotePathMapper.SNAPSHOT_BYTES
-            if (large) Text("Only the first and last 4 MiB are kept for header inspection. Details outside these ranges and frame previews are unavailable.")
+            val byPiece = file.pieceRanges != null
+            if (large && checked == null && (byPiece || file.ranges != null) && !reading && !failed && allowed()) {
+                if (byPiece) Text("Read whole pieces on demand from this seekable folder, including shared bytes in adjacent files. " +
+                    "Only bytes matching the torrent’s v1 piece hashes reach the preview. Up to 128 MiB is read with up to 8 MiB cached in memory. " +
+                    "Your provider may download more. This does not verify the whole file.")
+                else Text("For seekable folders, read only the blocks needed for media details and a preview frame. " +
+                    "Each 256 KiB block is compared with the verified file. Chunks reads up to 128 MiB and keeps up to 1 MiB of blocks in memory. The provider may download more.")
+                OutlinedButton(onClick = {
+                    if (!reading && allowed()) {
+                        reading = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) { load(true, ::allowed) }
+                            if (allowed()) {
+                                source = result
+                                seeking = result != null
+                                failed = result == null
+                            }
+                            reading = false
+                        }
+                    }
+                }) { Text("Use verified ranges") }
+            }
             when {
                 !allowed() -> Text("Access changed. Reopen this review.")
                 reading -> Text("Checking the mapped file…")
+                failed && byPiece -> Text("Could not confirm the mapped file. Find it again before previewing.")
+                checked == null && byPiece -> Unit
                 failed -> Text("Could not confirm this file. Check every piece again before inspecting it.")
                 checked == null -> {
+                    if (large) Text("For a folder without seeking, read the whole file for header inspection. Only the first and last 4 MiB are retained. No frame preview.")
                     Text("Read ${file.node.size} bytes from this device’s mapped folder and compare them with the full piece check. The provider may download the file. Inspection data stays in memory for this review.")
                     OutlinedButton(onClick = {
                         if (!reading && allowed()) {
                             reading = true
                             scope.launch {
                                 val (result, text) = withContext(Dispatchers.IO) {
-                                    val snapshot = load(::allowed)
+                                    val snapshot = load(false, ::allowed)
                                     val plain = snapshot?.takeIf { file.textEligible() && it.size == file.node.size }
                                         ?.let { LocalFileInspection.inertText(it.read(0, it.size.toInt())) }
                                     snapshot to plain
@@ -77,9 +104,11 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                     CopyDetailValue(access, "Copy text preview", text)
                 }
                 else -> {
-                    Text("Matches the checked payload. Inspection uses this snapshot.")
+                    Text(if (byPiece) "Checking requested pieces only. A changed piece or an unavailable seek may prevent inspection."
+                        else if (seeking) "Verified ranges enabled. If seeking fails, close this review and choose Read and compare file."
+                        else "Matches the checked payload. Inspection uses this snapshot.")
                     MediaTechnicalDetails(file.node.name, { checked }, copyOwner = owner,
-                        readAllowed = ::allowed, relativePathForNaming = file.path, allowFramePreview = !large)
+                        readAllowed = ::allowed, relativePathForNaming = file.path, allowFramePreview = !large || seeking)
                 }
             }
         }

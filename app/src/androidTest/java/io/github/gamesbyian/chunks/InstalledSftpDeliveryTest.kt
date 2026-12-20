@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import org.junit.Rule
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -53,9 +52,9 @@ class InstalledSftpDeliveryTest {
         var blocks = 0
         val receipt = object : SftpDelivery.Receipt {
             override fun beforeResume(attempt: String) { assertTrue(opened) }
-            override fun resumeCreated() { assertTrue(opened) }
+            override fun resumeCreated(uid: Int) { assertTrue(opened) }
             override fun beforeCreate() { assertFalse(opened) }
-            override fun created() { opened = true }
+            override fun created(uid: Int) { opened = true }
         }
         val wrong = SftpDelivery(url, "fixture", "SHA256:" + "A".repeat(43))
         assertThrows(IOException::class.java) { wrong.deliver(password, id, bytes, false, { true }, receipt) }
@@ -104,13 +103,11 @@ class InstalledSftpDeliveryTest {
             val members = LocalWebDavDelivery.reviewSources(engine, requireNotNull(engine.status(added.infoHash)))
             assertEquals(originals.keys, members.map { it.name }.toSet())
             val (destination, verbs) = installedDav(context, false)
-            for (source in members) {
-                val sent = LocalWebDavDelivery.send(context, source, destination.owner, destination, false, { true })
-                assertTrue(sent is LocalWebDavDelivery.Outcome.Held)
-            }
             val journal = LocalWebDavReceiptJournal(context)
             val place = destination.place.scope
-            val pending = members.map { requireNotNull(journal.findPending(it.scope, place)) }
+            val check = DeliveryFolderCheck(journal, place)
+            val original = check.plan(members.map { DeliveryFolderCheck.Member(it.scope, it.size) })
+            val selection = members.map { it.scope }.toSet()
             ui.setContent {
                 ChunksTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -118,6 +115,25 @@ class InstalledSftpDeliveryTest {
                     }
                 }
             }
+            tap("Find saved receipts for these files")
+            for (member in members) tap("Include ${member.memberPath} in sync")
+            assertEquals(listOf("PROPFIND"), verbs)
+            tap("Sync 2 missing files to WebDAV")
+            ui.waitUntil(30000) { journal.findPending(members.first().scope, place) != null }
+            val first = requireNotNull(journal.findPending(members.first().scope, place))
+            waitText("0 of 2 new copies verified. Check ${first.name} before continuing.")
+            assertEquals(listOf("PROPFIND", "PUT"), verbs)
+            assertNull(journal.findPending(members.last().scope, place))
+            // A stale selection cannot continue after a lost reply. Fresh review restores only unsent work.
+            assertThrows(IllegalStateException::class.java) {
+                DeliveryFolderSync(context, members, destination).copy(original, selection, { true }, {}, { _, _ -> })
+            }
+            tap("Find saved receipts for these files")
+            waitText("Remove ${members.last().memberPath} from sync")
+            tap("Sync 1 missing file to WebDAV")
+            ui.waitUntil(30000) { journal.findPending(members.last().scope, place) != null }
+            val pending = members.map { requireNotNull(journal.findPending(it.scope, place)) }
+            waitText("0 of 1 new copies verified. Check ${pending.last().name} before continuing.")
             tap("Find saved receipts for these files")
             pending.forEach { waitText("Pending delivery · ${it.name}") }
             assertEquals(listOf("PROPFIND", "PUT", "PUT"), verbs)
@@ -154,9 +170,9 @@ class InstalledSftpDeliveryTest {
         var handle: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal? = null
         destination.deliver(password, id, bytes, false, { true }, object : SftpDelivery.Receipt {
             override fun beforeResume(attempt: String) = error("unexpected resume")
-            override fun resumeCreated() = error("unexpected resume")
+            override fun resumeCreated(uid: Int) = error("unexpected resume")
             override fun beforeCreate() { handle = checkNotNull(journal.tryBegin(id, intent)) }
-            override fun created() {
+            override fun created(uid: Int) {
                 checkNotNull(handle)
                 work.resolve("opened").writeText(process)
                 android.os.Process.killProcess(android.os.Process.myPid())
@@ -204,7 +220,7 @@ class InstalledSftpDeliveryTest {
             if (!restarting) {
                 assertNull(limited.prior)
                 assertThrows(IOException::class.java) {
-                    LocalSftpDelivery.send(context, limited, password) { true }
+                    LocalSftpDelivery.send(context, limited, password, soleWriter = true) { true }
                 }
                 val held = LocalSftpDelivery.review(context, source(), metered)
                 assertEquals(limited.id, requireNotNull(held.prior).id)
@@ -216,11 +232,11 @@ class InstalledSftpDeliveryTest {
                 var checks = 0
                 // Revoke on the second block. The transport checks authority on both sides of the native read.
                 assertThrows(IOException::class.java) {
-                    LocalSftpDelivery.send(context, original, password) {
+                    LocalSftpDelivery.send(context, original, password, soleWriter = true) {
                         journal.findPending(original.source.scope, place)?.etag == null || checks++ < 2
                     }
                 }
-                assertFalse(LocalSftpDelivery.send(context, original, password) { true })
+                assertFalse(LocalSftpDelivery.send(context, original, password, soleWriter = true) { true })
                 val pending = requireNotNull(journal.findPending(original.source.scope, place))
                 assertEquals(original.id, pending.id)
                 assertNotNull(pending.etag)
@@ -229,19 +245,19 @@ class InstalledSftpDeliveryTest {
                 var afterAck = 0
                 // Allow the server copy, prefix verification and first new block. Leave both partials.
                 assertThrows(IOException::class.java) {
-                    LocalSftpDelivery.send(context, firstResume, password) {
+                    LocalSftpDelivery.send(context, firstResume, password, soleWriter = true) {
                         LocalSftpDelivery.attempts(context, pending).isNullOrEmpty() || afterAck++ < 6
                     }
                 }
                 assertEquals(1, requireNotNull(LocalSftpDelivery.attempts(context, pending)).size)
-                assertFalse(LocalSftpDelivery.send(context, firstResume, password) { true })
+                assertFalse(LocalSftpDelivery.send(context, firstResume, password, soleWriter = true) { true })
                 work.resolve("scope").writeText(original.source.scope)
                 witness.writeText("$process\n${original.id}")
                 return
             }
             assertEquals(quotaId.readText(), requireNotNull(limited.prior).id)
             assertFalse(limited.blocked)
-            assertTrue(LocalSftpDelivery.send(context, limited, password) { true })
+            assertTrue(LocalSftpDelivery.send(context, limited, password, soleWriter = true) { true })
             assertEquals(limited.id, LocalSftpDelivery.history(context, limited).single().id)
             assertNull(LocalSftpDelivery.review(context, source(), metered).prior)
             val killed = work.resolve("opened").readText()
@@ -254,16 +270,16 @@ class InstalledSftpDeliveryTest {
             assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pending.id)
             assertEquals(sha256(bytes), pending.digest)
             assertNull(LocalSftpDelivery.progress(context, blocked, password) { true })
-            assertFalse(LocalSftpDelivery.send(context, blocked, password) { true })
+            assertFalse(LocalSftpDelivery.send(context, blocked, password, soleWriter = true) { true })
             assertEquals(pending, LocalSftpDelivery.review(context, source(), unknown).prior)
             val recovery = LocalSftpDelivery.review(context, source(), destination)
             val expectedId = witness.readLines().last()
             assertEquals(expectedId, requireNotNull(recovery.prior).id)
             assertEquals(1, requireNotNull(recovery.attempts).size)
-            assertFalse(LocalSftpDelivery.send(context, recovery, password) { false })
+            assertFalse(LocalSftpDelivery.send(context, recovery, password, soleWriter = true) { false })
             val transfer = requireNotNull(engine.exactStatus(identity))
             ui.setContent {
-                LocalSftpEntry(transfer, { engine }, true, TransferPrivacyPolicyStore.revision)
+                Column { LocalWebDavDeliveryEntry(transfer, { engine }, true) }
             }
             fun chooseFile(folder: String = "delivery") {
                 ui.onNodeWithText("Deliver to SFTP…").performClick()
@@ -314,6 +330,9 @@ class InstalledSftpDeliveryTest {
             assertEquals(recovery.attempts, LocalSftpDelivery.attempts(context, requireNotNull(recovery.prior)))
             ui.onNodeWithText("Check and resume").assertIsNotEnabled()
             type("password", password)
+            ui.onNodeWithText("Check and resume").assertIsNotEnabled()
+            assertFalse(LocalSftpDelivery.send(context, recovery, password, soleWriter = false) { true })
+            ui.onNodeWithTag("sftp.soleWriter").performScrollTo().performClick()
             tap("Check and resume")
             val confirmed = "Verified destination bytes · copy-$expectedId.bin"
             waitText(confirmed)
@@ -329,7 +348,7 @@ class InstalledSftpDeliveryTest {
             ui.onNodeWithText("Close").performClick()
             ui.waitForIdle()
             assertNull(LocalSftpDelivery.progress(context, recovery, password) { true })
-            assertFalse(LocalSftpDelivery.send(context, recovery, password) { true })
+            assertFalse(LocalSftpDelivery.send(context, recovery, password, soleWriter = true) { true })
             assertNull(journal.findPending(recovery.source.scope, place))
             val verified = journal.verified(recovery.source.scope, place).single()
             assertEquals(expectedId, verified.id)

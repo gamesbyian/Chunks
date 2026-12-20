@@ -19,6 +19,29 @@ class FinishInOrderPlannerTest {
         file((episode * 7) % 29, "Show S01E${episode.toString().padStart(2, '0')}.mkv")
     }
 
+    @Test fun reviewedGroupsSurviveReloadAndAdvancePastVerifiedCompanions() {
+        val files = listOf(file(0, "A/E1.mkv"), file(1, "B/E2.mp4"), file(2, "A/E3.mp4"),
+            file(3, "B/E2.en.srt"), file(4, "B/E2.nfo", wanted = false), file(5, "Other/E2.srt"),
+            file(6, "Extras/Trailer.mp4"), file(7, "A/E1.srt"), file(8, "A/E1.mp4"))
+        val initial = listOf(0, 1, 2, 8)
+        val companions = FinishInOrderPlanner.withCompanions(files, initial, false)
+        assertEquals(listOf(0, 3, 1, 2, 8), companions)
+        val extras = FinishInOrderPlanner.withCompanions(files, companions, true)
+        assertEquals(companions + 6, extras)
+        val order = FinishInOrderPlanner.folderFirst(files, extras, 1)
+        assertEquals(listOf(3, 1, 0, 2, 8, 6), order)
+        val record = FinishInOrderRecord(FinishInOrderPlanner.policyFor(Mode.BALANCED, files, order), pinned = setOf(8))
+        val saved = requireNotNull(FinishInOrderRecord.decode(record.encode()))
+        assertEquals(record, saved)
+        fun read(verified: Long) = FinishInOrderPlanner.plan(saved.policy, files.map {
+            seen(it, if (it.index == 3) verified else 0L)
+        }, saved.lastApplied, saved.pinned) as Decision.Plan
+        assertEquals(3, read(999).active)
+        assertEquals(1, read(1000).active)
+        assertEquals(FileRole.PINNED, read(1000).roles[8])
+        assertFalse(4 in read(1000).desired)
+    }
+
     @Test fun suggestsNaturalEpisodeOrderAndExcludesExtrasAndSidecars() {
         val files = season + listOf(file(40, "Show S01E01.srt"), file(41, "Trailer.mkv"),
             file(42, "Show S01E05.sample.mkv"))

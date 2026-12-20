@@ -98,6 +98,7 @@ import io.github.gamesbyian.chunks.model.LocalAddStoragePlanner
 import io.github.gamesbyian.chunks.model.LocalFolderInventoryProbe
 import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
 import io.github.gamesbyian.chunks.model.LocalProgressHistory
+import io.github.gamesbyian.chunks.model.payloadWait
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import io.github.gamesbyian.chunks.model.ManualCollectionPager
 import io.github.gamesbyian.chunks.model.LocalQueueCatalog
@@ -236,6 +237,15 @@ internal fun LocalAddReview(
             if (space == null) Text("Checking the chosen download volume and folder…",
                 style = MaterialTheme.typography.bodySmall)
             else {
+                space.volumeLimit?.let { volume ->
+                    Text("Combined volume warning limit · ${volume.limit} bytes", style = MaterialTheme.typography.bodySmall)
+                    when (volume.wouldExceed(space.torrentBytes)) {
+                        null -> Text("Combined allocation is unknown. Review this volume in storage settings.")
+                        true -> Text("If the entire torrent needs new space, the listed folders would exceed the volume limit.",
+                            color = MaterialTheme.colorScheme.error)
+                        false -> Text("Listed folders currently use ${volume.allocated} allocated bytes.")
+                    }
+                }
                 val cap = space.folderCapBytes
                 if (cap != null) {
                     val projected = space.projectedLogicalMaximum
@@ -482,11 +492,14 @@ internal fun LocalTransferCard(
                     style = MaterialTheme.typography.bodySmall)
                 if (!transfer.stopped && sample.verifiedBytes == 0L &&
                     sample.peerPayloadBytes == 0L && transfer.progressPpm < 1_000_000) {
-                    Text("No verified or peer-network byte growth during this sample. " +
-                        "That is not proof of a permanent stall; check live peers, tracker " +
-                        "availability, DHT and storage. Webseed data may be absent from " +
-                        "the peer-network counter.",
-                        style = MaterialTheme.typography.bodySmall)
+                    val reason = transfer.payloadWait() ?: when {
+                        transfer.downloadPayloadRateBytesPerSecond > 0 -> "The latest reading shows incoming payload."
+                        else -> "No verified or peer-network byte growth during this sample. " +
+                            "That is not proof of a permanent stall; " +
+                            (if (sample.peersNow == 0) "no peers are connected. Check trackers and DHT."
+                            else "connected peers may have no needed pieces. Check availability and requests.")
+                    }
+                    Text(reason, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (!transfer.stopped && transfer.uploadOnly && transfer.metadataKnown && transfer.uploadOnlyChosen) {

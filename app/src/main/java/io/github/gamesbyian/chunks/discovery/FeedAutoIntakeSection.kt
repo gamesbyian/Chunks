@@ -39,8 +39,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private fun localVisible(context: android.content.Context) = TransferPrivacyPolicyStore(context)
+    .mode(io.github.gamesbyian.chunks.TransferCollectionStore.LOCAL_ENGINE_SCOPE) ==
+    io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
+
 private class IntakeView(val rules: Map<String, FeedAutoIntake.Rule>, val journal: List<FeedAutoIntake.Record>, val readable: Boolean,
-                         val clients: List<Pair<String, String>>, val full: Set<String>)
+                         val clients: List<Pair<String, String>>, val full: Set<String>, val showLocal: Boolean)
 
 /** O027: the consents, per-feed rules and recent outcomes of automatic feed intake. */
 @Composable
@@ -48,13 +52,14 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
-    var view by remember { mutableStateOf<IntakeView?>(null) }
+    val privacyRevision = TransferPrivacyPolicyStore.revision
+    var view by remember(privacyRevision) { mutableStateOf<IntakeView?>(null) }
     var notice by remember { mutableStateOf("") }
     var settings by remember { mutableStateOf(gate.settings) }
     var confirmIntake by remember { mutableStateOf(false) }
     var forgetUnconfirmed by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<FeedSubscription?>(null) }
-    LaunchedEffect(refresh) {
+    LaunchedEffect(refresh, privacyRevision) {
         view = withContext(Dispatchers.IO) {
             val store = FeedAutoIntake.Store(context)
             val clients = try {
@@ -63,7 +68,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                         it.backend == RemoteBackendKind.DELUGE
                 }.map { it.id to "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}" }
             } catch (_: Exception) { emptyList() }
-            IntakeView(store.rules(), store.journal(), store.readable(), clients, store.fullHistories())
+            val showLocal = localVisible(context)
+            IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, store.fullHistories(), showLocal)
         }
         settings = gate.settings
     }
@@ -97,6 +103,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 Text(when {
                     current.rules[feed.id] != null && rule == null -> "Paused: this feed changed. Set it up again."
                     rule == null -> "Off"
+                    rule.localDownloads && !current.showLocal -> "Paused while Local privacy lock is enabled."
                     feed.id in current.full -> "Automatic adds paused. This feed’s duplicate protection is full. Review new items manually. Clearing receipts will not free space."
                     client == null -> "Paused: its client is no longer saved."
                     rule.baseline == null -> "On · $client · " + (if (rule.start) "Start" else "Stopped") +
@@ -121,7 +128,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
             } else if (journal.isNotEmpty()) {
                 Text("Recent automatic adds", style = MaterialTheme.typography.titleSmall)
                 IntakeReceipts(journal, feeds, current.clients, gate) { refresh++ }
-                OutlinedButton(onClick = { save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = false) }, "Could not clear records.") },
+                OutlinedButton(onClick = { save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = false, includeLocal = localVisible(context)) }, "Could not clear records.") },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear finished records") }
                 if (journal.any { it.state.open }) OutlinedButton(onClick = { forgetUnconfirmed = true },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget unconfirmed records…") }
@@ -136,7 +143,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
             "added. The same feed items are still not sent again.") },
         confirmButton = { TextButton(onClick = {
             forgetUnconfirmed = false
-            save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = true) }, "Could not clear records.")
+            save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = true, includeLocal = localVisible(context)) }, "Could not clear records.")
         }) { Text("Forget") } },
         dismissButton = { TextButton(onClick = { forgetUnconfirmed = false }) { Text("Cancel") } })
     if (confirmIntake) AlertDialog(onDismissRequest = { confirmIntake = false },
@@ -187,9 +194,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     }
                 }
                 Text("Add to this saved client")
-                if (clients.isEmpty()) Text("Save a Transmission, qBittorrent or Deluge connection first.")
+
                 clients.forEach { (id, label) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { client = id },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false } },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(client == id, onClick = null)
                         Text(label)
@@ -200,13 +207,15 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Checkbox(start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
+                if (client == "local") {
+                    Text("While Chunks is open and Local privacy lock is off, add only v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup or .torrent links.")
+                } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
                         "The file is added only if it is a v1 torrent with the hash the feed states.")
                 }
-                Text("The client's default folder is used. Saving starts again from the feed as it is now.")
+                Text("Saving starts again from the feed as it is now.")
             }
         },
         confirmButton = {
@@ -215,7 +224,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
             TextButton(enabled = chosenFilter != null && chosenClient != null, onClick = {
                 if (chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start, links = links))
+                    chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local"))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
@@ -296,7 +305,8 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
             }
             OutlinedButton(onClick = {
                 scope.launch {
-                    val present = withContext(Dispatchers.IO) { record in FeedAutoIntake.Store(context).journal() }
+                    val present = withContext(Dispatchers.IO) { (record.profileId != "local" || localVisible(context)) &&
+                        record in FeedAutoIntake.Store(context).journal() }
                     if (present) clipboard.copy(record.hash) else stale = true
                 }
             }, enabled = !stale, modifier = button) { Text("Copy v1 hash · ${record.hash.take(8)}…") }

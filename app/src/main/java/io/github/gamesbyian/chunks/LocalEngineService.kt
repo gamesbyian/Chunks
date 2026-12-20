@@ -307,6 +307,8 @@ class LocalEngineService : Service() {
             // F04.11: drop expired exact-address blocks from the engine's filter; nothing is added here.
             try { LocalEngineHolder.current()?.let { LocalPeerBlocks.refresh(it, LocalPeerBlockStore(this), System.currentTimeMillis()) } }
             catch (_: Exception) {}
+            if (liveEngine != null) try { LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) }
+            catch (_: Exception) { /* An unavailable warning never prevents monthly enforcement. */ }
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
                 liveEngine?.let { engine ->

@@ -248,27 +248,10 @@ class CombinedTwoRealServersInstrumentedTest {
         typeInto("Username, if required", user)
         typeInto("Password", password)
         scrollTo("Remember this connection and login on this device")
-        // Read/scroll only while polling. Clicking from inside waitUntil
-        // previously raced LazyColumn reattachment and reached a detached
-        // Compose ModifierNode (run 43567813262). The stable capability tag
-        // outlives wording, IME viewport changes and text merging.
-        val connectControl = hasTestTag(ChunksSemantics.CONNECTION_CONNECT)
-        rule.waitUntil(15_000) {
-            if (authenticatedCanonicalBrowser()) true else runCatching {
-                rule.onNode(hasScrollToIndexAction()).performScrollToNode(connectControl)
-                rule.onNode(connectControl, useUnmergedTree = true)
-                    .assertIsDisplayed().assertIsEnabled()
-                true
-            }.getOrDefault(false)
-        }
-        if (!authenticatedCanonicalBrowser()) {
-            // Exactly one dispatch, outside all polling/retry paths.
-            rule.waitForIdle()
-            rule.onNode(connectControl, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.OnClick) { action ->
-                    assertTrue("The production Connect action must be accepted", action())
-                }
-        }
+        // Do not search for a different screen between revealing and tapping Connect.
+        // A lazy-list search for the Transfers toggle can dispose the button before dispatch.
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT),
+            useUnmergedTree = true)
         // Verified Connect acknowledges the result and returns to Connections;
         // the legacy server queue is NOT the new landing screen.
         waitFor("verified Connect acknowledgment", 90_000) {

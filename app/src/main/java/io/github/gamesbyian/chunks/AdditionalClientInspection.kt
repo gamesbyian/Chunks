@@ -60,9 +60,10 @@ internal class ClientInventoryReview(val version: String, val rows: List<Row>, v
     val positionContext: String? = null, val ariaQueue: Pair<Aria2Rpc, Aria2Rpc.QueueReview>? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
         val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
-        val readPieces: (suspend () -> ReportedPieceLayout)? = null)
+        val readPieces: (suspend () -> ReportedPieceLayout)? = null, val activity: String? = null)
 
-    class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean)
+    class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean,
+                   val priority: io.github.gamesbyian.chunks.rpc.ClientFilePriority? = null)
 }
 
 private sealed interface InspectedJobReport {
@@ -87,7 +88,7 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                             if (job.metadataKnown && job.totalBytes != null && job.reportedDirectory != null) {
                                 {
                                     rpc.inspectFiles(job).map {
-                                        ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                                        ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted, it.priority)
                                     }
                                 }
                             } else null
@@ -95,7 +96,13 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                             job.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" },
                             readFiles, readPieces = if (readFiles != null && (job.totalBytes ?: 0) > 0) {
                                 { rpc.inspectPieces(job) }
-                            } else null)
+                            } else null, activity = buildList {
+                                if (!job.metadataKnown) add("Metadata pending")
+                                if (job.selectedCompletedBytes != null && job.selectedBytes != null)
+                                    add("${job.selectedCompletedBytes} of ${job.selectedBytes} selected bytes reported complete")
+                                job.downloadBytesPerSecond?.let { add("Down $it B/s") }
+                                job.uploadBytesPerSecond?.let { add("Up $it B/s") }
+                            }.joinToString(" · ").ifEmpty { null })
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.BITCOMET -> {
@@ -103,7 +110,11 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                 ClientInventoryReview("BitComet WebUI · XML inventory · Version not reported",
                     inventory.tasks.map { task ->
                         ClientInventoryReview.Row(task.name, "Reported v1 hash", task.hash, task.size,
-                            if (task.running) "Reported running" else "Activity unconfirmed")
+                            if (task.running) "Reported running" else "Activity unconfirmed",
+                            activity = buildList {
+                                task.progressPermille?.let { add("Reported progress ${it / 10}.${it % 10}%") }
+                                task.downloadedBytes?.let { add("$it bytes downloaded") }
+                            }.joinToString(" · ").ifEmpty { null })
                     }, inventory.others, "Reported hashes are for inspection only. No saved account or commands.")
             }
             InspectableRemoteClient.ARIA2 -> {
@@ -123,7 +134,9 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                             torrent.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" },
                             readFiles, readPieces = if (rpc.canInspectPieces(torrent)) {
                                 { rpc.inspectPieces(torrent) }
-                            } else null)
+                            } else null, activity = if (torrent.metadataPending) "Metadata pending" else
+                                "${torrent.completedBytes} bytes reported complete · ${torrent.uploadedBytes} bytes uploaded\n" +
+                                    "Down ${torrent.downloadBytesPerSecond} B/s · Up ${torrent.uploadBytesPerSecond} B/s")
                     },
                     result.nonTorrentCount, "Positions are from the full waiting list, including other download types.")
             }
@@ -182,6 +195,7 @@ internal fun AdditionalClientInspectionDialog(
     var result by remember { mutableStateOf<ClientInventoryReview?>(initial) }
     var error by remember { mutableStateOf<ClientInspectionFailure?>(null) }
     var page by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
     var jobReport by remember { mutableStateOf<InspectedJobReport?>(null) }
     val busy = job != null
 
@@ -190,6 +204,7 @@ internal fun AdditionalClientInspectionDialog(
         jobReport = null
         error = null
         page = 0
+        query = ""
     }
 
     fun dismiss() {
@@ -329,10 +344,12 @@ internal fun AdditionalClientInspectionDialog(
                             ReviewedAria2Queue(queue.first, queue.second, authorized)
                         } else {
                             val reviewedPage = page
-                            val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
-                                authorized() && page == reviewedPage
+                            val search = query
+                            val clipboard = rememberInformationClipboard(Triple(current, reviewedPage, search), sensitive = true) {
+                                authorized() && page == reviewedPage && query == search
                             }
                             ClientInspectionResults(current, clipboard, reviewedPage, onPage = { page = it },
+                                search = search, onSearch = { query = it; page = 0 },
                                 readFiles = if (busy) null else { row ->
                                     row.readFiles?.let { read ->
                                         inspectJob(current, { InspectedJobReport.Files(row, read()) },
@@ -395,6 +412,7 @@ private fun ClientInspectionResults(
     clipboard: InformationClipboard,
     page: Int,
     onPage: (Int) -> Unit,
+    search: String, onSearch: (String) -> Unit,
     readFiles: ((ClientInventoryReview.Row) -> Unit)?,
     readPieces: ((ClientInventoryReview.Row) -> Unit)?
 ) {
@@ -407,12 +425,26 @@ private fun ClientInspectionResults(
             if (review.rows.any { it.position != null }) review.positionContext?.let { Text(it) }
         }
     }
-    review.rows.drop(page * pageSize).take(pageSize).forEach { row ->
+    val matches = remember(review, search) {
+        review.rows.filter { it.name.contains(search, true) || it.reportedHash.contains(search, true) }
+    }
+    if (review.rows.size > 1) {
+        OutlinedTextField(search, { onSearch(it.take(2048)) }, singleLine = true,
+            label = { Text("Find by name or reported hash") })
+        if (search.isNotEmpty()) OutlinedButton(onClick = { onSearch("") }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Clear inventory search")
+        }
+        Text(if (matches.isEmpty()) "No matching transfers" else
+            "Showing ${page * pageSize + 1}–${minOf(matches.size, (page + 1) * pageSize)} of ${matches.size}",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    matches.drop(page * pageSize).take(pageSize).forEach { row ->
         SelectableInformation(clipboard) {
             Column(Modifier.testTag(ChunksSemantics.CONNECTION_INSPECTION_ROW)) {
                 Text(row.name, style = MaterialTheme.typography.titleSmall)
                 Text("${row.identityLabel} ${row.reportedHash}", style = MaterialTheme.typography.bodySmall)
                 Text(row.bytes?.let { "$it bytes" } ?: "Size unavailable", style = MaterialTheme.typography.bodySmall)
+                row.activity?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 row.position?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
@@ -430,13 +462,17 @@ private fun ClientInspectionResults(
             }
         }
     }
-    if (review.rows.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (matches.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Previous results")
         }
-        OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < review.rows.size,
+        OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < matches.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next results") }
     }
+}
+
+private enum class ReportFiles(val title: String) {
+    ALL("All files"), WANTED("Wanted"), SKIPPED("Skipped"), INCOMPLETE("Incomplete wanted")
 }
 
 @Composable
@@ -445,25 +481,58 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
     var page by remember(review) { mutableStateOf(0) }
     val pageSize = 4
     val start = page * pageSize
-    val displayed = review.files.drop(start).take(pageSize)
+    var query by remember(review) { mutableStateOf("") }
+    var filter by remember(review) { mutableStateOf(ReportFiles.ALL) }
+    val matches = remember(review, query, filter) {
+        review.files.filter { file ->
+            file.path.contains(query, ignoreCase = true) && when (filter) {
+                ReportFiles.ALL -> true
+                ReportFiles.WANTED -> file.wanted
+                ReportFiles.SKIPPED -> !file.wanted
+                ReportFiles.INCOMPLETE -> file.wanted && file.completedBytes < file.sizeBytes
+            }
+        }
+    }
+    val displayed = matches.drop(start).take(pageSize)
     val report = displayed.joinToString("\n\n") {
         "${it.path}\n${it.completedBytes} of ${it.sizeBytes} bytes reported · " +
-            if (it.wanted) "Wanted" else "Skipped"
+            if (!it.wanted) "Skipped" else "Wanted" + (it.priority?.let { level ->
+                " · ${AddFileChoices.priorityLabel(level)} priority"
+            } ?: "")
     }
-    val clipboard = rememberInformationClipboard(review to start, sensitive = true) {
+    val clipboard = rememberInformationClipboard(review to displayed, sensitive = true) {
         page * pageSize == start && authorized()
     }
     Text("Files for ${review.row.name}", style = MaterialTheme.typography.titleSmall)
-    Text("Files ${start + 1}–${start + displayed.size} of ${review.files.size}")
-    SelectableInformation(clipboard) { Text(report) }
-    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy displayed file facts")
+    if (review.files.size > pageSize) {
+        OutlinedTextField(query, { query = it.take(4096); page = 0 }, singleLine = true,
+            label = { Text("Search reported paths") })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReportFiles.entries.forEach { option ->
+                FilterChip(selected = option == filter, onClick = { filter = option; page = 0 },
+                    label = { Text(option.title) }, modifier = Modifier.heightIn(min = 48.dp))
+            }
+            if (query.isNotEmpty()) OutlinedButton(onClick = { query = ""; page = 0 },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear path search") }
+        }
     }
-    if (review.files.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val status = when {
+        matches.isEmpty() -> "No matching files"
+        matches.size == review.files.size -> "Files ${start + 1}–${start + displayed.size} of ${matches.size}"
+        else -> "Matches ${start + 1}–${start + displayed.size} of ${matches.size} · ${review.files.size} files total"
+    }
+    Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (displayed.isNotEmpty()) {
+        SelectableInformation(clipboard) { Text(report) }
+        OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Copy displayed file facts")
+        }
+    }
+    if (matches.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Previous files")
         }
-        OutlinedButton(onClick = { page++ }, enabled = start + pageSize < review.files.size,
+        OutlinedButton(onClick = { page++ }, enabled = start + pageSize < matches.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
     }
     if (close != null) OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
@@ -521,6 +590,8 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
 @Composable
 internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, torrent: Aria2Rpc.Torrent,
     ownerCurrent: () -> Boolean) {
+    if (torrent.state == Aria2Rpc.State.ACTIVE && !torrent.metadataPending)
+        AriaPeerActivity(registration, torrent, ownerCurrent)
     val row = ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash", torrent.infoHash,
         torrent.totalBytes, readFiles = if (registration.canReadFiles(torrent)) ({
             registration.files(torrent).map {
@@ -542,7 +613,7 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
         job.totalBytes, readFiles = {
             withTimeout(45_000) {
                 reports.files(job).map {
-                    ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                    ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted, it.priority)
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })

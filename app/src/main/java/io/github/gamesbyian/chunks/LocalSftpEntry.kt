@@ -7,6 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -40,9 +44,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// Keep inaccessible until the Android credential path and private directory assumptions pass review.
-internal const val sftpQualified = false
-
 @Composable
 internal fun LocalSftpEntry(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
                             enabled: Boolean, revision: Int) {
@@ -71,6 +72,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    var soleWriter by remember(selected, checking) { mutableStateOf(false) }
     var finalSeen by remember(selected) { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
@@ -127,6 +129,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 }) { Text("Choose completed file") }
             } else if (!finished && review == null) {
                 Text("Choose one completed file up to 8 MiB. The local copy stays in place.")
+                DeliverySelection(members.orEmpty().map { it.source }, !busy) {
+                    current() && !busy && selected == null && choices === members && engine() === members?.firstOrNull()?.source?.engine
+                }
                 members.orEmpty().forEach { item ->
                     OutlinedButton(onClick = { selected = item }) { Text(item.source.memberPath) }
                 }
@@ -137,6 +142,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 Text("Chunks cannot confirm it created the partial file for this selection. No password is needed. Check the destination separately or choose another folder. Chunks will leave these files untouched.")
             } else if (!finished && review != null) {
                 Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${record?.name ?: review.name}")
+                DeliverySelection(listOf(review.source), !busy) {
+                    current() && !busy && selected === review && checking === record && engine() === review.source.engine
+                }
                 if (record != null) Text("Compare the complete destination file with the receipt and freshly verified Local bytes. No uploads or changes.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
                 if (record == null && review.prior != null) {
@@ -182,7 +190,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                     }) { Text("Check progress without uploading") }
                 }
                 fun submit(finalOnly: Boolean) {
-                    if (!busy && !finished) {
+                    if (!busy && !finished && (finalOnly || record != null || soleWriter)) {
                         busy = true
                         val credential = password
                         password = ""
@@ -193,7 +201,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                     val job = currentCoroutineContext()
                                     fun active() = job.isActive && current() && engine() === review.source.engine
                                     if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
-                                    else if (record == null) LocalSftpDelivery.send(context, review, credential, ::active)
+                                    else if (record == null) LocalSftpDelivery.send(context, review, credential, soleWriter, ::active)
                                     else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
                                 status = if (ok && current()) "Verified destination bytes · ${record?.name ?: review.name}"
@@ -216,7 +224,17 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                     OutlinedButton(enabled = ready, onClick = { submit(true) }) { Text("Confirm final copy only") }
                 }
                 if (!pending || (!finalSeen && review.attempts.orEmpty().size < SftpDelivery.MAX_ATTEMPTS)) {
-                    OutlinedButton(enabled = ready, onClick = { submit(false) }) {
+                    if (record == null) {
+                        OutlinedCard(Modifier.testTag("sftp.soleWriter").toggleable(
+                            value = soleWriter, enabled = !busy, role = Role.Checkbox,
+                            onValueChange = { soleWriter = it }
+                        ).heightIn(min = 48.dp)) {
+                            Text((if (soleWriter) "Confirmed" else "Tap to confirm") +
+                                " · This account is dedicated to this installation. No other person, app or process can change this folder or its parents.",
+                                Modifier.padding(12.dp))
+                        }
+                    }
+                    OutlinedButton(enabled = ready && (record != null || soleWriter), onClick = { submit(false) }) {
                         Text(if (record != null) "Check saved copy only" else if (pending) "Check and resume" else "Send new copy")
                     }
                 }

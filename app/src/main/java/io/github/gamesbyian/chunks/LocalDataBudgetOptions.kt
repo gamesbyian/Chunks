@@ -101,6 +101,7 @@ internal object LocalDataBudgetText {
         if (!settings.enabled) return null
         return buildList {
             add("Local monthly data usage")
+            if (usage.incomplete) add("Incomplete period · some payload readings were unavailable")
             add("Recorded payload · ${usage.usedBytes} bytes")
             add("Monthly limit · ${settings.limitBytes} bytes")
             add("Scope · " + if (settings.meteredOnly) "Android metered and unknown-metering readings" else "All networks")
@@ -178,6 +179,9 @@ internal fun LocalDataBudgetOptions(
             "after the monthly reset. Turning this on starts a new count.",
             style = MaterialTheme.typography.bodySmall)
         if (current != null && settings.enabled) {
+            if (current.usage?.incomplete == true)
+                Text("Some payload readings were unavailable. This period’s total may be low. Counting resumes from the next valid reading.")
+            Text("Download and upload counters reset separately. A lower counter contributes its new value. Readings can lag behind traffic.")
             val networkLabel = if (settings.meteredOnly) "Mobile and other metered data" else "All networks"
             val confirmed = buildList {
                 add("Monthly data limit · ${settings.limitBytes} B")
@@ -270,7 +274,75 @@ internal fun LocalDataBudgetOptions(
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review exact data usage") }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        RollingWarningOptions(reportClock)
     }
 }
 
 private const val TAG = "chunks.options.data_budget"
+
+@Composable
+private fun RollingWarningOptions(now: Long) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var snapshot by remember { mutableStateOf<Pair<LocalRollingBudget.Settings, LocalRollingBudget.History?>?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    LaunchedEffect(now, saving) {
+        if (!saving) {
+            snapshot = withContext(Dispatchers.IO) {
+                try { LocalRollingBudget.read(context) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+            }
+        }
+    }
+    fun save(next: LocalRollingBudget.Settings) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                error = !withContext(Dispatchers.IO) { LocalRollingBudget.save(context, next) }
+                snapshot = null
+            } finally { saving = false }
+        }
+    }
+    if (error) Text("Could not save the rolling warning.", color = MaterialTheme.colorScheme.error)
+    val (settings, history) = snapshot ?: return
+    OutlinedButton(onClick = { save(settings.copy(enabled = !settings.enabled)) },
+        enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (settings.enabled) "Turn off rolling warning and clear history" else "Show a rolling data warning in Options")
+    }
+    if (!settings.enabled) return
+    Text("Counts downloaded and uploaded torrent payload by reading date. Includes today and the preceding UTC days. " +
+        "This warning never pauses transfers. Changing networks below clears the rolling history.")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (days in listOf(7, 14, 30)) FilterChip(selected = days == settings.days,
+            onClick = { save(settings.copy(days = days)) }, label = { Text("$days days") },
+            modifier = Modifier.heightIn(min = 48.dp))
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (limit in LocalDataBudgetPolicy.LIMITS) FilterChip(selected = limit == settings.limit,
+            onClick = { save(settings.copy(limit = limit)) }, label = { Text("Warn at " + LocalDataBudgetText.size(limit)) },
+            modifier = Modifier.heightIn(min = 48.dp))
+    }
+    for (metered in listOf(true, false)) FilterChip(selected = metered == settings.metered,
+        onClick = { save(settings.copy(metered = metered)) },
+        label = { Text(if (metered) "Metered and unknown readings" else "Every network") },
+        modifier = Modifier.heightIn(min = 48.dp))
+    val used = history?.total(now, settings.days)
+    if (history == null || used == null) {
+        Text("Waiting for a reading in this window.")
+        return
+    }
+    val start = now / LocalRollingBudget.DAY - settings.days + 1
+    val warning = when {
+        used >= settings.limit -> "Warning threshold reached. "
+        used >= settings.limit - settings.limit / 5 -> "At least 80% used. "
+        else -> ""
+    }
+    Text("$warning$used of ${settings.limit} bytes · last reading " +
+        Instant.ofEpochMilli(requireNotNull(history.baseline.lastObservedMillis)),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (history.baseline.countingSinceMillis > start * LocalRollingBudget.DAY ||
+        (history.lastGap ?: -1) >= start) Text("Partial window or gaps in readings. Recorded bytes may be incomplete.")
+}

@@ -67,6 +67,9 @@ internal fun interface TorrentLinkTransport {
     fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                              authorization: String, current: () -> Boolean): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
+    fun inspectDavQuota(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                             authorization: String, current: () -> Boolean): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
     fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                         bytes: ByteArray, progress: (Long) -> Unit = {}, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -91,6 +94,7 @@ internal class PinnedTorrentLinkTransport(
         ProxySelector.getDefault()?.select(uri) ?: listOf(Proxy.NO_PROXY)
     },
     private val beforeConnect: (InetSocketAddress) -> Unit = {},
+    private val routeLease: WebTraffic.Lease? = null,
     /** Test seam: sees each built request (headers included) just before it is sent. */
     private val observe: (Request) -> Unit = {}
 ) : TorrentLinkTransport {
@@ -134,6 +138,13 @@ internal class PinnedTorrentLinkTransport(
                 .toRequestBody("application/xml; charset=utf-8".toMediaType()))
         }
 
+    override fun inspectDavQuota(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                      authorization: String, current: () -> Boolean): TorrentLinkHop =
+        exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "Depth" to "0", "Accept" to "application/xml"), current = current) {
+            method("PROPFIND", """<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:quota-used-bytes/><D:quota-available-bytes/></D:prop></D:propfind>"""
+                .toRequestBody("application/xml; charset=utf-8".toMediaType()))
+        }
+
     override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
         if (bytes.size !in 1..MAX_DAV_UPLOAD_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -173,13 +184,15 @@ internal class PinnedTorrentLinkTransport(
                          postBody: ByteArray? = null, current: (() -> Boolean)? = null,
                          patch: Boolean = false, dav: (Request.Builder.() -> Unit)? = null): TorrentLinkHop {
         fun requireCurrent() {
-            if (current?.invoke() == false) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
+            if (current?.invoke() == false || routeLease?.current() == false) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
         }
         requireCurrent()
         val pins = addresses.toSet()
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed))
             throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
-        val routes = try { proxies(uri) } catch (_: Exception) {
+        val proxyRoute = routeLease?.route()
+        // A system PAC selector can observe the whole URL and perform DNS.
+        val routes = try { if (proxyRoute == null) proxies(uri) else listOf(Proxy.NO_PROXY) } catch (_: Exception) {
             throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
         }
         if (routes.isEmpty() || routes.any { it.type() != Proxy.Type.DIRECT })
@@ -199,6 +212,8 @@ internal class PinnedTorrentLinkTransport(
             url.encodedQuery != ascii.rawQuery)
             throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
+        if (proxyRoute != null && proxyRoute.resolve(host).toSet() != pins)
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
         val pool = ConnectionPool(0, 1, TimeUnit.SECONDS)
         val client = base.newBuilder()
             .connectionPool(pool)
@@ -207,13 +222,13 @@ internal class PinnedTorrentLinkTransport(
                     throw UnknownHostException("Unexpected source host")
                 pins.toList()
             })
-            .socketFactory(PinnedTorrentSocketFactory(pins, url.port) { address ->
+            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute) { address ->
                 requireCurrent()
                 beforeConnect(address)
                 requireCurrent()
             })
             .apply {
-                if (current != null) addNetworkInterceptor { chain ->
+                if (current != null || routeLease != null) addNetworkInterceptor { chain ->
                     requireCurrent()
                     chain.proceed(chain.request())
                 }
@@ -272,6 +287,7 @@ internal class PinnedTorrentLinkTransport(
 internal class PinnedTorrentSocketFactory(
     addresses: Set<InetAddress>,
     private val expectedPort: Int,
+    private val route: WebProxyRoute? = null,
     private val beforeConnect: (InetSocketAddress) -> Unit = {}
 ) : SocketFactory() {
     private val pins = addresses.toSet()
@@ -285,7 +301,12 @@ internal class PinnedTorrentSocketFactory(
                 peer !in pins || !TorrentLinkAddressPolicy.allowed(peer))
                 throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
             beforeConnect(target)
-            super.connect(target, timeout)
+            val proxy = route
+            if (proxy == null) super.connect(target, timeout)
+            else {
+                super.connect(proxy.endpoint, timeout)
+                proxy.establish(this, target, timeout)
+            }
         }
         override fun connect(endpoint: SocketAddress?) = connect(endpoint, 0)
     }

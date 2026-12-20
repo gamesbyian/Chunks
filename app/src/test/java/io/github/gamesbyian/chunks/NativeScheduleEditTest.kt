@@ -110,8 +110,10 @@ class NativeScheduleEditTest {
 
     @Test fun turningTheScheduleOnIsReviewedWithItsWindowAndSentOnce() {
         val daemon = Daemon(NativeSchedule(false, 540, 1020, NativeSchedule.Days.Weekdays))
+        var refreshes = 0
+        val editor = ClientScheduleEditor(daemon, 2, 0)
         rule.setContent {
-            ChunksTheme { NativeScheduleSettings("Studio", "Transmission", ClientScheduleEditor(daemon, 2, 0)) { daemon.nativeSchedule() } }
+            ChunksTheme { NativeScheduleSettings("Studio", "Transmission", editor, refreshBandwidth = { refreshes++ }) { daemon.nativeSchedule() } }
         }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · off")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Alternative limits from 09:00 to 17:00 on weekdays (in the client's time zone)").assertExists()
@@ -122,6 +124,9 @@ class NativeScheduleEditTest {
         rule.onNodeWithText("Apply change").performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · on")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(true), daemon.writes)
+        assertEquals(1, refreshes)
+        rule.onNodeWithText("Refresh speed schedule").performClick()
+        assertEquals(2, refreshes)
     }
 
     @Test fun aStartTimeChangeIsReviewedInTheClientTimeZoneAndSentOnce() {

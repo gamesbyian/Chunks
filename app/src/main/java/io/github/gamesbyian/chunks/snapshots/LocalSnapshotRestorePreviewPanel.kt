@@ -695,9 +695,11 @@ internal fun SnapshotRestorePreviewPanel(
                     }
                     if (remoteBatchStoppedRestore != null &&
                         remoteDefinitionAccountLabel != null &&
-                        remoteMissingOriginals.size in 2..32) {
-                        OutlinedButton(
-                            onClick = {
+                        remoteMissingOriginals.size >= 2) {
+                        val originals = remoteMissingOriginals.map { it.infoHashV1 to it.originalName }
+                        androidx.compose.runtime.key(verifiedSource, comparedGeneration, remoteBatchStoppedRestore) {
+                            RemoteRestoreSelection(originals, targetReady && !reading && !remoteBatchBusy &&
+                                !remoteDefinitionBusy && remoteBatchDraft == null) { selectedHashes ->
                                 val source = verifiedSource
                                 val frozen = comparedHashes
                                 val generation = comparedGeneration
@@ -708,13 +710,13 @@ internal fun SnapshotRestorePreviewPanel(
                                     latestGeneration == generation) {
                                     remoteBatchDraft = null
                                     remoteBatchBusy = true
-                                    remoteBatchNotice = "Preflighting every original, " +
+                                    remoteBatchNotice = "Preflighting each selected original, " +
                                         "the remote roster and all previous Add journals…"
                                     scope.launch {
                                         try {
                                             val draft = remoteBatchStoppedRestore.prepare(
                                                 source,
-                                                remoteMissingOriginals.map { it.infoHashV1 },
+                                                selectedHashes,
                                                 frozen, selectedPlace = selected)
                                             if (verifiedSource === source && result === preview &&
                                                 latestReady && latestHashes == frozen &&
@@ -738,19 +740,8 @@ internal fun SnapshotRestorePreviewPanel(
                                         }
                                     }
                                 }
-                            },
-                            enabled = targetReady && !reading && !remoteBatchBusy &&
-                                !remoteDefinitionBusy,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        ) {
-                            Text("Review ${remoteMissingOriginals.size} stopped remote restores")
+                            }
                         }
-                    } else if (remoteBatchStoppedRestore != null &&
-                        remoteMissingOriginals.size > 32) {
-                        Text("Stopped remote group restore is limited to 32 verified " +
-                            "definitions per confirmation. Restore individual originals " +
-                            "or compare a smaller snapshot.",
-                            style = MaterialTheme.typography.bodySmall)
                     }
                     if (onReviewBatchRestore != null && batchReady.size >= 2) {
                         OutlinedButton(

@@ -58,9 +58,10 @@ internal object AddRouting {
         protocolProfiles: List<CombinedReadOnlyProtocolProfile>,
         protocolSessions: Map<String, ClientSessionInfo>,
         magnetSource: Boolean,
-        startNow: Boolean
+        startNow: Boolean,
+        localPlaceKnown: Boolean = false
     ): List<SmartRoutingAddSuggestion.Candidate> = buildList {
-        add(SmartRoutingAddSuggestion.Candidate(EnvironmentSnapshots.LOCAL.value, "Local", true, true, true))
+        add(SmartRoutingAddSuggestion.Candidate(EnvironmentSnapshots.LOCAL.value, "This device", true, true, localPlaceKnown))
         val writable = protocolProfiles.filter { it.operations != null }
         val roster = listOfNotNull(connectedRTorrentId) + writable.map { it.id }
         connectedRTorrentId?.let {

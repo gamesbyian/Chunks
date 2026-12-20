@@ -338,10 +338,11 @@ internal fun RemoteFilesOnThisDevice(
             val canReview = binding != null && copyOwner != null
             if (binding != null && selected != null && copyOwner != null && selected in found) {
                 val (rule, directory) = binding
-                MappedMediaReview(selected, copyOwner, { reviewing = null }) { allowed ->
-                    RemotePathMapper.inspectionSnapshot(rule, directory, treeFactory(context, rule.treeUri), selected) {
-                        allowed() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-                    }
+                MappedMediaReview(selected, copyOwner, { reviewing = null }) { ranges, allowed ->
+                    fun access() = allowed() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                    val tree = treeFactory(context, rule.treeUri)
+                    if (ranges) RemotePathMapper.inspectionRanges(rule, directory, tree, selected, ::access)
+                    else RemotePathMapper.inspectionSnapshot(rule, directory, tree, selected, ::access)
                 }
             }
             val openScope = rememberCoroutineScope()
@@ -511,6 +512,11 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
                 Text("Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { checkMember(file) }, modifier = button) { Text("Verify all bytes of ${file.path}") }
+            }
+            if (inspect != null && file.pieceRanges != null) {
+                OutlinedButton(modifier = button, onClick = { inspect(file) }) {
+                    Text("Review media by piece · ${file.path}")
+                }
             }
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)

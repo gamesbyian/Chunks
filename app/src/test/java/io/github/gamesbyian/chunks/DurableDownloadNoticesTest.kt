@@ -1,0 +1,89 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import org.junit.Assert.*
+import org.junit.Test
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
+class DurableDownloadNoticesTest {
+    private val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val store = DurableDownloadNotices
+    private val downloading = LocalTransferStatus(
+        infoHash = "a".repeat(40), name = "Fixture", state = LocalTransferState.DOWNLOADING,
+        stopped = false, progressPpm = 100_000, wantedBytes = 100, doneBytes = 10,
+        payloadDownloadedBytes = 10, payloadUploadedBytes = 0, peers = 1, savePath = "/fixture",
+        error = null, nativeReviewToken = "native-generation"
+    )
+    private val complete = downloading.copy(
+        state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000
+    )
+
+    private fun enable() {
+        val selection = LocalCompletionTemplates.Selection(LocalCompletionWatches.key(downloading), 100, listOf(0))
+        val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
+            LocalCompletionWatches.Rule.DEFAULT, selection)).single()
+        val evidence = LocalCompletionObservation(downloading, listOf(0), false)
+        assertFalse(store.enable(context, template, evidence) { false })
+        assertTrue(store.enable(context, template, evidence) { true })
+        assertFalse(store.enable(context, template, evidence) { true })
+    }
+
+    @Test fun exactSelectionAcrossRestartClaimsBeforeDispatchAndNeverReplaysUncertainNotice() {
+        enable()
+        val restored = complete.copy(nativeReviewToken = "after-restart")
+        fun checkEvent(row: LocalTransferStatus) {
+            store.observe(context, listOf(row), { true }, { LocalCompletionObservation(row, listOf(0), true) },
+                { error("Wrong event") }) { _, _ ->
+                assertEquals(DurableDownloadNotices.State.CLAIMED, store.read(context)!!.single().state)
+                throw IllegalStateException("Lost post response")
+            }
+        }
+        checkEvent(restored.copy(savePath = "/another"))
+        assertEquals(DurableDownloadNotices.State.WAITING, store.read(context)!!.single().state)
+        assertThrows(IllegalStateException::class.java) { checkEvent(restored) }
+        checkEvent(restored)
+        assertEquals(DurableDownloadNotices.State.CLAIMED, store.read(context)!!.single().state)
+    }
+
+    @Test fun cancelledDuringNativeReadCannotPost() {
+        enable()
+        store.observe(context, listOf(complete), { true }, {
+            assertTrue(store.remove(context, store.read(context)!!.single()))
+            LocalCompletionObservation(complete, listOf(0), true)
+        }, { null }) { _, _ -> error("Revoked") }
+        assertTrue(store.read(context)!!.isEmpty())
+    }
+
+    @Test fun pausedRuleRequiresFreshRunningEvidenceAndRejectsStaleCallbacks() {
+        enable()
+        val original = store.read(context)!!.single()
+        assertTrue(store.pause(context, original))
+        val paused = store.read(context)!!.single()
+        assertEquals(DurableDownloadNotices.State.PAUSED, paused.state)
+        store.observe(context, listOf(complete), { true }, { error("Paused") }, { null }) { _, _ -> error("Paused") }
+        val current = LocalCompletionObservation(downloading.copy(nativeReviewToken = "after"), listOf(0), false)
+        assertFalse(store.resume(context, paused, LocalCompletionObservation(complete, listOf(0), true)) { true })
+        assertFalse(store.resume(context, paused, LocalCompletionObservation(downloading, listOf(1), false)) { true })
+        assertFalse(store.resume(context, paused, current) { false })
+        assertTrue(store.resume(context, paused, current) { true })
+        assertFalse(store.pause(context, original))
+        assertFalse(store.resume(context, paused, current) { true })
+        var count = 0
+        repeat(2) {
+            store.observe(context, listOf(complete), { true }, {
+                LocalCompletionObservation(complete, listOf(0), true)
+            }, { null }) { _, _ -> count++; true }
+        }
+        assertEquals(1, count)
+    }
+
+    @Test fun changedFilesCannotPost() {
+        enable()
+        store.observe(context, listOf(complete), { true }, {
+            LocalCompletionObservation(complete, listOf(1), true)
+        }, { null }) { _, _ -> error("Wrong selection") }
+        assertEquals(DurableDownloadNotices.State.CHANGED, store.read(context)!!.single().state)
+    }
+}

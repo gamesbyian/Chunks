@@ -15,6 +15,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class Aria2QueueRpcTest {
+    @Test fun placementUsesTheOriginalUnfilteredQueueInBothDirections() {
+        for (size in 2..18) for (from in 1..size) for (anchor in 1..size) for (after in listOf(false, true)) {
+            val before = (1..size).toList()
+            val target = io.github.gamesbyian.chunks.relativeQueueRank(from, anchor, size, after)
+            if (from == anchor) {
+                assertEquals(null, target)
+                continue
+            }
+            val expected = before.filterNot { it == from }.flatMap {
+                when {
+                    it != anchor -> listOf(it)
+                    after -> listOf(anchor, from)
+                    else -> listOf(from, anchor)
+                }
+            }
+            assertEquals(if (expected == before) null else expected.indexOf(from) + 1, target)
+        }
+        assertEquals(null, io.github.gamesbyian.chunks.relativeQueueRank(1, 9, 8, true))
+    }
+
     @Test fun checkedAdjacentMoveKeepsTheHeldOtherDownloadInTheCompleteOrder() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()

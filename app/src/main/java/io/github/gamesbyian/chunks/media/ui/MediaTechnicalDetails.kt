@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ChunksColors
@@ -386,17 +387,31 @@ private fun VideoPreviewSection(fileName: String, durationMs: Long?, open: () ->
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<Float?>(null) }
+    val length = durationMs?.takeIf { it in 1..(Long.MAX_VALUE / 1000) }
+    val requested = length?.let { ms -> progress?.let { (it.toDouble() * (ms - 1)).toLong().coerceIn(0, ms - 1) } }
     val shown = preview
     if (shown != null && readAllowed()) {
         val image = remember(shown) { shown.frame.asImageBitmap() }
         val at = formatChapterTime(shown.atMs)
-        androidx.compose.foundation.Image(image, contentDescription = "Preview frame from $fileName at $at",
+        androidx.compose.foundation.Image(image, contentDescription = "Preview frame from $fileName near $at",
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(8.dp)))
-        Text("Frame at $at, decoded on this device from ${formatPreviewBytes(shown.bytesRead)} of the file. " +
+        Text("Frame at the nearest available keyframe to $at, decoded on this device from ${formatPreviewBytes(shown.bytesRead)} of the file. " +
             "A preview only; it does not prove the file is complete or intact.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-        return
+        if (length == null) return
+    }
+    if (length != null) {
+        val position = requested?.let { formatChapterTime(it) } ?: "Automatic"
+        Text("Preview time · $position / ${formatChapterTime(length)}")
+        androidx.compose.material3.Slider(value = progress ?: 0.1f, onValueChange = { progress = it },
+            enabled = !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                contentDescription = "Choose preview time"
+                stateDescription = position
+            })
+        if (progress != null) OutlinedButton(onClick = { progress = null }, enabled = !running,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Use automatic preview time") }
     }
     if (running) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Decoding preview" }, strokeWidth = 2.dp)
@@ -409,18 +424,19 @@ private fun VideoPreviewSection(fileName: String, durationMs: Long?, open: () ->
         OutlinedButton(onClick = {
             if (!readAllowed()) return@OutlinedButton
             running = true
+            preview = null
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()[Job]
                     val allowed = { job?.isActive != false && readAllowed() }
                     val source = try { open() } catch (_: IOException) { null } catch (_: SecurityException) { null }
-                    source?.let { io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(it, durationMs, allowed, grabber) }
+                    source?.let { io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(it, durationMs, allowed, grabber, requested) }
                 }
                 preview = result?.takeIf { readAllowed() }
                 failed = result == null
                 running = false
             }
-        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (failed) "Try preview again" else "Generate preview") }
+        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (requested != null) "Preview near ${formatChapterTime(requested)}" else if (failed) "Try preview again" else "Generate preview") }
     }
 }
 

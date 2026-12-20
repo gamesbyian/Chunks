@@ -160,6 +160,17 @@ internal fun SmartRoutingSettingsScreen(
                     }
                     Switch(checked = policy.autoSelect, onCheckedChange = null)
                 }
+                if (policy.enabled) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = policy.leaveInPlace, enabled = !saving, role = Role.Switch,
+                    onValueChange = { on -> save { it.copy(leaveInPlace = on) } }
+                ), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Leave existing jobs where they are")
+                        Text("Skip Move suggestions when metadata arrives. You can still move a job manually.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = policy.leaveInPlace, onCheckedChange = null)
+                }
                 val labels = targets.associate { it.environmentId to it.label }
                 if (policy.rules.isEmpty()) Text("No rules yet.",
                     style = MaterialTheme.typography.bodySmall)

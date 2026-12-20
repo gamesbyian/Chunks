@@ -578,10 +578,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
   "kind": "broad-catch",
-  "fingerprint": "743415337f761b69bdfea8a5",
+  "fingerprint": "08962a3a4918a22b36a47909",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "Cancellation is caught first and rethrown. Before the dispatch guard admits the exact source and filter, withdraw only an unsent claim. After admission retain uncertainty for read-only reconciliation."
+  "reason": "Cancellation is caught first and rethrown. Before the dispatch guard admits the exact source, filter and requested Start consent, withdraw only an unsent claim. After admission retain uncertainty for read-only reconciliation."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt",

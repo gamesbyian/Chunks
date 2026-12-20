@@ -193,7 +193,7 @@ internal fun ConnectionScreen(
     onChosenBackend: (RemoteBackendKind) -> Unit = {},
     delugeDaemonHostId: String = "",
     onDelugeDaemonHostId: (String) -> Unit = {},
-    onConnectReadOnlyBackend: () -> Unit = {},
+    onConnectReadOnlyBackend: ((List<String>) -> Unit) -> Unit = {},
     readOnlyBackendError: String? = null,
     readOnlySavedProfiles: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
     connectedTransientProtocolProfile: CombinedReadOnlyProtocolProfile? = null,
@@ -218,11 +218,19 @@ internal fun ConnectionScreen(
     // only when exactly one is registered, and otherwise asks for the ID.
     val canSubmitConnection = endpoint.isNotBlank() && (isRTorrentForm || password.isNotEmpty()) &&
         (isRTorrentForm || chosenBackend != RemoteBackendKind.BIGLYBT || username.isNotBlank())
+    val daemonChoices = remember(chosenBackend, endpoint, password, delugeDaemonHostId,
+        io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision,
+        io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
+        mutableStateOf(emptyList<String>())
+    }
     val submitConnect: () -> Unit = {
         connectKeyboard?.hide()
         connectFocus.clearFocus()
         if (!loading && validName && connectedSessionName == null && canSubmitConnection) {
-            if (isRTorrentForm) onConnect(false) else onConnectReadOnlyBackend()
+            daemonChoices.value = emptyList()
+            if (isRTorrentForm) onConnect(false) else onConnectReadOnlyBackend { ids ->
+                if (needsDaemonId) daemonChoices.value = ids
+            }
         }
     }
     var pendingForget by remember { mutableStateOf<String?>(null) }
@@ -274,6 +282,14 @@ internal fun ConnectionScreen(
         pendingForget = null
     }
     androidx.activity.compose.BackHandler(!rosterVisible) { returnToRoster() }
+    if (showNewConnectionForm && needsDaemonId && !loading && daemonChoices.value.isNotEmpty()) {
+        DelugeDaemonChoice(daemonChoices.value, { daemonChoices.value = emptyList() }) { selected ->
+            if (selected in daemonChoices.value) {
+                daemonChoices.value = emptyList()
+                onDelugeDaemonHostId(selected)
+            }
+        }
+    }
     LaunchedEffect(connectedSessionName, readOnlyConnectedProfileId) {
         if (!loginRequested && (connectedSessionName != null || readOnlyConnectedProfileId != null)) {
             showNewConnectionForm = false
@@ -510,6 +526,8 @@ internal fun ConnectionScreen(
                             }) {
                         Text(if (currentServerToolsOpen) "Hide current remote client tools" else "Current remote client tools")
                     }
+                    if (connectedSessionVerified && connectedProfileId != null)
+                        ServerToolsEntry(connectedProfileId, connectedSessionName.orEmpty())
                     if (currentServerToolsOpen) {
                         Text("rTorrent " + connectedVersion + " · selected view " + connectedRequestedView,
                             style = MaterialTheme.typography.bodySmall)
@@ -662,6 +680,7 @@ internal fun ConnectionScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(transientProtocol.label, style = MaterialTheme.typography.titleMedium)
                     Text("Connected without saving this login.", style = MaterialTheme.typography.bodySmall)
+                    ServerToolsEntry(transientProtocol.id, transientProtocol.label)
                     ProtocolBandwidthSettingsEntry(transientProtocol,
                         initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == transientProtocol.id)
                 }
@@ -673,6 +692,8 @@ internal fun ConnectionScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
                     protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
+                    if (profile.id == readOnlyConnectedProfileId && pendingForget != profile.id)
+                        ServerToolsEntry(profile.id, profile.label)
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }

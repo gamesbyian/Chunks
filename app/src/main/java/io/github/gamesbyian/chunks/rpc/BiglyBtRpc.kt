@@ -700,18 +700,17 @@ internal class BiglyBtRpc(
             val wanted = selection.opt("wanted") as? Boolean
                 ?: throw IOException("BiglyBT file selection was unavailable")
             unaccounted -= size
-            val band = if (!priorities) null else {
-                val level = selection.exactFileInteger("priority")
-                if (row.getJSONArray("wanted").opt(index) != wanted || level == null ||
-                    exactWireInteger(row.getJSONArray("priorities").opt(index)) != level)
-                    throw IOException("Inconsistent BiglyBT file priority")
-                when (level) {
-                    -1L -> ClientFilePriority.LOW
-                    0L -> ClientFilePriority.NORMAL
-                    1L -> ClientFilePriority.HIGH
-                    else -> throw IOException("Unknown BiglyBT file priority")
-                }.takeIf { wanted } ?: ClientFilePriority.SKIP
+            val level = selection.exactFileInteger("priority")
+            if (priorities && (row.getJSONArray("wanted").opt(index) != wanted || level == null ||
+                    exactWireInteger(row.getJSONArray("priorities").opt(index)) != level))
+                throw IOException("Inconsistent BiglyBT file priority")
+            val reported = when (level) {
+                -1L -> ClientFilePriority.LOW
+                0L -> ClientFilePriority.NORMAL
+                1L -> ClientFilePriority.HIGH
+                else -> if (priorities) throw IOException("Unknown BiglyBT file priority") else null
             }
+            val band = if (!wanted && priorities) ClientFilePriority.SKIP else reported.takeIf { wanted }
             FileFact(path, size, completed, wanted, band)
         }
         if (unaccounted != 0L) throw IOException("BiglyBT file sizes did not account for the torrent")

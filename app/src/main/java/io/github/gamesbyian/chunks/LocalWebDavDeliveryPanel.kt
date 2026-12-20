@@ -48,20 +48,20 @@ internal fun LocalWebDavDeliveryEntry(
     createDelivery: () -> WebDavDelivery = { WebDavDelivery() }
 ) {
     val revision = TransferPrivacyPolicyStore.revision
-    if (sftpQualified) LocalSftpEntry(transfer, engine, enabled, revision)
+    LocalSftpEntry(transfer, engine, enabled, revision)
     var open by remember(transfer.infoHash, transfer.nativeReviewToken, revision) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Deliver to WebDAV…")
     }
     if (open) {
         val delivery = remember { createDelivery() }
-        LocalWebDavDeliveryDialog(transfer, engine, revision, delivery) { open = false }
+        LocalWebDavDeliveryDialog(transfer, engine, revision, delivery, enabled) { open = false }
     }
 }
 
 @Composable
 private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                                     privacyRevision: Int, delivery: WebDavDelivery, close: () -> Unit) {
+                                     privacyRevision: Int, delivery: WebDavDelivery, enabled: Boolean, close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -148,6 +148,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                 }, {
                     startCurrent() && choices === available && engine() === available.first.first().engine && review == null
+                }, selectionEnabled = enabled, delivered = { id, result ->
+                    sessionResults = sessionResults + (id to result)
                 }) { member ->
                     if (review == null && choices === available && startCurrent() && member in available.first) {
                         lastMember = member
@@ -207,6 +209,9 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                 }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to folder") }
                 Text("${source.memberPath} · ${source.size} bytes")
+                DeliverySelection(listOf(source), enabled && !busy) {
+                    startCurrent() && !busy && engine() === source.engine && review?.first === source
+                }
                 source.transfer.verifiedV2Identity?.let { id ->
                     Text("V2 · ${id.v2}")
                     id.v1?.let { Text("V1 · $it") }

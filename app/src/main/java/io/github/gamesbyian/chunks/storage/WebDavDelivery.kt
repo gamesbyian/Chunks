@@ -5,6 +5,7 @@ import android.util.Xml
 import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.ByteArrayOutputStream
@@ -46,13 +47,25 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
 }
 
 internal class WebDavDelivery(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
 ) {
     class ReviewedPlace internal constructor(internal val place: WebDavPlace, internal val owner: WebDavDelivery)
 
     fun inspect(place: WebDavPlace, current: () -> Boolean): ReviewedPlace {
-        transport.inspectDavCollection(place.collection, addresses(place.collection, current), TIMEOUT, place.authorization, current).use {
+        inspectProperties(place, false, current)
+        return ReviewedPlace(place, this)
+    }
+
+    data class Quota(val used: Long?, val available: Long?)
+
+    fun quota(place: WebDavPlace, current: () -> Boolean): Quota = inspectProperties(place, true, current)
+
+    private fun inspectProperties(place: WebDavPlace, quota: Boolean, current: () -> Boolean): Quota {
+        val pinned = addresses(place.collection, current)
+        val hop = if (quota) transport.inspectDavQuota(place.collection, pinned, TIMEOUT, place.authorization, current)
+            else transport.inspectDavCollection(place.collection, pinned, TIMEOUT, place.authorization, current)
+        hop.use {
             if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException("WebDAV collection inspection was refused")
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(4 * 1024)
@@ -65,10 +78,9 @@ internal class WebDavDelivery(
                     bytes.write(buffer, 0, count)
                 }
             }
-            if (!current() || !matchesCollection(place.collection, bytes.toByteArray()))
-                throw IOException("The reviewed WebDAV collection could not be confirmed")
+            return collectionProperties(place.collection, bytes.toByteArray())?.takeIf { current() }
+                ?: throw IOException("The reviewed WebDAV collection could not be confirmed")
         }
-        return ReviewedPlace(place, this)
     }
 
     /** A strong validator from a newly created object is required before independent readback. */
@@ -162,7 +174,16 @@ internal class WebDavDelivery(
                 it.substring(1, it.length - 1).all { char -> char in '!'..'~' && char != '"' }
         }
 
-        internal fun matchesCollection(uri: URI, xml: ByteArray): Boolean = runCatching {
+        internal fun matchesCollection(uri: URI, xml: ByteArray): Boolean = collectionProperties(uri, xml) != null
+
+        internal fun collectionProperties(uri: URI, xml: ByteArray): Quota? = runCatching {
+            val used = "quota-used-bytes"
+            val available = "quota-available-bytes"
+            val values = mutableMapOf<String, Long?>()
+            val pending = mutableMapOf<String, Long?>()
+            fun record(target: MutableMap<String, Long?>, name: String, value: Long?) {
+                target[name] = if (name in target) null else value
+            }
             val parser = Xml.newPullParser().apply {
                 setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
                 setInput(xml.inputStream(), null)
@@ -179,31 +200,41 @@ internal class WebDavDelivery(
             while (true) {
                 when (parser.nextToken()) {
                     XmlPullParser.END_DOCUMENT -> break
-                    XmlPullParser.DOCDECL, XmlPullParser.ENTITY_REF -> return@runCatching false
+                    XmlPullParser.DOCDECL, XmlPullParser.ENTITY_REF -> return@runCatching null
                     XmlPullParser.START_TAG -> {
+                        if (path == property + listOf("prop", used) || path == property + listOf("prop", available))
+                            pending[path.last()] = null
                         path += if (parser.namespace == "DAV:") parser.name else ""
                         text.clear()
                         if (path == response) count++
-                        if (path == property) { propertyOk = false; collectionProperty = false }
+                        if (path == property) { pending.clear(); propertyOk = false; collectionProperty = false }
                         if (path == property + listOf("prop", "resourcetype", "collection")) collectionProperty = true
                     }
                     XmlPullParser.TEXT, XmlPullParser.CDSECT -> text.append(parser.text.orEmpty())
                     XmlPullParser.END_TAG -> {
                         when (path.toList()) {
                             response + "href" -> {
-                                if (href != null) return@runCatching false
+                                if (href != null) return@runCatching null
                                 href = uri.resolve(text.toString().trim())
                             }
                             property + "status" -> propertyOk = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
-                            property -> if (propertyOk && collectionProperty) collection = true
+                            property + listOf("prop", used), property + listOf("prop", available) -> {
+                                val digits = text.toString().trim()
+                                record(pending, path.last(), digits.takeIf { it.all { c -> c in '0'..'9' } }?.toLongOrNull())
+                            }
+                            property -> if (propertyOk) {
+                                if (collectionProperty) collection = true
+                                pending.forEach { (name, value) -> record(values, name, value) }
+                            }
                         }
                         path.removeAt(path.lastIndex)
                         text.clear()
                     }
                 }
             }
-            count == 1 && collection && href?.let { matchingCollection(uri, it) } == true
-        }.getOrDefault(false)
+            if (count == 1 && collection && href?.let { matchingCollection(uri, it) } == true)
+                Quota(values[used], values[available]) else null
+        }.getOrNull()
 
         private fun matchingCollection(expected: URI, actual: URI): Boolean =
             actual.scheme == expected.scheme && actual.host.equals(expected.host, ignoreCase = true) &&

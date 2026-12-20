@@ -25,6 +25,7 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotSelection
+import io.github.gamesbyian.chunks.snapshots.RemoteRestoreSelection
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import org.junit.Assert.*
@@ -227,6 +228,35 @@ class PortableNativeSettingsUiTest {
         rule.onNodeWithText("Compare loaded ${downloads.title} section").assertDoesNotExist()
     }
 
+
+    @Test fun oversizedRestoreStartsEmptyAndReviewsOnlyChosenHashesAcrossFilters() {
+        val items = (1..33).map { it.toString(16).padStart(40, '0') to "Same" }
+        val rows = mutableStateOf(items)
+        val reviews = mutableListOf<List<String>>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                RemoteRestoreSelection(rows.value, true) { reviews.add(it) }
+            }
+        } }
+        fun choose(index: Int) {
+            val hash = items[index].first
+            rule.onNodeWithText("Find a transfer by name or hash").performScrollTo().performTextReplacement(hash)
+            rule.onNodeWithText("Same · $hash").performScrollTo().performClick()
+        }
+        val review = "Review 2 stopped remote restores"
+        choose(32)
+        rule.onNodeWithText(review).assertDoesNotExist()
+        choose(1)
+        assertTrue(reviews.isEmpty())
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        assertEquals(listOf(listOf(items[32].first, items[1].first)), reviews)
+        rule.runOnIdle { rows.value = items.take(3) }
+        rule.onNodeWithText(review).assertDoesNotExist()
+        rule.onNodeWithText("Choose definitions to restore").performScrollTo().performClick()
+        rule.onNodeWithText("Same · " + items[0].first).performScrollTo().performClick()
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        assertEquals(items.slice(1..2).map { it.first }, reviews.last())
+    }
 
     @Test fun sameNameSnapshotSelectionsStayExactAcrossPagesAndSearch() {
         val rows = ('1'..'9').map { letter ->

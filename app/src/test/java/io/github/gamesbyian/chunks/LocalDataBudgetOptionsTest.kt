@@ -38,6 +38,30 @@ class LocalDataBudgetOptionsTest {
     private val prefs get() = context.getSharedPreferences(LocalDataBudgetStore.PREFS, 0)
 
     @Before fun clean() { prefs.edit().clear().commit() }
+    @Test fun rollingWarningExpiresUtcDaysAndRetainsItsOwnBaselineAcrossReopen() {
+        val day = LocalRollingBudget.DAY
+        val start = Instant.parse("2026-12-31T23:59:00Z").toEpochMilli()
+        fun row(n: Long) = io.github.gamesbyian.chunks.engine.LocalTransferStatus("abc", "n",
+            io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING, false, 0, 100,
+            0, n, n, 0, "/x", null, nativeReviewToken = "generation")
+        val settings = LocalRollingBudget.Settings(enabled = true, metered = false)
+        LocalRollingBudget.save(context, settings.copy(enabled = false))
+        LocalRollingBudget.save(context, settings)
+        LocalRollingBudget.tick(context, listOf(row(90)), start)
+        LocalRollingBudget.tick(context, listOf(row(100)), start + 30_000)
+        LocalRollingBudget.tick(context, listOf(row(120)), start + 60_000)
+        val history = requireNotNull(LocalRollingBudget.read(context).second)
+        assertEquals(60L, history.total(start + 6 * day, 7))
+        assertEquals(40L, history.total(start + 7 * day, 7))
+        assertNull(history.total(start + 8 * day, 7))
+        assertNull(history.total(start, 7))
+        assertEquals(60L, history.total(start + 8 * day, 14))
+        LocalRollingBudget.save(context, settings.copy(metered = true))
+        assertNull(LocalRollingBudget.read(context).second)
+        assertFalse(LocalDataBudgetStore(context).read().settings.enabled)
+        LocalRollingBudget.save(context, settings.copy(enabled = false))
+    }
+
 
     private fun enabledLimitSwitch() = (hasTestTag("chunks.options.data_budget") and isEnabled()).also { ready ->
         rule.waitUntil(5_000) { rule.onAllNodes(ready).fetchSemanticsNodes().size == 1 }

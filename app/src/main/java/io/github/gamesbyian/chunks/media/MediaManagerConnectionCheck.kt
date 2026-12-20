@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.discovery.PinnedServiceHttp
+import io.github.gamesbyian.chunks.managerHttp
 import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
@@ -48,7 +48,7 @@ internal sealed interface MediaManagerCheckResult {
 }
 
 /** A foreground read of one explicitly selected response after rechecking the service and API key. */
-internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, private val http: ServiceHttp = PinnedServiceHttp()) {
+internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, private val http: ServiceHttp = managerHttp()) {
     suspend fun read(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = false)
 
     suspend fun readLibraryFolders(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = true)

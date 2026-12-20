@@ -111,6 +111,30 @@ class NativeBandwidthEditTest {
     }
 
     /** O037/O043: switching back to normal limits is reviewed, sent once and shown from a fresh read. */
+    @Test fun scheduleRefreshReplacesStaleModeAndRetiresOpenConfirmationWithoutWriting() {
+        val daemon = Daemon(initial)
+        val epoch = androidx.compose.runtime.mutableIntStateOf(0)
+        val editor = ClientBandwidthEditor(daemon, 2, 0)
+        val mode = ClientSpeedModeEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme {
+                NativeBandwidthSettings("Studio", "qBittorrent", null, editor, modeEditor = mode,
+                    scheduleRevision = epoch.intValue) { BandwidthReading.Configured(daemon.nativeBandwidth()) }
+            }
+        }
+        waitForText("Alternative limits inactive")
+        rule.onNodeWithTag("chunks.native_bandwidth.mode").performClick()
+        rule.onNodeWithTag("chunks.native_bandwidth.mode.apply").assertExists()
+        rule.runOnIdle {
+            daemon.value = initial.copy(alternate = initial.alternate!!.copy(enabled = true))
+            epoch.intValue++
+        }
+        waitForText("Alternative limits active")
+        rule.onNodeWithTag("chunks.native_bandwidth.mode.apply").assertDoesNotExist()
+        rule.onNodeWithTag("chunks.native_bandwidth.mode").assertTextEquals("Switch to normal limits now")
+        assertTrue(daemon.modeWrites.isEmpty() && daemon.writes.isEmpty())
+    }
+
     @Test fun switchingTheModeIsReviewedSentOnceAndExplained() {
         val daemon = Daemon(initial.copy(alternate = initial.alternate!!.copy(enabled = true)))
         render(daemon)
