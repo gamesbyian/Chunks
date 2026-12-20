@@ -27,6 +27,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -239,6 +240,28 @@ class ConnectionsScreenPresentationTest {
             block(remote, reads)
         } finally {
             fixture.stop(0)
+        }
+    }
+
+    @Test fun settingsAfterSignInRequireTheVerySameVerifiedSessionAndAnExplicitTap() {
+        withBandwidthFixture { remote, reads ->
+            val id = requireNotNull(io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+                .serverIdOfAliasScope(remote.addAccountScope())).value
+            assertTrue(currentRTorrentSettingsTarget(remote, id, true, null)?.remote === remote)
+            assertEquals(null, currentRTorrentSettingsTarget(remote, id, false, null))
+            assertEquals(null, currentRTorrentSettingsTarget(remote, "other", true, null))
+            assertEquals(null, currentRTorrentSettingsTarget(remote, id, true, "other"))
+            val public = RTorrentRemote(RemoteCredentials("http://127.0.0.1:9090/RPC2", "", ""))
+            assertEquals(null, currentRTorrentSettingsTarget(public, null, true, null))
+            render(connected = "Studio", remote = remote)
+            rule.onNodeWithText("Review client settings").assertExists()
+            assertEquals(0, reads.get())
+            rule.onNodeWithText("Review client settings").performScrollTo().performClick()
+            rule.waitUntil(15_000) {
+                rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, reads.get())
         }
     }
 

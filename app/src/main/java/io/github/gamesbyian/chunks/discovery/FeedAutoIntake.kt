@@ -203,7 +203,10 @@ internal object FeedAutoIntake {
         }
 
         fun settleObserved(record: Record, state: State, at: Long): Boolean = synchronized(LOCK) {
-            if (!record.state.open || journalOrNull()?.singleOrNull { it.key == record.key } != record) return false
+            if (record.state == State.PENDING) {
+                if (state != State.OBSERVED) return false
+            } else if (!record.state.open) return false
+            if (journalOrNull()?.singleOrNull { it.key == record.key } != record) return false
             settle(record.key, state, at)
         }
 
@@ -326,7 +329,17 @@ internal object FeedAutoIntake {
             val ticket = gate.begin() ?: return 0
             reconcile(profileId, ops) { ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed }
             var sent = 0
+            // Only receipts already pending before this pass can qualify. Never replay Add or Start.
             val full = store.fullHistories()
+            val dueFeeds = due.map { it.feedId }.toSet() - full
+            val passTime = clock()
+            val pending = store.journal().filter { it.profileId == profileId && it.feedId in dueFeeds &&
+                it.state == State.PENDING && it.atMillis in 1..passTime && passTime - it.atMillis in INTERVAL_MS..24 * INTERVAL_MS }
+            // Rotate across feeds so a permanently mismatched record cannot occupy the budget every hour.
+            val followUp = if (pending.isEmpty()) emptyList() else {
+                val first = (passTime / INTERVAL_MS % pending.size).toInt()
+                (pending.drop(first) + pending.take(first)).take(MAX_PER_CHECK)
+            }
             for (rule in due) {
                 if (rule.feedId in full) {
                     store.advance(rule, rule.copy(nextDueMillis = clock() + INTERVAL_MS))
@@ -348,6 +361,14 @@ internal object FeedAutoIntake {
                 val guard = sourceGuard(sub)
                 fun authorized() = guard() && active()
                 if (!authorized()) continue
+                val selected = followUp.filter { it.feedId == rule.feedId }
+                if (selected.isNotEmpty()) {
+                    reconcile(profileId, ops, selected) {
+                        authorized() && sources().singleOrNull { it.id == sub.id } == sub &&
+                            filterText in filters() && authorized()
+                    }
+                    if (!authorized()) continue
+                }
                 when (val result = fetch(sub, ticket, ::authorized)) {
                     FeedFetch.Stopped -> return sent
                     is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1,
@@ -450,9 +471,11 @@ internal object FeedAutoIntake {
         }
 
         /** An interrupted or lost Add is resolved only by reading the client. It is never sent again. */
-        private suspend fun reconcile(profileId: String, ops: ClientOperations, ownerCurrent: () -> Boolean) {
-            for (record in store.journal()) {
-                if (record.profileId != profileId || (record.state != State.SUBMITTING && record.state != State.UNCERTAIN)) continue
+        private suspend fun reconcile(profileId: String, ops: ClientOperations,
+                                      records: List<Record> = store.journal().filter { it.state.open },
+                                      ownerCurrent: () -> Boolean) {
+            for (record in records) {
+                if (record.profileId != profileId) continue
                 if (!ownerCurrent()) return
                 if (store.journalOrNull()?.singleOrNull { it.key == record.key } != record) continue
                 val observed = try {
@@ -470,7 +493,7 @@ internal object FeedAutoIntake {
                     observed.runState.started == record.started -> State.OBSERVED
                     else -> State.PENDING
                 }
-                store.settleObserved(record, next, clock())
+                if (next != record.state) store.settleObserved(record, next, clock())
             }
         }
     }
