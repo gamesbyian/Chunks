@@ -67,6 +67,9 @@ internal fun interface TorrentLinkTransport {
     fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                              authorization: String, current: () -> Boolean): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
+    fun inspectDavQuota(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                             authorization: String, current: () -> Boolean): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
     fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                         bytes: ByteArray, progress: (Long) -> Unit = {}, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -131,6 +134,13 @@ internal class PinnedTorrentLinkTransport(
                                       authorization: String, current: () -> Boolean): TorrentLinkHop =
         exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "Depth" to "0", "Accept" to "application/xml"), current = current) {
             method("PROPFIND", """<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"""
+                .toRequestBody("application/xml; charset=utf-8".toMediaType()))
+        }
+
+    override fun inspectDavQuota(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                      authorization: String, current: () -> Boolean): TorrentLinkHop =
+        exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "Depth" to "0", "Accept" to "application/xml"), current = current) {
+            method("PROPFIND", """<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:quota-used-bytes/><D:quota-available-bytes/></D:prop></D:propfind>"""
                 .toRequestBody("application/xml; charset=utf-8".toMediaType()))
         }
 

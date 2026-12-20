@@ -26,6 +26,42 @@ class WebDavDeliveryTest {
         <d:propstat><d:prop><d:resourcetype><d:collection /></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status>
         </d:propstat></d:response></d:multistatus>""".encodeToByteArray()
 
+    @Test fun quotaRequiresExactCollectionAndSuccessfulUnambiguousProperties() {
+        fun properties(xml: String, href: String = "/collection/") = WebDavDelivery.collectionProperties(uri,
+            collection(href).decodeToString().replace("</d:response>", "$xml</d:response>").encodeToByteArray())
+        fun property(name: String, bytes: String, status: Int = 200) =
+            "<d:propstat><d:prop><d:quota-$name-bytes>$bytes</d:quota-$name-bytes></d:prop>" +
+                "<d:status>HTTP/1.1 $status</d:status></d:propstat>"
+        val used = property("used", "4294967296")
+        val available = property("available", "0")
+        assertEquals(WebDavDelivery.Quota(4294967296L, 0L), properties(used + available))
+        assertNull(properties(used, "/other/"))
+        assertEquals(WebDavDelivery.Quota(null, 0L), properties(used + used + available))
+        assertEquals(WebDavDelivery.Quota(4294967296L, null), properties(used + property("available", "10", 403)))
+        for (bad in listOf("-1", "9223372036854775808", "<d:x/>3", "1.2"))
+            assertEquals(WebDavDelivery.Quota(null, null), properties(property("used", bad)))
+    }
+
+    @Test fun quotaUsesOnlyTheSeparateReadAndDiscardsRevokedResults() {
+        var active = true
+        var withdraw = false
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Unexpected GET")
+            override fun inspectDavQuota(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                         authorization: String, current: () -> Boolean): TorrentLinkHop {
+                assertEquals(this@WebDavDeliveryTest.uri, uri)
+                assertEquals(place.authorization, authorization)
+                assertEquals(listOf(ip), addresses)
+                if (withdraw) active = false
+                return hop(207, collection("/collection/"))
+            }
+        }
+        val delivery = WebDavDelivery({ listOf(ip) }, transport)
+        assertEquals(WebDavDelivery.Quota(null, null), delivery.quota(place) { active })
+        withdraw = true
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { delivery.quota(place) { active } }
+    }
+
     @Test fun onlyAnExactCollectionQualifiesAndNoCredentialCanBeEmbeddedInTheAddress() {
         assertTrue(WebDavDelivery.matchesCollection(uri, collection("/collection/")))
         assertFalse(WebDavDelivery.matchesCollection(uri, collection("https://different.example/collection/")))
