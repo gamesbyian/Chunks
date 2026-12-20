@@ -42,18 +42,36 @@ internal fun DeliveryChecksums(rows: List<Pending>, enabled: Boolean, current: (
     OutlinedButton(onClick = { clipboard.copy(text) }, enabled = enabled, modifier = button) {
         Text("Copy SHA256SUMS for this page")
     }
-    var supplied by remember(rows, foreground) { mutableStateOf("") }
+    var supplied by remember(rows, foreground, expanded) { mutableStateOf("") }
     OutlinedTextField(supplied, { supplied = it.take(LocalChecksumComparison.MAX_INPUT + 1) },
-        enabled = enabled, singleLine = true, label = { Text("Paste SHA-256 or one named checksum row") })
+        enabled = enabled, maxLines = 6, label = { Text("Paste SHA-256 or SHA256SUMS rows") })
+    val report = remember(rows, supplied) { compareSavedChecksums(rows, supplied) }
+    report.forEach { Text(it) }
+}
+
+internal fun compareSavedChecksums(rows: List<Pending>, supplied: String): List<String> {
+    if (supplied.isEmpty() || deliveryManifest(rows) == null) return emptyList()
+    if (supplied.length > LocalChecksumComparison.MAX_INPUT)
+        return listOf("Paste up to 4,096 characters. Nothing was compared.")
+    if (supplied.isBlank()) return emptyList()
     val input = supplied.removeSuffix("\n").removeSuffix("\r")
-    if (input.isBlank()) return
-    val comparisons = rows.map { it to LocalChecksumComparison.compare(Algorithm.SHA256, it.digest, input, it.name) }
-    when {
-        comparisons.any { it.second == State.INVALID } -> Text("Enter 64 hexadecimal digits or a single SHA256SUMS row.")
-        comparisons.all { it.second == State.WRONG_FILE } -> Text("That filename is not on this page.")
-        else -> comparisons.forEach { (row, state) ->
-            if (state == State.MATCHES) Text("Matches saved checksum · ${row.name}")
-            if (state == State.DIFFERS) Text("Differs from saved checksum · ${row.name}")
+    if (LocalChecksumComparison.validLine(input) && Regex("[a-fA-F0-9]{64}").matches(input.trim())) {
+        return rows.map { describeChecksum(it, input) }
+    }
+    val parsed = LocalChecksumManifest.parse(input, Algorithm.SHA256, emptyList())
+    if (parsed is LocalChecksumManifest.ReviewResult.Refused) return listOf(parsed.reason)
+    val entries = (parsed as LocalChecksumManifest.ReviewResult.Ready).plan.entries.associateBy { it.row.path }
+    val outside = entries.keys.count { name -> rows.none { it.name == name } }
+    return buildList {
+        if (outside > 0) add("Names outside this page · $outside")
+        rows.forEach { row ->
+            val digest = entries[row.name]?.row?.digest
+            add(if (digest == null) "No supplied checksum · ${row.name}" else describeChecksum(row, digest))
         }
     }
 }
+
+private fun describeChecksum(row: Pending, digest: String): String =
+    if (LocalChecksumComparison.compare(Algorithm.SHA256, row.digest, digest, row.name) == State.MATCHES)
+        "Matches saved checksum · ${row.name}"
+    else "Differs from saved checksum · ${row.name}"
