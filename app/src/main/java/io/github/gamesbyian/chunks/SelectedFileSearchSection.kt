@@ -127,6 +127,7 @@ private fun ScopedSelectedFileSearch(
                     filters.maximum.takeIf { it.isNotEmpty() }?.let { "up to $it bytes" },
                     filters.priority?.label(),
                     filters.progress?.label,
+                    if (filters.acrossJobs) "Same file name and size in multiple transfers" else null,
                     filters.owner?.let { key ->
                         val index = targets.indexOfFirst { it.key == key }
                         targets.getOrNull(index)?.let { "only ${index + 1} · ${it.clientLabel} · ${it.transferName}" }
@@ -215,6 +216,12 @@ private fun ScopedSelectedFileSearch(
                     Text("${label.clientLabel}: ${label.transferName}: ${coverageLabel(source.coverage)}",
                         style = MaterialTheme.typography.bodySmall)
                 }
+                val only = targets.singleOrNull()
+                only?.routeRow?.let { row ->
+                    FileRoutingReview(current, row, only.routeLabels) {
+                        result === current && latestView.value() && only.authorized()
+                    }
+                }
                 var order by remember(current.identity) { mutableStateOf(SelectedFileSearch.Order.SOURCE) }
                 if (current.matches.size > 1) FileResultOrder(order, query.isNotBlank()) {
                     order = it
@@ -230,6 +237,7 @@ private fun ScopedSelectedFileSearch(
                     return@Column
                 }
                 val displayedOrder = order
+                val displayedPage = page
                 key(current.identity, displayedOrder, page) {
                     var selecting by remember { mutableStateOf(false) }
                     val start = page * SelectedFileSearch.PAGE_SIZE
@@ -243,9 +251,21 @@ private fun ScopedSelectedFileSearch(
                             }
                         ) { Text(if (selecting) "Done selecting text" else "Select text") }
                     }
+                    if (selecting && matches.size > 1) {
+                        val owners = remember(matches) { matches.map { it.key }.distinct() }
+                        val paths = rememberInformationClipboard(matches, sensitive = true) {
+                            selecting && result === current && page == displayedPage && order == displayedOrder &&
+                                latestView.value() && owners.all { owner ->
+                                    latestTargets.value.singleOrNull { it.key == owner }?.authorized?.invoke() == true
+                                }
+                        }
+                        Text("One full path per line in the displayed order. The system clipboard may sync to other devices.")
+                        OutlinedButton({ paths.copy(matches.joinToString("\n") { it.path }) },
+                            Modifier.heightIn(min = 48.dp)) { Text("Copy ${matches.size} paths on this page") }
+                    }
                     matches.forEach { match ->
                         val stillCurrent = {
-                            result === current && order == displayedOrder && latestView.value() && latestTargets.value.any {
+                            result === current && page == displayedPage && order == displayedOrder && latestView.value() && latestTargets.value.any {
                                 it.key == match.key && it.authorized()
                             }
                         }
@@ -259,10 +279,10 @@ private fun ScopedSelectedFileSearch(
                     // Long localized labels must stay intact at narrow widths and large text.
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val cell = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = cell) {
+                        OutlinedButton(onClick = { if (result === current && page == displayedPage && page > 0) page-- }, enabled = page > 0, modifier = cell) {
                             Text("Previous files")
                         }
-                        OutlinedButton(onClick = { page++ }, enabled = page + 1 < current.pageCount, modifier = cell) {
+                        OutlinedButton(onClick = { if (result === current && page == displayedPage && page + 1 < current.pageCount) page++ }, enabled = page + 1 < current.pageCount, modifier = cell) {
                             Text("Next files")
                         }
                     }
@@ -390,10 +410,16 @@ private fun FileSearchFilters(
             for (index in -1 until targets.size) {
                 DropdownMenuItem(text = { Text(label(index)) }, onClick = {
                     owners = false
-                    change(filters.copy(owner = targets.getOrNull(index)?.key))
+                    change(filters.copy(owner = targets.getOrNull(index)?.key, acrossJobs = filters.acrossJobs && index == -1))
                 })
             }
         }
+    }
+    if (targets.size > 1 && filters.owner == null) {
+        androidx.compose.material3.FilterChip(filters.acrossJobs,
+            { change(filters.copy(acrossJobs = !filters.acrossJobs)) },
+            { Text("Same name and size in multiple transfers") }, enabled = enabled)
+        if (filters.acrossJobs) Text("Compare exact file names including case, ignoring folders. Only matches passing all filters count. Equal names and sizes cannot prove identical content or shared storage.")
     }
     OutlinedButton({ change(SelectedFileSearch.Filters()) }, control, enabled = enabled && filters.active) {
         Text("Clear file filters")

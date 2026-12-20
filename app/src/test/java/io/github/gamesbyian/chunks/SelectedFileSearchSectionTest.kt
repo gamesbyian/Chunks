@@ -169,6 +169,39 @@ class SelectedFileSearchSectionTest {
         assertEquals(1, opened)
     }
 
+    @Test fun displayedPathsCopyInOrderAndRequireEveryCurrentOwner() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        var second = true
+        val targets = listOf("雪/target", "file/target ").mapIndexed { i, name ->
+            val owner = UnifiedTransferKey.of(EnvironmentId("client-$i"), "c".repeat(40))
+            SelectedFileSearch.Target(owner, "Client $i", "Transfer", false,
+                read = { listOf(ClientFile(0, name, 42, null, ClientFilePriority.NORMAL)) },
+                authorized = { i == 0 || second })
+        }
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectedFileSearchSection(targets, "session", { true }) { error("Navigation") }
+                }
+            }
+        }
+        rule.onNodeWithText("Find files across selected transfers").performClick()
+        rule.onNodeWithTag("selected-file-search-query").performTextInput("target")
+        rule.onNodeWithText("Search selected files").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Select text").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Select text").performScrollTo().performClick()
+        rule.onNodeWithText("Copy 2 paths on this page").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals("雪/target\nfile/target ", clipboard.primaryClip!!.getItemAt(0).text.toString())
+            assertTrue(clipboard.primaryClipDescription!!.extras!!.getBoolean("android.content.extra.IS_SENSITIVE"))
+            clipboard.clearPrimaryClip()
+            second = false
+        }
+        rule.onNodeWithText("Copy 2 paths on this page").performClick()
+        rule.runOnIdle { assertNull(clipboard.primaryClip) }
+    }
+
     @Test fun sameTransferKeyOnReplacementOwnerNeverRetainsOrReplaysSearch() {
         val exact = UnifiedTransferKey.of(EnvironmentId("test-remote"), "c".repeat(40))
         val owner = mutableStateOf(1)

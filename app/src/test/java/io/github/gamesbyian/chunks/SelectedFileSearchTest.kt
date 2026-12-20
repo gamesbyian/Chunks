@@ -28,6 +28,24 @@ class SelectedFileSearchTest {
     private fun result(outcome: SelectedFileSearch.Outcome) =
         (outcome as SelectedFileSearch.Outcome.Observed).result
 
+    @Test fun sameNamesRequireTwoDistinctJobsAfterAllFiltersAndKeepEachOriginalIndex() = runBlocking {
+        val first = target("one", listOf(file(5, "A/x.mkv", 100), file(9, "B/x.mkv", 100),
+            file(1, "episode"), file(2, "episode"), file(3, "extra"), file(4, "Case")))
+        val second = target("two", listOf(file(7, "other\\x.mkv", 1), file(8, "extra").copy(sizeBytes = 99),
+            file(6, "case")))
+        val filter = SelectedFileSearch.Filters(acrossJobs = true)
+        val targets = listOf(first, second, target("pending", emptyList(), pending = true))
+        val report = result(SelectedFileSearch.scan("", targets, { true }, filters = filter))
+        assertEquals(listOf(5, 9, 7), report.matches.map { it.index })
+        assertTrue(report.hasCoverageGap)
+        assertEquals(300.toBigInteger(), report.matchedBytes)
+        assertTrue(result(SelectedFileSearch.scan("", targets, { true },
+            filters = filter.copy(progress = SelectedFileSearch.Progress.COMPLETE))).matches.isEmpty())
+        assertFalse(filter.copy(owner = first.key).valid)
+        assertEquals(SelectedFileSearch.Outcome.InvalidRequest,
+            SelectedFileSearch.scan("", listOf(first), { true }, filters = filter))
+    }
+
     @Test fun sortingUsesObservedRowsWithoutRequeryOrIndexChanges() = runBlocking {
         var reads = 0
         val first = target("first", emptyList()).copy(read = {

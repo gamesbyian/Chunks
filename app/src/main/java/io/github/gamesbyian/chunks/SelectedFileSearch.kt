@@ -36,7 +36,9 @@ internal object SelectedFileSearch {
         val read: (suspend () -> List<ClientFile>)?,
         /** Must check exact current session and authorization before and after each read. */
         val authorized: () -> Boolean,
-        val requiresDefinition: Boolean = false
+        val requiresDefinition: Boolean = false,
+        val routeRow: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
+        val routeLabels: Map<String, String> = emptyMap()
     )
 
     enum class Progress(val label: String) {
@@ -59,15 +61,16 @@ internal object SelectedFileSearch {
         val maximum: String = "",
         val priority: ClientFilePriority? = null,
         val owner: UnifiedTransferKey? = null,
-        val progress: Progress? = null
+        val progress: Progress? = null,
+        val acrossJobs: Boolean = false
     ) {
         private val lower = if (minimum.isEmpty()) 0L else minimum.toLongOrNull()
         private val upper = if (maximum.isEmpty()) Long.MAX_VALUE else maximum.toLongOrNull()
-        val valid = lower != null && upper != null && lower >= 0 && lower <= upper &&
+        val valid = (!acrossJobs || owner == null) && lower != null && upper != null && lower >= 0 && lower <= upper &&
             (minimum + maximum).all { it in '0'..'9' } && extension.length <= 64 &&
             extension.none { it.isWhitespace() || it.isISOControl() || it in "./\\" }
         val active get() = extension.isNotEmpty() || minimum.isNotEmpty() || maximum.isNotEmpty() ||
-            priority != null || owner != null || progress != null
+            priority != null || owner != null || progress != null || acrossJobs
 
         fun accepts(file: ClientFile): Boolean {
             if (!valid || file.sizeBytes !in requireNotNull(lower)..requireNotNull(upper) ||
@@ -157,7 +160,7 @@ internal object SelectedFileSearch {
             targets.size > MAX_TRANSFERS || targets.map { it.key }.distinct().size != targets.size
         ) return Outcome.InvalidRequest
         val scoped = targets.filter { filters.owner == null || it.key == filters.owner }
-        if (scoped.isEmpty()) return Outcome.InvalidRequest
+        if (scoped.isEmpty() || (filters.acrossJobs && scoped.size < 2)) return Outcome.InvalidRequest
         val matcher = query.takeIf { it.isNotEmpty() }?.let { LocalSearchQuery(it, LocalSearchQuery.Domain.FILES) }
         val matches = ArrayList<Match>()
         val sources = ArrayList<SourceResult>()
@@ -219,10 +222,31 @@ internal object SelectedFileSearch {
             progress(sources.size, scoped.size)
         }
         currentCoroutineContext().ensureActive()
-        val result = withContext(Dispatchers.Default) { Result(matches.toList(), sources.toList()) }
+        val result = withContext(Dispatchers.Default) {
+            Result(if (filters.acrossJobs) sharedNames(matches) else matches.toList(), sources.toList())
+        }
         // Also revoke on a previously read owner's generation change.
         if (!viewCurrent() || targets.any { it.read != null && !it.authorized() }) return Outcome.Revoked
         return Outcome.Observed(result)
+    }
+
+    /** Compare reported metadata only, after all other filters. Keep each original row for individual review. */
+    private suspend fun sharedNames(rows: List<Match>): List<Match> {
+        val context = currentCoroutineContext()
+        val seen = HashMap<String, MutableMap<Long, UnifiedTransferKey>>()
+        val shared = HashMap<String, MutableSet<Long>>()
+        fun leaf(row: Match) = row.path.substringAfterLast('/').substringAfterLast('\\')
+        for (row in rows) {
+            context.ensureActive()
+            val name = leaf(row)
+            if (name.isBlank() || name == "." || name == "..") continue
+            val previous = seen.getOrPut(name) { hashMapOf() }.putIfAbsent(row.sizeBytes, row.key)
+            if (previous != null && previous != row.key) shared.getOrPut(name) { hashSetOf() }.add(row.sizeBytes)
+        }
+        return rows.filter { row ->
+            context.ensureActive()
+            shared[leaf(row)]?.contains(row.sizeBytes) == true
+        }
     }
 
     private data class Inspected(

@@ -306,10 +306,10 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
                     }
                     if (checked is MediaManagerCheckResult.LibraryFolders && checked.rows.size > 8) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+                            OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text("Previous folders")
                             }
-                            OutlinedButton(onClick = { page++ }, enabled = first + 8 < checked.rows.size,
+                            OutlinedButton(onClick = { page = (page + 1).coerceAtMost(checked.rows.lastIndex / 8) }, enabled = first + 8 < checked.rows.size,
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Next folders") }
                         }
                     }

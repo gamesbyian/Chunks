@@ -301,9 +301,9 @@ internal fun ServerFinishInOrderPanel(
                     Text(if (matches.isEmpty()) "No matching files" else
                         "Showing ${page * 4 + 1}–${minOf(matches.size, page * 4 + 4)} of ${matches.size}")
                     if (matches.size > 4) Row(Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { page-- }, enabled = page > 0,
+                        OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
-                        OutlinedButton(onClick = { page++ }, enabled = page * 4 + 4 < matches.size,
+                        OutlinedButton(onClick = { page = (page + 1).coerceAtMost(matches.lastIndex / 4) }, enabled = page * 4 + 4 < matches.size,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
                     }
                 }
