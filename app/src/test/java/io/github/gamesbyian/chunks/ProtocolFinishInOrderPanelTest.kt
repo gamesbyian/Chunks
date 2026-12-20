@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
@@ -62,6 +63,36 @@ class ProtocolFinishInOrderPanelTest {
         }
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = Unit
         override suspend fun recheck(hash: String) = Unit
+    }
+
+    @Test fun categoryChoiceChangesOnlyFutureReviewsForThisAccount() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scope = "rtorrent-review-" + System.nanoTime()
+        val files = Episodes().files.map(ClientFinishInOrderPort::asPlannerFile)
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column(
+                    androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+                    ServerFinishInOrderPanel(hash, scope, files, false, "Fixture", { false }, true,
+                        step = { error("No priority changes") }, supportsCategoryAdds = true,
+                        onMutationStarted = { error("No remote writes") }, onSettled = {})
+                }
+            }
+        }
+        fun tap(text: String) {
+            rule.waitUntil(5000) { runCatching { rule.onNodeWithText(text).assertExists(); true }.getOrDefault(false) }
+            rule.onNodeWithText(text).performScrollTo().performClick()
+        }
+        rule.waitUntil(5000) {
+            runCatching { rule.onNodeWithText("Finish in Order…").assertIsEnabled(); true }.getOrDefault(false)
+        }
+        tap("Finish in Order…")
+        tap("TV episodes · Use general default")
+        tap("Tick for TV episodes")
+        val store = FinishInOrderStore(context, scope)
+        rule.waitUntil(5000) { store.forReview(FinishOrderCategory.EPISODES, false) }
+        assertEquals(null, store.get(hash))
+        assertEquals(false, FinishInOrderStore(context, scope + "2").forReview(FinishOrderCategory.EPISODES, false))
     }
 
     @Test fun pauseAndReorderRetainPinsAndNeverInvokeTheRemoteStep() {
