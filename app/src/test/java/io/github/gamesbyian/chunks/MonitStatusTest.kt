@@ -38,6 +38,27 @@ class MonitStatusTest {
             assertThrows(IllegalArgumentException::class.java) { MonitStatus.parse("aria2-main", body) }
     }
 
+    @Test fun namedHostChecksOnlyPresentMatchingNumericFields() {
+        fun report(kind: MonitStatus.Check, vararg fields: Pair<String, String>): String {
+            val body = sample("OK", false).replace("Process", kind.name)
+            val rows = fields.joinToString("") { (key, value) -> "  " + key.padEnd(29) + value + "\n" }
+            return MonitStatus.parse("aria2-main", body.replace("  data collected", rows + "  data collected"), kind)
+        }
+        val host = report(MonitStatus.Check.System, "load average" to "[0.03] [0.03] [0.00]",
+            "memory usage" to "684.9 MB [3.8%]", "swap usage" to "private-synthetic")
+        assertTrue(host.contains("684.9 MB") && host.contains("[0.03]") && host.contains("Swap used · unknown"))
+        assertFalse(host.contains("private-synthetic"))
+        val volume = report(MonitStatus.Check.Filesystem, "space total" to "31.5 GB (reserved for root)",
+            "space free for non superuser" to "29.7 GB [94.5%]", "filesystem flags" to "private-synthetic")
+        assertTrue(volume.contains("31.5 GB") && volume.contains("29.7 GB") && volume.contains("quota unknown"))
+        assertFalse(volume.contains("private-synthetic"))
+        val link = report(MonitStatus.Check.Network, "download bytes" to "0 B/s", "upload bytes" to "3.4 kB/s")
+        assertTrue(link.contains("0 B/s") && link.contains("3.4 kB/s") && link.contains("Link · unknown"))
+        assertThrows(IllegalArgumentException::class.java) {
+            MonitStatus.parse("aria2-main", sample("OK", true), MonitStatus.Check.Network)
+        }
+    }
+
     @Test fun oneChallengeOnExactPinnedServiceWithNoForwardingOrRevokedCredentialUse() {
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
         for (case in listOf("ok", "redirect", "withdraw", "realm", "denied", "wrong", "injection", "http")) {

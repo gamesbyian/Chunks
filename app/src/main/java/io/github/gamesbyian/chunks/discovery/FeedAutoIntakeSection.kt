@@ -107,8 +107,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     feed.id in current.full -> "Automatic adds paused. This feed’s duplicate protection is full. Review new items manually. Clearing receipts will not free space."
                     client == null -> "Paused: its client is no longer saved."
                     rule.baseline == null -> "On · $client · " + (if (rule.start) "Start" else "Stopped") +
-                        (if (rule.links) " · links" else "") + " · first check pending"
-                    else -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + (if (rule.links) " · links" else "")
+                        (if (rule.links || rule.localFiles) " · links" else "") + " · first check pending"
+                    else -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + (if (rule.links || rule.localFiles) " · links" else "")
                 }, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
@@ -179,7 +179,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }
-    var links by remember(feed) { mutableStateOf(existing?.links ?: false) }
+    var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Automatic intake from ${feed.label}") },
         text = {
@@ -208,8 +208,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Text("Start after adding. Also needs Start automatically after auto-add.")
                 }
                 if (client == "local") {
-                    Text("While Chunks is open and Local privacy lock is off, add only v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup or .torrent links.")
-                } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
+                    Text("While Chunks is open and Local privacy lock is off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links always register stopped and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
@@ -224,7 +225,8 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
             TextButton(enabled = chosenFilter != null && chosenClient != null, onClick = {
                 if (chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local"))
+                    chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
+                    localFiles = links && chosenClient == "local"))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })

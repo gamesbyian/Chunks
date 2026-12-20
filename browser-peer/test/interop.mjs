@@ -604,13 +604,18 @@ async function exercise() {
   await expiry.close()
   // Complete a disconnected receipt without giving the last copy to the swarm.
   for (const wanted of [sums, '1'.repeat(64)]) {
-    const offline = await page('resume', damaged, null, wanted)
+    const withTwoGaps = Buffer.from(damaged)
+    withTwoGaps[withTwoGaps.length - 1] ^= 1
+    const offline = await page('resume', withTwoGaps, null, wanted)
     await offline.click('#start')
     await offline.click('#pause', { timeout: 15000 })
     await offline.waitForSelector('#lastCopy')
     const before = await offline.evaluate(() => window.ice.length)
     const fill = async buffer => {
-      await offline.setInputFiles('#lastCopy', { name: 'prefix.bin', mimeType: 'application/octet-stream', buffer })
+      await offline.setInputFiles('#lastCopy', [
+        { name: 'prefix.bin', mimeType: 'application/octet-stream', buffer },
+        { name: 'tail.bin', mimeType: 'application/octet-stream', buffer: damaged }
+      ])
       await offline.click('#completeLocal')
     }
     await fill(prefix.subarray(0, prefix.length - 1))

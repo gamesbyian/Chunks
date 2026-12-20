@@ -4,8 +4,11 @@ package io.github.gamesbyian.chunks.engine
  * of these counts supplies disk, payload or mutation authority. */
 internal data class LocalVerifiedPieceMap(
     val totalPieces: Int,
-    val ranges: List<Range>
+    val ranges: List<Range>,
+    val recovery: RecoveryBytes? = null
 ) {
+    data class RecoveryBytes(val verified: Long, val selectedVerified: Long, val selectedMissing: Long)
+
     data class Range(
         val first: Int,
         val count: Int,
@@ -40,6 +43,10 @@ internal data class LocalVerifiedPieceMap(
             hasPiece: (Int) -> Boolean
         ): LocalVerifiedPieceMap? {
             if (count !in 1..MAX_PIECES) return null
+            if (layout != null && layout.size != count) return null
+            var reusable = 0L
+            var selectedVerified = 0L
+            var selectedMissing = 0L
             val blockState = indexBlocks(count, blocks)
             val availability = peerCopies?.takeIf { it.size == count && it.all { copies -> copies >= 0 } }
             val width = (count + MAX_RANGES - 1) / MAX_RANGES
@@ -62,8 +69,14 @@ internal data class LocalVerifiedPieceMap(
                 var skipped = 0
                 var shared = 0
                 for (index in start until end) {
-                    if (hasPiece(index)) verified++
-                    else {
+                    if (hasPiece(index)) {
+                        verified++
+                        if (layout != null) {
+                            reusable += layout.payloadBytes(index)
+                            selectedVerified += layout.selectedBytes(index)
+                        }
+                    } else {
+                        if (layout != null) selectedMissing += layout.selectedBytes(index)
                         when (availability?.get(index)) {
                             0 -> {
                                 absent++
@@ -96,7 +109,9 @@ internal data class LocalVerifiedPieceMap(
                     selectedRare.takeIf { availability != null && layout != null })
                 start = end
             }
-            return LocalVerifiedPieceMap(count, ranges)
+            return LocalVerifiedPieceMap(count, ranges, layout?.let {
+                RecoveryBytes(reusable, selectedVerified, selectedMissing)
+            })
         }
 
         fun inProgress(count: Int, blocks: List<BlockState>?): java.util.BitSet? {

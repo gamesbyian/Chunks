@@ -290,6 +290,23 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun peerFlagsOnlyForExactActiveRegistrationAndConsistentCounts() = runBlocking {
+        for (case in listOf("ok", "invalid", "count", "extra", "replaced", "stopped", "session")) {
+            val fixture = Fixture()
+            fixture.started = case != "stopped"
+            fixture.peerCase = case
+            val rpc = fixture.client()
+            val snapshot = rpc.transfers()
+            val job = snapshot.jobs.first()
+            if (case == "session") fixture.challenge = "new-session"
+            fixture.changedDuringSelectedRead = case == "replaced"
+            val result = runCatching { rpc.Reports(snapshot).peers(job) }
+            if (case == "ok") assertEquals(BiglyBtRpc.PeerActivity(1, 1, 1, 0, 1), result.getOrThrow())
+            else assertTrue(case, result.isFailure)
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun publicSnapshotRechecksTheSelectedMagnetAndExactRegistration() = runBlocking {
         val fixture = Fixture()
         fixture.alterSibling = { row ->
@@ -813,6 +830,7 @@ class BiglyBtQueueRpcTest {
             .put("encryption", "preferred").put("dht-enabled", true)
             .put("seedRatioLimited", true).put("seedRatioLimit", 1.5)
         val writes = mutableListOf<Pair<String, Long>>()
+        var peerCase = "ok"
         var alterSibling: (JSONObject) -> Unit = {}
         var changedDuringSelectedRead = false
         var challenge = "fixture-challenge"
@@ -883,6 +901,18 @@ class BiglyBtQueueRpcTest {
                         val ids = args.optJSONArray("ids")
                         val rows = order.mapIndexed { index, name -> row(name, index + 1) }.filter {
                             ids == null || (ids.length() == 1 && ids.getLong(0) == it.getLong("id"))
+                        }
+                        if (args.has("peer-fields")) {
+                            assertEquals("[65]", ids.toString())
+                            assertEquals(listOf("isIncoming", "isDownloadingFrom", "isUploadingTo", "isUTP"),
+                                (0..3).map { args.getJSONArray("peer-fields").getString(it) })
+                            assertEquals(4, args.getJSONArray("peer-fields").length())
+                            val peer = JSONObject().put("isIncoming", true).put("isUTP", true)
+                                .put("isUploadingTo", false).put("isDownloadingFrom", true)
+                            if (peerCase == "invalid") peer.put("isIncoming", 1)
+                            if (peerCase == "extra") peer.put("address", "fixture")
+                            rows.single().put("peers", JSONArray().put(peer)).put("seeders", 1)
+                                .put("leechers", 0).put("peersConnected", if (peerCase == "count") 2 else 1)
                         }
                         if (ids != null && args.getJSONArray("fields").toString().contains("fileStats")) {
                             rows.single().put("files", JSONArray(bands.indices.map {

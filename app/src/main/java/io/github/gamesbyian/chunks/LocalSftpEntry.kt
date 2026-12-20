@@ -129,6 +129,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 }) { Text("Choose completed file") }
             } else if (!finished && review == null) {
                 Text("Choose one completed file up to 8 MiB. The local copy stays in place.")
+                DeliverySelection(members.orEmpty().map { it.source }, !busy) {
+                    current() && !busy && selected == null && choices === members && engine() === members?.firstOrNull()?.source?.engine
+                }
                 members.orEmpty().forEach { item ->
                     OutlinedButton(onClick = { selected = item }) { Text(item.source.memberPath) }
                 }
@@ -139,6 +142,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 Text("Chunks cannot confirm it created the partial file for this selection. No password is needed. Check the destination separately or choose another folder. Chunks will leave these files untouched.")
             } else if (!finished && review != null) {
                 Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${record?.name ?: review.name}")
+                DeliverySelection(listOf(review.source), !busy) {
+                    current() && !busy && selected === review && checking === record && engine() === review.source.engine
+                }
                 if (record != null) Text("Compare the complete destination file with the receipt and freshly verified Local bytes. No uploads or changes.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
                 if (record == null && review.prior != null) {

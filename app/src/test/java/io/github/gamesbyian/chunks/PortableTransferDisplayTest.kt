@@ -56,6 +56,41 @@ class PortableTransferDisplayTest {
         assertNull(PortableTransferDisplay.parse("x".repeat(PortableTransferDisplay.MAX_CHARS + 1)))
     }
 
+    @Test fun scopeTemplateCarriesNoAccountsAndNeedsEveryExactDestination() {
+        val here = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+        val source = current.copy(scope = EnvironmentViewScope.Only(setOf(here, remote)), groupByEnvironment = true)
+        val exported = requireNotNull(PortableViewScope.from(source)).encode()
+        assertFalse(exported.contains("private-profile"))
+        assertFalse(exported.contains("confidential"))
+        val template = requireNotNull(PortableViewScope.parse(exported))
+        assertNull(template.remap(wanted, emptySet()) { true })
+        assertNull(template.remap(wanted, setOf(here)) { true })
+        assertNull(template.remap(wanted, setOf(local)) { false })
+        val mapped = requireNotNull(template.remap(wanted, setOf(local)) { true })
+        assertEquals(EnvironmentViewScope.Only(setOf(local, here)), mapped.scope)
+        assertEquals(UnifiedTransferFilter.STOPPED, mapped.filter)
+        assertEquals(wanted.search, mapped.search)
+        assertNull(PortableViewScope.parse(exported.replace("1,1,", "0,0,")))
+        assertNull(PortableViewScope.parse(exported.replace("1,1,", "1,65,")))
+        assertNull(PortableViewScope.parse(exported + ";remote"))
+        assertNull(PortableViewScope.from(wanted))
+    }
+
+    @Test fun importWaitsForExplicitAccountMappingAndApply() {
+        var applied: UnifiedTransferQuery? = null
+        val text = requireNotNull(PortableViewScope.from(current)).encode()
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            PortableTransferDisplayControls(wanted, mapOf(local to "Receiving account"), { true }) { applied = it }
+        } } }
+        rule.onNodeWithText("Transfer display preferences").performClick()
+        rule.onNode(hasText("Display preferences text") and hasSetTextAction()).performTextReplacement(text)
+        rule.onNodeWithText("Review display import").performScrollTo().performClick()
+        rule.onNodeWithText("Receiving account").performScrollTo().performClick()
+        rule.runOnIdle { assertNull(applied) }
+        rule.onNodeWithText("Apply view to selected clients").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(EnvironmentViewScope.Only(setOf(local)), applied?.scope) }
+    }
+
     @Test fun importDoesNotChangeTheViewUntilAppliedAndKeepsCurrentClientScope() {
         var applied: UnifiedTransferQuery? = null
         rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
