@@ -68,6 +68,22 @@ internal object LocalSftpDelivery {
         } && current() && record in history(context, review) && current()
     }
 
+    /** Observation only. Even a complete match leaves the pending receipt for a fresh delivery check. */
+    @Synchronized
+    fun progress(context: Context, review: Review, password: String, current: () -> Boolean): SftpDelivery.Progress? {
+        val prior = review.prior ?: return null
+        val stages = review.attempts ?: return null
+        val source = review.source
+        fun sameReview() = current() && journal(context).findPending(source.scope, scope(review.destination)) == prior &&
+            attempts(context, prior) == stages && current()
+        if (review.blocked || !sameReview()) return null
+        val payload = LocalWebDavDelivery.read(source, current) ?: return null
+        if (payload.sha256 != prior.digest || !sameReview()) return null
+        return review.destination.progress(password, prior.id, payload.captured, stages.toTypedArray()) {
+            current() && LocalWebDavDelivery.matches(source) && current()
+        }.takeIf { sameReview() }
+    }
+
     @Synchronized
     fun send(context: Context, review: Review, password: String, current: () -> Boolean): Boolean {
         val source = review.source
