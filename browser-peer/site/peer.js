@@ -18,6 +18,9 @@ function stop(message) {
   clearInterval(old?.timer)
   if (old?.client && !old.client.destroyed) old.client.destroy()
   ui.pause.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = true
+  ui.receiptPanel.hidden = true
+  ui.saveReceipt.removeAttribute('href')
+  if (old?.receiptLink) URL.revokeObjectURL(old.receiptLink)
   ui.saveDefinition.removeAttribute('href')
   if (old?.definitionLink) URL.revokeObjectURL(old.definitionLink)
   if (old?.repairLink) URL.revokeObjectURL(old.repairLink)
@@ -652,6 +655,7 @@ ui.start.onclick = async () => {
     update()
     torrent.on('wire', (wire) => {
       if (wire.type !== 'webrtc') fail()
+      else s.connected = true
     })
     torrent.once('ready', () => {
       if (
@@ -681,6 +685,23 @@ ui.start.onclick = async () => {
             new Blob([data], { type: 'application/octet-stream' }),
           )
           showDigest(s.digest)
+          if (s.connected && performance.now() < s.expires && !document.hidden) {
+            const receipt = {
+              format: 'chunks-browser-connection-v1',
+              transport: 'WebRTC',
+              verifiedAt: new Date().toISOString(),
+              infoHashV1: hash,
+              fileSha256: s.digest,
+              verifiedBytes: length,
+              previouslyCheckedBytes: s.partial?.reused ?? 0,
+              expectedChecksumMatched: s.expected ? true : null,
+            }
+            s.receiptLink = URL.createObjectURL(
+              new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' }),
+            )
+            ui.saveReceipt.href = s.receiptLink
+            ui.receiptPanel.hidden = false
+          }
           ui.save.href = s.link
           s.definitionLink = URL.createObjectURL(
             new Blob([bytes], { type: 'application/x-bittorrent' }),
