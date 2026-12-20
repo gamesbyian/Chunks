@@ -596,8 +596,9 @@ internal object CompletionHandoff {
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN -> State.UNCERTAIN
                 else -> {
                     // Nothing was sent: stopped, or refused before the request (a changed answer, proxy or network).
+                    val reason = if (current()) BLOCKED else STOPPED
                     store.withdraw(record)
-                    return if (current()) BLOCKED else STOPPED
+                    return reason
                 }
             }
             store.settle(record.key, state, clock(), null)

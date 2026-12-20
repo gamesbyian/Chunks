@@ -149,17 +149,25 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
         (webhook || MediaManagerImport.normalPath(managerRoot) != null)
 
     fun submit() {
-        if (!ready) return
+        if (busy || !ready) return
+        val chosen = action
         val secret = key.trim()
+        val receiver = chosen.kind == null && !chosen.plex
+        if (secret.isEmpty() && (!receiver || !unsigned)) return
+        val client = profile
+        val endpoint = address
+        val sourceFolder = clientRoot
+        val targetFolder = managerRoot
+        val name = label
+        val omit = omitTime
         key = ""
         busy = true
         message = ""
-        val chosen = action
         scope.launch {
             message = (when {
-                chosen.kind != null -> saveManager(context, chosen.kind, profile, address, secret, clientRoot, managerRoot)
-                chosen.plex -> savePlex(context, profile, address, secret, clientRoot, managerRoot)
-                else -> saveWebhook(context, profile, label, address, secret, clientRoot, omitTime)
+                chosen.kind != null -> saveManager(context, chosen.kind, client, endpoint, secret, sourceFolder, targetFolder)
+                chosen.plex -> savePlex(context, client, endpoint, secret, sourceFolder, targetFolder)
+                else -> saveWebhook(context, client, name, endpoint, secret, sourceFolder, omit)
             }) ?: run {
                 busy = false
                 close()
