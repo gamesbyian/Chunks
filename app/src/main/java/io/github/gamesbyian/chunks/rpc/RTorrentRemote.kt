@@ -1900,9 +1900,36 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return files
     }
 
+    internal suspend fun transferLimits(job: RemoteTransfer): RTorrentTransferLimits? {
+        if (job.started || job.metadataPending == true || !Regex("[0-9a-fA-F]{40}").matches(job.hash) ||
+            !job.directory.startsWith("/") || job.name.isBlank() || job.completedBytes !in 0L until job.sizeBytes) return null
+        val build = version()
+        if (build !in setOf("0.9.8", "0.16.17")) return null
+        val fields = listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.completed_bytes",
+            "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing", "d.is_meta",
+            "d.complete", "d.hashing_failed", "d.load_date")
+        val keys = RTorrentTransferField.entries
+        val row = pagedRows(listOf(job.hash), fields + keys.map { it.method }).single()
+        if (!(row[0] as? String).equals(job.hash, ignoreCase = true) ||
+            row.subList(1, 5) != listOf(job.name, job.directory, job.sizeBytes, job.completedBytes) ||
+            row.subList(5, 7) != listOf(0L, 0L) || row.subList(9, 13) != listOf(0L, 0L, 0L, 0L)) return null
+        // Chunks Stop closes the registration. Completed bytes then become a rounded
+        // inventory witness only. Bind this state separately, never infer a piece map.
+        val open = when (row.subList(7, 9)) {
+            listOf(1L, 1L) -> true
+            listOf(0L, 0L) -> false
+            else -> return null
+        }
+        val loaded = (row[13] as? Long)?.takeIf { it > 0 } ?: return null
+        val values = keys.associateWith { row[fields.size + it.ordinal] as? Long ?: return null }
+        return RTorrentTransferLimits(this, job, build, loaded, open, values).takeIf { it.valid() && version() == build }
+    }
+
     /** Read only the bitfield of an already checked, stopped v1 registration. */
     internal suspend fun readPieceMap(hash: String): ReportedPieceMap? {
-        if (!Regex("[0-9a-fA-F]{40}").matches(hash) || version() != RTorrentPieceStates.VERSION) return null
+        if (!Regex("[0-9a-fA-F]{40}").matches(hash)) return null
+        val build = version()
+        if (build !in RTorrentPieceStates.versions) return null
         val fields = listOf("d.hash", "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing",
             "d.is_meta", "d.directory", "d.size_chunks", "d.completed_chunks")
         val before = pagedRows(listOf(hash), fields).single()
@@ -1915,7 +1942,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val bitmap = call("d.bitfield", listOf(hash)) as? String ?: return null
         val result = RTorrentPieceStates.map(count.toInt(), completed.toInt(), bitmap) ?: return null
         val after = pagedRows(listOf(hash), fields + "d.bitfield").single()
-        return result.takeIf { after == before + bitmap }
+        return result.takeIf { after == before + bitmap && version() == build }
     }
 
     /**
@@ -2891,7 +2918,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // methods by name prefix; .set variants remain write-only.
             "d.custom5", "d.message", "d.hashing", "d.hashing_failed", "d.is_hash_checking", "d.is_meta",
             // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
-            "d.peers_complete", "d.peers_not_connected"
+            "d.load_date", "d.peers_min", "d.peers_max", "d.uploads_min", "d.uploads_max",
+            "d.downloads_min", "d.downloads_max", "d.peers_complete", "d.peers_not_connected"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",

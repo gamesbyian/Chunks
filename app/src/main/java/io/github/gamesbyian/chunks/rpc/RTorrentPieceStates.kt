@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
-/** rTorrent 0.9.8 returns full, high-bit-first bytes as hexadecimal text. */
+/** rTorrent 0.9.8 and 0.16.17 return full, high-bit-first bytes as hexadecimal text. */
 internal object RTorrentPieceStates {
-    const val VERSION = "0.9.8"
+    val versions = setOf("0.9.8", "0.16.17")
 
     fun map(pieceCount: Int, verifiedCount: Int, bitfield: String): ReportedPieceMap? {
         if (pieceCount !in 1..ReportedPieceMap.MAX_PIECES || verifiedCount !in 0..pieceCount) return null
