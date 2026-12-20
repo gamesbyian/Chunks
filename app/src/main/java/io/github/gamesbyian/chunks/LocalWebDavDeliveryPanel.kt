@@ -171,7 +171,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                                     job.isActive && valid()
                                 }
                             }
-                            if (valid()) status = when {
+                            status = when {
+                                !valid() -> "Review changed. Check Downloads for an unconfirmed copy."
                                 result == null -> "Could not verify this copy. Check Downloads and the delivery receipt."
                                 result.recovered -> "Verified existing Downloads copy · ${result.name}"
                                 else -> "Created verified Downloads copy · ${result.name}"
@@ -179,7 +180,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            if (valid()) status = "Retrieval unconfirmed. Check Downloads before continuing."
+                            status = "Retrieval unconfirmed. Check Downloads before continuing."
                         } finally { busy = false }
                     }
                 }) { Text("Verify and retrieve once") }
