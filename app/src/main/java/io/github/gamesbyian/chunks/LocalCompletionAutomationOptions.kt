@@ -50,6 +50,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         }
     }
     DurableNoticeList(context)
+    WeeklyReviewOptions()
     Text("Session rules can each post once during the current app process. History shows recent anonymous results.")
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
     val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
