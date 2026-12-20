@@ -10,6 +10,8 @@ internal class LocalStoppedMergeReceipt private constructor(
     val gained: Int,
     val size: Int,
     val digest: String,
+    val originalScope: String?,
+    val originalDigest: String?,
     val bitmap: String?,
     val remaining: Int,
     val stage: Stage
@@ -36,7 +38,11 @@ internal class LocalStoppedMergeReceipt private constructor(
             // Legacy targets are v1 only. Never widen a locator into a hybrid identity.
             val target = if (v1.matches(fields[2])) TorrentIdentity(fields[2], null)
                 else TorrentIdentity.decode(fields[2])?.takeIf { it.v2 != null } ?: return null
-            if (source.legacyLocator() == target.legacyLocator() || !sha256.matches(fields[5])) return null
+            // Legacy receipts have only the staged digest. New receipts also pin the
+            // pre-switch Place, inode and bitmap, plus the original full-file digest.
+            val pins = fields[5].split(':')
+            if (source.legacyLocator() == target.legacyLocator() || pins.size !in setOf(1, 3) ||
+                pins.any { !sha256.matches(it) }) return null
             fun count(index: Int) = fields[index].toIntOrNull()?.takeIf {
                 it in 1..StoppedPieceComparison.LIMIT && it.toString() == fields[index]
             }
@@ -47,7 +53,8 @@ internal class LocalStoppedMergeReceipt private constructor(
             val bitmap = fields.getOrNull(6)
             if (bitmap != null && (bitmap.length !in 2..((size - 1) / 16_384 + 1) ||
                     '1' !in bitmap || '0' !in bitmap || bitmap.any { it != '0' && it != '1' })) return null
-            return LocalStoppedMergeReceipt(source, target, gained, size, fields[5], bitmap, remaining, stage)
+            return LocalStoppedMergeReceipt(source, target, gained, size, pins.first(),
+                pins.getOrNull(1), pins.getOrNull(2), bitmap, remaining, stage)
         }
     }
 }
