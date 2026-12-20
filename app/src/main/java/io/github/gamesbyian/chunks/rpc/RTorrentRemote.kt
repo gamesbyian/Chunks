@@ -227,8 +227,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         fun slots(index: Int) = (single(reply[index]) as? Long)?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
             ?.let { NativeNetwork.Limit(true, it) }
+        fun floor(index: Int) = (single(reply[index]) as? Long)?.takeIf { it in 0..ClientNetworkEditor.MAX_PEERS }
+            ?.let { NativeNetwork.Limit(true, it) }
+        val uploadFloor = floor(8)?.takeIf { it.count <= (slots(3)?.count ?: -1L) }
+        val downloadFloor = floor(9)?.takeIf { it.count <= (slots(4)?.count ?: -1L) }
         return NativeNetwork(port, null, null, pex, null, null, null, NativeNetwork.Limit(true, peers),
-            unlimitedPeersExpressible = false, uploadSlotsPerTorrent = slots(3), downloadSlotsPerTorrent = slots(4),
+            unlimitedPeersExpressible = false,
+            uploadSlotsPerTorrent = slots(3)?.takeIf { uploadFloor != null },
+            downloadSlotsPerTorrent = slots(4)?.takeIf { downloadFloor != null },
+            minimumUploadSlots = uploadFloor, minimumDownloadSlots = downloadFloor,
             seedPeerLimit = seedPeers, seedPeerMinimum = minimum,
             normalMinimum = slots(7), seedInheritsMinimum = single(reply[6]) == -1L,
             transferDefaults = true)
@@ -2854,7 +2861,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         /** rTorrent 0.9.8 has getters for these; DHT mode and encryption have setters only, so they are not offered. */
         private val NETWORK_GETTERS = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range", "throttle.max_uploads", "throttle.max_downloads",
-            "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal")
+            "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }

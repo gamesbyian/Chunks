@@ -394,7 +394,7 @@ internal class DelugeClientCore(
         suspend fun read(): StoppedTransferRates {
             val fields = listOf("hash", "state", "total_size", "time_added", "save_path",
                 "max_download_speed", "max_upload_speed", "max_connections", "max_upload_slots",
-                "is_finished", "num_pieces", "total_wanted", "prioritize_first_last_pieces", "sequential_download")
+                "is_finished", "num_pieces", "total_wanted", "prioritize_first_last_pieces", "sequential_download", "file_priorities")
             val row = readFileRow(exact, fields, searchBounded = true)
             require(row.opt("hash") == exact && row.opt("state") == "Paused")
             val values = listOf("download", "upload").associateWith { direction ->
@@ -403,18 +403,25 @@ internal class DelugeClientCore(
                 require(rate.bytesPerSecond > 0 || (raw as Number).toDouble() == -1.0)
                 rate.bytesPerSecond
             }
+            val total = requireNotNull(row.exactFileInteger("total_size"))
+            val wanted = row.exactFileInteger("total_wanted")
+            val incomplete = row.opt("is_finished") == false && (row.exactFileInteger("num_pieces") ?: 0L) > 1L &&
+                wanted != null && wanted in 1..total
+            val sequential = row.opt("sequential_download") as? Boolean
+            val edges = row.opt("prioritize_first_last_pieces") as? Boolean
+            val normal = row.optJSONArray("file_priorities")?.takeIf { files ->
+                files.length() in 1..1024 && (0 until files.length()).all { exactWireInteger(files.opt(it)) == 4L }
+            }
             return StoppedTransferRates(generation, exact, requireNotNull(row.exactFileInteger("time_added")),
-                row.opt("save_path") as String, requireNotNull(row.exactFileInteger("total_size")), values,
+                row.opt("save_path") as String, total, values,
                 counts = buildMap {
                     fun count(key: String) = row.exactFileInteger(key)?.takeIf { it == -1L || it in 1..ClientNetworkEditor.MAX_PEERS }
                     count("max_connections")?.let { put("peers", it) }
                     count("max_upload_slots")?.let { put("upload-slots", it) }
                 },
-                sequential = (row.opt("sequential_download") as? Boolean)?.takeIf {
-                    row.opt("is_finished") == false && row.opt("prioritize_first_last_pieces") == false &&
-                        (row.exactFileInteger("num_pieces") ?: 0L) > 1L &&
-                        (row.exactFileInteger("total_wanted") ?: 0L) in 1..requireNotNull(row.exactFileInteger("total_size"))
-                })
+                normalFiles = normal?.length()?.takeIf { incomplete && wanted == total },
+                edgeFlag = edges,
+                sequentialFlag = sequential?.takeIf { incomplete })
         }
         val before = read()
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as String
@@ -427,6 +434,7 @@ internal class DelugeClientCore(
     suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
         before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
             val option = when (field) {
+                "first-last" -> JSONObject().put("prioritize_first_last_pieces", target == 1L)
                 "sequential" -> JSONObject().put("sequential_download", target == 1L)
                 "peers" -> JSONObject().put("max_connections", target)
                 "upload-slots" -> JSONObject().put("max_upload_slots", target)
@@ -601,6 +609,7 @@ internal class DelugeClientCore(
             NetworkField.PEX -> "utpex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
+            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
             NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"

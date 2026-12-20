@@ -70,9 +70,15 @@ internal fun LocalPeerMetadataReview(
     var choosingPayload by remember(request) { mutableStateOf(false) }
     var source by remember(request) { mutableStateOf<List<Uri>?>(null) }
     var problem by remember(request) { mutableStateOf("") }
+    val donorEngine = LocalEngineHolder.current()
+    var offline by remember(request) {
+        mutableStateOf<Pair<io.github.gamesbyian.chunks.engine.LocalTorrentEngine, List<LocalStoppedSwarmReview.Sample>>?>(null)
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (!choosing) return@rememberLauncherForActivityResult
         choosing = false
+        val donors = offline
+        offline = null
         if (uri == null || !enabled || lookup != null) return@rememberLauncherForActivityResult
         val documents = source
         lookup = scope.launch(start = CoroutineStart.LAZY) {
@@ -82,11 +88,14 @@ internal fun LocalPeerMetadataReview(
                     try {
                         val selected = SharedTorrentDocument.readCandidate(app.contentResolver, uri)
                         val copies = if (documents == null) null else
-                            app.contentResolver.readLayerCopies(documents) ?: return@withContext null
+                            app.contentResolver.readLayerCopies(documents, donors?.second.orEmpty()) ?: return@withContext null
                         if (!read.isActive) return@withContext null
-                        request.matchDocument(selected, copies)?.let {
-                            request.prepareDraft(it)
+                        val definition = if (donors == null) request.matchDocument(selected, copies)
+                        else LocalStoppedSwarmReview.documentLayers(donors.first, request, selected,
+                            donors.second, copies.orEmpty()) {
+                            read.isActive && LocalEngineHolder.current() === donors.first
                         }
+                        definition?.let { request.prepareDraft(it) }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) { null }
@@ -134,19 +143,23 @@ internal fun LocalPeerMetadataReview(
     Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
         "The file’s trackers and web seeds are ignored. The original is kept.")
     if (problem.isNotEmpty()) Text(problem)
-    OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
-        if (canChoose()) {
-            problem = ""
-            choosing = true
-            try {
-                picker.launch(arrayOf("*/*"))
-            } catch (_: android.content.ActivityNotFoundException) {
-                choosing = false
-                problem = "No document picker is available."
-            }
+    fun chooseDefinition(choices: List<LocalStoppedSwarmReview.Sample>? = null) {
+        if (!canChoose()) return
+        offline = if (choices == null) null else (donorEngine ?: return) to choices.toList()
+        problem = ""
+        choosing = true
+        try {
+            picker.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            choosing = false
+            offline = null
+            problem = "No document picker is available."
         }
-    }) { Text(if (source == null) "Check a .torrent against this magnet"
-        else "Rebuild a .torrent offline with ${source.orEmpty().size} selected files") }
+    }
+    OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { chooseDefinition() }) {
+        Text(if (source == null) "Check a .torrent against this magnet"
+            else "Rebuild a .torrent offline with ${source.orEmpty().size} selected files")
+    }
     if (source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
         Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
             "Chunks reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it.")
@@ -167,7 +180,6 @@ internal fun LocalPeerMetadataReview(
         Text("Selected files · ${source?.size}. Choose a matching .torrent above to supply missing layers offline. Existing layers must agree. Offline review never contacts peers or trackers.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { source = null; problem = "" }) { Text("Clear selected files") }
     }
-    val donorEngine = LocalEngineHolder.current()
     fun checkPeers(donors: List<LocalStoppedSwarmReview.Sample>?) {
         if (canChoose() && canDiscover && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             val index = tracker
@@ -210,14 +222,18 @@ internal fun LocalPeerMetadataReview(
             lookup?.start()
         }
     }
-    if (canDiscover && donorEngine != null) {
+    if (donorEngine != null) {
         androidx.compose.runtime.key(request, donorEngine) {
             LocalLayerSourcePicker(donorEngine, null, canChoose(), { findingDonors = it }) { choices, total, _ ->
-                Text("The next check verifies the selected files on this device and contacts peers for this magnet. " +
+                Text("Choose a .torrent to check these files offline. Only peer metadata lookup contacts peers. " +
                     "No file contents or source transfer details are sent.")
                 val count = source.orEmpty().size
                 val extra = if (count == 0) "" else " and $count selected documents"
-                OutlinedButton(enabled = canChoose() && count + choices.size <= LocalPeerLayers.MAX_COPIES,
+                val ready = canChoose() && count + choices.size <= LocalPeerLayers.MAX_COPIES
+                OutlinedButton(enabled = ready, modifier = touch, onClick = { chooseDefinition(choices) }) {
+                    Text("Check $total Local bytes$extra with a .torrent offline")
+                }
+                if (canDiscover) OutlinedButton(enabled = ready,
                     modifier = touch, onClick = { checkPeers(choices) }) {
                     Text("Check $total Local bytes$extra with peer metadata")
                 }

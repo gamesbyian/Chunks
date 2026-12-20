@@ -110,7 +110,7 @@ const secondary = mixed ? await chromium.launch() : primary
 const [browser, receiver] = mixed === 'chromium' ? [secondary, primary] : [primary, secondary]
 console.log('Seed and receiver', browser.version(), receiver.version())
 async function exercise() {
-  const page = async (role, bytes, image, expected) => {
+  const page = async (role, bytes, image, expected, second) => {
     const p = await (role === 'receive' ? receiver : browser).newPage({ ignoreHTTPSErrors: true })
     p.on('pageerror', (err) => console.log(err.message))
     await p.addInitScript(() => {
@@ -146,6 +146,7 @@ async function exercise() {
       })
     } else if (image) await p.setInputFiles('#qr', image)
     else if (role !== 'test') await p.fill('#code', code)
+    if (second) await p.setInputFiles('#secondCopy', { name: 'other.bin', mimeType: 'application/octet-stream', buffer: second })
     if (expected) await p.fill('#expected', expected)
     await p.click('#review')
     await p.waitForFunction(() => {
@@ -254,6 +255,26 @@ async function exercise() {
   assert.equal(await offline.inputValue('#generated'), '')
   assert.equal(await offline.inputValue('#payload'), '')
   await offline.close()
+  const damaged = Buffer.from(data)
+  damaged[0] ^= 1
+  const prefix = data.subarray(0, 16384)
+  const repairedPage = await page('repair', damaged, null, sums, prefix)
+  assert.match(await repairedPage.textContent('#status'), /second copy: 1/)
+  assert.equal(await repairedPage.textContent('#digest'), expected)
+  const [rebuilt] = await Promise.all([repairedPage.waitForEvent('download'), repairedPage.click('#save')])
+  assert.deepEqual(fs.readFileSync(await rebuilt.path()), data)
+  assert.deepEqual(await repairedPage.evaluate(() => window.ice), [])
+  await repairedPage.click('#stop')
+  assert.equal(await repairedPage.inputValue('#secondCopy'), '')
+  assert.equal(await repairedPage.getAttribute('#save', 'href'), null)
+  await repairedPage.close()
+  for (const [other, sum] of [[prefix.subarray(1), sums], [prefix, '0'.repeat(64)]]) {
+    const refused = await page('repair', damaged, null, sum, other)
+    assert.equal(await refused.getAttribute('#save', 'href'), null)
+    assert.equal(await refused.isVisible('#created'), false)
+    assert.deepEqual(await refused.evaluate(() => window.ice), [])
+    await refused.close()
+  }
   const mismatch = await page('verify', Buffer.alloc(data.length))
   assert.match(await mismatch.textContent('#status'), /match unconfirmed/)
   assert.equal(await mismatch.isVisible('#start'), false)

@@ -221,6 +221,7 @@ internal class TransmissionClient(
             NetworkField.PEX -> "pex-enabled"
             NetworkField.LSD -> "lpd-enabled"
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
+            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
             NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
@@ -702,7 +703,7 @@ internal class TransmissionClient(
             bandwidthPriority = row.exactFileInteger("bandwidthPriority")?.takeIf { it in -1L..1L },
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
                 ?.let { mapOf("peers" to it) }.orEmpty(),
-            sequential = (row.opt("sequential_download") as? Boolean)?.takeIf {
+            sequentialFlag = (row.opt("sequential_download") as? Boolean)?.takeIf {
                 (row.exactFileInteger("pieceCount") ?: 0L) > 1L &&
                     (row.exactFileInteger("leftUntilDone") ?: 0L) in 1..number("totalSize") &&
                     row.exactFileInteger("sequential_download_from_piece") == 0L

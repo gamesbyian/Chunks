@@ -105,8 +105,10 @@ internal object PortableNativeSettings {
                 { if (it == -1L) "Unlimited" else it.toString() })
             put("sequential", sequencePreference())
             put("peers", count("Transfer peer limit"))
-            if (deluge) put("upload-slots", count("Transfer upload slots"))
-            else {
+            if (deluge) {
+                put("upload-slots", count("Transfer upload slots"))
+                put("first-last", Field("First and last piece priority", { it in 0L..1L }, { if (it == 1L) "On" else "Off" }))
+            } else {
                 put("session-limits", Field("Honor session speed limits", { it in 0L..1L },
                     { if (it == 1L) "On" else "Off" }))
                 put("bandwidth-priority", Field("Bandwidth priority", { it in -1L..1L }, ::bandwidthPriorityName))
@@ -149,7 +151,7 @@ internal object PortableNativeSettings {
                 val inherit = field.canInherit
                 val unlimited = client == Client.QBITTORRENT_NETWORK || client == Client.DELUGE_NETWORK
                 field.name.lowercase() to Field(networkFieldName(field),
-                    { it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
+                    { if (field.slotMinimum) it in 0..65_535L else it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
                     { if (it != -1L) it.toString() else if (field == io.github.gamesbyian.chunks.rpc.NetworkField.SEED_MINIMUM)
                         "Normal minimum" else if (inherit) "Normal limit" else "Unlimited" })
             }

@@ -51,6 +51,8 @@ class RTorrentRemoteFixtureTest {
         </struct></value></fault></methodResponse>"""
 
     @Test fun uploadSlotDefaultRequiresFreshPositiveReadAndOneAuthenticatedWrite() = runBlocking {
+        val uploadFloor = java.util.concurrent.atomic.AtomicLong(0)
+        val downloadFloor = java.util.concurrent.atomic.AtomicLong(0)
         val slots = java.util.concurrent.atomic.AtomicLong(50)
         val setter = "<methodName>throttle.max_uploads.set</methodName>"
         val downloads = java.util.concurrent.atomic.AtomicLong(50)
@@ -63,6 +65,16 @@ class RTorrentRemoteFixtureTest {
             when {
                 auth == null -> Reply(401, "Credentials required")
                 "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
+                "<methodName>throttle.min_uploads.set</methodName>" in request ||
+                    "<methodName>throttle.min_downloads.set</methodName>" in request -> {
+                    val floor = if ("throttle.min_uploads.set" in request) uploadFloor else downloadFloor
+                    floor.set(when {
+                        "<i8>0</i8>" in request -> 0L
+                        "<i8>4</i8>" in request -> 4L
+                        else -> error("Unexpected slot minimum")
+                    })
+                    Reply(200, result("<int>0</int>"))
+                }
                 "<methodName>throttle.min_peers.normal.set</methodName>" in request -> {
                     minimum.set(if ("<i8>17</i8>" in request) 17L else 100L)
                     Reply(200, result("<int>0</int>"))
@@ -94,7 +106,8 @@ class RTorrentRemoteFixtureTest {
                 "system.multicall" in request && "throttle.max_uploads" in request && "throttle.max_downloads" in request -> {
                     val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
                         "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>",
-                        "<int>${seed.get()}</int>", "<int>${seedMinimum.get()}</int>", "<int>${minimum.get()}</int>").joinToString("") {
+                        "<int>${seed.get()}</int>", "<int>${seedMinimum.get()}</int>", "<int>${minimum.get()}</int>",
+                        "<int>${uploadFloor.get()}</int>", "<int>${downloadFloor.get()}</int>").joinToString("") {
                         "<value><array><data><value>$it</value></data></array></value>"
                     }
                     Reply(200, result("<array><data>$rows</data></array>"))
@@ -124,6 +137,22 @@ class RTorrentRemoteFixtureTest {
             assertEquals(7L, slots.get())
             assertEquals(1, fixture.methods.count { downloadSetter in it })
             val live = requireNotNull(client.nativeNetwork())
+            for ((floor, cap) in listOf(NetworkField.MIN_UPLOAD_SLOTS to field,
+                    NetworkField.MIN_DOWNLOAD_SLOTS to downloadField)) {
+                assertTrue(editor.apply(live, floor, NetworkTarget.Count(13)) is SettingEditOutcome.Refused)
+                assertTrue(editor.apply(live, floor, NetworkTarget.Count(4)) is SettingEditOutcome.Verified)
+                val updated = requireNotNull(client.nativeNetwork())
+                assertTrue(editor.apply(updated, cap, NetworkTarget.Count(3)) is SettingEditOutcome.Refused)
+                assertTrue(editor.apply(live, floor, NetworkTarget.Count(5)) is SettingEditOutcome.ChangedSinceReview)
+                assertTrue(editor.apply(updated, floor, NetworkTarget.Count(0)) is SettingEditOutcome.Verified)
+                assertEquals(live, client.nativeNetwork())
+            }
+            uploadFloor.set(-1)
+            val invalid = requireNotNull(client.nativeNetwork())
+            assertNull(invalid.minimumUploadSlots)
+            assertNull(invalid.uploadSlotsPerTorrent)
+            assertEquals(live.downloadSlotsPerTorrent, invalid.downloadSlotsPerTorrent)
+            uploadFloor.set(0)
             val seedField = NetworkField.SEED_PEERS
             assertEquals(-1L, live.seedPeerLimit)
             assertEquals(100L, live.seedPeerMinimum)

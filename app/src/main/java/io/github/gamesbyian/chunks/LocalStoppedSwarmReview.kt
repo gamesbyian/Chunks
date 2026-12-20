@@ -184,7 +184,7 @@ internal object LocalStoppedSwarmReview {
             if (!sameSource(job, inventory.status) || inventory.files.any { !it.wanted } ||
                 inventory.files.sumOf { it.sizeBytes } != job.size) return null
             val single = inventory.files.size == 1
-            if (job.seeding && !single) return null
+            if (job.seeding && !engine.independentSeedingSource(inventory.status)) return null
             val plans = if (single) mapOf(inventory.files.single() to
                 (StoppedPieceComparison.searchMetadata(bytes, job.key.identity) ?: return null))
                 else memberPlans(engine, bytes, job, inventory.files, metadataOnly) ?: return null
@@ -375,7 +375,7 @@ internal object LocalStoppedSwarmReview {
             ?: return emptyList()
         if (source.member != null ||
             source != candidate(inventory.status, source.complete, StoppedPieceComparison.SEARCH_LIMIT, source.seeding)) return emptyList()
-        if (source.seeding && inventory.files.size != 1) return emptyList()
+        if (source.seeding && !engine.independentSeedingSource(inventory.status)) return emptyList()
         if (inventory.files.any { !it.wanted } ||
             inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
         val bytes = engine.comparisonMetainfo(hash) ?: return emptyList()
@@ -418,7 +418,7 @@ internal object LocalStoppedSwarmReview {
             ?: return null
         if (!expected.matches(inventory.status)) return null
         if (expected.seeding) {
-            if (destination || member != null || !engine.independentSeedingSource(inventory.status)) return null
+            if (destination || !engine.independentSeedingSource(inventory.status)) return null
         } else if (!engine.independentStoppedBacking(inventory.status, donor = member != null)) return null
         val file = member ?: inventory.files.singleOrNull() ?: return null
         val definition = engine.comparisonMetainfo(hash) ?: return null
@@ -475,6 +475,14 @@ internal object LocalStoppedSwarmReview {
                     cache: File, selected: List<Sample>, documents: List<ByteArray> = emptyList(), current: () -> Boolean): ByteArray? =
         withLayerCopies(engine, null, selected, documents, current) { copies, cancelled ->
             engine.reviewPeerDefinition(request, cache, layerSource = copies) { !cancelled() }
+        }
+
+    /** No scratch handle or discovery. Only the magnet may supply tracker tiers. */
+    fun documentLayers(engine: LocalTorrentEngine, request: io.github.gamesbyian.chunks.engine.LocalPeerDefinition,
+                       document: ByteArray, selected: List<Sample>, documents: List<ByteArray>,
+                       current: () -> Boolean): ByteArray? =
+        withLayerCopies(engine, null, selected, documents, current) { copies, _ ->
+            request.matchDocument(document, copies)
         }
 
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,

@@ -497,6 +497,16 @@ class LocalV2DiskCheckTest {
                 else if (partial) {
                     val donors = partialSources(null) { LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, it) { true } }
                     val original = donors.map { it.backing.readBytes() }
+                    val incomplete = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
+                    val offline = requireNotNull(LocalPeerDefinition.forLocalDraft("$topic&so=0"))
+                    fun repair(current: Boolean, sources: List<LocalStoppedSwarmReview.Sample>) =
+                        LocalStoppedSwarmReview.documentLayers(receiver, offline, incomplete, sources, emptyList()) { current }
+                    assertNull(repair(false, donors))
+                    assertNull(repair(true, donors.take(1)))
+                    val filled = requireNotNull(repair(true, donors))
+                    assertEquals(identity, reader.inspectV2(filled).identity)
+                    assertEquals(before, tracker.starts.get())
+                    assertEquals(3, receiver.list().size)
                     val result = requireNotNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, donors) { true })
                     assertEquals(3, receiver.list().size)
                     assertTrue(receiver.list().all { it.stopped && it.payloadDownloadedBytes == 0L })

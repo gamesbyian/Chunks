@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -115,4 +115,20 @@ test('checksum lists bind the exact public name and reject ambiguous input in fu
   assert.equal(expectedChecksum(row, name.toLowerCase()), null)
   for (const bad of [row, 'x', digest + '  ../other', digest + '  a\u202eb', ' '.repeat(4096)])
     assert.equal(expectedChecksum(row + '\n' + bad, name), null)
+})
+
+test('rebuild complete verified pieces including the one-byte tail and honor cancellation', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  const first = new Blob([data.subarray(0, -1)])
+  const damaged = data.slice()
+  damaged[0] ^= 1
+  const second = new Blob([damaged])
+  const recovered = await recoverPieces(plan, first, second, () => true)
+  assert.deepEqual(recovered.data, data)
+  assert.equal(recovered.replaced, 1)
+  await assert.rejects(recoverPieces(plan, first, first, () => true))
+  await assert.rejects(recoverPieces(plan, second, new Blob([data, 'x']), () => true))
+  let checks = 0
+  await assert.rejects(recoverPieces(plan, first, second, () => ++checks < 3))
 })
