@@ -124,7 +124,7 @@ private enum class PieceSource(
 ) {
     QBITTORRENT("qBittorrent", true, "Could not confirm piece states. V2 and hybrid review requires a stopped job, a complete definition and matching file layout. Multi-file review supports up to 256 nonempty wanted files."),
     TRANSMISSION("Transmission", false,
-        "Piece states are unavailable. Transmission review requires a stopped v1 transfer with checked piece data."),
+        "Piece states are unavailable. Transmission needs two matching reads of checked pieces. Try again after checking or pausing the transfer."),
     DELUGE("Deluge", true,
         "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client.",
         includesAvailability = true),

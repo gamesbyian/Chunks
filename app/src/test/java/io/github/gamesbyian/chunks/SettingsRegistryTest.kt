@@ -39,8 +39,8 @@ class SettingsRegistryTest {
         val queue = SettingsRegistry.queueTuning
         val peers = SettingsRegistry.peerTuning
         val tuning = queue + peers
-        assertEquals(37, tuning.size)
-        assertEquals(37, tuning.flatMap { it.searchAliases }.distinct().size)
+        assertEquals(38, tuning.size)
+        assertEquals(38, tuning.flatMap { it.searchAliases }.distinct().size)
         assertEquals(29, tuning.count { it.control == SettingControl.TEXT })
         for (field in tuning) {
             assertEquals(SettingScope.CLIENT, field.scope)

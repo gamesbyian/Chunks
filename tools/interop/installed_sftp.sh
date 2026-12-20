@@ -21,8 +21,8 @@ BUILD
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
         chown fixture /metered
         chmod 0700 /metered
-        mkdir -p /shared/child /delivery/unknown
-        chown fixture /delivery/unknown
+        mkdir -p /shared/child /delivery/unknown /published
+        chown fixture /delivery/unknown /published
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -37,6 +37,10 @@ BUILD
         sleep 0.2
     done
     docker exec -u fixture "$id" sh -ec 'umask 077; dd if=/dev/zero of=/metered/reservation bs=1024 count=192 2>/dev/null'
+    # Model a successful publication followed by loss of the final local acknowledgement.
+    python3 -c 'import sys; sys.stdout.buffer.write(bytes(i % 239 for i in range(131071)))' |
+        docker exec -i -u fixture "$id" sh -ec 'umask 077; cat > /published/copy-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin'
+    docker exec "$id" sh -ec 'stat -c "%i %s %y %z" /published/copy-*.bin' > "$dir/published-before"
     docker exec "$id" ssh-keygen -lf /run/host.pub | cut -d' ' -f2 > "$dir/login"
     docker exec "$id" cat /run/pass >> "$dir/login"
 elif [[ "$1" == release-quota ]]; then
@@ -68,6 +72,10 @@ elif [[ "$1" == verify ]]; then
         test "$(ls -A)" = "$part" && test -f "$part" && test ! -L "$part" && test ! -s "$part"
     '
     echo "Unacknowledged exclusive open left only the original empty stage"
+    docker exec "$id" sh -ec 'test "$(ls -A /published)" = copy-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin
+        stat -c "%i %s %y %z" /published/copy-*.bin' > "$dir/published-after"
+    cmp "$dir/published-before" "$dir/published-after"
+    docker exec "$id" cat /published/copy-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin > "$dir/published"
     quota_id="$(cat "$dir/quota-id")"
     [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
     docker exec "$id" cat "/metered/copy-$quota_id.bin" > "$dir/quota-final"
@@ -94,6 +102,8 @@ from pathlib import Path
 import hashlib, sys
 root = Path(sys.argv[1])
 local = bytes(i % 239 for i in range(131071))
+assert (root/'published').read_bytes() == local
+print('OpenSSH witnessed final confirmation without rewriting the published file or leaving a stage')
 assert (root/'quota-final').read_bytes() == local
 print('OpenSSH recovered the quota-limited payload and retained the original stage and control')
 assert (root/'local-payload').read_bytes() == local

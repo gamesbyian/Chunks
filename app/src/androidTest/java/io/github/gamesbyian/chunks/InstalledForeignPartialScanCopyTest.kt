@@ -37,7 +37,8 @@ class InstalledForeignPartialScanCopyTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
-        val root = Files.createTempDirectory(context.cacheDir.toPath(), "private-partial-root").toFile()
+        // Stopped review adds a restriction outside approved Places. Compare like-for-like.
+        val root = Files.createTempDirectory(context.filesDir.toPath(), "private-partial-root").toFile()
         val declared = root.resolve("Épisode  7.bin")
         val partial = root.resolve(declared.name + ".!qB")
         val auxiliary = root.resolve(declared.name + ".aria2")

@@ -107,6 +107,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         val verified = sessionResults.values.count { it is LocalWebDavDelivery.Outcome.Verified }
         Text("This review · $verified verified · ${sessionResults.size - verified} need readback")
     }
+    Text("Manual review through this device · ${shown.sumOf { it.size }} bytes shown. Each upload needs separate approval.")
     Text("Files ${start + 1}–${start + shown.size} of ${sources.size}")
     if (start > 0) OutlinedButton({ start -= 5 }, button, enabled = !busy) { Text("Previous files") }
     val rows = plan
@@ -157,7 +158,10 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 }
             }
             if (checked != null && recovering) Text("${checked.count { it.recovered != null }} deliveries confirmed in this check.", feedback)
-            if (checked != null && !recovering) Text("${checked.count { it.matched }} of ${shown.size} files matched in the last check. No files changed by Chunks.", feedback)
+            if (checked != null) {
+                Text(folderReviewSummary(rows, checked), feedback)
+                if (checked.any { !it.matched }) FolderAttention(shown, checked, ::active, choose)
+            }
             if (checked != null && checked.all { it.matched }) FolderChecksumTools(rows, checked,
                 shown.associate { it.scope to it.memberPath }, ::active)
             if (eligible.isNotEmpty()) {
@@ -185,4 +189,19 @@ private fun FolderVersions(row: DeliveryFolderCheck.Plan, enabled: Boolean,
         }
     }
     if (start + 5 < row.choices.size) OutlinedButton({ start += 5 }, button, enabled = enabled) { Text("More copies") }
+}
+
+@Composable
+private fun FolderAttention(shown: List<LocalWebDavDelivery.Source>, results: List<DeliveryFolderCheck.Result>,
+                            current: () -> Boolean, choose: (LocalWebDavDelivery.Source) -> Unit) {
+    val issues = results.indices.filterNot { results[it].matched }
+    var index by remember(shown, results) { mutableIntStateOf(0) }
+    val row = issues[index]
+    val button = Modifier.heightIn(min = 48.dp)
+    Text("Needs review · ${index + 1} of ${issues.size}\n${shown[row].memberPath}\n${results[row].message}",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    OutlinedButton({ if (current()) choose(shown[row]) }, button) { Text("Review this file separately") }
+    if (issues.size > 1) OutlinedButton({ index = (index + 1) % issues.size }, button) {
+        Text(if (index == issues.lastIndex) "First file needing review" else "Next file needing review")
+    }
 }

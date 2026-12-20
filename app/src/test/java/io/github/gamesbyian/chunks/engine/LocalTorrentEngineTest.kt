@@ -1887,7 +1887,8 @@ class LocalTorrentEngineTest {
     @Test fun uploadLimitThrottlesARealTransfer() {
         val fixture = fixture()
         val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+            allowMultipleConnectionsPerIp = true, peerTuning = LocalPeerTuning(limitLan = true))).also { it.start(); engines += it }
+        assertEquals(true, seeder.peerTuning()?.limitLan)
         val limit = 128 * 1024
         assertEquals(limit, seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = limit)).uploadBytesPerSecond)
         val seed = added(seeder.addStopped(fixture.torrent, fixture.root.parentFile))

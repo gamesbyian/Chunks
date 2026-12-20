@@ -4,14 +4,14 @@ import java.math.BigDecimal
 import java.util.Base64
 import org.json.JSONObject
 
-/** The qualified RPC 17–19 stopped-torrent bitfield and its independently reported byte total. */
+/** The qualified RPC 17–19 bitfield and its independently reported byte total. */
 internal object TransmissionPieceStates {
     const val VERSION = "4.0.5 (a6fe2a64aa)"
     val fields = listOf("hashString", "id", "addedDate", "downloadDir", "status", "metadataPercentComplete",
         "pieceCount", "pieceSize", "totalSize", "haveValid", "haveUnchecked", "pieces")
 
-    data class StoppedReport(
-        val id: Long, val addedAt: Long, val place: String, val pieceCount: Int,
+    data class Report(
+        val status: Long, val id: Long, val addedAt: Long, val place: String, val pieceCount: Int,
         val pieceSize: Long, val totalSize: Long, val validBytes: Long, val bitfield: String
     ) {
         fun map(): ReportedPieceMap? {
@@ -33,8 +33,10 @@ internal object TransmissionPieceStates {
         }
     }
 
-    fun read(row: JSONObject): StoppedReport? {
-        if (row.exactFileInteger("status") != 0L || row.exactFileInteger("haveUnchecked") != 0L ||
+    fun read(row: JSONObject): Report? {
+        // Stopped, downloading or seeding. Keep status in the repeated observation.
+        val status = row.exactFileInteger("status")?.takeIf { it == 0L || it == 4L || it == 6L } ?: return null
+        if (row.exactFileInteger("haveUnchecked") != 0L ||
             exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(BigDecimal.ONE) != 0) return null
         val id = row.exactFileInteger("id")?.takeIf { it in 1L..Int.MAX_VALUE.toLong() } ?: return null
         val addedAt = row.exactFileInteger("addedDate")?.takeIf { it > 0 } ?: return null
@@ -45,6 +47,7 @@ internal object TransmissionPieceStates {
             ?: return null
         val bytes = row.exactFileInteger("haveValid")?.takeIf { it in 0..total } ?: return null
         val bitmap = row.opt("pieces") as? String ?: return null
-        return StoppedReport(id, addedAt, place, count.toInt(), width, total, bytes, bitmap)
+        if (status == 6L && bytes != total || status == 4L && bytes == total) return null
+        return Report(status, id, addedAt, place, count.toInt(), width, total, bytes, bitmap)
     }
 }

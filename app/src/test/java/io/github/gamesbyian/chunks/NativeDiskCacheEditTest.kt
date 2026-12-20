@@ -62,6 +62,43 @@ class NativeDiskCacheEditTest {
         rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
     }
 
+    @Test fun cachePresetAndReturnAreSeparateReviewsForOneVerifiedAccount() {
+        val field = DiskCacheField.CACHE_SIZE
+        val daemon = Daemon(NativeDiskCache(mapOf(field to 0L), 1024))
+        val owner = androidx.compose.runtime.mutableStateOf("one")
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.runtime.key(owner.value) {
+                    val editor = androidx.compose.runtime.remember { ClientDiskCacheEditor(daemon, 2, 0) }
+                    NativeDiskCacheSettings("Studio", "Transmission", editor, cacheOwner = owner.value) {
+                        daemon.nativeDiskCache()
+                    }
+                }
+            }
+        }
+        waitForText("Review 32 MiB cache")
+        rule.onNodeWithText("Review 32 MiB cache").performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performClick()
+        val back = "Review previous cache · off"
+        waitForText(back)
+        assertEquals(listOf(field to DiskCacheTarget.Value(32768)), daemon.writes)
+        rule.runOnIdle { owner.value = "two" }
+        waitForText("Review 4 MiB cache")
+        rule.onNodeWithText(back).assertDoesNotExist()
+        rule.runOnIdle { owner.value = "one" }
+        waitForText(back)
+        rule.onNodeWithText(back).performClick()
+        assertEquals(1, daemon.writes.size)
+        rule.onNodeWithText("Apply change").performClick()
+        waitForText("Disk cache · off")
+        assertEquals(listOf(field to DiskCacheTarget.Value(32768), field to DiskCacheTarget.Value(0)), daemon.writes)
+        daemon.value = NativeDiskCache(mapOf(field to 8192L), 1024)
+        rule.onNodeWithText("Refresh disk and cache settings").performClick()
+        waitForText("Disk cache · 8 MiB")
+        rule.onNodeWithText("Review previous cache · 32 MiB").assertDoesNotExist()
+    }
+
     @Test fun restoreOpensOneConfirmationAndBackRetiresItsApplyAction() {
         val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4096L), 1024))
         val editor = ClientDiskCacheEditor(daemon, 2, 0)
@@ -129,9 +166,10 @@ class NativeDiskCacheEditTest {
         val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 512 * 16L, DiskCacheField.CACHE_EXPIRY to 60L),
             sizeStepKiB = 16, cacheIgnoredReason = "Deluge runs libtorrent 2.0.11.0, which ignores these cache settings"))
         rule.setContent {
-            ChunksTheme { NativeDiskCacheSettings("Box", "Deluge", ClientDiskCacheEditor(daemon, 2, 0)) { daemon.nativeDiskCache() } }
+            ChunksTheme { NativeDiskCacheSettings("Box", "Deluge", ClientDiskCacheEditor(daemon, 2, 0), cacheOwner = "ignored") { daemon.nativeDiskCache() } }
         }
         waitForText("Disk cache · 8 MiB (read-only here)")
+        rule.onNodeWithText("Disk cache presets").assertDoesNotExist()
         rule.onNodeWithText("Disk cache expiry · 60 s (read-only here)").assertExists()
         rule.onNodeWithText("Deluge runs libtorrent 2.0.11.0, which ignores these cache settings. They are shown only.").assertExists()
         rule.onNodeWithText("Change disk cache").assertDoesNotExist()
