@@ -22,6 +22,7 @@ class DelugeReviewedQueueTest {
     private val third = "c".repeat(40)
 
     private inner class Wire : DelugeReadOnlyRpc.Wire {
+        var version = "2.2.0"
         var seeds = emptyMap<String, JSONObject>()
         var admission = false
         var limit = 1
@@ -69,7 +70,7 @@ class DelugeReviewedQueueTest {
                 }
                 "web.get_hosts" -> result("[[\"$daemon\",\"127.0.0.1\",58946,\"fixture\"]" +
                     (if (multipleHosts) ",[\"second-daemon\",\"127.0.0.1\",58947,\"fixture 2\"]" else "") + "]")
-                "web.get_host_status" -> result("""["$daemon","Connected","2.2.0"]""")
+                "web.get_host_status" -> result("""["$daemon","Connected","$version"]""")
                 "daemon.get_method_list" -> result("""["core.set_torrent_options","core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom",
                     "core.get_config_values","core.set_config","core.resume_torrents","core.pause_torrents","core.remove_torrent"]""")
                 "core.set_config" -> if (args.getJSONObject(0).has("dont_count_slow_torrents")) {
@@ -172,6 +173,26 @@ class DelugeReviewedQueueTest {
                 }
                 else -> error("Unexpected Deluge method $method")
             }
+        }
+    }
+
+    @Test fun olderDedicatedHostOnlyOffersQualifiedTransferSettings() = runBlocking {
+        val wire = Wire().apply { version = "2.1.2.dev0" }
+        val client = client(wire)
+        assertTrue(runCatching { client.queueRoster() }.isFailure)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            for ((field, value) in listOf("download" to 24576L, "peers" to 17L, "upload-slots" to 17L,
+                "sequential" to 1L, "sequential" to 0L, "first-last" to 1L, "first-last" to 0L)) {
+                val review = client.stoppedRates(second)
+                assertEquals(wire.version, review.settingsVersion)
+                assertTrue(field, client.changeStoppedRate(review, field, value) is ClientOperationOutcome.Verified)
+            }
+            val old = client.stoppedRates(second)
+            wire.version = "2.2.0"
+            assertTrue(client.changeStoppedRate(old, "download", 0) is ClientOperationOutcome.Refused)
+            wire.version = "2.1.2.dev0"
+            wire.multipleHosts = true
+            assertTrue(runCatching { client.stoppedRates(second) }.isFailure)
         }
     }
 

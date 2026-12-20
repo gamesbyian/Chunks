@@ -1087,7 +1087,7 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     if (!enabled) return
     StoppedTransferRatesPanel(client, version, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent,
         comparison, run)
-    if (client is QBittorrentClient && version in setOf("v5.1.0", "v5.3.1")) {
+    if (client is QBittorrentClient && version in QBittorrentClient.v1TransferSettingsVersions) {
         V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
     }
     val limits = client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
