@@ -237,6 +237,8 @@ internal fun LocalAddReview(
             if (space == null) Text("Checking the chosen download volume and folder…",
                 style = MaterialTheme.typography.bodySmall)
             else {
+                for (warning in space.customWarnings(space.torrentBytes, "the entire torrent"))
+                    Text(warning, style = MaterialTheme.typography.bodySmall)
                 space.volumeLimit?.let { volume ->
                     Text("Combined volume warning limit · ${volume.limit} bytes", style = MaterialTheme.typography.bodySmall)
                     when (volume.wouldExceed(space.torrentBytes)) {

@@ -48,4 +48,48 @@ class MultiJobTaskTest {
             assertNull(jobs.first().refresh(mapOf(first to it)).verifiedAt)
         }
     }
+
+    @Test fun savedPositionSurvivesRestartAndComparesOnlyFreshReportsWithoutStoringPaths() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val row = UnifiedTransferObservation(jobs.last().key, "test", "test", 10L, 100000, true, null, null, null,
+            reportedSaveFolder = "/private/folder")
+        val source = EnvironmentTransferSnapshot(second, EnvironmentAvailability.LIVE, true, 501L, listOf(row))
+        val saved = requireNotNull(task.observe(1, mapOf(second to source)))
+        val archived = task.copy(checkpoint = saved, archived = true)
+        MultiJobStore(root).save(emptyList(), listOf(archived))
+        assertEquals(archived, MultiJobStore(root).read().single())
+        assertFalse(File(root, "multi-job-tasks").readBytes().decodeToString().contains("/private/folder"))
+        assertNull(task.observe(0, mapOf(second to source)))
+        assertNull(task.observe(1, mapOf(second to source.copy(inventoryComplete = false))))
+        assertTrue(saved.change(saved.copy(observedAt = 500L)).contains("Refresh"))
+        assertTrue(saved.change(saved.copy(progress = 300000)).contains("30%"))
+        assertTrue(saved.change(saved.copy(folder = TaskJob.ownerOf("other"))).contains("folder changed"))
+        assertThrows(IllegalArgumentException::class.java) { task.copy(checkpoint = saved.copy(job = 2)) }
+    }
+
+    @Test fun firstFormatOpensWithoutInventingAProgressSampleOrCreationTime() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { out ->
+            out.writeInt(1)
+            out.writeInt(1)
+            out.writeUTF(task.id.toString())
+            out.writeUTF(task.title)
+            out.writeUTF(task.next)
+            out.writeBoolean(false)
+            out.writeInt(jobs.size)
+            jobs.forEach {
+                out.writeUTF(it.key.environment.value)
+                out.writeUTF(it.key.storedIdentity())
+                out.writeUTF(it.owner)
+                out.writeLong(-1)
+            }
+        }
+        val data = bytes.toByteArray()
+        File(root, "multi-job-tasks").writeBytes(data + java.security.MessageDigest.getInstance("SHA-256").digest(data))
+        val before = MultiJobStore(root).read()
+        assertEquals(task.copy(createdAt = null, updatedAt = null), before.single())
+        MultiJobStore(root).save(before, listOf(task))
+        assertEquals(task, MultiJobStore(root).read().single())
+    }
 }

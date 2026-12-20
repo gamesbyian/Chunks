@@ -28,6 +28,7 @@ internal object LocalAddStorageObservation {
         declaredBytes: Long,
         capReader: (File) -> Long?,
         freeReader: (File) -> Long?,
+        folderPercent: (File) -> Int? = { null },
         volumeLimit: (File) -> LocalAddStoragePreflight.VolumeProjection? = { null }
     ): LocalAddStoragePreflight {
         fun unavailable() = LocalAddStoragePlanner.assess(declaredBytes, null, null, null)
@@ -52,7 +53,9 @@ internal object LocalAddStorageObservation {
             val survey = if (rootExists) safeRead { LocalFolderInventoryProbe.measure(root) } else null
             val cap = if (rootExists) safeRead { capReader(root) } else null
             val volume = volumeFolder?.let { safeRead { volumeLimit(it) } }
-            LocalAddStoragePlanner.assess(declaredBytes, survey, cap, free).copy(volumeLimit = volume)
+            val percent = if (cap != null) safeRead { folderPercent(root) } else null
+            LocalAddStoragePlanner.assess(declaredBytes, survey, cap, free).copy(volumeLimit = volume,
+                folderPercent = percent)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -72,6 +75,7 @@ internal object LocalAddStorageObservation {
         read(root, target, declaredBytes,
             capReader = { LocalCapPreferenceStore(context).get(it) },
             freeReader = { StatFs(it.absolutePath).availableBytes.takeIf { bytes -> bytes >= 0L } },
+            folderPercent = { LocalCapPreferenceStore(context).percent(it) },
             volumeLimit = { readLimit(context, it) })
 
     private fun readLimit(context: Context, target: File): LocalAddStoragePreflight.VolumeProjection? {
@@ -88,7 +92,7 @@ internal object LocalAddStorageObservation {
         val measurement = folders?.let { LocalAllocatedFolderProbe.measureRoots(it.roots) }
         if (manager.getUuidForPath(target) != id || store.volume(id) != limit) return null
         val used = measurement?.takeIf { it.complete && scope() == folders }?.allocatedBytes
-        return LocalAddStoragePreflight.VolumeProjection(limit, used)
+        return LocalAddStoragePreflight.VolumeProjection(limit, used, store.volumePercent(id))
     }
 }
 

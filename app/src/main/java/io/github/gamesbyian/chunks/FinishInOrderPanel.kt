@@ -311,6 +311,9 @@ private fun RegisteredFinishInOrderPanel(
                     Text("Finish in Order…")
                 }
             } else {
+                FinishCategoryChoice(store, remember(files) {
+                    FinishOrderCategory.classify(files.filter { it.sizeBytes > 0 }.map { it.path })
+                }, !busy && !working)
                 val suggestion = remember(files) { FinishInOrderPlanner.suggest(files) }
                 val fallback = remember(files) {
                     files.filter { it.wanted && it.sizeBytes > 0 }

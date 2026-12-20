@@ -4,6 +4,8 @@
 
 ## Local completion notice
 
+**Across restarts.** In Details, use **Find rules saved for this selection** and enable one notice across restarts. A completion template can also offer delivery review. The Local service must observe the exact selected files and successfully submit a new notification. Choose the app or webhook and confirm once in Automation history. Chunks never restores the offer, credentials or recipient after restart.
+
 **Time observed in UTC** accepts a daily range such as `22:30-05:15`. The start minute counts and the end minute does not. The range is one condition in All, Any or None. Chunks uses the device clock when it observes completion or a retryable error. It never queues the event for the next window. Saved and exported templates retain these UTC times.
 
 **Minimum selected size in MiB** compares the total wanted bytes with the threshold after Chunks rechecks the selected files. One MiB is 1,048,576 bytes. The threshold participates in All, Any or None. Leave it blank for no size condition. Several saved templates can use the same conditions for different file selections. Exporting a template includes the threshold and omits the device-only selection restriction.

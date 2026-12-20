@@ -10,6 +10,23 @@ import org.junit.rules.TemporaryFolder
 class LocalAddStorageObservationTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun projectBothCustomWarningsAgainstExactSelectionAndUnknownAllocation() {
+        val root = temp.newFolder()
+        File(root, "data").writeBytes(ByteArray(40))
+        val sample = LocalAddStorageObservation.read(root, root, 60, { 101L }, { 1000L }, { 50 }) {
+            io.github.gamesbyian.chunks.model.LocalAddStoragePreflight.VolumeProjection(200, 130, 75)
+        }
+        fun warnings(bytes: Long) = sample.customWarnings(bytes, "the selected payload")
+        assertTrue(warnings(10).isEmpty())
+        assertTrue(warnings(11).single().startsWith("Folder warning at 50% (51 bytes)"))
+        assertEquals(2, warnings(20).size)
+        assertEquals(2, warnings(Long.MAX_VALUE).size)
+        assertTrue(sample.copy(existingLogicalBytes = null).customWarnings(1, "the entire torrent")
+            .single().contains("cannot estimate"))
+        assertTrue(sample.copy(existingLogicalBytes = 51).customWarnings(0, "the entire torrent")
+            .single().contains("already reached"))
+    }
+
     @Test fun combinedAllocationIsIndependentOfFolderCapAndPhysicalFreeSpace() {
         val root = temp.newFolder()
         val child = File(root, "pending")

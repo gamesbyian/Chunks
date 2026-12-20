@@ -285,8 +285,9 @@ internal fun VerifiedAddScreen(
     var showServerFolderPicker by remember(remote) { mutableStateOf(false) }
     val finishInOrderStore = remember(finishInOrderScope) { finishInOrderScope?.let { FinishInOrderStore(context, it) } }
     var finishInOrderDefault by remember(finishInOrderScope) { mutableStateOf(finishInOrderStore?.defaultForNewAdds() == true) }
+    val orderCategory = remember(selectedTorrent) { FinishOrderCategory.of(selectedTorrent) }
     if (!draft.finishInOrderInitialized || draft.finishInOrderHash != selectedTorrent?.infoHashV1) {
-        draft.finishInOrder.value = finishInOrderDefault
+        draft.finishInOrder.value = finishInOrderStore?.forReview(orderCategory, finishInOrderDefault) ?: false
         draft.finishInOrderInitialized = true
         draft.finishInOrderHash = selectedTorrent?.infoHashV1
     }
@@ -923,6 +924,7 @@ internal fun VerifiedAddScreen(
                     onChecked = { finishInOrderAfterAdd = it; awaitingConfirmation = false },
                     defaultOn = finishInOrderDefault,
                     onDefault = { on -> if (fioStore.setDefaultForNewAdds(on)) finishInOrderDefault = on })
+                FinishCategoryChoice(fioStore, orderCategory, !submitting)
             }
             if (!alreadyAttempted && plan != null) {
                 // Restored from the former confirmation card: the one-click Add must still warn,

@@ -94,6 +94,38 @@ public final class SftpDelivery {
         return transfer(passwordOnly(password, current), id, bytes, resume, current, receipt);
     }
 
+    public interface Receiver {
+        void verified(int offset, byte[] data, int length) throws IOException;
+    }
+
+    /** Read only the missing suffix of an acknowledged copy. The caller verifies its private prefix. */
+    public void retrieve(String password, String id, byte[] expected, int offset, BooleanSupplier current,
+                         Receiver receiver) throws IOException {
+        check(expectedOwner > 0 && !password.isEmpty() && password.length() <= 512 &&
+                id.matches("[a-f0-9]{32}") && expected.length > 0 && expected.length <= 8388608 &&
+                offset >= 0 && offset <= expected.length);
+        try (SSHClient ssh = connect(passwordOnly(password, current), current);
+             SFTPClient sftp = ssh.newSFTPClient()) {
+            int uid = inspect(sftp);
+            String path = root + "/copy-" + id + ".bin";
+            check(current.getAsBoolean() && regular(sftp.lstat(path), uid) == expected.length);
+            try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
+                check(regular(file.fetchAttributes(), uid) == expected.length);
+                byte[] block = new byte[16384];
+                while (offset < expected.length) {
+                    check(current.getAsBoolean());
+                    int count = file.read(offset, block, 0, Math.min(block.length, expected.length - offset));
+                    check(count > 0 && count <= expected.length - offset);
+                    for (int i = 0; i < count; i++) check(expected[offset + i] == block[i]);
+                    check(current.getAsBoolean());
+                    receiver.verified(offset, block, count);
+                    offset += count;
+                }
+                check(current.getAsBoolean() && regular(file.fetchAttributes(), uid) == expected.length);
+            }
+        }
+    }
+
     /** This path never creates a stage or retries a missing delivery. */
     public boolean readBack(String password, String id, byte[] bytes, BooleanSupplier current) throws IOException {
         check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&

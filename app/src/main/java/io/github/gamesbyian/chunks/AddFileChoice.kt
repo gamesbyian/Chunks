@@ -196,6 +196,10 @@ internal fun AddFileChoice(
             Text("Selected payload including shared pieces · ${Units.bytes(selection.bytes)}. " +
                 "Existing data, allocation and temporary files can change the space needed.",
                 style = MaterialTheme.typography.bodySmall)
+            if (selection.bytes != localStorage.torrentBytes) {
+                for (warning in localStorage.customWarnings(selection.bytes, "the selected payload"))
+                    Text(warning, style = MaterialTheme.typography.bodySmall)
+            }
             val shortfall = selection.volumeShortfall(localStorage)
             if (shortfall != null && shortfall > 0)
                 Text("If all selected pieces are new, the download volume is short by ${Units.bytes(shortfall)}.",

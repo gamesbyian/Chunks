@@ -28,13 +28,54 @@ internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val 
     }
 }
 
+internal data class TaskCheckpoint(val job: Int, val observedAt: Long, val phase: Phase,
+                                   val progress: Int?, val folder: String?) {
+    enum class Phase(val label: String) {
+        ERROR("Error"), METADATA("Waiting for metadata"), CHECKING("Checking existing data"),
+        QUEUED("Queued"), STARTED("Started"), STOPPED("Stopped"), UNKNOWN("State unknown")
+    }
+    init {
+        require(job >= 0 && observedAt >= 0 && (progress == null || progress in 0..1_000_000))
+        require(folder == null || folder.matches(Regex("[a-f0-9]{64}")))
+    }
+    fun summary() = phase.label + (progress?.let { " · ${it / 10000}%" } ?: " · progress unavailable")
+    fun change(now: TaskCheckpoint?): String = when {
+        now == null || now.job != job || now.observedAt < observedAt -> "Refresh this account to compare."
+        folder != null && now.folder == null -> "The client no longer reports the folder. Review Details."
+        folder != null && folder != now.folder -> "The reported folder changed. Review Details."
+        phase != now.phase || progress != now.progress -> "Now · ${now.summary()}"
+        else -> "No reported state or progress change."
+    }
+}
+
 internal data class MultiJobTask(
     val title: String, val next: String, val jobs: List<TaskJob>,
-    val id: UUID = UUID.randomUUID(), val marked: Boolean = false
+    val id: UUID = UUID.randomUUID(), val marked: Boolean = false,
+    val checkpoint: TaskCheckpoint? = null, val archived: Boolean = false,
+    val createdAt: Long? = System.currentTimeMillis(), val updatedAt: Long? = createdAt
 ) {
     init {
         require(TransferOutcome.validGoal(title) && TransferOutcome.validGoal(next))
+        require(checkpoint == null || checkpoint.job in jobs.indices)
+        require((createdAt == null || createdAt >= 0) && (updatedAt == null || updatedAt >= 0))
         require(jobs.size in 1..500 && jobs.distinctBy { it.key }.size == jobs.size)
+    }
+
+    fun observe(index: Int, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>): TaskCheckpoint? {
+        val job = jobs.getOrNull(index) ?: return null
+        val row = job.live(sources) ?: return null
+        val time = sources[job.key.environment]?.observedAtEpochMillis?.takeIf { it >= 0 } ?: return null
+        val phase = when {
+            row.hasError -> TaskCheckpoint.Phase.ERROR
+            row.metadataPending == true -> TaskCheckpoint.Phase.METADATA
+            row.checkingExistingData == true -> TaskCheckpoint.Phase.CHECKING
+            row.waitingToDownload -> TaskCheckpoint.Phase.QUEUED
+            row.started == true -> TaskCheckpoint.Phase.STARTED
+            row.started == false -> TaskCheckpoint.Phase.STOPPED
+            else -> TaskCheckpoint.Phase.UNKNOWN
+        }
+        return TaskCheckpoint(index, time, phase, row.progressPpm,
+            row.reportedSaveFolder?.takeIf { it.isNotBlank() }?.let { TaskJob.ownerOf("$id:$it") })
     }
 
     fun visible(owners: Map<EnvironmentId, String>) =
@@ -55,7 +96,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            require(input.readInt() == 1)
+            val version = input.readInt().also { require(it in 1..2) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -65,7 +106,16 @@ internal class MultiJobStore(root: File) {
                     val key = UnifiedTransferKey.restore(EnvironmentId(input.readUTF()), input.readUTF())
                     TaskJob(key, input.readUTF(), input.readLong().takeUnless { it == -1L })
                 }
-                MultiJobTask(title, next, jobs, id, marked)
+                if (version == 1) MultiJobTask(title, next, jobs, id, marked, createdAt = null)
+                else {
+                    val archived = input.readBoolean()
+                    val created = input.readLong().takeUnless { it == -1L }
+                    val updated = input.readLong().takeUnless { it == -1L }
+                    val checkpoint = if (!input.readBoolean()) null else TaskCheckpoint(
+                        input.readInt(), input.readLong(), TaskCheckpoint.Phase.valueOf(input.readUTF()),
+                        input.readInt().takeUnless { it == -1 }, input.readUTF().ifEmpty { null })
+                    MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated)
+                }
             }.also { tasks ->
                 require(input.read() == -1 && tasks.distinctBy { it.id }.size == tasks.size)
             }
@@ -77,7 +127,7 @@ internal class MultiJobStore(root: File) {
         require(after.size <= 100 && after.distinctBy { it.id }.size == after.size)
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            output.writeInt(1)
+            output.writeInt(2)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -90,6 +140,17 @@ internal class MultiJobStore(root: File) {
                     output.writeUTF(job.key.storedIdentity())
                     output.writeUTF(job.owner)
                     output.writeLong(job.verifiedAt ?: -1L)
+                }
+                output.writeBoolean(task.archived)
+                output.writeLong(task.createdAt ?: -1L)
+                output.writeLong(task.updatedAt ?: -1L)
+                output.writeBoolean(task.checkpoint != null)
+                task.checkpoint?.let {
+                    output.writeInt(it.job)
+                    output.writeLong(it.observedAt)
+                    output.writeUTF(it.phase.name)
+                    output.writeInt(it.progress ?: -1)
+                    output.writeUTF(it.folder.orEmpty())
                 }
             }
         }
