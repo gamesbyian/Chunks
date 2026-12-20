@@ -15,8 +15,18 @@ data class LocalAddStoragePreflight(
     val folderCapBytes: Long?,
     val availableVolumeBytes: Long?,
     val projectedCapExceeded: Boolean?,
-    val additionalBytesExceedFree: Boolean?
-)
+    val additionalBytesExceedFree: Boolean?,
+    val volumeLimit: VolumeProjection? = null
+) {
+    data class VolumeProjection(val limit: Long, val allocated: Long?) {
+        init { require(limit > 0 && (allocated == null || allocated >= 0)) }
+
+        fun wouldExceed(additional: Long): Boolean? {
+            if (allocated == null || additional < 0) return null
+            return additional > limit - allocated
+        }
+    }
+}
 
 object LocalAddStoragePlanner {
     fun assess(

@@ -1376,7 +1376,7 @@ internal fun CombinedTransfersScreen(
                 )
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
-                    ProtocolSeedingExplanation(focusedKey.infoHash, profile.label) {
+                    ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
                         loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
                     }
                 }
@@ -1635,7 +1635,7 @@ internal fun CombinedTransfersScreen(
                     val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.environmentOf(boundRemote)
                     if (seedingEnvironment != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                         ProtocolSeedingExplanation(focusedKey.infoHash,
-                            labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent") {
+                            labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent", seedingEnvironment) {
                             loadSeedingFacts(context, seedingEnvironment, focusedKey.infoHash,
                                 io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote), limitsSupported = false)
                         }
@@ -2149,7 +2149,26 @@ internal fun CombinedTransfersScreen(
         if (batchControls.findingFiles && !batchControls.batchRunning && batchControls.quickRunning == null) {
             item(key = "selected-file-search-selection") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Select transfers to search their reported file names and paths.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Select transfers to save a task or search their reported file names and paths.", style = MaterialTheme.typography.bodyMedium)
+                    val chosen = batchControls.fileSelection.toSet()
+                    val viewed = query
+                    androidx.compose.runtime.key(aliasScopes, policyRevision, privacyRevision, privacyVisibilityRevision) {
+                        MultiJobTasksPanel(chosen, result.transfers, sourcesByEnvironment, aliasScopes, rowLabels,
+                            current = {
+                                batchControls.findingFiles && !disclosures.showingBatchTools &&
+                                    !batchControls.batchRunning && batchControls.quickRunning == null &&
+                                    chosen == batchControls.fileSelection && query == viewed &&
+                                    latestBatchIdentity.value == batchIdentity &&
+                                    TransferPrivacyPolicyStore.revision == policyRevision &&
+                                    TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                                    TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+                            },
+                            open = { key ->
+                                batchControls.findingFiles = false
+                                batchControls.fileSelection = emptySet()
+                                savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
+                            })
+                    }
                     Text("${batchControls.fileSelection.size} selected", style = MaterialTheme.typography.titleSmall)
                     if (batchControls.fileSelection.isNotEmpty()) OutlinedButton(onClick = { batchControls.fileSelection = emptySet() },
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear file selection") }
