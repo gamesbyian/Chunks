@@ -73,6 +73,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     var choices by remember {
         mutableStateOf<Pair<List<LocalWebDavDelivery.Source>, WebDavDelivery.ReviewedPlace>?>(null)
     }
+    var lastMember by remember { mutableStateOf<LocalWebDavDelivery.Source?>(null) }
+    var sessionResults by remember { mutableStateOf(emptyMap<String, LocalWebDavDelivery.Outcome>()) }
     var status by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<LocalWebDavDelivery.Outcome?>(null) }
 
@@ -85,9 +87,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     var includeName by remember(review) { mutableStateOf(review?.first?.canIncludeName == true) }
 
     var progress by remember { mutableStateOf<LocalWebDavDelivery.Progress?>(null) }
-    fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false,
+    fun run(expected: LocalWebDavDelivery.Source, copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false,
             document: android.net.Uri? = null) {
         val (source, destination) = review ?: return
+        if (source !== expected || (copy && outcome != null && outcome !is LocalWebDavDelivery.Outcome.Refused)) return
         if (busy || !startCurrent()) return
         if (earlier != null && history?.drop(page * 5)?.take(5)?.containsAll(earlier) != true) return
         val sendName = includeName
@@ -118,7 +121,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     status = "Delivery review changed. Reopen to check again."
                     return@launch
                 }
-                if (earlier == null) outcome = checked
+                if (earlier == null) {
+                    outcome = checked
+                    if (checked is LocalWebDavDelivery.Outcome.Verified || checked is LocalWebDavDelivery.Outcome.Held)
+                        sessionResults = sessionResults + (source.scope to checked)
+                }
                 if (checked is LocalWebDavDelivery.Outcome.Verified && earlier == null) history = null
                 status = when (val result = checked) {
                     is LocalWebDavDelivery.Outcome.Verified -> "Verified at the destination · ${result.name}"
@@ -134,11 +141,14 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val available = choices
             if (review == null && available != null) {
-                DeliveryFolderPanel(available.first, available.second, {
+                DeliveryFolderPanel(available.first, available.second, lastMember, sessionResults, {
                     startCurrent() && choices === available && engine() === available.first.first().engine && review == null
                 }) { member ->
-                    review = member to available.second
-                    choices = null
+                    if (review == null && choices === available && startCurrent() && member in available.first) {
+                        lastMember = member
+                        outcome = sessionResults[member.scope]
+                        review = member to available.second
+                    }
                 }
             } else if (review == null) {
                 Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file up to 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
@@ -182,6 +192,15 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 }, enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty(),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review destination") }
             } else review?.let { (source, destination) ->
+                if (available != null) OutlinedButton(onClick = {
+                    if (!busy && startCurrent() && review?.first === source) {
+                        history = null
+                        page = 0
+                        status = null
+                        outcome = null
+                        review = null
+                    }
+                }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to folder") }
                 Text("${source.memberPath} · ${source.size} bytes")
                 source.transfer.verifiedV2Identity?.let { id ->
                     Text("V2 · ${id.v2}")
@@ -199,17 +218,17 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                     Text("Filename pattern · " + source.destinationPattern(includeName))
                     if (!includeName) Text("Only the filename is hidden. The file contents and size are unchanged.")
-                    OutlinedButton(onClick = { run(copy = true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { run(source, copy = true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Create WebDAV copy")
                     }
                 }
                 if (outcome !is LocalWebDavDelivery.Outcome.Verified) {
-                    OutlinedButton(onClick = { run(copy = false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { run(source, copy = false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Check a prior delivery")
                     }
                 }
                 OutlinedButton(onClick = {
-                    if (!startCurrent() || busy) return@OutlinedButton
+                    if (!startCurrent() || busy || review?.first !== source) return@OutlinedButton
                     if (history != null) {
                         history = null
                         return@OutlinedButton
@@ -238,21 +257,21 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                     if (displayed.isNotEmpty()) {
                         DeliveryDocumentPicker(displayed, !busy, ::startCurrent) { uri ->
-                            run(false, displayed, compareLocal = true, document = uri)
+                            run(source, false, displayed, compareLocal = true, document = uri)
                         }
                         Text("Check the Local file against the torrent first, then compare that reading and each shown WebDAV copy with its receipt. Expected payload · ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
-                        OutlinedButton(onClick = { run(false, displayed, compareLocal = true) }, enabled = !busy,
+                        OutlinedButton(onClick = { run(source, false, displayed, compareLocal = true) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare Local with WebDAV history on this page") }
                     }
                     if (displayed.size > 1) {
                         Text("Check each shown copy once against its receipt. Expected payload · ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
-                        OutlinedButton(onClick = { run(false, displayed) }, enabled = !busy,
+                        OutlinedButton(onClick = { run(source, false, displayed) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck all ${displayed.size} shown copies") }
                     }
                     displayed.forEach { record ->
                         Text(record.name)
                         Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = { run(false, listOf(record)) }, enabled = !busy,
+                        OutlinedButton(onClick = { run(source, false, listOf(record)) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }
                     }
                     if (page > 0) OutlinedButton(onClick = { page-- }, enabled = !busy,

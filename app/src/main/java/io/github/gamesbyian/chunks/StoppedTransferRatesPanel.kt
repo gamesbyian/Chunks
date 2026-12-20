@@ -67,8 +67,12 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                 if (current() && review === shown) {
                     review = null
                     val sequence = field == "sequential"
-                    val action = if (sequence) "Turn sequential download " + if (target == 1L) "on" else "off"
-                        else "Transfer limit · ${field.replace('-', ' ')}"
+                    val action = when (field) {
+                        "sequential" -> "Turn sequential download " + if (target == 1L) "on" else "off"
+                        "session-limits" -> if (target == 1L) "Honor session speed limits" else "Ignore session speed limits"
+                        "bandwidth-priority" -> "Bandwidth priority · ${bandwidthPriorityName(target)}"
+                        else -> "Transfer limit · ${field.replace('-', ' ')}"
+                    }
                     run(action, if (sequence) ProtocolOperationKind.TRANSFER_SEQUENTIAL else ProtocolOperationKind.TRANSFER_LIMIT) {
                         when (client) {
                             is TransmissionClient -> client.changeStoppedRate(shown, field, target)
@@ -95,6 +99,8 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     val settings = buildMap {
         putAll(shown.values)
         putAll(shown.counts)
+        shown.honorsSession?.let { put("session-limits", if (it) 1L else 0L) }
+        shown.bandwidthPriority?.let { put("bandwidth-priority", it) }
         shown.sequential?.let { put("sequential", if (it) 1L else 0L) }
     }
     if (shown.sequential != null) {
@@ -104,22 +110,28 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     val saved = draft
     if (saved != null) {
         val value = when {
-            saved.key == "sequential" -> if (saved.value == 1L) "On" else "Off"
+            saved.key == "bandwidth-priority" -> bandwidthPriorityName(saved.value)
+            saved.key == "session-limits" || saved.key == "sequential" -> if (saved.value == 1L) "On" else "Off"
             saved.key in shown.counts -> if (saved.value == -1L) "Unlimited" else saved.value.toString()
             saved.value == 0L && !saved.key.startsWith("stored-") -> "Unlimited"
             else -> display(saved.value)
         }
+        if (saved.key == "session-limits" && saved.value == 0L)
+            Text("This transfer will ignore Transmission’s session speed limits when started. Its own limits still apply. Without them, speed may be unlimited.")
         OutlinedButton(modifier = touch, onClick = {
             if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
         }) {
             val name = if (saved.key == "sequential") "sequential download" else saved.key.replace('-', ' ')
-            Text("Apply saved $name · $value")
+            Text(if (saved.key == "session-limits") {
+                if (saved.value == 1L) "Honor session speed limits" else "Ignore session speed limits"
+            } else "Apply saved $name · $value")
         }
-        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved change") }
+        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text(if (saved.key == "session-limits") "Cancel session limit change" else "Cancel saved change") }
         return
     }
     PortableNativeSettingsControls(format, shown, settings, "Copy or compare transfer settings",
         reviewable = { field, target -> shown.proposed(field, target) != null }, onReview = { draft = it }, current = current)
+    TransmissionBandwidthControls(shown, current, { draft = it }, submit)
     shown.sequential?.let { on ->
         OutlinedButton(modifier = touch, onClick = { if (current()) submit("sequential", if (on) 0L else 1L) }) {
             Text(if (on) "Turn off sequential download" else "Turn on sequential download")
@@ -163,5 +175,33 @@ private fun TransferCountControl(shown: StoppedTransferRates, field: String, cou
     }
     if (shown.allowsUnlimitedCount && count != -1L) {
         OutlinedButton(modifier = touch, onClick = { submit(-1L) }) { Text("Turn off this transfer’s $label") }
+    }
+}
+
+internal fun bandwidthPriorityName(value: Long) = when (value) {
+    -1L -> "Low"
+    0L -> "Normal"
+    1L -> "High"
+    else -> error("Unsupported bandwidth priority")
+}
+
+@Composable
+private fun TransmissionBandwidthControls(shown: StoppedTransferRates, current: () -> Boolean,
+    review: (NativeSettingsDraft) -> Unit, submit: (String, Long) -> Unit
+) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    shown.honorsSession?.let { on ->
+        OutlinedButton(modifier = touch, onClick = {
+            if (current()) review(NativeSettingsDraft("session-limits", if (on) 0L else 1L))
+        }) { Text(if (on) "Review ignoring session speed limits" else "Review honoring session speed limits") }
+    }
+    shown.bandwidthPriority?.let { priority ->
+        Text("Bandwidth priority · ${bandwidthPriorityName(priority)}")
+        Text("Affects how Transmission shares bandwidth between running transfers. Queue position and file priorities stay the same.")
+        for (next in -1L..1L) if (next != priority) {
+            OutlinedButton(modifier = touch, onClick = { if (current()) submit("bandwidth-priority", next) }) {
+                Text("Set bandwidth priority to ${bandwidthPriorityName(next)}")
+            }
+        }
     }
 }

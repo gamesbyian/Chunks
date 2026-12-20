@@ -16,14 +16,19 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, destination: WebDavDelivery.ReviewedPlace,
+                                lastMember: LocalWebDavDelivery.Source?,
+                                sessionResults: Map<String, LocalWebDavDelivery.Outcome>,
                                 current: () -> Boolean, choose: (LocalWebDavDelivery.Source) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val fence = remember(sources) { LocalMutationFence.revision.snapshot() }
-    var start by remember(sources) { mutableStateOf(0) }
-    val shown = remember(sources, start) { sources.drop(start).take(5) }
+    var start by remember(sources) { mutableStateOf(sources.indexOf(lastMember).coerceAtLeast(0) / 5 * 5) }
+    var all by remember(sources) { mutableStateOf(false) }
+    val shown = remember(sources, start, all) { if (all) sources else sources.drop(start).take(5) }
     var busy by remember { mutableStateOf(false) }
+    var stopping by remember(shown, foreground) { mutableStateOf(false) }
+    var checking by remember { mutableStateOf<String?>(null) }
     var failed by remember(shown, foreground) { mutableStateOf(false) }
     var plan by remember(shown, foreground) { mutableStateOf<List<DeliveryFolderCheck.Plan>?>(null) }
     var results by remember(shown, foreground) { mutableStateOf<List<DeliveryFolderCheck.Result>?>(null) }
@@ -33,13 +38,14 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     fun run(review: List<DeliveryFolderCheck.Plan>?) {
         if (busy || !active()) return
         busy = true
+        stopping = false
         failed = false
         results = null
         scope.launch {
             try {
                 val (rows, checked) = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
-                    fun allowed() = job.isActive && active()
+                    fun allowed() = job.isActive && !stopping && active()
                     val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), destination.place.scope)
                     val members = shown.map { DeliveryFolderCheck.Member(it.scope, it.size) }
                     val rows = folder.plan(members)
@@ -47,7 +53,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                         check(rows == review)
                         val byScope = shown.associateBy { it.scope }
                         rows to folder.compare(rows, ::allowed, { member ->
-                            LocalWebDavDelivery.read(byScope.getValue(member.scope), ::allowed)?.sha256
+                            val source = byScope.getValue(member.scope)
+                            checking = source.memberPath
+                            LocalWebDavDelivery.read(source, ::allowed)?.sha256
                         }) { receipt ->
                             val member = byScope.getValue(receipt.source)
                             destination.owner.readback(destination, receipt.name, receipt.size, receipt.digest, receipt.etag) {
@@ -56,20 +64,27 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                         }
                     }
                 }
-                if (active() && (review == null || checked != null)) {
+                if (!stopping && active() && (review == null || checked != null)) {
                     plan = rows
                     results = checked
-                } else failed = true
+                } else failed = !stopping
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                failed = true
-            } finally { busy = false }
+                failed = !stopping
+            } finally { checking = null; busy = false }
         }
     }
 
     Text("Choose one completed file. Only eligible direct files up to 8 MiB are shown. Choosing a file does not upload it.")
     Text(destination.place.collection.toASCIIString() + " · " + destination.place.principal)
+    if (sources.size > 5) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
+        Text(if (all) "Show five at a time" else "Show all ${sources.size} eligible files")
+    }
+    if (sessionResults.isNotEmpty()) {
+        val verified = sessionResults.values.count { it is LocalWebDavDelivery.Outcome.Verified }
+        Text("This review · $verified verified · ${sessionResults.size - verified} need readback")
+    }
     Text("Files ${start + 1}–${start + shown.size} of ${sources.size}")
     if (start > 0) OutlinedButton({ start -= 5 }, button, enabled = !busy) { Text("Previous files") }
     val rows = plan
@@ -78,6 +93,11 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         OutlinedButton({ if (!busy && active()) choose(source) }, button, enabled = !busy) {
             Text("${source.memberPath} · ${source.size} bytes")
         }
+        when (val last = sessionResults[source.scope]) {
+            is LocalWebDavDelivery.Outcome.Verified -> Text("Verified earlier this review · ${last.name}")
+            is LocalWebDavDelivery.Outcome.Held -> Text("Needs readback · ${last.name}")
+            else -> Unit
+        }
         rows?.get(index)?.let { row ->
             row.receipt?.let { Text("Saved copy · ${it.name}") }
             (checked?.get(index)?.message ?: row.reason)?.let { Text(it) }
@@ -85,8 +105,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     }
     if (start + shown.size < sources.size) OutlinedButton({ start += 5 }, button, enabled = !busy) { Text("More files") }
     val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    if (stopping && !busy) Text("Stopped. No files changed by Chunks.", feedback)
     when {
-        busy -> Text("Checking files…", feedback)
+        busy -> {
+            Text(if (stopping) "Stopping after the current read…" else checking?.let { "Checking $it…" } ?: "Checking files…", feedback)
+            OutlinedButton({ stopping = true }, button, enabled = !stopping) { Text("Stop comparison") }
+        }
         failed -> Text("Could not confirm the reviewed files. Reopen the folder to check again.", feedback)
         rows == null -> OutlinedButton({ run(null) }, button) { Text("Find saved receipts for these files") }
         else -> {

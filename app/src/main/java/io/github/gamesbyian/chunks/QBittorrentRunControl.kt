@@ -294,7 +294,8 @@ internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel:
 ) {
     if (!client.ownsProfile(profileId)) return
     key(client, hash, profileId, generation) {
-        QBitSequenceControl(client, hash, ownerCurrent, submit)
+        QBitSequenceControl(client, hash, ownerCurrent, submit, firstLast = false)
+        QBitSequenceControl(client, hash, ownerCurrent, submit, firstLast = true)
         for (direction in QBittorrentClient.CapDirection.entries) {
             TransferCapControl(clientLabel, direction, true, "the full v1 hash and current registration",
                 ownerCurrent, load = { client.reviewV1Cap(hash, direction) }) { change ->
@@ -468,8 +469,9 @@ internal fun RunWithDocument(
 
 @Composable
 private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCurrent: () -> Boolean,
-    submit: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
+    submit: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit, firstLast: Boolean
 ) {
+    val preference = if (firstLast) "first and last piece priority" else "sequential download"
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(ownerCurrent)
     val policy = TransferPrivacyPolicyStore.revision
@@ -488,37 +490,41 @@ private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCu
             failed = false
             scope.launch {
                 try {
-                    val result = withContext(RemoteWriteOwnerFence(::current)) { client.reviewV1Sequence(hash) }
+                    val result = withContext(RemoteWriteOwnerFence(::current)) { client.reviewV1Sequence(hash, firstLast) }
                     if (current()) {
                         review = result
                         failed = result == null
                     }
                 } finally { reading = false }
             }
-        }) { Text(if (reading) "Checking sequential download…" else "Review sequential download") }
-        if (failed) Text("Check the stopped, incomplete v1 transfer in qBittorrent. Force Start and first/last piece priority must be off.")
+        }) { Text(if (reading) "Checking $preference…" else "Review $preference") }
+        if (failed) Text("Check the stopped, incomplete v1 transfer in qBittorrent. Force Start and " +
+            (if (firstLast) "sequential download" else "first and last piece priority") + " must be off.")
     } else {
         SequentialPreferenceForm(PortableNativeSettings.Client.QBITTORRENT_TRANSFER, shown, shown.on,
-            { current() && review === shown }) { desired ->
+            { current() && review === shown }, firstLast) { desired ->
             if (current() && review === shown && shown.on != desired) {
                 review = null
-                submit("Turn sequential download " + if (desired) "on" else "off",
-                    ProtocolOperationKind.TRANSFER_SEQUENTIAL, shown.toggle)
+                submit("Turn $preference " + if (desired) "on" else "off",
+                    if (firstLast) ProtocolOperationKind.FIRST_LAST_PRIORITY else ProtocolOperationKind.TRANSFER_SEQUENTIAL, shown.toggle)
             }
         }
-        OutlinedButton(onClick = { review = null }) { Text("Close sequential download") }
+        OutlinedButton(onClick = { review = null }) { Text("Close $preference") }
     }
 }
 
 @Composable
 internal fun SequentialPreferenceForm(format: PortableNativeSettings.Client, owner: Any, on: Boolean,
-    current: () -> Boolean, apply: (Boolean) -> Unit
+    current: () -> Boolean, firstLast: Boolean = false, apply: (Boolean) -> Unit
 ) {
     var reviewing by remember(owner, on) { mutableStateOf(false) }
-    val action = if (on) "Turn off sequential download" else "Turn on sequential download"
-    Text("Sequential download · " + if (on) "On" else "Off")
+    val field = if (firstLast) "first-last" else "sequential"
+    val preference = if (firstLast) "first and last piece priority" else "sequential download"
+    val action = if (on) "Turn off $preference" else "Turn on $preference"
+    Text(preference.replaceFirstChar { it.uppercase() } + " · " + if (on) "On" else "Off")
     if (reviewing) {
         Text(if (on) "Resume normal piece selection at the next Start. This transfer stays stopped."
+            else if (firstLast) "Give the first and last pieces higher priority at the next Start. Other pieces can still arrive first. The transfer stays stopped."
             else "Prefer earlier pieces at the next Start. This transfer stays stopped. File priorities stay the same.")
         if (format == PortableNativeSettings.Client.QBITTORRENT_TRANSFER)
             Text("qBittorrent toggles this setting. Avoid changing it in another client during this review.")
@@ -527,8 +533,8 @@ internal fun SequentialPreferenceForm(format: PortableNativeSettings.Client, own
     } else {
         OutlinedButton(onClick = { if (current()) reviewing = true }) { Text(action + "…") }
         val value = if (on) 1L else 0L
-        PortableNativeSettingsControls(format, owner, mapOf("sequential" to value), "Copy or compare sequential download",
-            reviewable = { key, target -> key == "sequential" && target == 1L - value },
+        PortableNativeSettingsControls(format, owner, mapOf(field to value), "Copy or compare $preference",
+            reviewable = { key, target -> key == field && target == 1L - value },
             onReview = { if (current()) reviewing = true }, current = current)
     }
 }

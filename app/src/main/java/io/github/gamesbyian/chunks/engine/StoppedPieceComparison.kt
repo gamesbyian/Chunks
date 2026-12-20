@@ -33,6 +33,27 @@ internal class StoppedPieceComparison private constructor(
         return (0 until count).all { !cancelled() && matches(bytes, it, sha1) }
     }
 
+    /** Only combine native-verified ranges at their original file offsets. Never credit a gap. */
+    fun contributeToLayer(bytes: ByteArray, have: List<Boolean>, output: ByteArray,
+                          covered: java.util.BitSet, cancelled: () -> Boolean): Boolean {
+        if (output.size != size || !verifiedMap(bytes, have, cancelled)) return false
+        for (i in have.indices) {
+            if (!have[i]) continue
+            if (cancelled()) return false
+            val from = start(i)
+            val limit = end(i)
+            var overlap = covered.nextSetBit(from)
+            while (overlap in from until limit) {
+                val stop = minOf(limit, covered.nextClearBit(overlap))
+                for (offset in overlap until stop) if (bytes[offset] != output[offset]) return false
+                overlap = covered.nextSetBit(stop)
+            }
+            bytes.copyInto(output, from, from, limit)
+            covered.set(from, limit)
+        }
+        return true
+    }
+
     private fun matches(bytes: ByteArray, piece: Int, digest: MessageDigest, from: Int = start(piece)): Boolean {
         val length = end(piece) - start(piece)
         if (from < 0 || from > bytes.size - length) return false

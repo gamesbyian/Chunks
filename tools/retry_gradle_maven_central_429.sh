@@ -54,21 +54,31 @@ for delay in 30 90 180 ""; do
 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  json-20240303.jar
 PINS
   fi
-  if [[ ! -e "$work/roborazzi.gradle" ]] &&
-     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/roborazzi/1\.77\.0/roborazzi-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then
-    stage_fixture io.github.takahirom.roborazzi roborazzi 1.77.0 pom module aar <<'PINS' || :
+  # Gradle can surface just one blocked artifact per attempt. Stage this
+  # pinned family together so sequential 429s cannot exhaust the retry budget.
+  if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then
+    family_ok=true
+    if [[ ! -e "$work/roborazzi.gradle" ]]; then
+      stage_fixture io.github.takahirom.roborazzi roborazzi 1.77.0 pom module aar <<'PINS' || family_ok=false
 edcf2e52901e22c7a1bb65dd666b873c81257c6fa77fb847640a8442800dc838  roborazzi-1.77.0.pom
 6459eca22bccbd0220fe7a289c9f9ffcf647e34c7b98aaec2cef715820752adc  roborazzi-1.77.0.module
 8274c333ef3d4f56ff3b597b541fcc02c4545b942f893b1a0d4bd7069a5d1ea6  roborazzi-1.77.0.aar
 PINS
-  fi
-  if [[ ! -e "$work/roborazzi-core-android.gradle" ]] &&
-     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/roborazzi-core-android/1\.77\.0/roborazzi-core-android-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then
-    stage_fixture io.github.takahirom.roborazzi roborazzi-core-android 1.77.0 pom module aar <<'PINS' || :
+    fi
+    if [[ $family_ok == true && ! -e "$work/roborazzi-core-android.gradle" ]]; then
+      stage_fixture io.github.takahirom.roborazzi roborazzi-core-android 1.77.0 pom module aar <<'PINS' || family_ok=false
 3101dbe7b363f1554cebacd5be94e9913ebd19ba9b0b8681b0f2a485165e2edc  roborazzi-core-android-1.77.0.pom
 a32fd134efd89b65fe9c3bd1b5f1a97f6fbe1095e1723a472a3e0cf91fd4dd7f  roborazzi-core-android-1.77.0.module
 1b39e025246120ca101c02664033243936d9f36114c519bee249505a243c76c7  roborazzi-core-android-1.77.0.aar
 PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/roborazzi-compose.gradle" ]]; then
+      stage_fixture io.github.takahirom.roborazzi roborazzi-compose 1.77.0 pom module aar <<'PINS' || family_ok=false
+6a81bad7e94472096b79334668debf50a1676cb7917affd5814ffd27214cbd53  roborazzi-compose-1.77.0.pom
+4211fe58a2a3be75df288a6ff5fe02c22357c236a43d23cdbbc0dbe22f8d2975  roborazzi-compose-1.77.0.module
+7f064c546264c830182de055d1c6517c68e71ea98248d3427878c3ef9d605530  roborazzi-compose-1.77.0.aar
+PINS
+    fi
   fi
   if [[ ! -e "$work/kotlinx-coroutines-core-jvm.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1\.8\.1/kotlinx-coroutines-core-jvm-1\.8\.1\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then

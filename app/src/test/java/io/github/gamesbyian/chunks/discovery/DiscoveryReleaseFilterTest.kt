@@ -72,6 +72,29 @@ class DiscoveryReleaseFilterTest {
         assertNull(DiscoveryFilter.parse("").describe())
     }
 
+    @Test fun calendarWindowsKeepWholeUtcDaysAndInvalidSavedFiltersCannotMatchEverything() {
+        val midnight = java.time.Instant.parse("2024-02-29T00:00:00Z").toEpochMilli()
+        fun entry(at: Long?) = FeedEntry("k", "Open Film", null, null, null, null, at, null)
+        val date = "age:2024-02-29"
+        val exact = DiscoveryFilter.parse(date)
+        assertTrue(exact.matches(entry(midnight), 0))
+        assertFalse(exact.matches(entry(midnight - 1), 0))
+        assertTrue(DiscoveryFilter.parse("-$date").matches(entry(null), 0))
+        assertFalse(DiscoveryFilter.parse("-$date").matches(entry(midnight), 0))
+        assertEquals("the feed does not state when it was published", exact.explain(entry(null), 0))
+        val range = "age:2024-02-28..2024-02-29"
+        val window = DiscoveryFilter.parse(range)
+        assertTrue(window.matches(entry(midnight - 86_400_000), 0))
+        assertTrue(window.matches(entry(midnight + 86_399_999), 0))
+        assertEquals("not published from 2024-02-28 through 2024-02-29 (UTC)", window.explain(entry(midnight + 86_400_000), 0))
+        val watch = DiscoveryWatchPolicy.AlertConditions(listOf(range))
+        assertTrue(watch.accepts(DiscoveryWatchPolicy.filterIdentity(range), entry(midnight), 0, "example.org"))
+        for (bad in listOf("age:2023-02-29", "age:2024-03-01..2024-02-29", "age:2024-02-29..")) {
+            assertEquals(listOf(bad), DiscoveryFilter.parse(bad).invalid)
+            assertFalse(DiscoveryWatchPolicy.AlertConditions(listOf("Film $bad")).accepts(null, entry(midnight), 0, "example.org"))
+        }
+    }
+
     @Test fun ageTermsUseTheFeedDateAndAnUndatedItemIsHidden() {
         val now = 1_000L * 86_400_000
         fun entry(published: Long?) = FeedEntry("k$published", "Open Film 1080p", "magnet:?xt=urn:btih:" + "a".repeat(40),

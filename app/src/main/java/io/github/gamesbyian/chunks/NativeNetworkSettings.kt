@@ -256,6 +256,11 @@ private fun NetworkEditReview(
                 Text("Choose 1 to ${minOf(cap, seed ?: cap, ClientNetworkEditor.MAX_PEERS)} peers." +
                     if (reviewed.seedInheritsMinimum) " Seeds also inherit this minimum." else "")
             }
+            if (field.slotMinimum) {
+                val maximum = if (field == NetworkField.MIN_UPLOAD_SLOTS) reviewed.uploadSlotsPerTorrent
+                    else reviewed.downloadSlotsPerTorrent
+                Text("Choose 0 to ${maximum?.count} slots. Zero sets no minimum. This default applies when loading transfers.")
+            }
             val count = draft.toLongOrNull()
             val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
             OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
@@ -403,6 +408,8 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.NORMAL_MINIMUM -> "Minimum peers per transfer"
     NetworkField.SEED_MINIMUM -> "Seed peer minimum"
     NetworkField.SEED_PEERS -> "Seed peer default"
+    NetworkField.MIN_UPLOAD_SLOTS -> "Minimum upload slots per transfer"
+    NetworkField.MIN_DOWNLOAD_SLOTS -> "Minimum download slots per transfer"
     NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "Download slots per transfer"
 }
 
@@ -420,6 +427,8 @@ internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.NORMAL_MINIMUM -> "minimum peers per transfer"
     NetworkField.SEED_MINIMUM -> "seed peer minimum"
     NetworkField.SEED_PEERS -> "seed peer default"
+    NetworkField.MIN_UPLOAD_SLOTS -> "Minimum upload slots per transfer"
+    NetworkField.MIN_DOWNLOAD_SLOTS -> "Minimum download slots per transfer"
     NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "per-transfer download-slot limit"
 }
 

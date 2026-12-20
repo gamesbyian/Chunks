@@ -10,7 +10,7 @@ import org.libtorrent4j.TorrentInfo
 /** Untrusted BEP 9 bytes only. Do the expensive hashing after retiring the scratch handle. */
 internal class LocalPeerLayers private constructor(
     private val owner: TorrentIdentity, private val raw: ByteArray, private val pieceSize: Int,
-    private val lengths: List<Int>
+    private val lengths: List<Int>, private val document: TorrentMetainfoReader.LayerInput? = null
 ) {
     companion object {
         const val LIMIT = 8 * 1024 * 1024
@@ -18,6 +18,12 @@ internal class LocalPeerLayers private constructor(
 
         fun validSizes(sizes: List<Int>) = sizes.size in 1..MAX_COPIES &&
             sizes.all { it in 1..LIMIT } && sizes.sum() <= LIMIT
+
+        fun repair(input: TorrentMetainfoReader.LayerInput, copies: List<ByteArray>): ByteArray? {
+            val sizes = copies.map { it.size }
+            if (!validSizes(sizes) || input.pieceSize > LIMIT) return null
+            return LocalPeerLayers(input.identity, input.raw, input.pieceSize, sizes.sorted(), input).rebuild(copies)
+        }
 
         fun capture(info: TorrentInfo, digest: String, sizes: List<Int>): LocalPeerLayers? {
             val owner = LocalResumeIdentity.read(info)
@@ -40,19 +46,26 @@ internal class LocalPeerLayers private constructor(
         // Match by content only. Hex ordering is unsigned byte ordering for the bencoded keys.
         val sources = mutableMapOf<String, ByteArray>()
         val layers = sortedMapOf<String, ByteArray>()
+        document?.let { layers.putAll(it.layers) }
         for (copy in copies) {
             val hasher = TorrentMetainfoBuilder.V2FileHasher(pieceSize)
             hasher.update(copy, copy.size)
             val (root, layer) = hasher.finish(copy.size.toLong()) ?: return null
             val key = root.toHexString()
             if (sources.put(key, copy) != null) return null
-            if (layer != null) layers[key] = layer
+            if (layer != null) {
+                val previous = layers.put(key, layer)
+                if (previous != null && !previous.contentEquals(layer)) return null
+            }
         }
         val bytes = encodePeerDefinition(raw, layers)
         // The parser requires exactly the declared layers, including their lengths and roots.
         val checked = try { TorrentMetainfoReader.reviewLocalFile(bytes) } catch (_: IllegalArgumentException) { return null }
         if (checked.isPrivate || checked.identity != owner) return null
-        val definition = LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes)) ?: return null
+        // Offline documents use the same strict parser as normal document review. The
+        // engine verifies native geometry separately before accepting a registration.
+        val definition = if (document != null) TorrentMetainfoReader.inspectV2(bytes)
+            else LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes)) ?: return null
         if (definition.pieceLength != pieceSize.toLong()) return null
         var remaining = LIMIT
         val matched = mutableSetOf<String>()

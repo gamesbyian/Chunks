@@ -86,6 +86,12 @@ Ratios are compared as exact decimals and offered with at most two decimals. rTo
 
 rTorrent 0.9.8 exposes `protocol.pex`, `throttle.max_peers.normal`, `network.port_range`, `throttle.max_uploads` and `throttle.max_downloads`. The slot counts are independent defaults for newly loaded transfers. Each reported count from 1 to 65,535 enables its own reviewed edit and portable restoration. Connection presets leave download slots alone. Zero, faults and unrepresentable counts leave the slot edit unavailable. Separate SCGI checks for both defaults on 0.9.8 and 0.16.17 verified that a stopped transfer retained 50 slots while a later one inherited 7, then restored the default to 50. DHT mode and encryption have setters but no getters, so they cannot be read back and are not offered. Chunks therefore offers peer exchange and the per-transfer peer limit (which applies while downloading; `throttle.max_peers.seed` is separate), and shows the port only when the range is a single port. Reads use one allowlisted read-only multicall; writes (`protocol.pex.set`, `throttle.max_peers.normal.set`, `throttle.max_uploads.set` and `throttle.max_downloads.set`) take the write authentication preflight. Real-daemon interop, including rTorrent behind nginx authentication, flipped every switch both ways, set and restored every peer limit, tried Unlimited where it is expressible, refused a stale review and restored the original exactly.
 
+The separate defaults `throttle.min_uploads` and `throttle.min_downloads`
+accept zero through the matching slot maximum. Zero specifies no minimum.
+Raise the maximum before restoring a higher minimum. Lower the minimum
+before restoring a smaller maximum. An unknown or inconsistent pair prevents
+editing that direction. Existing transfers retain their own slot settings.
+
 **Seed peer default.** The rTorrent network editor and portable report preserve `throttle.max_peers.seed` separately from the normal peer ceiling. A native −1 keeps the normal limit. A positive setting must respect the effective seed minimum. The editor uses `throttle.min_peers.normal` when `throttle.min_peers.seed` is −1. A fault or ambiguous value leaves this edit unavailable. Presets leave the seed setting alone.
 
 Disposable 0.9.8 and Debian 0.16.17 XML-RPC daemons both accepted 151 and restoration to −1. A newly loaded one-byte file that became complete on its initial hash check kept 200 peers. Reopening a session with the job already complete used 151 when launched with that setting and 200 when launched with −1. This checks the daemon's loading behavior. It does not establish persistence of a runtime edit or an immediate change to existing seeds. In 0.16.17 see `src/core/download_factory.cc` for completed registrations and `src/core/download_list.cc` for the transition when the current peer maximum still equals the normal default.
@@ -312,6 +318,15 @@ review even if every registration is identical. A stopping job can report
 0/65. In a [three-job experiment](https://github.com/gamesbyian/Chunks/issues/2669#issuecomment-7733695314),
 starting a higher-ranked job at capacity displaced another download. Do
 not infer safe admission or exact waiting order from a successful reply.
+
+BiglyBT numbers downloads and seeds separately. In a stopped queue with
+all files selected, each group must have contiguous ranks starting at one.
+A move stays within its group. In Details, an incomplete download can also
+switch sequential download on or off while both groups stay stopped. This
+preference does not guarantee piece order. Both native speed limits for
+the download must read zero because XMWebUI can clear them during the edit.
+Other jobs can retain their own limits. A mixed queue does not enable
+file selection or registration removal.
 
 Use front, previous, next or back for BiglyBT. XMWebUI 1.3.3 returned
 success for `torrent-set` with `queuePosition=1` on the third of three

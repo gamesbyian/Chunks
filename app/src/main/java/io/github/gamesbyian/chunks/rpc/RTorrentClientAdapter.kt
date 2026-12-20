@@ -68,14 +68,17 @@ internal class RTorrentClientAdapter(
                         else "throttle.max_peers.seed.set"
                     remote.call(setter, listOf("", count))
                 }
-                field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT && reviewed.transferDefaults &&
-                    reviewed.downloadSlotsPerTorrent != null && target is NetworkTarget.Count &&
-                    target.count in 1..ClientNetworkEditor.MAX_PEERS ->
-                    remote.call("throttle.max_downloads.set", listOf("", target.count))
-                field == NetworkField.UPLOAD_SLOTS_PER_TORRENT && reviewed.transferDefaults &&
-                    reviewed.uploadSlotsPerTorrent != null && target is NetworkTarget.Count &&
-                    target.count in 1..ClientNetworkEditor.MAX_PEERS ->
-                    remote.call("throttle.max_uploads.set", listOf("", target.count))
+                reviewed.transferDefaults && target is NetworkTarget.Count &&
+                    ClientNetworkEditor.representable(reviewed, field, target) == null -> {
+                    val setter = when (field) {
+                        NetworkField.MIN_DOWNLOAD_SLOTS -> "throttle.min_downloads.set"
+                        NetworkField.MIN_UPLOAD_SLOTS -> "throttle.min_uploads.set"
+                        NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "throttle.max_downloads.set"
+                        NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "throttle.max_uploads.set"
+                        else -> throw ClientRefusedException("Choose a supported slot setting")
+                    }
+                    remote.call(setter, listOf("", target.count))
+                }
                 else -> throw ClientRefusedException("rTorrent cannot change that network setting here")
             }
         } catch (fault: RpcFault) {

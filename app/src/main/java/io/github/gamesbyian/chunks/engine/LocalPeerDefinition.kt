@@ -125,11 +125,16 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
 
     /** Use the selected file only as a source of verified info and layers. Never inherit
      * its announcements, web seeds, private metadata or deletion authority. */
-    fun matchDocument(document: ByteArray): ByteArray? {
+    fun matchDocument(document: ByteArray, copies: List<ByteArray>? = null): ByteArray? {
         return try {
-            val preview = TorrentMetainfoReader.reviewLocalFile(document)
+            val complete = if (copies == null) document else {
+                val input = TorrentMetainfoReader.layerInput(document)
+                if (!topics.matches(input.identity)) return null
+                LocalPeerLayers.repair(input, copies) ?: return null
+            }
+            val preview = TorrentMetainfoReader.reviewLocalFile(complete)
             if (preview.isPrivate || !topics.matches(preview.identity)) return null
-            withRequestedTrackers(TorrentMetainfoReader.trackerlessV2Copy(document, preview.identity))
+            withRequestedTrackers(TorrentMetainfoReader.trackerlessV2Copy(complete, preview.identity))
         } catch (cancel: java.util.concurrent.CancellationException) {
             throw cancel
         } catch (_: Exception) { null }
