@@ -161,6 +161,12 @@ No source grant, saved alias, priority or historical folder carries over.
 Finish any pending Add first. Opening the draft makes no registration and
 does not confirm a previous restore.
 
+For a magnet fallback, **Review magnet in Add** opens the selected v1 link through
+the same draft review. A fallback can contain the matching topic, display name
+and trackers. Other parameters, including file choices or additional retrieval
+sources, are refused. Trackers may contain private passkeys. Confirming Add can
+contact trackers and peers for metadata. A bare inventory row has no such action.
+
 In a connected rTorrent account, compare a verified snapshot against the
 complete session and choose **Review stopped remote restore** on a missing
 original. This action requires a successful authenticated challenge, advertised
