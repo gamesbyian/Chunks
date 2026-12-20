@@ -45,7 +45,22 @@ internal class LocalPendingDefinition private constructor(
         }
     }
 
-    class Snapshot(val paths: List<String>, val resume: ByteArray, val wanted: Set<Int>)
+    class Snapshot(val paths: List<String>, val resume: ByteArray, val wanted: Set<Int>,
+                   private val trackers: List<Pair<String, Int>>, private val seeds: Set<String>) {
+        fun confirms(handle: org.libtorrent4j.TorrentHandle) =
+            sameTrackerGroups(trackers, handle.trackers().map { it.url() to it.tier() }) &&
+                handle.urlSeeds().toSet() == seeds
+    }
+
+    private fun seeds(params: AddTorrentParams): List<String>? {
+        val urls = params.swig().url_seeds
+        return try {
+            if (urls.size !in 0..32) return null
+            List(urls.size) { urls[it] }.takeIf { list ->
+                list.distinct().size == list.size && list.all { engine.webSeedRefusal(it) == null }
+            }
+        } finally { urls.delete() }
+    }
 
     /** Construct only a paused empty registration. Read it back through the pinned resume parser. */
     fun snapshot(request: LocalPendingMagnets.Entry): Snapshot? {
@@ -67,6 +82,11 @@ internal class LocalPendingDefinition private constructor(
         params.setSavePath(place)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.PAUSED).or_(TorrentFlags.APPLY_IP_FILTER)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR))
+        engine.constrainPeerExchange(params)
+        val mirrors = seeds(original) ?: return null
+        if (mirrors.isNotEmpty()) params.setUrlSeeds(mirrors)
+        if (original.trackers.size != original.trackerTiers.size) return null
+        val groups = original.trackers.zip(original.trackerTiers)
         params.trackers = original.trackers
         params.trackerTiers = original.trackerTiers
         if (!selected.isEmpty) params.filePriorities(Array(count) { if (it in wanted) Priority.DEFAULT else Priority.IGNORE })
@@ -86,6 +106,9 @@ internal class LocalPendingDefinition private constructor(
             val priorities = parsed.filePriorities() ?: return null
             if (priorities.size != count || indices.any { (priorities[it] != Priority.IGNORE) != (it in wanted) }) return null
         }
-        return Snapshot(paths, resume, wanted)
+        if (parsed.trackers.size != parsed.trackerTiers.size ||
+            !sameTrackerGroups(groups, parsed.trackers.zip(parsed.trackerTiers)) ||
+            seeds(parsed)?.toSet() != mirrors.toSet()) return null
+        return Snapshot(paths, resume, wanted, groups, mirrors.toSet())
     }
 }

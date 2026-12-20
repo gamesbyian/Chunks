@@ -28,6 +28,12 @@ class LocalMagnetFilesTest {
         assertNull(LocalMagnetSelection.forPicker("1-3,0-2"))
         assertNull(LocalMagnetSelection.forPicker("00000"))
         assertTrue((LocalTorrentLink.forDraft("$topic&so=1,1") as TorrentLinkCheck.Problem).message.contains("overlapping"))
+        val mirror = "&ws=https%3A%2F%2Fmirror.example%2Ffiles%2F"
+        assertNull(LocalPeerDefinition.forLocalReview(topic + mirror))
+        assertNull(LocalPeerDefinition.forLocalDraft(topic + mirror + mirror))
+        for (bad in listOf("ftp://example.org/", "http://user:pass@example.org/", "http://example.org:0/",
+            "https://example.org/%23fragment", "https://example.org/%0A", "https://example.org:66666/"))
+            assertNull(LocalPeerDefinition.forLocalDraft("$topic&ws=$bad"))
         assertNull(LocalPeerDefinition.parse("$topic&so=1"))
         assertNull(LocalPeerDefinition.forLocalReview("$topic&so=1"))
         for (value in listOf("", "-1", "2-1", "0-300", "0,0", "1-3,3", "0&so=2", "0&x.pe=host", "0+2"))
@@ -146,7 +152,11 @@ class LocalMagnetFilesTest {
                     assertTrue(engine.list().isEmpty() || engine.list().none { it.infoHash == identity.legacyLocator() })
                 }
                 fun draft(index: Int): PendingLocalAdd? {
-                    val proposal = requireNotNull(LocalPeerDefinition.forLocalDraft("$topic&so=$index"))
+                    val mirrors = "&ws=https%3A%2F%2Fmirror.example%2Ffiles%2F&ws=https%3A%2F%2Fsecond.example%2F"
+                    val proposal = requireNotNull(LocalPeerDefinition.forLocalDraft("$topic&so=$index$mirrors"))
+                    assertEquals(listOf("mirror.example", "second.example"), proposal.mirrorHosts)
+                    val lookup = requireNotNull(proposal.reviewedParameters(engine))
+                    assertEquals(0, lookup.swig().url_seeds.size)
                     val definition = requireNotNull(if (repair) proposal.matchDocument(missing, copies.reversed())
                         else proposal.matchDocument(bytes))
                     return proposal.prepareDraft(definition)
@@ -178,6 +188,8 @@ class LocalMagnetFilesTest {
             for (row in cold.list()) {
                 assertTrue(row.stopped)
                 assertNotNull(row.verifiedV2Identity)
+                assertEquals(setOf("mirror.example", "second.example"),
+                    requireNotNull(cold.webSeedView(row.infoHash)).seeds.map { it.second }.toSet())
                 assertEquals(listOf(0, 7, 0), requireNotNull(cold.files(row.infoHash)).map { it.priority })
             }
         }
