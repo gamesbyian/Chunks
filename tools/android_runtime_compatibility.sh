@@ -201,6 +201,8 @@ if [[ "$scope" == local-layout ]]; then
            'InstalledLocalFileReattachTest#hybridReattachmentRequiresBothHashesAndColdReadback'
            'InstalledLocalFileReattachTest#v1SharedBoundaryReattachesBothEqualLengthFilesInReversePickerOrder'
            'InstalledLocalFileReattachTest#hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether'
+           'engine.LocalFullCapacityInstrumentedTest#reviewedRemovalRetainsBothV2AndHybridFilesBeforeStartingTheTarget'
+           'engine.LocalFullCapacityInstrumentedTest#onlyTheConsentedHybridPayloadIsDeletedBeforeStartingTheTarget'
            'engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts'
            'engine.LocalFolderIdentityInstrumentedTest#stoppedPureV2FindMoveAndColdRecovery'
            'engine.LocalFolderIdentityInstrumentedTest#stoppedHybridFindMoveAndColdRecovery'
