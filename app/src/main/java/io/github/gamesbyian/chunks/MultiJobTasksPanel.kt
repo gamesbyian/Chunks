@@ -80,7 +80,7 @@ internal fun MultiJobTasksPanel(
     }
     allowed.filter { it.archived == archived }.forEach { task ->
         key(task.id) {
-            TaskReadout(task, sources, labels, !busy, { if (current()) open(it) }) { replacement ->
+            TaskReadout(task, sources, labels, !busy, store, { current() && !busy && records === before }, { if (current()) open(it) }) { replacement ->
                 save(before.mapNotNull { if (it.id == task.id) replacement?.copy(updatedAt = System.currentTimeMillis()) else it })
             }
         }
@@ -98,7 +98,8 @@ private fun TaskField(label: String, text: String, change: (String) -> Unit) {
 @Composable
 private fun TaskReadout(
     task: MultiJobTask, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>,
-    labels: Map<EnvironmentId, String>, enabled: Boolean, open: (UnifiedTransferKey) -> Unit,
+    labels: Map<EnvironmentId, String>, enabled: Boolean, store: MultiJobStore, current: () -> Boolean,
+    open: (UnifiedTransferKey) -> Unit,
     replace: (MultiJobTask?) -> Unit
 ) {
     var details by remember { mutableStateOf(false) }
@@ -107,6 +108,7 @@ private fun TaskReadout(
     Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs previously verified • " +
         if (task.marked) "Marked done by you" else task.next)
     if (!details) return
+    key(task) { TaskReceiptReview(task, store, current) }
     task.createdAt?.let { Text("Created · ${Date(it)}") }
     task.updatedAt?.let { Text("Last saved · ${Date(it)}") }
     OutlinedButton(enabled = enabled, onClick = { replace(task.copy(archived = !task.archived)) }) {
@@ -136,13 +138,17 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
         onClick = { replace(task.copy(next = next, marked = false)) }) { Text("Update next step and reopen") }
     Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
-    if (!task.ready) Text("Finish required milestones before marking the goal done. Optional milestones can stay open.")
+    if (!task.ready) Text("Record required data receipts and finish required manual steps before marking the goal done.")
+    Text("Changing a data requirement reopens the goal. A saved receipt counts even if the job later changes.")
     task.jobs.forEachIndexed { index, job ->
         val row = job.live(sources)
         Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
             (row?.displayName ?: "Unavailable here. Reconnect or show all environments."))
         key(job.key) { JobMilestones(task, job, index, enabled, replace) }
+        FilterChip(job.requireData, { replace(task.dataRequirement(job, !job.requireData)) },
+            { Text("Require a saved data receipt for job ${index + 1}") }, enabled = enabled)
         job.verifiedAt?.let { Text("Engine reported data verified on ${Date(it)}") }
+            ?: Text("No data receipt recorded.")
         if (row != null) {
             Text(when {
                 row.hasError -> "Job reports an error"
@@ -208,5 +214,32 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
         }, enabled = enabled && TransferOutcome.validGoal(title)) {
             Text(if (required) "Add required step and reopen goal" else "Add optional step")
         }
+    }
+}
+
+@Composable
+private fun TaskReceiptReview(task: MultiJobTask, store: MultiJobStore, current: () -> Boolean) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = !open }) {
+        Text(if (open) "Close receipt review" else "Review anonymous task receipts")
+    }
+    if (!open) return
+    var token by remember { mutableStateOf<Any?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(task) {
+        token = withContext(Dispatchers.IO) { taskResult { store.review(task) }.getOrNull() }
+        failed = token == null
+    }
+    val checked = token
+    if (failed || (checked != null && !store.current(checked))) {
+        Text("Saved tasks changed or could not be checked. Reopen tasks.")
+    } else if (checked != null) {
+        val text = remember(task) { task.receiptSummary() }
+        val clipboard = rememberInformationClipboard(checked, sensitive = true) {
+            open && current() && store.current(checked)
+        }
+        Text("Includes job order, source types, times and manual counts. Leaves out names, accounts, identifiers and private text.")
+        SelectableInformation(clipboard) { Text(text) }
+        OutlinedButton({ clipboard.copy(text) }) { Text("Copy reviewed task receipts") }
     }
 }

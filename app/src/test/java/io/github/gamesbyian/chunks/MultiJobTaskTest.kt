@@ -15,6 +15,29 @@ class MultiJobTaskTest {
     }
     private val task = MultiJobTask("Check both copies", "Inspect files", jobs)
 
+    @Test fun historicalEvidenceIsRequiredOnlyForChosenJobAndClipboardReviewExpires() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val store = MultiJobStore(root)
+        val prior = task.copy(marked = true)
+        store.save(emptyList(), listOf(prior))
+        val token = requireNotNull(store.review(prior))
+        val waiting = prior.dataRequirement(jobs.last(), true)
+        assertFalse(waiting.marked)
+        assertFalse(waiting.ready)
+        assertThrows(IllegalArgumentException::class.java) { waiting.copy(marked = true) }
+        store.save(listOf(prior), listOf(waiting))
+        assertFalse(store.current(token))
+        assertNull(store.review(prior))
+        assertEquals(waiting, MultiJobStore(root).read().single())
+        val wrong = waiting.copy(jobs = listOf(jobs.first().copy(verifiedAt = 10), waiting.jobs.last()))
+        assertFalse(wrong.ready)
+        val done = waiting.copy(jobs = listOf(jobs.first(), waiting.jobs.last().copy(verifiedAt = 1000)), marked = true)
+        val summary = done.receiptSummary()
+        assertTrue(summary.contains("Job 2 · Authenticated client · required · verified at 1970-01-01T00:00:01Z"))
+        for (sensitive in listOf(task.title, task.next, task.id.toString(), jobs.last().owner, jobs.last().key.infoHash))
+            assertFalse(summary.contains(sensitive))
+    }
+
     @Test fun roundTripAndRefuseStaleOrDamagedData() {
         val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
         val store = MultiJobStore(root)
