@@ -404,23 +404,33 @@ internal object RemotePathMapper {
         } catch (_: IOException) { null } catch (_: SecurityException) { null }
     }
 
+    /** Resolve the reviewed node again without opening the payload or following a changed path. */
+    suspend fun sameNode(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
+                         current: () -> Boolean): Boolean {
+        if (!current()) return false
+        val parts = RemotePaths.below(rule.remoteRoot, directory + "/" + file.path) ?: return false
+        val deadline = TimeSource.Monotonic.markNow() + DIRECTORY_BUDGET_MILLIS.milliseconds
+        val directories = DirectoryReads(tree)
+        return try {
+            var at = readDirectory(deadline) { tree.root() } ?: return false
+            for (part in parts) {
+                if (!at.folder || !current()) return false
+                at = directories.boundedChildren(at, deadline)[part]?.singleOrNull() ?: return false
+            }
+            at == file.node && !at.folder && current()
+        } catch (_: IOException) { false } catch (_: SecurityException) { false }
+    }
+
     /** Only the declared payload range of a fully checked member. Never use a sampled file as evidence. */
     suspend fun inspectionSnapshot(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
                               current: () -> Boolean): io.github.gamesbyian.chunks.media.inspection.MediaByteSource? {
         val expected = file.payloadSha256 ?: return null
         val size = file.node.size ?: return null
         if ((!file.mediaEligible() && !file.textEligible()) || !current()) return null
-        val parts = RemotePaths.below(rule.remoteRoot, directory + "/" + file.path) ?: return null
-        val deadline = TimeSource.Monotonic.markNow() + DIRECTORY_BUDGET_MILLIS.milliseconds
+        if (!sameNode(rule, directory, tree, file, current)) return null
         val operation = currentCoroutineContext()
-        val directories = DirectoryReads(tree)
         return try {
-            var at = readDirectory(deadline) { tree.root() } ?: return null
-            for (part in parts) {
-                if (!at.folder || !current()) return null
-                at = directories.boundedChildren(at, deadline)[part]?.singleOrNull() ?: return null
-            }
-            if (at != file.node || !current()) return null
+            val at = file.node
             val bytes = ByteArray(size.toInt())
             tree.open(at, 0, size).use { input ->
                 var n = 0
