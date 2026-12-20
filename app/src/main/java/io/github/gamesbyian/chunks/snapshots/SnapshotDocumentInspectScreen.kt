@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.PendingLocalAdd
+import io.github.gamesbyian.chunks.SharedTorrentDocument
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import androidx.compose.runtime.key
 import io.github.gamesbyian.chunks.LocalAddAvailability
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
@@ -48,6 +51,27 @@ internal sealed interface SnapshotAddDraft {
     val alias: String?
     class Definition private constructor(val reviewed: PendingLocalAdd, override val alias: String?) : SnapshotAddDraft {
         companion object {
+            /** A separately supplied torrent is the only source. An inventory does not
+             * authenticate outer tracker URLs, give location authority or supply any settings. */
+            fun matchInventory(source: SnapshotManifestV1.Verified, bytes: ByteArray,
+                item: SnapshotManifestV1.Item? = null, row: SnapshotManifestV1.Bep52Inventory? = null): Definition {
+                require((item == null) != (row == null))
+                require(bytes.size in 1..2 * 1024 * 1024)
+                val frozen = bytes.copyOf()
+                val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
+                if (item != null) {
+                    require(item.recovery == SnapshotManifestV1.Recovery.INVENTORY &&
+                        source.manifest.items.singleOrNull { it.infoHashV1 == item.infoHashV1 } === item &&
+                        preview.name == item.originalName && preview.v2InfoHash == null &&
+                        preview.infoHashV1 == item.infoHashV1)
+                } else {
+                    requireNotNull(row)
+                    require(!row.hasDefinition && preview.identity == row.identity && preview.name == row.originalName &&
+                        source.manifest.bep52.singleOrNull { it.identity == row.identity } === row)
+                }
+                return Definition(PendingLocalAdd(preview, frozen), null)
+            }
+
             fun prepare(source: SnapshotManifestV1.Verified, hash: String, row: SnapshotManifestV1.Bep52Inventory?,
                         includeAlias: Boolean): Definition {
                 val (preview, bytes) = source.addSource(hash, row)
@@ -276,6 +300,10 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 Text("Review magnet in Add opens one link on this device. Trackers can contain private keys. " +
                     "Adding it can contact trackers and peers to discover metadata. Choose the client and folder, " +
                     "then confirm separately. Saved paths and file choices stay in the backup.")
+            if (manual < checked.manifest.bep52.size || items.any { it.recovery == SnapshotManifestV1.Recovery.INVENTORY })
+                Text("Have a separate .torrent? Choose it beside its inventory record to review in Add. " +
+                    "The name and full hashes must match. Use a trusted file. Trackers and private keys in it " +
+                    "are outside the info hash. Choose a client and folder and confirm separately.")
             saveNotice?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
@@ -315,6 +343,11 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             result.items.forEach { item ->
                 Text(item.originalName + "\n" + item.infoHashV1 + " · " +
                     item.recovery.wire, style = MaterialTheme.typography.bodySmall)
+                if (item.recovery == SnapshotManifestV1.Recovery.INVENTORY) key(checked, item, search, pageIndex, recoveryFilter) {
+                    MatchInventoryDocument(!busy && !savingTorrent, { inspected === checked }, onReview) {
+                        SnapshotAddDraft.Definition.matchInventory(checked, it, item = item)
+                    }
+                }
                 if (item.recovery == SnapshotManifestV1.Recovery.MAGNET || item.recovery == SnapshotManifestV1.Recovery.METAINFO)
                     item.settings?.displayAlias?.let { alias ->
                         SnapshotAliasButton(alias, !busy && !savingTorrent) {
@@ -348,6 +381,11 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     append(if (row.hasDefinition) "Verified definition available for Add."
                         else "Inventory only. No definition or restore permission.")
                 }, style = MaterialTheme.typography.bodySmall)
+                if (!row.hasDefinition) key(checked, row, search, pageIndex, recoveryFilter) {
+                    MatchInventoryDocument(!busy && !savingTorrent, { inspected === checked }, onReview) {
+                        SnapshotAddDraft.Definition.matchInventory(checked, it, row = row)
+                    }
+                }
                 row.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
                 row.displayAlias?.let { alias ->
                     SnapshotAliasButton(alias, !busy && !savingTorrent) {
@@ -401,4 +439,54 @@ private fun SnapshotAliasButton(alias: String, enabled: Boolean, review: () -> U
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         onClick = review) { Text("Review in Add with saved display name") }
+}
+
+/** No persistent URI grant. Only the pending picker survives its foreground transition. */
+@Composable
+private fun MatchInventoryDocument(
+    enabled: Boolean, current: () -> Boolean, onReview: (SnapshotAddDraft) -> Boolean,
+    match: (ByteArray) -> SnapshotAddDraft.Definition
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val guard = rememberGuardedSettingApply(Unit) { enabled && current() }
+    val latest = androidx.compose.runtime.rememberUpdatedState(onReview)
+    var awaiting by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (!awaiting) return@rememberLauncherForActivityResult
+        awaiting = false
+        val witness = guard.capture()
+        if (uri == null || !witness.current()) return@rememberLauncherForActivityResult
+        reading = true
+        scope.launch {
+            try {
+                val draft = withContext(Dispatchers.IO) {
+                    match(SharedTorrentDocument.readCandidate(context.contentResolver, uri))
+                }
+                if (witness.current() && !latest.value(draft))
+                    notice = "Check the current Add draft and pending requests first."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = "Choose a readable .torrent up to 2 MiB with the same original name and full hashes."
+            } finally { reading = false }
+        }
+    }
+    OutlinedButton(onClick = {
+        if (!reading && !awaiting && guard.capture().current()) {
+            notice = ""
+            awaiting = true
+            try {
+                picker.launch(arrayOf("*/*"))
+            } catch (_: Exception) {
+                awaiting = false
+                notice = "Could not open the document picker."
+            }
+        }
+    }, enabled = enabled && !reading && !awaiting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (reading) "Checking definition…" else "Choose matching .torrent for Add")
+    }
+    if (notice.isNotEmpty()) Text(notice)
 }
