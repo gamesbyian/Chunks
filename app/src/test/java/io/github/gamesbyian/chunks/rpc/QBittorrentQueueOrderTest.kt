@@ -387,7 +387,32 @@ class QBittorrentQueueOrderTest {
         }
     }
 
-    @Test fun forcedSeedAndMixedDownloadNeedFullCategoryAndExactBystanders() = runBlocking {
+    @Test fun queuedMixedDownloadNeedsFullDownloadSlotsAndLowerRank() = runBlocking {
+        val d = "d".repeat(40)
+        val before = "[${seed(d)},${row(a, 1, "downloading")},${row(b, 2, "stalledDL")},${row(c, 3)}]"
+        val after = before.replace(row(c, 3), row(c, 3, "queuedDL"))
+        for (version in listOf("v5.1.0", "v5.3.1")) {
+            val wire = Wire(before, before, before, after, after, version = version)
+            val client = client(wire)
+            val review = requireNotNull(client.reviewAdmission(c))
+            assertTrue(review.canWait)
+            val outcome = withContext(ClientOperationWriteBoundary { }) {
+                client.applyAdmissionStep(review, RemoteAdmission.Mode.WAIT, emptySet(), emptySet())
+            }
+            assertTrue(outcome is ClientOperationOutcome.Verified)
+            assertEquals(listOf("hashes=$c"), wire.writes)
+            fun plan(downloads: Long, rows: String) = RemoteAdmission.read(client, Any(), c,
+                NativeQueue(true, NativeQueue.Limit(true, downloads), NativeQueue.Limit(true, 1),
+                    NativeQueue.Limit(true, 3)), true, org.json.JSONArray(rows), version)
+            assertTrue(plan(2, before).canWait)
+            assertFalse(plan(2, before.replace(row(c, 3), row(c, 2))
+                .replace(row(b, 2, "stalledDL"), row(b, 3, "stalledDL"))).canWait)
+            assertFalse(plan(3, before).canWait)
+            assertTrue(plan(3, before).canForce)
+        }
+    }
+
+    @Test fun forcedSeedAndMixedDownloadNeedExactBystanders() = runBlocking {
         for (version in listOf("v5.1.0", "v5.3.1")) for (upload in listOf(false, true)) {
             val d = "d".repeat(40)
             val e = "e".repeat(40)
@@ -406,7 +431,7 @@ class QBittorrentQueueOrderTest {
                 val client = client(wire)
                 val review = requireNotNull(client.reviewAdmission(c))
                 assertTrue(review.canForce)
-                assertFalse(review.canWait)
+                assertEquals(!upload, review.canWait)
                 assertFalse(review.permits(RemoteAdmission.Mode.FORCE, setOf(b)))
                 val outcome = withContext(ClientOperationWriteBoundary { }) {
                     client.applyAdmissionStep(review, RemoteAdmission.Mode.FORCE, emptySet(), emptySet())
@@ -424,7 +449,8 @@ class QBittorrentQueueOrderTest {
             val totalOnly = RemoteAdmission.read(client(Wire()), Any(), c,
                 NativeQueue(true, one, NativeQueue.Limit(true, 3), one), true, org.json.JSONArray(oneSeed), version)
             assertTrue(totalOnly.ready)
-            assertFalse(totalOnly.canForce || totalOnly.canWait)
+            assertTrue(totalOnly.canForce)
+            assertFalse(totalOnly.canWait)
         }
     }
 
