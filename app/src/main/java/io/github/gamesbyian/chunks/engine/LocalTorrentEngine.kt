@@ -464,7 +464,25 @@ internal data class LocalRelocationCopy(
     val created: List<LocalPayloadCopy.Created>,
     val bytes: Long,
     val candidate: LocalMovedFolderFinder.Candidate
-)
+) {
+    /** Match the entire copy receipt in native payload order before using either side. */
+    fun pairedFiles(): List<LocalPayloadCopy.Created>? {
+        val review = candidate.rebindReview ?: return null
+        val files = created.filterNot { it.folder }
+        if (infoHash != review.identity.legacyLocator() || original != review.original ||
+            destination != candidate.saveFolder || files.isEmpty() || files.size != originals.size ||
+            files.size != candidate.total || files.size != candidate.seen.size ||
+            files.distinctBy { it.path }.size != files.size) return null
+        for ((index, file) in files.withIndex()) {
+            val source = originals[index]
+            val seen = candidate.seen[index]
+            if (file.path != source.path || file.path != seen.path || file.sha256 == null ||
+                file.sha256 != source.sha256 || file.identity?.backing?.size != seen.length ||
+                source.identity.backing.size != seen.length) return null
+        }
+        return files
+    }
+}
 
 /** Outcome of removing the original files after a verified move. */
 internal sealed interface LocalOriginalRemoval {
@@ -3359,9 +3377,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * a refusal keep the completed copy. Another job may now own its paths.
      */
     internal fun switchToCopy(copy: LocalRelocationCopy, readbackTimeoutMs: Long = 5_000): LocalMovedFolderRebind {
-        val intact = copy.created.all { LocalPayloadCopy.intact(copy.destination.toPath(), it) }
-        if (!intact) return LocalMovedFolderRebind.Refused("The copy changed before the transfer could use it")
-        val result = rebindStoppedFolder(copy.infoHash, copy.candidate, readbackTimeoutMs, originalMayRemain = true)
+        val files = copy.pairedFiles()
+        if (files == null || copy.originals.any { !LocalPayloadCopy.originalIntact(copy.original.toPath(), it) } ||
+            copy.created.any { !LocalPayloadCopy.intact(copy.destination.toPath(), it) })
+            return LocalMovedFolderRebind.Refused("The originals or copy changed before the transfer could use them")
+        val result = rebindStoppedFolder(copy.infoHash, copy.candidate, readbackTimeoutMs, originalMayRemain = true) {
+            files.all { LocalPayloadCopy.copiedFileCurrent(copy.destination.toPath(), it) } &&
+                copy.originals.all { LocalPayloadCopy.originalCurrent(copy.original.toPath(), it) }
+        }
         if (result is LocalMovedFolderRebind.Refused) {
             return LocalMovedFolderRebind.Refused(result.reason + "; the copy was left in place for review")
         }
@@ -3399,6 +3422,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (review == null || review.identity.legacyLocator() != key || review.original != copy.original ||
             copy.destination != copy.candidate.saveFolder)
             return LocalOriginalRemoval.Refused("The folder review no longer matches this copy")
+        val copiedFiles = copy.pairedFiles()
+            ?: return LocalOriginalRemoval.Refused("The copied file list is incomplete. Originals kept")
         val check = recheckRebound(copy.candidate, checkTimeoutMs)
         if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)
             return LocalOriginalRemoval.Refused(
@@ -3421,7 +3446,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val now = runCatching { File(handle.savePath()).canonicalFile }.getOrNull()
                 val there = runCatching { copy.destination.canonicalFile }.getOrNull()
                 val original = runCatching { copy.original.canonicalFile }.getOrNull()
-                if (now == null || now != there || original == null || original != review.originalResolved || original == there)
+                if (now == null || there == null || now != there || original == null || original != review.originalResolved || original == there)
                     return LocalOriginalRemoval.Refused("The transfer no longer uses the copied folder")
                 // A live switch alone cannot justify deleting the only copy at
                 // the path a cold engine would use. Inspect the committed bytes.
@@ -3429,6 +3454,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val persisted = try {
                     saved != null && File(saved.savePath).canonicalFile == there &&
                         saved.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == review.identity &&
+                        LocalResumeIdentity.read(saved.infoHashes) == review.identity &&
                         saved.swig().get_renamed_files().isEmpty() && saved.swig().getPart_file_dir().isEmpty()
                 } catch (_: Exception) { false }
                 if (!persisted)
@@ -3441,6 +3467,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }.getOrDefault(false)
                 if (!unchanged || checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key))
                     return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
+                if (copiedFiles.any { !LocalPayloadCopy.copiedFileCurrent(there.toPath(), it) })
+                    return LocalOriginalRemoval.Refused("The destination changed during verification. Originals kept")
                 val paths = copy.originals.map { it.path }
                 for (item in copy.originals) {
                     if (!LocalPayloadCopy.originalCurrent(original.toPath(), item))
@@ -3453,8 +3481,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalOriginalRemoval.Refused("A transfer still uses these files; nothing was removed")
                 var removed = 0
                 var bytes = 0L
-                for (item in copy.originals) {
+                for ((index, item) in copy.originals.withIndex()) {
                     val path = original.toPath().resolve(item.path)
+                    if (!LocalPayloadCopy.copiedFileCurrent(there.toPath(), copiedFiles[index]))
+                        return LocalOriginalRemoval.Partial(removed, paths.size, "The destination changed")
                     // Checked again immediately before each removal.
                     if (!LocalPayloadCopy.originalCurrent(original.toPath(), item))
                         return LocalOriginalRemoval.Partial(removed, paths.size, "\"${item.path}\" changed")
