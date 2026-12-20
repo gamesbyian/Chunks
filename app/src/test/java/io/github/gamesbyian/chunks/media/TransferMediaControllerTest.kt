@@ -456,6 +456,15 @@ class TransferMediaControllerTest {
         assertEquals(-1, controller().observe(local, name).value.assignment!!.squareCrop)
         c.undo(local)
         assertNull(flow.value.assignment!!.squareCrop)
+        for (position in 0..100) {
+            val encoded = TileFocus.encode(position)
+            assertTrue(TileFocus.valid(encoded))
+            assertEquals(position, TileFocus.percent(encoded))
+        }
+        c.setSquareCrop(local, TileFocus.encode(37))
+        assertEquals(TileFocus.encode(37), controller().observe(local, name).value.assignment!!.squareCrop)
+        c.undo(local)
+        assertNull(flow.value.assignment!!.squareCrop)
         assertNotNull("Undoing the crop keeps the image", flow.value.userArtwork)
     }
 
