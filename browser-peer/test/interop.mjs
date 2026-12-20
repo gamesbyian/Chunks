@@ -504,6 +504,7 @@ async function exercise() {
   await receive.click('#review')
   await receive.waitForSelector('#start')
   assert.equal(await receive.textContent('#title'), 'chunks-test.bin')
+  assert.equal(await receive.getAttribute('#saveReceipt', 'href'), null)
   assert.equal(await receive.isVisible('#comparison'), false)
   assert.equal(connects, 2)
   await probe.click('#start')
@@ -513,12 +514,23 @@ async function exercise() {
   assert.match(await receive.textContent('#status'), /Verified 16384 bytes/)
   assert.equal(connects, 4)
   assert.equal(await receive.textContent('#digest'), await probe.textContent('#digest'))
+  const [observation] = await Promise.all([receive.waitForEvent('download'), receive.click('#saveReceipt')])
+  const receipt = JSON.parse(fs.readFileSync(await observation.path(), 'utf8'))
+  assert.equal(receipt.verifiedAt, new Date(receipt.verifiedAt).toISOString())
+  assert.deepEqual(receipt, {
+    format: 'chunks-browser-connection-v1', transport: 'WebRTC', verifiedAt: receipt.verifiedAt,
+    infoHashV1: (await probe.textContent('#details')).match(/V1 · ([a-f0-9]{40})/)[1],
+    fileSha256: await probe.textContent('#digest'), verifiedBytes: 16384,
+    previouslyCheckedBytes: 0, expectedChecksumMatched: null,
+  })
+  assert.equal(await probe.getAttribute('#saveReceipt', 'href'), null)
   await probe.click('#stop')
   assert.equal(await probe.getAttribute('#saveQr', 'href'), null)
   assert.equal(await probe.isVisible('#displayQr'), false)
   assert.equal(await probe.inputValue('#testCode'), '')
   await receive.click('#stop')
-  console.log('MATCH generated test peer 16384')
+  assert.equal(await receive.getAttribute('#saveReceipt', 'href'), null)
+  console.log('MATCH generated test peer and connection receipt 16384')
 
   const atLimit = process.env.CHUNKS_PEER_LIMIT === '1'
   const large = Buffer.alloc(atLimit ? 64 * 1024 * 1024 : 1024 * 1024 + 1, 37)
@@ -635,6 +647,7 @@ async function exercise() {
     }
     assert.equal(await offline.getAttribute('#save', 'href'), null)
     assert.equal(await offline.getAttribute('#saveDefinition', 'href'), null)
+    assert.equal(await offline.getAttribute('#saveReceipt', 'href'), null)
     assert.equal(await offline.evaluate(() => window.ice.length), before)
     await offline.close()
   }

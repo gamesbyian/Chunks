@@ -43,7 +43,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
-    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null) {
+    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null, ratioPercent: Int? = null) {
         if (busy || !active() || chosen != null && chosen !in matches) return
         if (resume != null && resume !in paused) return
         paused = emptyList()
@@ -87,7 +87,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     }
                     chosen != null && durable -> {
                         val saved = withContext(Dispatchers.IO) {
-                            DurableDownloadNotices.enable(context, chosen, observation, collection) {
+                            DurableDownloadNotices.enable(context, chosen, observation, collection, ratioPercent) {
                                 active() && LocalCompletionNotices.allowed(context)
                             }
                         }
@@ -114,6 +114,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     message?.let { Text(it) }
     paused.forEach { entry ->
         Text(entry.rule.templateDescription())
+        entry.ratioPercent?.let { Text("Wait for completed transfer with upload ratio of at least $it%") }
         entry.collection?.let { Text("Requires exact Local Collection · $it") }
         Text("Only future observations count. This notice stays enabled across restarts and re-adds.")
         OutlinedButton({ recover(null, resume = entry) }, button, enabled = enabled && !busy) {
@@ -139,8 +140,19 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     label = { Text("Require Local Collection (optional)") })
                 Text("Enter an existing name exactly, including case. This extra requirement applies even with Any or None. " +
                     "The name stays on this device. Missing or unconfirmed membership at the event skips the notice.")
-                OutlinedButton({ recover(row, durable = true, collection = required) }, button,
-                    enabled = enabled && !busy && (name.isEmpty() || required == name)) {
+                var ratio by remember { mutableStateOf("") }
+                val percent = ratio.toIntOrNull()?.takeIf { it in 1..10000 }
+                if (!row.rule.onError) {
+                    androidx.compose.material3.OutlinedTextField(ratio, { value ->
+                        if (value.length <= 5 && value.all { it in '0'..'9' }) ratio = value
+                    }, enabled = enabled && !busy, singleLine = true, isError = ratio.isNotEmpty() && percent == null,
+                        label = { Text("Wait for upload ratio in percent (optional)") })
+                    Text("1–10000. At 100% this job must have uploaded at least as many bytes as it downloaded. " +
+                        "Chunks waits for verified completion and the ratio together. Zero downloaded bytes cannot qualify. " +
+                        "Other conditions apply then. A paused seed may never reach the target. Seeding settings stay unchanged.")
+                }
+                OutlinedButton({ recover(row, durable = true, collection = required, ratioPercent = percent) }, button,
+                    enabled = enabled && !busy && (ratio.isEmpty() || percent != null) && (name.isEmpty() || required == name)) {
                     Text("Enable notice ${index + 1} across restarts" + (required?.let { " · Only in $it" } ?: ""))
                 }
             }

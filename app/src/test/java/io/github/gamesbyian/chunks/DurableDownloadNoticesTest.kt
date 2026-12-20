@@ -20,14 +20,37 @@ class DurableDownloadNoticesTest {
         state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000
     )
 
-    private fun enable(offer: Boolean = false) {
+    private fun enable(offer: Boolean = false, ratio: Int? = null) {
         val selection = LocalCompletionTemplates.Selection(LocalCompletionWatches.key(downloading), 100, listOf(0))
         val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
             LocalCompletionWatches.Rule.DEFAULT.copy(offerHandoff = offer), selection)).single()
         val evidence = LocalCompletionObservation(downloading, listOf(0), false)
-        assertFalse(store.enable(context, template, evidence) { false })
-        assertTrue(store.enable(context, template, evidence) { true })
-        assertFalse(store.enable(context, template, evidence) { true })
+        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio) { false })
+        assertTrue(store.enable(context, template, evidence, ratioPercent = ratio) { true })
+        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio) { true })
+    }
+
+    @Test fun ratioWaitsForBothExactCountersAndFreshProofBeforeClaimingOnce() {
+        enable(ratio = 125)
+        val restored = store.read(context)!!.single()
+        assertEquals(125, restored.ratioPercent)
+        var notices = 0
+        fun sample(down: Long, up: Long, observed: Long = up) {
+            val status = complete.copy(payloadDownloadedBytes = down, payloadUploadedBytes = up)
+            store.observe(context, listOf(status), { true }, {
+                LocalCompletionObservation(status.copy(payloadUploadedBytes = observed), listOf(0), true)
+            }, { null }) { _, _ -> notices++; true }
+        }
+        sample(0, 500)
+        sample(Long.MAX_VALUE, Long.MAX_VALUE)
+        sample(100, 124)
+        sample(100, 125, 124)
+        assertEquals(restored, store.read(context)!!.single())
+        assertEquals(0, notices)
+        sample(100, 125)
+        sample(100, 200)
+        assertEquals(1, notices)
+        assertEquals(DurableDownloadNotices.State.POSTED, store.read(context)!!.single().state)
     }
 
     @Test fun collectionConditionReadsOnlyReviewedLocalMembershipBeforePosting() {

@@ -17,6 +17,22 @@ class SmartRoutingPreviewTest {
     private fun rule(id: String, priority: Int, kind: Kind, target: String,
                      minimum: Int = 80) = Rule(id, priority, kind, minimum, target)
 
+    @Test fun wholeInventoryConditionsNeedEveryMemberAndCompleteEvidence() {
+        val count = requireNotNull(SmartRoutingConditionInput.FILE_COUNT.parse("2"))
+        val type = requireNotNull(SmartRoutingConditionInput.EVERY_EXTENSION.parse(".mp3"))
+        val rule = Rule("pair", 1, null, 80, local.environmentId, listOf(count, type))
+        fun choose(files: List<String>, complete: Boolean = true) = SmartRoutingPreview.decide(
+            Evidence("song.mp3", files, completeFileList = complete), listOf(rule), listOf(local)).outcome
+        val pair = listOf("disc/a.MP3", "disc/b.mp3")
+        assertEquals(Outcome.PROPOSED, choose(pair))
+        assertEquals(Outcome.ASK, choose(pair, false))
+        assertEquals(Outcome.ASK, choose(emptyList()))
+        assertEquals(Outcome.ASK, choose(pair.take(1)))
+        assertEquals(Outcome.ASK, choose(listOf("a.mp3", "cover.jpg")))
+        assertNull(SmartRoutingConditionInput.FILE_COUNT.parse("2001"))
+        assertNull(SmartRoutingConditionInput.EVERY_EXTENSION.parse("a/b"))
+    }
+
     @Test fun knownEpisodeIsClassifiedLocallyWithoutExternalMetadata() {
         val result = SmartRoutingPreview.classify(Evidence("Unrelated title",
             listOf("Show.S02E05.1080p.mkv")))
