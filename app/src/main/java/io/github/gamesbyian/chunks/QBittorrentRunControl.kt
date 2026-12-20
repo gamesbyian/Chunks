@@ -294,6 +294,7 @@ internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel:
 ) {
     if (!client.ownsProfile(profileId)) return
     key(client, hash, profileId, generation) {
+        QBitSequenceControl(client, hash, ownerCurrent, submit)
         for (direction in QBittorrentClient.CapDirection.entries) {
             TransferCapControl(clientLabel, direction, true, "the full v1 hash and current registration",
                 ownerCurrent, load = { client.reviewV1Cap(hash, direction) }) { change ->
@@ -463,4 +464,71 @@ internal fun RunWithDocument(
         OutlinedButton(modifier = touch, onClick = { if (review === chosen) review = null }) { Text("Cancel") }
     }
     return chosen?.let { match -> MatchedRunDocument(match.second) { review === match && match.first.current() } }
+}
+
+@Composable
+private fun QBitSequenceControl(client: QBittorrentClient, hash: String, ownerCurrent: () -> Boolean,
+    submit: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(ownerCurrent)
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    val credentials = RemoteCredentialLock.capture()
+    fun current() = latest() && RemoteCredentialLock.current(credentials) &&
+        policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    var review by remember(policy, lifecycle, credentials) { mutableStateOf<QBittorrentClient.SequenceReview?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val shown = review
+    if (shown == null) {
+        OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            if (!current() || reading) return@OutlinedButton
+            reading = true
+            failed = false
+            scope.launch {
+                try {
+                    val result = withContext(RemoteWriteOwnerFence(::current)) { client.reviewV1Sequence(hash) }
+                    if (current()) {
+                        review = result
+                        failed = result == null
+                    }
+                } finally { reading = false }
+            }
+        }) { Text(if (reading) "Checking sequential download…" else "Review sequential download") }
+        if (failed) Text("Check the stopped, incomplete v1 transfer in qBittorrent. Force Start and first/last piece priority must be off.")
+    } else {
+        SequentialPreferenceForm(PortableNativeSettings.Client.QBITTORRENT_TRANSFER, shown, shown.on,
+            { current() && review === shown }) { desired ->
+            if (current() && review === shown && shown.on != desired) {
+                review = null
+                submit("Turn sequential download " + if (desired) "on" else "off",
+                    ProtocolOperationKind.TRANSFER_SEQUENTIAL, shown.toggle)
+            }
+        }
+        OutlinedButton(onClick = { review = null }) { Text("Close sequential download") }
+    }
+}
+
+@Composable
+internal fun SequentialPreferenceForm(format: PortableNativeSettings.Client, owner: Any, on: Boolean,
+    current: () -> Boolean, apply: (Boolean) -> Unit
+) {
+    var reviewing by remember(owner, on) { mutableStateOf(false) }
+    val action = if (on) "Turn off sequential download" else "Turn on sequential download"
+    Text("Sequential download · " + if (on) "On" else "Off")
+    if (reviewing) {
+        Text(if (on) "Resume normal piece selection at the next Start. This transfer stays stopped."
+            else "Prefer earlier pieces at the next Start. This transfer stays stopped. File priorities stay the same.")
+        if (format == PortableNativeSettings.Client.QBITTORRENT_TRANSFER)
+            Text("qBittorrent toggles this setting. Avoid changing it in another client during this review.")
+        OutlinedButton(onClick = { if (reviewing && current()) { reviewing = false; apply(!on) } }) { Text(action) }
+        OutlinedButton(onClick = { reviewing = false }) { Text("Cancel") }
+    } else {
+        OutlinedButton(onClick = { if (current()) reviewing = true }) { Text(action + "…") }
+        val value = if (on) 1L else 0L
+        PortableNativeSettingsControls(format, owner, mapOf("sequential" to value), "Copy or compare sequential download",
+            reviewable = { key, target -> key == "sequential" && target == 1L - value },
+            onReview = { if (current()) reviewing = true }, current = current)
+    }
 }

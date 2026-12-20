@@ -81,6 +81,67 @@ class QBittorrentStopTest {
         }
     }
 
+    @Test fun sequentialToggleIsStoppedExactAndNeverReplayed() = runBlocking {
+        val hash = "a".repeat(40)
+        for (case in listOf("enable", "disable", "running", "forced", "edges", "hybrid", "duplicate", "unsupported",
+            "stale", "replacement", "changedLimit", "lost", "ignored", "late", "journal")) {
+            var calls = 0
+            var writes = 0
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok(when (case) {
+                            "unsupported" -> "v5.2.0"
+                            "enable" -> "v5.1.0"
+                            else -> "v5.3.1"
+                        })
+                        "torrents/info" -> {
+                            calls++
+                            val changed = case == "stale" && calls > 1 || writes > 0 && case != "ignored" &&
+                                !(case == "late" && calls == 4)
+                            val row = JSONObject().put("hash", hash).put("infohash_v1", hash)
+                                .put("infohash_v2", if (case == "hybrid") hash + "b".repeat(24) else "")
+                                .put("added_on", if (case == "replacement" && calls > 1) 43 else 42)
+                                .put("total_size", 32768).put("save_path", "/jobs").put("amount_left", 32768)
+                                .put("state", if (case == "running") "downloading" else "stoppedDL")
+                                .put("force_start", case == "forced").put("f_l_piece_prio", case == "edges")
+                                .put("seq_dl", (case == "disable") != changed).put("dl_limit", 0)
+                                .put("up_limit", if (case == "changedLimit" && calls > 1) 1024 else 0)
+                            ok(if (case == "duplicate") "[$row,$row]" else "[$row]")
+                        }
+                        "torrents/toggleSequentialDownload" -> {
+                            assertEquals("hashes=$hash", requireNotNull(call.body).decodeToString())
+                            writes++
+                            if (case == "lost") throw IOException("reply lost")
+                            ok("")
+                        }
+                        else -> error("Unexpected request")
+                    }
+                })
+            assertNull(client.reviewV1Sequence(hash))
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (case == "journal") throw ClientRefusedException("journal")
+            }) {
+                val review = client.reviewV1Sequence(hash)
+                if (case in setOf("running", "forced", "edges", "hybrid", "duplicate", "unsupported")) assertNull(review)
+                else {
+                    val result = requireNotNull(review).toggle()
+                    when (case) {
+                        "enable", "disable" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "ignored", "late" -> assertTrue(result is ClientOperationOutcome.Pending)
+                        "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                        else -> assertTrue(case, result is ClientOperationOutcome.Refused)
+                    }
+                    assertTrue(review.toggle() is ClientOperationOutcome.Refused)
+                }
+            }
+            assertEquals(case, if (case in setOf("enable", "disable", "ignored", "late", "lost")) 1 else 0, writes)
+        }
+    }
+
     @Test fun v1LimitRequiresExplicitUniqueOwnerAndFreshRate() = runBlocking {
         val hash = "a".repeat(40)
         for (direction in QBittorrentClient.CapDirection.entries)

@@ -1058,23 +1058,16 @@ internal fun Aria2AdmissionReview(
 
 @Composable
 private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient,
-    hash: String, generation: String, apply: (Boolean) -> Unit) {
+    hash: String, generation: String, ownerCurrent: () -> Boolean, apply: (Boolean) -> Unit) {
     if (client.rateLimitsBlockSelection(hash)) {
         Text("Change file selection, priorities and sequential download in BiglyBT. " +
             "Its web plugin can clear transfer speed limits, and Chunks couldn’t confirm both limits are off.")
         return
     }
     val current = client.sequential(hash) ?: return
-    var reviewing by remember(client, hash, generation, TransferPrivacyPolicyStore.revision,
-        TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }
-    val action = if (current) "Turn off sequential download" else "Turn on sequential download"
-    Text("Sequential download · " + if (current) "On" else "Off")
-    if (reviewing) {
-        Text("BiglyBT will " + (if (current) "resume normal piece selection" else "prefer pieces in order") +
-            " when this transfer starts. It stays stopped. File priorities stay the same.")
-        Button(onClick = { reviewing = false; apply(!current) }) { Text(action) }
-        OutlinedButton(onClick = { reviewing = false }) { Text("Cancel") }
-    } else OutlinedButton(onClick = { reviewing = true }) { Text(action + "…") }
+    key(client, hash, generation, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+        SequentialPreferenceForm(PortableNativeSettings.Client.BIGLYBT_TRANSFER, client, current, ownerCurrent, apply)
+    }
 }
 
 @Composable
@@ -1100,7 +1093,7 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     }
     val bigly = client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
     if (bigly != null) {
-        BiglySequentialPanel(bigly, hash, sourceGeneration) { desired ->
+        BiglySequentialPanel(bigly, hash, sourceGeneration, isOwnerCurrent) { desired ->
             run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
                 bigly.changeSequential(hash, desired)
             }

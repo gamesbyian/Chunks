@@ -1266,6 +1266,43 @@ internal class QBittorrentClient(
         capReview(expected.receiptHash, locator, direction, generation, ::read)
     }
 
+    class SequenceReview(val on: Boolean, val toggle: suspend () -> ClientOperationOutcome)
+
+    // Both supported versions expose only a toggle. Never replay a lost response.
+    suspend fun reviewV1Sequence(hash: String): SequenceReview? = optionalRead {
+        if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
+        val exact = ClientHashes.requireHash(hash)
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
+        val owner = requireV1Owner(exact, fullRoster = true)
+        val before = owner.sequence ?: return@optionalRead null
+        val used = java.util.concurrent.atomic.AtomicBoolean()
+        suspend fun read() = requireV1Owner(exact, owner, fullRoster = true).sequence
+        SequenceReview(before.on) change@{
+            fun refused() = ClientOperationOutcome.Refused(exact, "Check this stopped transfer and its piece preference again")
+            val context = kotlinx.coroutines.currentCoroutineContext()
+            val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
+            if (context[RemoteWriteOwnerFence] == null || !used.compareAndSet(false, true)) return@change refused()
+            var sent = false
+            try {
+                if (read() != before) return@change refused()
+                form("torrents/toggleSequentialDownload", "hashes" to exact, reauthenticate = false) {
+                    owner.requireCurrent()
+                    boundary.beforeWrite()
+                    sent = true
+                }
+                val expected = before.copy(on = !before.on)
+                if (read() == expected && read() == expected) ClientOperationOutcome.Verified(exact, null)
+                else ClientOperationOutcome.Pending(exact, null, "Refresh the piece preference before making another change.")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (sent) ClientOperationOutcome.Uncertain(exact, "Check sequential download without repeating the toggle.")
+                else refused()
+            }
+        }
+    }
+
     suspend fun reviewV1Cap(hash: String, direction: CapDirection): CapReview? = optionalRead {
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
@@ -1675,7 +1712,10 @@ internal class QBittorrentClient(
     }
 
     // A previously managed hash can return as a pending magnet between policy and dispatch.
-    private class V1WriteOwner(val generation: Any, val added: Long, val place: String, val size: Long) {
+    private data class SequenceState(val on: Boolean, val left: Long, val down: Long, val up: Long)
+
+    private class V1WriteOwner(val generation: Any, val added: Long, val place: String, val size: Long,
+        val sequence: SequenceState?) {
         override fun toString() = "qBittorrent registration (redacted)"
     }
 
@@ -1700,7 +1740,16 @@ internal class QBittorrentClient(
             val size = row.exactFileInteger("total_size")?.takeIf { it > 0 } ?: return@optionalRead null
             val added = row.exactFileInteger("added_on")?.takeIf { it > 0 } ?: return@optionalRead null
             val place = (row.opt("save_path") as? String)?.takeIf { it.isNotBlank() } ?: return@optionalRead null
-            V1WriteOwner(generation, added, place, size)
+            val sequence = if (fullRoster && row.opt("state") == "stoppedDL" &&
+                row.opt("force_start") == false && row.opt("f_l_piece_prio") == false) {
+                val on = row.opt("seq_dl") as? Boolean
+                val left = row.exactFileInteger("amount_left")
+                val down = row.exactFileInteger("dl_limit")
+                val up = row.exactFileInteger("up_limit")
+                if (on != null && left != null && left in 1..size && down != null && up != null)
+                    SequenceState(on, left, down, up) else null
+            } else null
+            V1WriteOwner(generation, added, place, size, sequence)
         } ?: throw ClientRefusedException("Could not confirm a resolved v1 registration")
         if (prior != null && (prior.generation !== owner.generation || prior.added != owner.added ||
                 prior.place != owner.place || prior.size != owner.size))
