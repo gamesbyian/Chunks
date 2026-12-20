@@ -181,11 +181,35 @@ class PortableNativeSettingsUiTest {
         assertEquals(listOf("session-limits" to 0L), writes)
     }
 
+    @Test fun delugeEdgePriorityCanBeRestoredOnlyAfterReview() {
+        val format = PortableNativeSettings.Client.DELUGE_TRANSFER
+        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 32768,
+            mapOf("upload" to 0L, "download" to 0L), sequentialFlag = false, normalFiles = 1, edgeFlag = true)
+        val writes = mutableListOf<Pair<String, Long>>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+            }
+        } }
+        rule.onNodeWithText("Turn on sequential download").assertDoesNotExist()
+        rule.onNodeWithText("Review first and last piece priority").performScrollTo().performClick()
+        rule.onNodeWithText("Cancel priority change").performScrollTo().performClick()
+        rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(format, mapOf("first-last" to 0L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved First and last piece priority: Off").performScrollTo().performClick()
+        rule.onNodeWithText("resets piece priorities", substring = true).assertExists()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Turn off first and last piece priority").performScrollTo().performClick()
+        assertEquals(listOf("first-last" to 0L), writes)
+    }
+
     @Test fun restorePeerCountRequiresExplicitConfirmationAndKeepsNativeUnits() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
         val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true,
-            counts = mapOf("peers" to 50L), sequential = false)
+            counts = mapOf("peers" to 50L), sequentialFlag = false)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {

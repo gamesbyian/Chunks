@@ -66,14 +66,19 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
             StoppedRateForm(shown, format, label, { current() && review === shown }, { review = null }) { field, target ->
                 if (current() && review === shown) {
                     review = null
-                    val sequence = field == "sequential"
+                    val kind = when (field) {
+                        "sequential" -> ProtocolOperationKind.TRANSFER_SEQUENTIAL
+                        "first-last" -> ProtocolOperationKind.FIRST_LAST_PRIORITY
+                        else -> ProtocolOperationKind.TRANSFER_LIMIT
+                    }
                     val action = when (field) {
+                        "first-last" -> "Turn first and last piece priority " + if (target == 1L) "on" else "off"
                         "sequential" -> "Turn sequential download " + if (target == 1L) "on" else "off"
                         "session-limits" -> if (target == 1L) "Honor session speed limits" else "Ignore session speed limits"
                         "bandwidth-priority" -> "Bandwidth priority · ${bandwidthPriorityName(target)}"
                         else -> "Transfer limit · ${field.replace('-', ' ')}"
                     }
-                    run(action, if (sequence) ProtocolOperationKind.TRANSFER_SEQUENTIAL else ProtocolOperationKind.TRANSFER_LIMIT) {
+                    run(action, kind) {
                         when (client) {
                             is TransmissionClient -> client.changeStoppedRate(shown, field, target)
                             is DelugeClient -> client.changeStoppedRate(shown, field, target)
@@ -101,17 +106,22 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
         putAll(shown.counts)
         shown.honorsSession?.let { put("session-limits", if (it) 1L else 0L) }
         shown.bandwidthPriority?.let { put("bandwidth-priority", it) }
+        shown.firstLast?.let { put("first-last", if (it) 1L else 0L) }
         shown.sequential?.let { put("sequential", if (it) 1L else 0L) }
     }
-    if (shown.sequential != null) {
-        Text("Sequential download · " + if (shown.sequential) "On" else "Off")
+    shown.sequential?.let { on ->
+        Text("Sequential download · " + if (on) "On" else "Off")
         Text("Prefers earlier pieces when you start. The client may request the last piece early. This can reduce speed and does not set file order.")
+    }
+    shown.firstLast?.let {
+        Text("First and last piece priority · " + if (it) "On" else "Off")
+        Text("Deluge gives the ends of each file higher priority. Other pieces can arrive first. Turning this off resets piece priorities to match the file list.")
     }
     val saved = draft
     if (saved != null) {
         val value = when {
             saved.key == "bandwidth-priority" -> bandwidthPriorityName(saved.value)
-            saved.key == "session-limits" || saved.key == "sequential" -> if (saved.value == 1L) "On" else "Off"
+            saved.key in setOf("session-limits", "sequential", "first-last") -> if (saved.value == 1L) "On" else "Off"
             saved.key in shown.counts -> if (saved.value == -1L) "Unlimited" else saved.value.toString()
             saved.value == 0L && !saved.key.startsWith("stored-") -> "Unlimited"
             else -> display(saved.value)
@@ -122,16 +132,27 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
             if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
         }) {
             val name = if (saved.key == "sequential") "sequential download" else saved.key.replace('-', ' ')
-            Text(if (saved.key == "session-limits") {
+            Text(if (saved.key == "first-last") {
+                if (saved.value == 1L) "Turn on first and last piece priority" else "Turn off first and last piece priority"
+            } else if (saved.key == "session-limits") {
                 if (saved.value == 1L) "Honor session speed limits" else "Ignore session speed limits"
             } else "Apply saved $name · $value")
         }
-        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text(if (saved.key == "session-limits") "Cancel session limit change" else "Cancel saved change") }
+        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text(when (saved.key) {
+                "session-limits" -> "Cancel session limit change"
+                "first-last" -> "Cancel priority change"
+                else -> "Cancel saved change"
+            }) }
         return
     }
     PortableNativeSettingsControls(format, shown, settings, "Copy or compare transfer settings",
         reviewable = { field, target -> shown.proposed(field, target) != null }, onReview = { draft = it }, current = current)
     TransmissionBandwidthControls(shown, current, { draft = it }, submit)
+    shown.firstLast?.let { on ->
+        OutlinedButton(modifier = touch, onClick = {
+            if (current()) draft = NativeSettingsDraft("first-last", if (on) 0L else 1L)
+        }) { Text("Review first and last piece priority") }
+    }
     shown.sequential?.let { on ->
         OutlinedButton(modifier = touch, onClick = { if (current()) submit("sequential", if (on) 0L else 1L) }) {
             Text(if (on) "Turn off sequential download" else "Turn on sequential download")
