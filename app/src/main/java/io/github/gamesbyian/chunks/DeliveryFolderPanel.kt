@@ -290,12 +290,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 Text(uploads.joinToString("\n") { "${it.memberPath} → ${it.destinationPattern(false)}" })
                 Text("Upload and read back up to ${uploads.sumOf { it.size }} bytes each way. " +
                     "Keep Local files and existing copies. Stop at the first unverified copy. " +
-                    "Unsynced choices are saved for review when you reopen this selection.")
+                    "Once upload begins, unsynced choices are saved for review when you reopen this selection.")
                 val quota = requireSpace
                 androidx.compose.material3.FilterChip(quota, { requireSpace = !quota },
                     label = { Text("Require enough reported space before upload") }, modifier = button)
                 if (quota) Text("Check the folder once using this WebDAV delivery connection and sign-in. " +
-                    "Missing or insufficient space stops this batch. This check does not reserve space.")
+                    "Missing or insufficient space stops this batch before saving your choices. Space is not reserved.")
                 OutlinedButton({ sync(rows, displayed, quota) }, button) { Text(if (uploads.size == 1) "Sync 1 missing file to WebDAV" else "Sync ${uploads.size} missing files to WebDAV") }
             }
             val eligible = rows.mapNotNull { it.receipt }
