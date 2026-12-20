@@ -109,8 +109,9 @@ class ExactProtocolReadTest {
                         "auth.login", "web.connected" -> "true"
                         "web.get_hosts" -> """[["fixture-host","127.0.0.1",58846,"fixture"]]"""
                         "web.get_host_status" -> """["fixture-host","${delugeHostStatus()}","2.1"]"""
-                        "daemon.get_method_list" -> """["core.add_torrent_magnet","core.remove_torrent","core.get_torrents_status"]"""
+                        "daemon.get_method_list" -> """["core.add_torrent_magnet","core.remove_torrent","core.get_torrents_status","core.get_magnet_uri"]"""
                         "core.get_config_value" -> """"/data""""
+                        "core.get_magnet_uri" -> requireNotNull(sourceWire?.invoke(method))
                         "core.get_torrent_status" -> sourceWire?.invoke(method) ?: requireNotNull(fileWire)
                         "core.get_torrents_status" -> sourceWire?.invoke(method) ?: if (duplicateWireKeys)
                             """{"$hash":{"name":"one"},"$hash":{"name":"two","state":"Paused","save_path":"/data"}}"""
@@ -207,6 +208,35 @@ class ExactProtocolReadTest {
         }
     }
 
+    @Test fun copyRefusesPendingMetadataOtherTopicsAndReplacedDelugeRegistrations() = runBlocking {
+        val v1 = "magnet:?xt=urn:btih:$hash"
+        val v2 = "xt=urn:btmh:1220$hash${"c".repeat(24)}"
+        for (kind in listOf(TorrentClientKind.TRANSMISSION, TorrentClientKind.DELUGE)) {
+            suspend fun source(topic: String, ready: Any, replaced: Boolean = false): ClientAddSource? {
+                var reads = 0
+                val f = fixture(kind, emptyList(), sourceWire = { method ->
+                    when (method) {
+                        "core.get_magnet_uri" -> JSONObject.quote(topic)
+                        "core.get_torrent_status" -> JSONObject().put("hash", hash).put("private", false)
+                            .put("num_pieces", ready).put("time_added", if (++reads == 2 && replaced) 11 else 10).toString()
+                        "torrent-get" -> JSONObject().put("torrents", JSONArray().put(JSONObject()
+                            .put("hashString", hash).put("isPrivate", false).put("magnetLink", topic)
+                            .put("metadataPercentComplete", ready))).toString()
+                        else -> error("Unexpected RPC")
+                    }
+                })
+                return f.client.transferSource(hash).also { assertEquals(0, f.writes()) }
+            }
+            assertEquals(hash, source(v1, 1)?.infoHash)
+            assertNull(source(v1, 0))
+            assertNull(source(v1, "1"))
+            assertNull(source("magnet:?$v2", 1))
+            assertNull(source("$v1&$v2", 1))
+            assertNull(source("magnet:?xt=urn:btih:$other", 1))
+            if (kind == TorrentClientKind.DELUGE) assertNull(source(v1, 1, replaced = true))
+        }
+    }
+
     @Test fun magnetFallbackAndTrackerRulesRequireAnExplicitPublicBoolean() = runBlocking {
         val tracker = "https://tracker.invalid/announce"
         val magnet = "magnet:?xt=urn:btih:$hash&tr=$tracker"
@@ -219,9 +249,11 @@ class ExactProtocolReadTest {
                     .put(if (kind == TorrentClientKind.TRANSMISSION) "isPrivate" else "private", privacy)
                 when (kind) {
                     TorrentClientKind.TRANSMISSION -> JSONObject().put("torrents", JSONArray()
-                        .put(row.put("hashString", hash).put("magnetLink", magnet))).toString()
+                        .put(row.put("hashString", hash).put("magnetLink", magnet).put("metadataPercentComplete", 1.0))).toString()
                     TorrentClientKind.DELUGE ->
-                        if (method == "core.get_torrent_status") row.toString()
+                        if (method == "core.get_magnet_uri") JSONObject.quote(magnet)
+                        else if (method == "core.get_torrent_status") row.put("hash", hash).put("num_pieces", 2)
+                            .put("time_added", 10).toString()
                         else JSONObject().put(hash, row).toString()
                     TorrentClientKind.QBITTORRENT -> when (method) {
                         "torrents/properties" -> "{}"
