@@ -678,7 +678,7 @@ internal class TransmissionClient(
         require(session.opt("version") == NON_REMOVAL_ADMISSION_VERSION && speedUnit(session) == 1000L)
         val generation = requireNotNull(csrfSession).generation
         val fields = listOf("hashString", "id", "magnetLink", "status", "downloadDir", "addedDate", "totalSize",
-            "honorsSessionLimits", "peer-limit", "pieceCount", "leftUntilDone",
+            "honorsSessionLimits", "bandwidthPriority", "peer-limit", "pieceCount", "leftUntilDone",
             "sequential_download", "sequential_download_from_piece", "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited")
         val rows = call("torrent-get", ids(exact).put("fields", JSONArray(fields)), mutating = false,
             exactResponse = true, allowNegotiation = false).getJSONArray("torrents")
@@ -699,6 +699,7 @@ internal class TransmissionClient(
         }
         return StoppedTransferRates(generation, exact, number("addedDate"), row.opt("downloadDir") as String,
             number("totalSize"), values, number("id"), row.opt("honorsSessionLimits") as Boolean,
+            bandwidthPriority = row.exactFileInteger("bandwidthPriority")?.takeIf { it in -1L..1L },
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
                 ?.let { mapOf("peers" to it) }.orEmpty(),
             sequential = (row.opt("sequential_download") as? Boolean)?.takeIf {
@@ -712,6 +713,8 @@ internal class TransmissionClient(
         before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
             val args = ids(before.hash)
             if (field == "sequential") args.put("sequential_download", target == 1L)
+            else if (field == "session-limits") args.put("honorsSessionLimits", target == 1L)
+            else if (field == "bandwidth-priority") args.put("bandwidthPriority", target)
             else if (field == "peers") args.put("peer-limit", target)
             else {
                 val direction = field.removePrefix("stored-")
