@@ -453,6 +453,35 @@ class LocalCompletionAutomationTest {
         assertTrue(watches.centre.value.isEmpty())
     }
 
+    @Test fun utcWindowsCheckOnceAcrossMidnightAndNeverCatchUpAfterAMiss() {
+        val unknown = DeviceTransferConditions(null, null, null, null)
+        val window = requireNotNull(CompletionHours.parse("22:30-05:15"))
+        val rule = LocalCompletionWatches.Rule("Night", hours = window)
+        for (bad in listOf("00:00-00:00", "24:00-06:00", "08:60-09:00", "1:00-02:00", "00:00-01:00Z"))
+            assertNull(CompletionHours.parse(bad))
+        val day = requireNotNull(CompletionHours.parse("05:15-22:30"))
+        for ((clock, inside) in listOf("22:29" to false, "22:30" to true, "00:00" to true, "05:14" to true, "05:15" to false)) {
+            val time = requireNotNull(CompletionHours.time(clock))
+            assertEquals(!inside, day.includes(time))
+            for (match in LocalCompletionWatches.Rule.Match.entries) {
+                val timed = rule.copy(match = match)
+                assertFalse(timed.permits { unknown })
+                assertEquals(inside != (match == LocalCompletionWatches.Rule.Match.NONE),
+                    timed.permits { unknown.copy(utcTime = time) })
+            }
+            val watches = LocalCompletionWatches()
+            val job = row("hours")
+            assertTrue(watches.watch(job, listOf(0), rule))
+            val complete = job.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = job.wantedBytes)
+            var sent = 0
+            for (now in listOf(time, window.start)) {
+                watches.observe(listOf(complete), { LocalCompletionObservation(complete, listOf(0), true) },
+                    readConditions = { unknown.copy(utcTime = now) }) { sent += it; true }
+            }
+            assertEquals(if (inside) 1 else 0, sent)
+        }
+    }
+
     @Test fun bothBoundariesAreOneInclusiveSelectionCondition() {
         val unknown = DeviceTransferConditions(null, null, null, null)
         val rule = LocalCompletionWatches.Rule("Range", minimumSelectedMiB = 2, maximumSelectedMiB = 4)

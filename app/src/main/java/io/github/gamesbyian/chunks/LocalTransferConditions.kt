@@ -80,7 +80,8 @@ internal data class DeviceTransferConditions(
     val wifi: Boolean?,
     val unmetered: Boolean?,
     val charging: Boolean?,
-    val batteryPercent: Int?
+    val batteryPercent: Int?,
+    val utcTime: java.time.LocalTime? = null
 ) {
     companion object {
         /** Android's default route and battery observations. Called from an IO or service lane. */
@@ -107,7 +108,8 @@ internal data class DeviceTransferConditions(
                 wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
                 unmetered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
                 charging = charging,
-                batteryPercent = percent
+                batteryPercent = percent,
+                utcTime = java.time.LocalTime.now(java.time.ZoneOffset.UTC).withSecond(0).withNano(0)
             )
         }
     }

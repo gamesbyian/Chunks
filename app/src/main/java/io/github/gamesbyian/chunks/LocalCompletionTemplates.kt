@@ -13,6 +13,7 @@ import java.util.UUID
 /** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    private const val HOURS_FORMAT = 0x43540107
     private const val RANGE_FORMAT = 0x43540106
     private const val SIZE_FORMAT = 0x43540105
     private const val MULTIPLE_FORMAT = 0x43540104
@@ -93,11 +94,13 @@ internal object LocalCompletionTemplates {
         var finished = false
         try {
             val out = DataOutputStream(stream)
-            val ranged = next.any { it.rule.maximumSelectedMiB != null }
+            val timed = next.any { it.rule.hours != null }
+            val ranged = timed || next.any { it.rule.maximumSelectedMiB != null }
             val sized = ranged || next.any { it.rule.minimumSelectedMiB != null }
             val scoped = sized || next.any { it.selection != null }
             val withEvent = scoped || next.any { it.rule.onError }
             out.writeInt(when {
+                timed -> HOURS_FORMAT
                 ranged -> RANGE_FORMAT
                 sized -> SIZE_FORMAT
                 next.distinctBy { it.rule }.size != next.size -> MULTIPLE_FORMAT
@@ -122,6 +125,10 @@ internal object LocalCompletionTemplates {
                 if (withEvent) out.writeBoolean(rule.onError)
                 if (sized) out.writeInt(rule.minimumSelectedMiB ?: 0)
                 if (ranged) out.writeInt(rule.maximumSelectedMiB ?: 0)
+                if (timed) {
+                    out.writeBoolean(rule.hours != null)
+                    rule.hours?.let { out.write(it.toString().toByteArray(Charsets.US_ASCII)) }
+                }
                 if (scoped) {
                     out.writeBoolean(selection != null)
                     if (selection != null) out.write(selection.toByteArray(Charsets.US_ASCII))
@@ -156,7 +163,8 @@ internal object LocalCompletionTemplates {
         }
         return DataInputStream(stream).use { input ->
             val version = input.readInt()
-            val sized = version == SIZE_FORMAT || version == RANGE_FORMAT
+            val ranged = version == HOURS_FORMAT || version == RANGE_FORMAT
+            val sized = version == SIZE_FORMAT || ranged
             require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || sized)
             val count = input.readUnsignedByte()
             require(count <= LIMIT)
@@ -172,7 +180,9 @@ internal object LocalCompletionTemplates {
                 val rule = Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
                     input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag(),
                     minimumSelectedMiB = if (sized) input.readInt().takeUnless { it == 0 } else null,
-                    maximumSelectedMiB = if (version == RANGE_FORMAT) input.readInt().takeUnless { it == 0 } else null)
+                    maximumSelectedMiB = if (ranged) input.readInt().takeUnless { it == 0 } else null,
+                    hours = if (version == HOURS_FORMAT && flag()) requireNotNull(CompletionHours.parse(
+                        ByteArray(11).also { input.readFully(it) }.toString(Charsets.US_ASCII))) else null)
                 val selection = if ((version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || sized) && flag())
                     ByteArray(64).also { input.readFully(it) }.toString(Charsets.US_ASCII) else null
                 Template(id, rule, selection)
