@@ -518,9 +518,9 @@ private fun MetadataSourceSearch(
         Text("Matches for ${target.path}")
     }
     val matches = results
-    if (!reading && matches == null && source.isNotEmpty() && target == null && (stop != null || choose != null)) {
-        key(request, source) {
-            RunningSourceStop(engine, observation, source, current)
+    if (!reading && matches == null && source.isNotEmpty() && (target != null || stop != null || choose != null)) {
+        key(request, source, target) {
+            RunningSourceStop(engine, observation, source, target, current)
         }
     }
     Text(when {
@@ -702,13 +702,13 @@ private fun SourceByteChecks(
 
 @Composable
 private fun RunningSourceStop(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
-                              observation: UnifiedTransferObservation, input: String, current: () -> Boolean) {
+                              observation: UnifiedTransferObservation, input: String, target: LocalTransferFile?, current: () -> Boolean) {
     val allowed by rememberUpdatedState(current)
     var offer by remember { mutableStateOf<LocalSwarmSourceStop.Review?>(null) }
     LaunchedEffect(engine, input) {
         offer = withContext(Dispatchers.IO) {
             val task = currentCoroutineContext()
-            try { LocalSwarmSourceStop.review(engine, observation, input) { task.isActive && allowed() } }
+            try { LocalSwarmSourceStop.review(engine, observation, input, target) { task.isActive && allowed() } }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -717,6 +717,7 @@ private fun RunningSourceStop(engine: io.github.gamesbyian.chunks.engine.LocalTo
     Text("Running source · ${review.source.key.storedIdentity()}\n${review.source.place}")
     val state = if (review.target.stopped) "Stopped" else "Running"
     Text("$state destination · ${review.target.key.storedIdentity()}\n${review.target.place}")
+    review.targetFile?.let { Text("Destination file · ${it.path}") }
     if (review.memberPaths.isNotEmpty()) {
         Text("Stopping this source pauses every file in it. Matching files:")
         for (path in review.memberPaths) Text(path)

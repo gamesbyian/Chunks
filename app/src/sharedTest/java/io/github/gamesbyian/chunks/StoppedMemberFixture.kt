@@ -49,6 +49,21 @@ internal object StoppedMemberFixture {
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(initial.infoHash).outcome)
             val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(engine.status(initial.infoHash)))
             val runningFile = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, active) { true }).single()
+            if (!activeSeed) {
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(from.infoHash).outcome)
+                val input = TorrentMetainfoReader.reviewLocalFile(seed).identity.encode()
+                assertNull(LocalSwarmSourceStop.review(engine, active, input) { true })
+                val offer = requireNotNull(LocalSwarmSourceStop.review(engine, active, input, runningFile) { true })
+                assertEquals(16384, offer.possible)
+                assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active,
+                    offer.copy(targetFile = runningFile.copy(path = "set/other.bin"))) { true })
+                assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, offer) { false })
+                assertFalse(requireNotNull(engine.status(from.infoHash)).stopped)
+                assertEquals(LocalSwarmSourceStop.Result.SAVED, LocalSwarmSourceStop.stop(engine, active, offer) { true })
+                assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, offer) { true })
+                assertFalse(requireNotNull(engine.status(initial.infoHash)).stopped)
+                assertArrayEquals(partial, donor.readBytes())
+            }
             val filter = if (activeSeed) {
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(from.infoHash).outcome)
                 val end = System.nanoTime() + 30_000_000_000L
