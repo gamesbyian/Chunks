@@ -6,6 +6,17 @@
 
 Distinguish Chunks-owned preferences and Add overrides, actual native client configuration, and separately authorized host administration. The remote client is the source of truth. Changes affect that client outside Chunks; distinguish live-only, persisted, restart-required and unknown persistence. No shadow configuration, automatic upload of defaults, arbitrary RPC, shell, configuration-file editor, host firewall/VPN, package or user administration. Remote unpackers remain independent; Chunks archive extraction/publication/cleanup is Local Device only. Ordinary remote file management remains separate.
 
+## Reconnect a saved client for settings
+
+In Connections, select **Manage** on the saved account. For a disconnected
+Transmission, qBittorrent, Deluge or aria2 client, choose **Client settings**,
+unlock if prompted and select **Reconnect for settings**. Chunks makes a
+read-only inventory request for that account. A complete, current response
+opens its usual settings here. A failed check leaves the editors closed.
+The check does not replace the active connection, save credentials or change
+a setting. Closing this panel discards its verification. BiglyBT has its
+own inventory check under **Review BiglyBT settings**.
+
 ## Organization and navigation
 
 Keep the eight root Options categories. Connections → exact profile → Manage → Client settings opens the authoritative index. Options → relevant existing category → named client and Search options reach the same settings instances. Options → Connections also reaches the full index. Back restores origin, query, scroll and focus. Local-only hides remotes; remote-only hides Local engine options; combined distinguishes Chunks-wide, Local and each remote.

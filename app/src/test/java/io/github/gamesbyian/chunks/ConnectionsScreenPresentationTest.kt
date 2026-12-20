@@ -330,6 +330,26 @@ class ConnectionsScreenPresentationTest {
         assertEquals(0, opened)
     }
 
+    @Test fun savedTypedSettingsRequireAnExplicitReconnectInsideManage() {
+        val kind = RemoteBackendKind.QBITTORRENT
+        val profiles = listOf("one", "two").map { user ->
+            val credentials = RemoteCredentials("https://example.test/tenant/", user, "example-only")
+            RememberedRemoteProtocolProfiles.Profile(RemoteBackendIdentity.of(kind, credentials.endpoint, user).value,
+                kind, "Studio", credentials, null, 123L)
+        }
+        val selected = profiles.last()
+        render(savedProtocols = profiles, openClientSettings = NativeClientSettingsTarget.Saved(selected.id))
+        rule.waitForIdle()
+        rule.onNodeWithText("Reconnect for settings").assertDoesNotExist()
+        rule.onNodeWithText("Client settings").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Reconnect for settings").performScrollTo().assertIsEnabled()
+        rule.onNodeWithText("Account · ${protocolAccountReference(selected.id)}").assertExists()
+        rule.onNodeWithText("Checking saved account…").assertDoesNotExist()
+        rule.onNodeWithText("Close client settings").performScrollTo().performClick()
+        rule.onNodeWithText("Reconnect for settings").assertDoesNotExist()
+    }
+
     @Test fun biglySettingsAndOrderRequireExplicitReviewOfTheRequestedAccount() {
         val profiles = listOf("one", "two").map { user ->
             val credentials = RemoteCredentials("https://example.test/transmission/rpc", user, "example-only")
