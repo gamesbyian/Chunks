@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.PublicQr
 import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicReleaseListing
+import io.github.gamesbyian.chunks.rememberInformationClipboard
 import kotlinx.coroutines.*
 
 @Composable
@@ -32,10 +33,12 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
     var login by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf(false) }
+    var first by remember(ticket) { mutableStateOf<PublicReleaseListing.Received?>(null) }
     var result by remember { mutableStateOf<PublicReleaseListing.Received?>(null) }
     fun current() = permission === ticket && gate.stillAllowed(ticket) &&
         !DiscoveryResults.changingEnabled.value && lifecycle.currentState == Lifecycle.State.RESUMED
     fun clear() {
+        first = null
         result = null
         checked = false
     }
@@ -69,7 +72,8 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                 val target = url
                 val author = login
                 fun unchanged() = current() && url == target && login == author
-                clear()
+                result = null
+                checked = false
                 checking = true
                 scope.launch {
                     try {
@@ -78,6 +82,7 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                             PublicReleaseListing().receive(target, author) { job.isActive && unchanged() }
                         }
                         if (unchanged()) {
+                            if (first == null) first = release
                             result = release
                             checked = true
                         }
@@ -87,13 +92,30 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                         if (unchanged()) checked = true
                     } finally { checking = false }
                 }
-            }) { Text(if (checking) "Checking…" else "Check release") }
+            }) { Text(if (checking) "Checking…" else if (first != null) "Check release again" else "Check release") }
             if (found != null) {
                 Text("Release SHA-256 · ${found.revision}")
                 if (expected.isNotEmpty()) Text(if (found.accepts(expected)) "Release revision matches."
                     else "Release revision differs or is incomplete. Check the sender’s SHA-256 before Add.")
+                first?.takeUnless { it === found }?.let { original ->
+                    Text(found.changesSince(original))
+                    if (original.revision != found.revision) Text("First release SHA-256 · ${original.revision}")
+                }
+                val clipboard = rememberInformationClipboard(found, sensitive = true) {
+                    current() && result === found && found.accepts(expected)
+                }
+                OutlinedButton({ clipboard.copy(found.revision) }, modifier = button, enabled = found.accepts(expected)) {
+                    Text("Copy release SHA-256")
+                }
                 Text(found.title)
+                if (found.description.isNotBlank()) {
+                    Text("Publisher description")
+                    Text(found.description)
+                }
                 Text(found.magnet)
+                OutlinedButton({ clipboard.copy(found.magnet) }, modifier = button, enabled = found.accepts(expected)) {
+                    Text("Copy release magnet")
+                }
                 Text("Tag and release details agreed at last check. Compare the hash with the sender. Availability and contents are unverified.")
             } else if (checked) Text("No matching Chunks release confirmed. Check the URL, login and public access.")
         }

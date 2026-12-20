@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -148,4 +148,19 @@ test('four donors can supply disjoint pieces and a missing final byte blocks rec
   await assert.rejects(recoverPieces(plan, files.map(f => f.slice(0, -1)), () => true), /1.*131072–131072/)
   for (const bad of [[files[0]], [...files, files[0]]])
     await assert.rejects(recoverPieces(plan, bad, () => true))
+})
+
+test('resume admits only complete pieces at their verified offsets', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  const scan = file => resumePieces(plan, file, () => true)
+  assert.equal((await scan(new Blob([data]))).reused, data.length)
+  data[0] ^= 1
+  const partial = await scan(new Blob([data]))
+  assert.deepEqual([...partial.pieces.keys()], [1,2,3,4,5,6,7,8])
+  assert.equal(partial.reused, 114689)
+  assert.equal(partial.pieces.get(8).length, 1)
+  assert.equal((await scan(new Blob([data.slice(0,32767)]))).reused, 0)
+  await assert.rejects(scan(new Blob([data,data])))
+  await assert.rejects(resumePieces(plan, new Blob([data]), () => false))
 })

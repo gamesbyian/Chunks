@@ -16,8 +16,13 @@ internal class BiglyBtLifecycleClient(
                 add(ClientCapability.START_STOP)
                 if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
             }
-            if (reports.snapshot.permitsSelection(target)) add(ClientCapability.FILE_PRIORITIES)
-        }, setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH, ClientFilePriority.SKIP))
+            if (reports.snapshot.permitsPriorities(target)) add(ClientCapability.FILE_PRIORITIES)
+        }, buildSet {
+            add(ClientFilePriority.LOW)
+            add(ClientFilePriority.NORMAL)
+            add(ClientFilePriority.HIGH)
+            if (target.splitPosition == null) add(ClientFilePriority.SKIP)
+        })
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (this.hash != hash) unsupported()
@@ -97,6 +102,10 @@ internal fun BiglyBtRpc.Snapshot.permitsSequential(target: BiglyBtRpc.Job): Bool
     // The catalog assigns splitPosition only for two contiguous, fully selected groups.
     return !target.wholeSeed && settledRoster(target, split = true)
 }
+
+/** A mixed download may change priority bands without changing its queue group. */
+internal fun BiglyBtRpc.Snapshot.permitsPriorities(target: BiglyBtRpc.Job): Boolean =
+    if (target.splitPosition == null) permitsSelection(target) else permitsSequential(target)
 
 /** Wanted files and priorities of one stopped job, even when its selected files are complete. */
 internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boolean =

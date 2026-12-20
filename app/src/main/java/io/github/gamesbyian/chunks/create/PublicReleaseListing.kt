@@ -101,7 +101,16 @@ internal class PublicReleaseListing(
         }
     }
 
-    class Received(val title: String, val magnet: String, val revision: String) {
+    class Received(val title: String, val magnet: String, val revision: String, val description: String) {
+        fun changesSince(first: Received): String = when {
+            magnet != first.magnet -> "The torrent topics changed since the first check. Confirm the new hashes with the sender."
+            title != first.title && description != first.description -> "Same torrent topics. The title and description changed."
+            title != first.title -> "Same torrent topics. The title changed."
+            description != first.description -> "Same torrent topics. The description changed."
+            revision != first.revision -> "The release revision changed. Compare the checksum with the sender."
+            else -> "The release matches the first check."
+        }
+
         fun accepts(expected: String): Boolean = expected.isEmpty() ||
             (expected.matches(Regex("[0-9a-fA-F]{64}")) && expected.equals(revision, ignoreCase = true))
     }
@@ -120,11 +129,11 @@ internal class PublicReleaseListing(
         val id = exactWireInteger(listed.opt("id"))?.takeIf { it > 0 } ?: return null
         val title = listed.opt("name") as? String ?: return null
         val body = listed.opt("body") as? String ?: return null
-        val magnet = topic(title, body) ?: return null
+        val (magnet, description) = content(title, body) ?: return null
         val detail = release("/$id") ?: return null
         if (!current() || exactWireInteger(detail.opt("id")) != id ||
             detail.opt("name") != title || detail.opt("body") != body) return null
-        return Received(title, magnet, revision(url, author, title, body))
+        return Received(title, magnet, revision(url, author, title, body), description)
     }
 
     companion object {
@@ -157,7 +166,9 @@ internal class PublicReleaseListing(
         private const val LIMIT = 512 * 1024
         private const val HEADER = "Public share created in Chunks. Availability unverified.\n\n"
 
-        internal fun topic(title: String, raw: String): String? {
+        internal fun topic(title: String, raw: String): String? = content(title, raw)?.first
+
+        private fun content(title: String, raw: String): Pair<String, String>? {
             if (title.isBlank() || title.length > 256 || title.codePoints().anyMatch {
                     Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt()
                 } || raw.length > 8192) return null
@@ -166,12 +177,15 @@ internal class PublicReleaseListing(
             val lines = body.removePrefix(HEADER).split('\n')
             if (lines.size < 3 || lines.any { !it.startsWith("    ") } || lines[lines.lastIndex - 1] != "    ") return null
             val description = lines.dropLast(2).joinToString("\n") { it.drop(4) }
-            if (description.length > 1024 || description.contains("magnet:", ignoreCase = true)) return null
+            if (description.length > 1024 || description.contains("magnet:", ignoreCase = true) ||
+                description.codePoints().anyMatch {
+                    it != '\n'.code && it != '\t'.code && (Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt())
+                }) return null
             val magnet = lines.last().drop(4)
             val topics = try { TorrentMagnetTopics.parse(magnet) } catch (_: IllegalArgumentException) { return null }
             val expected = listOfNotNull(topics.btih?.let { "xt=urn:btih:$it" },
                 topics.btmh?.let { "xt=urn:btmh:1220$it" }).joinToString("&", prefix = "magnet:?")
-            return magnet.takeIf { it == expected }
+            return if (magnet == expected) magnet to description else null
         }
 
         /** A content revision, independent of API paging and CRLF conversion. Never sent to the service. */

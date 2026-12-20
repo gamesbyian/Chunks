@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { MissingPieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { MissingPieces, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -58,9 +58,11 @@ document.addEventListener('visibilitychange', () => {
 ui.role.onchange = () => {
   const test = ui.role.value === 'test'
   const creating = ui.role.value === 'create'
+  ui.resumeHint.hidden = ui.role.value !== 'resume'
+  ui.payload.value = ''
   ui.repairRow.hidden = ui.role.value !== 'repair'
   ui.secondCopy.value = ''
-  ui.expectedRow.hidden = !['receive', 'verify', 'seed', 'repair'].includes(ui.role.value)
+  ui.expectedRow.hidden = !['receive', 'resume', 'verify', 'seed', 'repair'].includes(ui.role.value)
   if (ui.expectedRow.hidden) ui.expected.value = ''
   ui.creation.hidden = !creating
   ui.review.textContent = creating ? 'Create offline' : 'Check locally'
@@ -68,8 +70,7 @@ ui.role.onchange = () => {
   ui.testHint.hidden = !test
   const inspect = ui.role.value === 'inspect'
   ui.pick.hidden = test || inspect || ui.role.value === 'receive'
-  if (inspect) ui.payload.value = ''
-  if (test || creating) ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
+  if (test || creating) ui.qr.value = ui.definition.value = ui.code.value = ''
   ui.tracker.disabled = creating || inspect || ui.role.value === 'repair' || ui.role.value === 'verify'
   if (ui.tracker.disabled) ui.tracker.value = ''
 }
@@ -168,6 +169,8 @@ function showReview(s) {
   ui.details.textContent = [
     s.data ? 'Seed verified source' : 'Receive and share pieces',
     length + ' bytes',
+    ...(s.partial ? ['Reuse and share ' + s.partial.reused + ' verified bytes. Request ' +
+      (length - s.partial.reused) + ' missing bytes.'] : []),
     'V1 · ' + hash,
     'Signaling · ' + s.tracker,
     ...(s.expected ? ['Required file SHA-256 · ' + s.expected] : []),
@@ -311,6 +314,13 @@ ui.review.onclick = async () => {
       return
     }
     let original = ui.payload.files[0]
+    if (ui.role.value === 'resume') {
+      const partial = await resumePieces(s.plan, original, () => session === s && !document.hidden)
+      if (session !== s) return
+      if (!partial.reused) return stop('No complete pieces match. Choose another copy or Receive a file.')
+      if (partial.reused === length) return stop('All pieces match. Choose Verify a file offline to check the full SHA-256.')
+      s.partial = partial
+    }
     let recovered = ''
     if (repairing) {
       const result = await recoverPieces(s.plan, [original, ...ui.secondCopy.files], () => session === s && !document.hidden)
@@ -450,10 +460,13 @@ ui.start.onclick = async () => {
       : 'Could not check direct WebRTC support. No tracker contacted.')
     const { chunk, length, bytes, hash } = s.plan
     const store = new MemoryStore(chunk, { length })
-    if (s.data) {
+    if (s.data || s.partial) {
       for (let i = 0; i < length; i += chunk) {
+        if (session !== s) return
+        const piece = s.data ? s.data.subarray(i, i + chunk) : s.partial.pieces.get(i / chunk)
+        if (!piece) continue
         await new Promise((resolve, reject) =>
-          store.put(i / chunk, s.data.subarray(i, i + chunk), (err) =>
+          store.put(i / chunk, piece, (err) =>
             err ? reject(err) : resolve(),
           ),
         )
@@ -500,7 +513,8 @@ ui.start.onclick = async () => {
         torrent.infoHash !== hash ||
         torrent.length !== length ||
         torrent.files.length !== 1 ||
-        (s.data && torrent.downloaded !== length)
+        (s.data && torrent.downloaded !== length) ||
+        (s.partial && [...s.partial.pieces.keys()].some(index => !torrent.bitfield.get(index)))
       )
         fail()
     })
@@ -523,6 +537,7 @@ ui.start.onclick = async () => {
           ui.saveDefinition.href = s.definitionLink
           ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
           report('Verified ' + length + ' bytes. ' +
+            (s.partial ? 'Reused ' + s.partial.reused + ' local bytes. ' : '') +
             (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Still sharing until stopped.')
         } catch {
           fail()

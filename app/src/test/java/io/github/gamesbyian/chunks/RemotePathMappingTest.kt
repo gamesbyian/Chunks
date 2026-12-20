@@ -91,6 +91,61 @@ class RemotePathMappingTest {
         assertEquals("the middle piece spans both files", setOf("one.flac", "two.flac"), tree.opened.toSet())
     }
 
+    @Test fun selectedMemberHashesOnlyItsOwnBytesButRejectsBadSharedPiecesAndReplacements() = runBlocking {
+        val (fx, files) = fixture()
+        val device = temp.newFolder("member")
+        write(device, "Album", files)
+        val tree = FileMappedTree(device)
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        val sample = RemotePathMapper.check("/downloads", tree, row, fx.torrent) as MappingCheck.Verified
+        suspend fun verify(file: MappingCheck.Found, active: Boolean = true) =
+            RemotePathMapper.check("/downloads", tree, row, fx.torrent, selected = file, current = { active })
+        for ((i, file) in sample.files.withIndex()) {
+            val result = verify(file) as MappingCheck.Verified
+            assertEquals(3, result.pieces)
+            assertEquals(file.copy(payloadSha256 = io.github.gamesbyian.chunks.storage.sha256(files.values.elementAt(i))),
+                result.files.single())
+        }
+        val first = sample.files.first()
+        tree.opened.clear()
+        assertTrue(verify(first.copy(node = first.node.copy(id = "new"))) is MappingCheck.Refused)
+        assertTrue(verify(first, false) is MappingCheck.Refused)
+        assertTrue(tree.opened.isEmpty())
+        val sibling = files.getValue("two.flac").clone()
+        sibling[0] = (sibling[0].toInt() xor 1).toByte()
+        File(device, "Album/two.flac").writeBytes(sibling)
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, (verify(first) as MappingCheck.Refused).reason)
+    }
+
+    @Test fun smallMemberOfLargeTorrentReadsOnlyItsCoveringPiece() = runBlocking {
+        val device = temp.newFolder("large")
+        val folder = File(device, "Set").also { check(it.mkdir()) }
+        val large = File(folder, "a.bin")
+        java.io.RandomAccessFile(large, "rw").use { it.setLength(RemotePathMapper.MAX_SAMPLE_BYTES + 321) }
+        val tail = File(folder, "b.txt").also { it.writeText("verified") }
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Set",
+            listOf(large, tail).map { file ->
+                TorrentMetainfoBuilder.Entry(listOf(file.name), file.length()) { file.inputStream() }
+            }, pieceLength = 1024 * 1024))
+        val base = FileMappedTree(device)
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        val full = RemotePathMapper.check("/downloads", base, row, fx.torrent, allPieces = true)
+        assertEquals(MappingCheck.Reason.READ_LIMIT, (full as MappingCheck.Refused).reason)
+        val sample = RemotePathMapper.check("/downloads", base, row, fx.torrent) as MappingCheck.Verified
+        var requested = 0L
+        val tree = object : MappedTree by base {
+            override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+                requested += length
+                return base.open(file, offset, length)
+            }
+        }
+        val small = sample.files.single { it.node.name == "b.txt" }
+        val result = RemotePathMapper.check("/downloads", tree, row, fx.torrent, selected = small) as MappingCheck.Verified
+        assertEquals(1, result.pieces)
+        assertEquals(321L + tail.length(), requested)
+        assertEquals(io.github.gamesbyian.chunks.storage.sha256(tail.readBytes()), result.files.single().payloadSha256)
+    }
+
     @Test fun fullCheckReadsEachDocumentOnceAndFindsDamageOutsideTheSample() = runBlocking {
         val (fx, files) = fixture()
         val device = temp.newFolder("checked")
