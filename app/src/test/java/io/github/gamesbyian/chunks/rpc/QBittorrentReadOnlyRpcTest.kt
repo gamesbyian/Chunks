@@ -39,9 +39,9 @@ class QBittorrentReadOnlyRpcTest {
     private fun client(script: Scripted, url: String = root) =
         QBittorrentReadOnlyRpc(RemoteCredentials(url, "alice", "top-secret+password"), script)
 
-    private fun pieceIdentity(registeredAt: Long = 42, v1: String = hash, v2: String = "") = ok("""
+    private fun pieceIdentity(registeredAt: Long = 42, v1: String = hash, v2: String = "", state: String = "stoppedDL") = ok("""
         [{"hash":"$hash","infohash_v1":"$v1","infohash_v2":"$v2","added_on":$registeredAt,
-        "state":"stoppedDL","total_size":49152,"save_path":"/private/probe"}]
+        "state":"$state","total_size":49152,"save_path":"/private/probe"}]
     """.trimIndent())
 
     @Test fun bep52InventoryRepeatsTheRegistrationReadAndNeverUsesTheLocatorAsV1() = runBlocking {
@@ -235,6 +235,19 @@ class QBittorrentReadOnlyRpcTest {
             fail("A locator cannot take a v1 file priority")
         } catch (_: ClientRefusedException) { }
         assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
+    }
+
+    @Test fun paused463MapChecksVersionStateAndFullV1Twice(): Unit = runBlocking {
+        val properties = ok("""{"pieces_num":3,"total_size":49152}""")
+        val paused = pieceIdentity(state = "pausedDL")
+        val version = ok("v4.6.3")
+        suspend fun read(script: Scripted) =
+            QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script).readPieceMap(hash, "v4.6.3")
+        val good = Scripted(loginOk(), paused, version, properties, ok("[2,0,2]"), paused, version, properties)
+        assertEquals(listOf(1, 0, 1), requireNotNull(read(good)).ranges.map { it.downloaded })
+        assertNull(read(Scripted(loginOk(), pieceIdentity(state = "downloading"))))
+        assertNull(read(Scripted(loginOk(), pieceIdentity(v2 = hash + "e".repeat(24), state = "pausedDL"))))
+        assertNull(read(Scripted(loginOk(), paused, version, properties, ok("[2,0,2]"), paused, ok("v5.1.0"))))
     }
 
     @Test fun pieceObservation510RequiresV1OnBothSidesOfTheRead(): Unit = runBlocking {

@@ -64,12 +64,20 @@ class DelugePieceStatesTest {
         assertFalse(shared.calls.any { it.startsWith("core.") })
     }
 
+    @Test fun olderBuildRequiresPausedAndExactVersion(): Unit = runBlocking {
+        val version = "2.1.2.dev0"
+        val valid = client(Wire(version = version, paused = true)).readPieceMap(hash, version)
+        assertEquals(listOf(1, 0, 0, 0, 1), valid?.ranges?.map { it.downloaded })
+        assertNull(client(Wire(version = version)).readPieceMap(hash, version))
+        assertNull(client(Wire(paused = true)).readPieceMap(hash, version))
+    }
+
     private fun client(wire: Wire) = DelugeClient(RemoteCredentials("https://piece-observation.invalid/json", "", "fixture-key"),
         host, wire)
 
     private inner class Wire(
         val hostChanged: Boolean = false, val registrationChanged: Boolean = false, val hybrid: Boolean = false,
-        val sharedHost: Boolean = false
+        val sharedHost: Boolean = false, val version: String = DelugePieceStates.VERSION, val paused: Boolean = false
     ) : DelugeReadOnlyRpc.Wire {
         val calls = mutableListOf<String>()
         private var statusReads = 0
@@ -89,7 +97,7 @@ class DelugePieceStatesTest {
                     if (sharedHost) put(JSONArray(listOf("other", "127.0.0.1", 58947, "other fixture")))
                 })
                 "web.get_host_status" -> result(JSONArray(listOf(host,
-                    if (hostChanged && statusReads >= 3) "Online" else "Connected", DelugePieceStates.VERSION)))
+                    if (hostChanged && statusReads >= 3) "Online" else "Connected", version)))
                 "daemon.get_method_list" -> result(JSONArray(listOf("core.get_magnet_uri", "core.get_torrent_status")))
                 "core.get_magnet_uri" -> {
                     assertEquals(hash, args.getString(0))
@@ -102,7 +110,9 @@ class DelugePieceStatesTest {
                     val fields = args.getJSONArray(1)
                     assertEquals(listOf(false, true, false)[statusReads], (0 until fields.length()).any { fields.getString(it) == "pieces" })
                     statusReads++
-                    result(report("Downloading", listOf(3, 2, 1, 1, 0), 16_901).apply {
+                    val row = if (paused) report("Paused", listOf(3, 0, 0, 0, 3), 18_384)
+                        else report("Downloading", listOf(3, 2, 1, 1, 0), 16_901)
+                    result(row.apply {
                         if (registrationChanged && statusReads == 3) put("time_added", 1700000005)
                     })
                 }

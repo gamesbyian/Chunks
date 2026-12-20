@@ -22,6 +22,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.CombinedReadOnlyProtocolProfile
+import io.github.gamesbyian.chunks.TransferAliasStore
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import java.time.Instant
@@ -35,15 +38,19 @@ import kotlinx.coroutines.withContext
  * with separate consent, each verified against its v1 hash and name. Read-only: no client write, folder or payload.
  */
 @Composable
-internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient, ownerCurrent: () -> Boolean) {
+internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile, client: QBittorrentClient, ownerCurrent: () -> Boolean) {
+    val label = profile.label
     val context = LocalContext.current
+    val store = remember(context) { TransferAliasStore(context) }
+    val revision = TransferAliasStore.revision
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(ownerCurrent)
     var originals by remember(client) { mutableStateOf(false) }
+    var aliases by remember(client, profile.id, originals) { mutableStateOf(false) }
     var priorities by remember(client, originals) { mutableStateOf(false) }
     var busy by remember(client) { mutableStateOf(false) }
     var progress by remember(client) { mutableStateOf("") }
-    var prepared by remember(client) { mutableStateOf<Prepared?>(null) }
+    var prepared by remember(client, profile.id, revision) { mutableStateOf<Prepared?>(null) }
     var candidates by remember(client) { mutableStateOf<List<Pair<String, String>>?>(null) }
     var selectingV2 by remember(client) { mutableStateOf(false) }
     var chosen by remember(client) { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -110,14 +117,22 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
         Checkbox(priorities, onCheckedChange = null)
         Text("Include matching file choices. Skip, Normal and High only. Maximum or renamed files leave out choices for that transfer.")
     }
+    if (originals) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(aliases, enabled = !busy, role = Role.Checkbox) { aliases = it },
+        verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(aliases, onCheckedChange = null)
+        Text("Include Chunks display names from this account for verified definitions. These names may be private.")
+    }
     fun prepare(bep52: Boolean) {
         if (busy || !current()) return
         if (bep52 && !originals || candidates != null && bep52 != selectingV2) return
         val subset = if (candidates == null) null else chosen
         if (subset != null && subset.isEmpty()) return
         val withOriginals = originals
+        val withAliases = withOriginals && aliases
         val withPriorities = withOriginals && priorities
         fun stillChosen() = current() && originals == withOriginals && (!withOriginals || priorities == withPriorities) &&
+            aliases == withAliases && (!withAliases || TransferAliasStore.revision == revision) &&
             candidates === list && (subset == null || chosen == subset)
         busy = true
         prepared = null
@@ -138,6 +153,9 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                     val (archive, entries) = captureQBittorrentBep52(rows, { client.torrents() },
                         { client.metainfo(it) }, ::stillChosen,
                         selected = subset,
+                        alias = if (!withAliases) null else { identity ->
+                            store.get(profile.aliasScope, UnifiedTransferKey.verified(profile.environment, identity).storedIdentity())
+                        },
                         files = if (!withPriorities) null else { hash ->
                             client.snapshotFiles(hash, SnapshotFilePriorities.MAX_FILES)
                         }) { done, total ->
@@ -149,7 +167,8 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                         prepared = Prepared(archive, rows.size, entries.size, rows.size - entries.size, entries.size,
                             0, true, entries.associate {
                                 it.identity.snapshotLabel() to it.originalName
-                            }, entries.count { it.filePriorities != null }.takeIf { withPriorities })
+                            }, entries.count { it.filePriorities != null }.takeIf { withPriorities },
+                            entries.count { it.displayAlias != null }.takeIf { withAliases })
                         progress = ""
                     }
                     return@launch
@@ -163,8 +182,10 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                 val result = if (!withOriginals) null else SnapshotRemoteMetainfoCaptureV1.collect(capture,
                     readOriginal = { v1 -> withContext(Dispatchers.IO) { client.metainfo(v1) } },
                     stillCurrent = ::stillChosen,
-                    settingsCapture = if (!withPriorities) null else SnapshotSettingsCapture({ null }) { hash ->
-                        client.snapshotFiles(hash, SnapshotFilePriorities.MAX_FILES).map { file ->
+                    settingsCapture = if (!withPriorities && !withAliases) null else SnapshotSettingsCapture({ hash ->
+                        if (withAliases) store.get(profile.aliasScope, hash) else null
+                    }) { hash ->
+                        if (!withPriorities) null else client.snapshotFiles(hash, SnapshotFilePriorities.MAX_FILES).map { file ->
                             SnapshotFilePriorities.Observation(
                                 SnapshotFilePriorities.File(file.index, file.path, file.size), file.priority)
                         }
@@ -178,7 +199,8 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                     return@launch
                 }
                 prepared = Prepared(bytes, capture.sourceCount, capture.inventoriedCount, capture.sourceCount - capture.inventoriedCount,
-                    result?.recovered ?: 0, (result?.unavailable ?: 0) + (result?.sizeLimited ?: 0), withOriginals, subset, result?.prioritiesCaptured?.takeIf { withPriorities })
+                    result?.recovered ?: 0, (result?.unavailable ?: 0) + (result?.sizeLimited ?: 0), withOriginals, subset, result?.prioritiesCaptured?.takeIf { withPriorities },
+                    result?.aliasesCaptured?.takeIf { withAliases })
                 progress = ""
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -217,6 +239,9 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                     Text("Verified original definitions: ${ready.recovered}. Inventory only: ${ready.recorded - ready.recovered}" +
                         " (including ${ready.unavailable} renamed, unavailable or too large).")
                 else Text("Inventory only. You cannot restore transfers from this file.")
+                ready.aliases?.let { count ->
+                    Text("Chunks display names included for $count of ${ready.recovered} verified definitions. Review each name in Add.")
+                }
                 ready.priorities?.let { count ->
                     Text("File choices included for $count of ${ready.recovered} verified definitions. Review them separately in Add.")
                 }
@@ -227,7 +252,8 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
         },
         confirmButton = {
             TextButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                fun stillReady() = prepared === ready && current()
+                fun stillReady() = prepared === ready && current() &&
+                    (ready.aliases == null || TransferAliasStore.revision == revision)
                 if (busy || !stillReady()) return@TextButton
                 busy = true
                 scope.launch {
@@ -250,7 +276,7 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
 }
 
 private class Prepared(val bytes: ByteArray, val observed: Int, val recorded: Int, val omitted: Int, val recovered: Int,
-                       val unavailable: Int, val withOriginals: Boolean, val selected: Map<String, String>?, val priorities: Int?)
+                       val unavailable: Int, val withOriginals: Boolean, val selected: Map<String, String>?, val priorities: Int?, val aliases: Int?)
 
 @Composable
 internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<String, String>,
