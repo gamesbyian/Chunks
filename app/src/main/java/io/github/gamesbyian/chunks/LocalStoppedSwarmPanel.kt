@@ -56,7 +56,7 @@ internal fun LocalStoppedSwarmOption(modifier: Modifier = Modifier) {
     Text("Stopped swarm comparison", modifier)
     val prefs = swarmPreferences() ?: return
     var enabled by remember { mutableStateOf(prefs.getBoolean(ENABLED, false)) }
-    Text("Find stopped sources for an incomplete transfer on this device. Stop the destination before comparing files. Source search checks metadata on request. Only selected jobs have their files read. No automatic merging or copying.")
+    Text("Find compatible public transfers on this device. Search stopped jobs or enter the full hash of a running source. A complete seed can keep running. Stop incomplete jobs separately before comparing both files. Each file check and copy needs approval.")
     OutlinedButton(onClick = {
         enabled = !enabled
         prefs.edit().putBoolean(ENABLED, enabled).apply()
@@ -478,9 +478,14 @@ private fun MetadataSourceSearch(
         Text("Matches for ${target.path}")
     }
     val matches = results
+    if (!reading && matches == null && source.isNotEmpty() && target == null && stop != null) {
+        key(request, source) {
+            RunningSourceStop(engine, observation, source, current)
+        }
+    }
     Text(when {
         reading -> "Checking native piece records…"
-        matches == null && source.isNotEmpty() -> "Could not confirm this source and destination. Check the hashes and transfer states."
+        matches == null && source.isNotEmpty() -> "No source available for byte checks. Check the hashes and transfer states."
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
         matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read the selected source file to check."
@@ -618,4 +623,28 @@ private fun SourceByteChecks(
             Text("Read ${group.sumOf { it.readSize }} bytes and verify selected files (${group.size})")
         } else OutlinedButton({ checking = null }, touch) { Text("Cancel selected file check") }
     }
+}
+
+@Composable
+private fun RunningSourceStop(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+                              observation: UnifiedTransferObservation, input: String, current: () -> Boolean) {
+    val allowed by rememberUpdatedState(current)
+    var offer by remember { mutableStateOf<LocalSwarmSourceStop.Review?>(null) }
+    LaunchedEffect(engine, input) {
+        offer = withContext(Dispatchers.IO) {
+            val task = currentCoroutineContext()
+            try { LocalSwarmSourceStop.review(engine, observation, input) { task.isActive && allowed() } }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+    }
+    val review = offer ?: return
+    Text("Running source · ${review.source.key.storedIdentity()}\n${review.source.place}")
+    Text("Running destination · ${review.target.key.storedIdentity()}\n${review.target.place}")
+    Text("Matching hashes suggest ${review.possible} missing bytes. No file bytes checked. Stop and save only the source, then refresh to check its bytes. The destination keeps running. Resume the source manually.")
+    OutlinedButton(onClick = {
+        if (allowed() && LocalDetailsRuns.run(mergeReceipt(review.target.key, review.target.token)) {
+            LocalSwarmSourceStop.stop(engine, observation, review) { allowed() }.message
+        }) offer = null
+    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop source for byte check") }
 }
