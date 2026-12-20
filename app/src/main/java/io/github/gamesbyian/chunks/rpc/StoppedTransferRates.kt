@@ -1,0 +1,55 @@
+package io.github.gamesbyian.chunks.rpc
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Values are bytes/s. Only Transmission retains a dormant rate independently of the switch. */
+internal data class StoppedTransferRates(
+    val generation: Any, val hash: String, private val added: Long, private val path: String, private val size: Long,
+    val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null
+) {
+    val step = if (transmissionId == null) 1024L else 1000L
+    private val consumed = AtomicBoolean()
+
+    init {
+        require(added > 0 && size > 0 && path.isNotBlank())
+        require(values.values.all { it in 0..Int.MAX_VALUE.toLong() && it % step == 0L })
+        require(values.keys == if (transmissionId == null) setOf("download", "upload")
+            else setOf("download", "upload", "stored-download", "stored-upload"))
+    }
+
+    fun proposed(field: String, target: Long): StoppedTransferRates? {
+        if (field !in values || target == values[field] || target !in 0..Int.MAX_VALUE.toLong() ||
+            target % step != 0L || field.startsWith("stored-") && values[field.removePrefix("stored-")] != 0L) return null
+        val updated = values + (field to target)
+        return copy(values = if (target > 0 && "stored-$field" in values)
+            updated + ("stored-$field" to target) else updated)
+    }
+
+    suspend fun change(field: String, target: Long, read: suspend () -> StoppedTransferRates,
+        write: suspend (beforeWrite: () -> Unit) -> Unit): ClientOperationOutcome {
+        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped transfer and its limits again.")
+        val context = currentCoroutineContext()
+        val boundary = context[ClientOperationWriteBoundary] ?: return refused()
+        val expected = proposed(field, target) ?: return refused()
+        if (context[RemoteWriteOwnerFence] == null || !consumed.compareAndSet(false, true)) return refused()
+        var sent = false
+        return try {
+            if (read() != this) return refused()
+            write {
+                check(!sent)
+                boundary.beforeWrite()
+                sent = true
+            }
+            if (sent && read() == expected) ClientOperationOutcome.Verified(hash, null)
+            else ClientOperationOutcome.Pending(hash, null, "The transfer limits were not confirmed.")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (sent) ClientOperationOutcome.Uncertain(hash, "Check both transfer limits before continuing.") else refused()
+        }
+    }
+
+    override fun toString() = "Stopped transfer limits (redacted)"
+}

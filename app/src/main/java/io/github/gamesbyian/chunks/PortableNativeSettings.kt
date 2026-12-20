@@ -52,6 +52,8 @@ internal object PortableNativeSettings {
         LOCAL_QUEUE("local-queue", "Local Device queue"),
         RTORRENT_BANDWIDTH("rtorrent-bandwidth", "rTorrent bandwidth"),
         TRANSMISSION_BANDWIDTH("transmission-bandwidth", "Transmission bandwidth"),
+        TRANSMISSION_TRANSFER("transmission-transfer", "Transmission transfer limits"),
+        DELUGE_TRANSFER("deluge-transfer", "Deluge transfer limits"),
         QBITTORRENT_TRANSFER("qbittorrent-transfer", "qBittorrent transfer limits"),
         QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
         DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth")
@@ -87,6 +89,15 @@ internal object PortableNativeSettings {
                 { if (it == PortableSeedingLimits.OFF) "Off" else "$it minutes" })
             if (client != Client.DELUGE_SEEDING) put(PortableSeedingLimits.IDLE, minutes("Idle limit"))
             if (client == Client.QBITTORRENT_SEEDING) put(PortableSeedingLimits.TIME, minutes("Seeding time limit"))
+        }
+        Client.TRANSMISSION_TRANSFER, Client.DELUGE_TRANSFER -> buildMap {
+            val step = if (client == Client.TRANSMISSION_TRANSFER) 1000L else 1024L
+            val valid: (Long) -> Boolean = { it in 0L..Int.MAX_VALUE.toLong() && it % step == 0L }
+            for (direction in listOf("download", "upload")) {
+                put(direction, Field("Transfer $direction limit", valid, ::bandwidthPolicy))
+                if (client == Client.TRANSMISSION_TRANSFER)
+                    put("stored-$direction", Field("Stored $direction rate", valid, ::bandwidthBytes))
+            }
         }
         Client.QBITTORRENT_TRANSFER -> mapOf(
             "download" to Field("Transfer download limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy),

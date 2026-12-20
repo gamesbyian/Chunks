@@ -669,6 +669,47 @@ internal class TransmissionClient(
 
     private fun ids(hash: String) = JSONObject().put("ids", JSONArray().put(ClientHashes.requireHash(hash)))
 
+    suspend fun stoppedRates(hash: String): StoppedTransferRates {
+        val exact = ClientHashes.requireHash(hash)
+        val session = call("session-get", JSONObject().put("fields", JSONArray(listOf("units", "version"))),
+            mutating = false, exactResponse = true)
+        require(session.opt("version") == NON_REMOVAL_ADMISSION_VERSION && speedUnit(session) == 1000L)
+        val generation = requireNotNull(csrfSession).generation
+        val fields = listOf("hashString", "id", "magnetLink", "status", "downloadDir", "addedDate", "totalSize",
+            "honorsSessionLimits", "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited")
+        val rows = call("torrent-get", ids(exact).put("fields", JSONArray(fields)), mutating = false,
+            exactResponse = true, allowNegotiation = false).getJSONArray("torrents")
+        require(rows.length() == 1 && csrfSession?.generation === generation)
+        val row = rows.getJSONObject(0)
+        fun number(key: String) = requireNotNull(row.exactFileInteger(key))
+        require(row.opt("hashString") == exact && number("status") == 0L && number("id") > 0 &&
+            ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, row.opt("magnetLink") as String))
+        val values = buildMap {
+            for (direction in listOf("download", "upload")) {
+                val stored = number(direction + "Limit")
+                require(stored in 0..Int.MAX_VALUE / 1000L)
+                put("stored-$direction", stored * 1000)
+                val limited = row.opt(direction + "Limited") as Boolean
+                require(!limited || stored > 0)
+                put(direction, if (limited) stored * 1000 else 0L)
+            }
+        }
+        return StoppedTransferRates(generation, exact, number("addedDate"), row.opt("downloadDir") as String,
+            number("totalSize"), values, number("id"), row.opt("honorsSessionLimits") as Boolean)
+    }
+
+    suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
+        before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
+            val args = ids(before.hash)
+            val direction = field.removePrefix("stored-")
+            if (field == direction) args.put(direction + "Limited", target > 0)
+            if (field != direction || target > 0) args.put(direction + "Limit", target / 1000)
+            call("torrent-set", args, mutating = true, allowNegotiation = false) {
+                require(csrfSession?.generation === before.generation)
+                dispatch()
+            }
+        }
+
     // Transmission's per-torrent uploadLimit is in its speed unit ("units"."speed-bytes",
     // 1000 by default), enabled by uploadLimited.
     override suspend fun uploadCapStepBytes(): Long? {
