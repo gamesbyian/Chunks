@@ -19,8 +19,18 @@ internal class LateRoute(
         require(ClientHashes.requireHash(hash) == hash)
     }
 
+    data class Evidence(val revision: Long, val kind: SmartRoutingPreview.Kind, val confidence: Int,
+                        val ruleDigest: String, val placeDigest: String) {
+        init {
+            require(revision >= 0 && confidence in 90..100)
+            require(listOf(ruleDigest, placeDigest).all { it.matches(Regex("[0-9a-f]{64}")) })
+        }
+    }
+
+    class Prepared(val source: ClientAddSource.TorrentFile, val evidence: Evidence)
+
     fun prepare(source: ClientTorrent, exported: ClientAddSource, destination: String,
-                session: ClientSessionInfo): ClientAddSource.TorrentFile? {
+                session: ClientSessionInfo): Prepared? {
         if (!claimed.compareAndSet(false, true) || !current() || destination != target ||
             session.defaultDownloadDirectory != directory || ClientCapability.ADD_TO_DIRECTORY !in session.capabilities ||
             ClientCapability.ADD_STOPPED !in session.capabilities || ClientCapability.ADD_TORRENT_FILE !in session.capabilities ||
@@ -35,7 +45,10 @@ internal class LateRoute(
             val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, plan.name, false, "local",
                 listOf(candidate), listOf(plan.name), plan.sizeBytes)
             require(suggestion?.ruleId == rule.id && suggestion.environmentId == target && suggestion.confidence >= 90)
-            ClientAddSource.TorrentFile(bytes).takeIf { current() }
+            fun digest(value: String) = io.github.gamesbyian.chunks.storage.sha256("$hash:$value".encodeToByteArray())
+            val evidence = Evidence(policy.revision, requireNotNull(rule.kind), suggestion.confidence,
+                digest(rule.id), digest(directory))
+            Prepared(ClientAddSource.TorrentFile(bytes), evidence).takeIf { current() }
         }.getOrNull()
     }
 

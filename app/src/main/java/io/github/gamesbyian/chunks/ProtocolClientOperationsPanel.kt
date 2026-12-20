@@ -584,14 +584,14 @@ internal fun ProtocolClientOperationsPanel(
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
-                                if (!ownerCurrent()) null else history.begin(when (late?.target ?: routingSuggestion?.first) {
+                                if (!ownerCurrent()) null else history.begin(if (late != null) RoutingHistory.Match.AUTOMATIC else when (routingSuggestion?.first) {
                                     null -> RoutingHistory.Match.MANUAL
                                     target.id -> RoutingHistory.Match.SUGGESTED
                                     else -> RoutingHistory.Match.OVERRIDE
                                 })
                             }
                             if (late != null && routeRecord == null) {
-                                notice = "Automatic copy needs a durable receipt. Nothing sent."
+                                notice = "Automatic copy blocked. Check prior routing history and storage. Nothing sent."
                                 return@launch
                             }
                             if (!ownerCurrent()) return@launch
@@ -614,6 +614,9 @@ internal fun ProtocolClientOperationsPanel(
                                     }
                                 ) {
                                     transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && observedStarted == true, late = late,
+                                        recordMatch = { proof -> withContext(Dispatchers.IO) {
+                                            history != null && routeRecord != null && ownerCurrent() && history.record(routeRecord, proof)
+                                        } },
                                         stillAuthorized = ownerCurrent)
                                 }
                             } catch (cancel: CancellationException) {
@@ -628,6 +631,7 @@ internal fun ProtocolClientOperationsPanel(
                                 is ClientJobTransfer.CopyResult.Refused -> ClientOperationOutcome.Refused(hash, result.reason)
                             }
                             receiptOwner.complete(ticket, outcome)
+                            var aliasResult: TransferAliasStore.MoveAliasCarry? = null
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
                                     copied = VerifiedMoveCopy(target, requireNotNull(transfer), result)
@@ -641,6 +645,7 @@ internal fun ProtocolClientOperationsPanel(
                                             runCatching { TransferAliasStore(context).carryVerifiedMoveAlias(from, to, hash) }
                                                 .getOrDefault(TransferAliasStore.MoveAliasCarry.FAILED)
                                         }
+                                        aliasResult = carried
                                         if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
                                             notice = notice + " Its Chunks display name was not copied."
                                     }
@@ -649,11 +654,11 @@ internal fun ProtocolClientOperationsPanel(
                             }
                             if (history != null) {
                                 val recorded = routeRecord != null && withContext(Dispatchers.IO) {
-                                    history.update(routeRecord, copy = when (result) {
+                                    history.settle(routeRecord, when (result) {
                                         is ClientJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
                                         is ClientJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
                                         is ClientJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
-                                    })
+                                    }, aliasResult)
                                 }
                                 if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
                             }
