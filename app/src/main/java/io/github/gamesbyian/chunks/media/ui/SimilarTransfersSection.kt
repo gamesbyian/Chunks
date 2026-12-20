@@ -60,6 +60,8 @@ fun similarRelationLabel(c: RelatedTransferCandidate, targetEnvironmentName: Str
         MediaRelationKind.SAME_SERIES -> "Same series"
         MediaRelationKind.SHARED_WRITER -> first.name?.let { "Same writer: $it" } ?: "Same writer"
         MediaRelationKind.BIOGRAPHICAL_SUBJECT_AND_ARTIST -> first.name?.let { "About $it" } ?: "About the artist"
+        MediaRelationKind.SAME_COMPOSER -> first.name?.let { "Same composer · $it" } ?: "Same composer"
+        MediaRelationKind.COMPOSER_AND_ARTIST -> first.name?.let { "Composer and artist · $it" } ?: "Composer and artist"
         MediaRelationKind.SAME_ARTIST -> first.name?.let { "Same artist: $it" } ?: "Same artist"
         MediaRelationKind.SHARED_ACTOR -> first.name?.let { "Featuring $it" } ?: "Shared cast"
         MediaRelationKind.SHARED_TOPIC -> first.name?.let { "Also about $it" } ?: "Related topic"

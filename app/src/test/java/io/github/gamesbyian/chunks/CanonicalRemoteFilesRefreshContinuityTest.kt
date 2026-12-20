@@ -53,7 +53,7 @@ class CanonicalRemoteFilesRefreshContinuityTest {
             "<value><i8>${1_000L + it}</i8></value><value><i8>1</i8></value></data></array></value>"
     }
 
-    private fun serve(listening: java.net.ServerSocket) {
+    private fun serve(listening: java.net.ServerSocket, replyFor: ((String, String) -> String)? = null) {
         Thread {
             while (!listening.isClosed) try { listening.accept().use { connection ->
                 val reader = connection.getInputStream().bufferedReader()
@@ -68,7 +68,7 @@ class CanonicalRemoteFilesRefreshContinuityTest {
                 val method = Regex("<methodName>([^<]+)</methodName>").find(String(body))!!.groupValues[1]
                 methods += method
                 // Each read is distinguishable: request N reports 89 + N files.
-                val reply = if (method == "f.multicall")
+                val reply = replyFor?.invoke(method, String(body)) ?: if (method == "f.multicall")
                     "<params><param><value><array><data>${rows(89 + methods.size)}</data></array></value></param></params>"
                 else "<fault><value><struct><member><name>faultCode</name><value><int>1</int></value></member>" +
                     "<member><name>faultString</name><value><string>no</string></value></member></struct></value></fault>"
@@ -80,6 +80,59 @@ class CanonicalRemoteFilesRefreshContinuityTest {
                 }
             } } catch (_: Exception) {}
         }.apply { isDaemon = true; start() }
+    }
+
+    @Test fun closedJobRestoresJustTheConfirmedSlotLimitAcrossTheStaleLease() {
+        val listening = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        socket = listening
+        val job = RemoteTransfer("a".repeat(40), "Season", 100, 30, false, "/shows")
+        var maximum = 50L
+        serve(listening) { method, request ->
+            val response = when (method) {
+                "system.client_version" -> "<string>0.16.17</string>"
+                "system.multicall" -> listOf(job.hash, job.name, job.directory, 100L, 30L, 0L, 0L, 0L, 0L,
+                    0L, 0L, 0L, 0L, 123L, 100L, 200L, 0L, 50L, 0L, maximum)
+                    .joinToString("", "<array><data>", "</data></array>") {
+                        val value = if (it is Long) "<i8>$it</i8>" else "<string>$it</string>"
+                        "<value><array><data><value>$value</value></data></array></value>"
+                    }
+                "d.downloads_max.set" -> {
+                    check(request.contains(job.hash))
+                    maximum = request.substringAfter("<i8>").substringBefore("</i8>").toLong()
+                    "<i8>0</i8>"
+                }
+                else -> error("Unexpected request")
+            }
+            "<params><param><value>$response</value></param></params>"
+        }
+        val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${listening.localPort}/RPC2", "", ""))
+        val stale = mutableStateOf(false)
+        var starts = 0
+        var settlements = 0
+        rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
+            CanonicalRemoteFilesControls(remote, job, remote.addAccountScope(), stale.value, true, 1L,
+                onMutationStarted = { starts++; stale.value = true; true },
+                onSettled = { settlements++; stale.value = false })
+        } } } }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun awaitText(label: String) = rule.waitUntil(15_000) {
+            rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        click("Review peer and slot limits")
+        awaitText("Transfer native settings")
+        click("Transfer native settings")
+        val report = PortableNativeSettings.export(PortableNativeSettings.Client.RTORRENT_TRANSFER,
+            mapOf("d.downloads_max" to 23L, "d.peers_min" to 17L))
+        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextInput(report)
+        click("Compare native settings")
+        click("Review saved Maximum download slots: 23")
+        assertEquals(0, starts)
+        assertTrue(methods.none { it.endsWith(".set") })
+        click("Confirm maximum download slots · 50 → 23")
+        awaitText("Verified maximum download slots at 23.")
+        assertEquals(listOf("d.downloads_max.set"), methods.filter { it.endsWith(".set") })
+        assertEquals(1, starts)
+        assertEquals(1, settlements)
     }
 
     @Test fun refreshKeepsFileSearchAndSelectionButNotAnotherJob() {

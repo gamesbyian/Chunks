@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 /** Offline-only candidates over exact existing transfer keys. Never authorize file/RPC mutations. */
-enum class MediaCreditRole { WRITER, ACTOR, PERFORMER, BIOGRAPHICAL_SUBJECT }
+enum class MediaCreditRole { WRITER, ACTOR, PERFORMER, BIOGRAPHICAL_SUBJECT, COMPOSER }
 
 /** Only normalized provider-qualified identifiers may become exact identity facets. */
 private val mediaFacetId = Regex("[a-z][a-z0-9-]*:(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)*[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -55,7 +55,7 @@ data class MediaTransferMembers(val key: UnifiedTransferKey, val members: List<M
 enum class MediaRelationKind(val rank: Int) {
     SAME_TORRENT(120),
     SAME_WORK(100), ADJACENT_EPISODE(90), ADAPTATION(85), SAME_SERIES(80), SHARED_WRITER(70),
-    BIOGRAPHICAL_SUBJECT_AND_ARTIST(65), SAME_ARTIST(55), SHARED_ACTOR(45), SHARED_TOPIC(30)
+    BIOGRAPHICAL_SUBJECT_AND_ARTIST(65), SAME_ARTIST(55), SAME_COMPOSER(54), COMPOSER_AND_ARTIST(53), SHARED_ACTOR(45), SHARED_TOPIC(30)
 }
 
 data class MediaRelationEvidence(
@@ -120,7 +120,7 @@ class MediaRelationIndex private constructor(
             for (credit in member.credits) when (credit.role) {
                 MediaCreditRole.WRITER -> add("writer:" + credit.personId)
                 MediaCreditRole.ACTOR -> add("actor:" + credit.personId)
-                MediaCreditRole.BIOGRAPHICAL_SUBJECT, MediaCreditRole.PERFORMER ->
+                MediaCreditRole.BIOGRAPHICAL_SUBJECT, MediaCreditRole.PERFORMER, MediaCreditRole.COMPOSER ->
                     add("subject-artist:" + credit.personId)
             }
             for (topic in member.specificTopics.keys) add("topic:" + topic)
@@ -234,6 +234,11 @@ class MediaRelationIndex private constructor(
                         MediaRelationKind.BIOGRAPHICAL_SUBJECT_AND_ARTIST
                     MediaCreditRole.PERFORMER in sourceRoles && MediaCreditRole.PERFORMER in targetRoles ->
                         MediaRelationKind.SAME_ARTIST
+                    MediaCreditRole.COMPOSER in sourceRoles && MediaCreditRole.COMPOSER in targetRoles ->
+                        MediaRelationKind.SAME_COMPOSER
+                    (MediaCreditRole.COMPOSER in sourceRoles && MediaCreditRole.PERFORMER in targetRoles) ||
+                        (MediaCreditRole.PERFORMER in sourceRoles && MediaCreditRole.COMPOSER in targetRoles) ->
+                        MediaRelationKind.COMPOSER_AND_ARTIST
                     else -> return null
                 }
             }

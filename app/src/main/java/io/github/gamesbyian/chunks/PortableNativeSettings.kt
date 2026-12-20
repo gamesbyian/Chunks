@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import io.github.gamesbyian.chunks.rpc.QueueField
+import io.github.gamesbyian.chunks.rpc.RTorrentTransferField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,6 +32,7 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
  *  enters the format. Imported values are observations, never a permission or write plan. */
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
+        RTORRENT_TRANSFER("rtorrent-transfer", "rTorrent transfer limits"),
         ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
         TRANSMISSION_DOWNLOADS("transmission-downloads", "Transmission download defaults"),
         QBITTORRENT_DOWNLOADS("qbittorrent-downloads", "qBittorrent download defaults"),
@@ -68,6 +70,9 @@ internal object PortableNativeSettings {
     private fun sequencePreference() = Field("Sequential download", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
 
     private fun fields(client: Client): Map<String, Field> = when (client) {
+        Client.RTORRENT_TRANSFER -> RTorrentTransferField.entries.associate { field ->
+            field.method to Field(field.label, { it in field.range }, Long::toString)
+        }
         Client.TRANSMISSION_DOWNLOADS, Client.QBITTORRENT_DOWNLOADS, Client.DELUGE_DOWNLOADS ->
             PortableDownloadSettings.fields(client).associate { field ->
                 field.name.lowercase() to Field(downloadsFieldName(field),
