@@ -144,7 +144,9 @@ internal object LocalEngineHolder {
             getInt("peer-optimistic_unchoke_interval", defaults.optimisticSeconds),
             getInt("peer-minimumKiB", defaults.minimumKiB),
             getInt("peer-maximumKiB", defaults.maximumKiB),
-            getInt("peer-bufferFactor", defaults.bufferFactor))
+            getInt("peer-bufferFactor", defaults.bufferFactor),
+            getInt("peer-reconnectSeconds", defaults.reconnectSeconds),
+            getInt("peer-failureLimit", defaults.failureLimit))
     }
 
     @Synchronized
@@ -179,7 +181,9 @@ internal object LocalEngineHolder {
             .putInt("peer-optimistic_unchoke_interval", value.optimisticSeconds)
             .putInt("peer-minimumKiB", value.minimumKiB)
             .putInt("peer-maximumKiB", value.maximumKiB)
-            .putInt("peer-bufferFactor", value.bufferFactor).commit()
+            .putInt("peer-bufferFactor", value.bufferFactor)
+            .putInt("peer-reconnectSeconds", value.reconnectSeconds)
+            .putInt("peer-failureLimit", value.failureLimit).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false
