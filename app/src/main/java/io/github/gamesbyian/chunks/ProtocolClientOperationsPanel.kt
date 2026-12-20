@@ -479,7 +479,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps && !reviewAria) {
-                val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true)
+                val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true
+                val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true || seedReady)
                 val start = !waiting && observedStarted != true
                 OutlinedButton(
                     onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
@@ -489,7 +490,7 @@ internal fun ProtocolClientOperationsPanel(
                     } },
                     enabled = enabled && (waiting || observedStarted != null),
                     modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP)
-                ) { Text(if (waiting && aria != null) "Pause queued transfer" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop") }
+                ) { Text(if (waiting && aria != null) "Pause queued transfer" else if (waiting && seedReady) "Stop waiting seed" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop") }
             }
             if (ClientCapability.RECHECK in caps) OutlinedButton(
                 onClick = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } },
