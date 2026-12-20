@@ -216,6 +216,7 @@ internal class TransmissionClient(
             NetworkField.PEX -> "pex-enabled"
             NetworkField.LSD -> "lpd-enabled"
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
+            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT ->

@@ -19,7 +19,8 @@ internal object PortableNetworkSettings {
     private val peers = listOf(NetworkField.PEERS_GLOBAL, NetworkField.PEERS_PER_TORRENT)
     private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT)
     fun fields(client: Client) = when (client) {
-        Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT, NetworkField.UPLOAD_SLOTS_PER_TORRENT)
+        Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT,
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT)
         Client.TRANSMISSION_NETWORK -> peers
         Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
         else -> emptyList()
@@ -33,7 +34,7 @@ internal object PortableNetworkSettings {
     }
 
     fun review(network: NativeNetwork, key: String, value: Long): Pair<NetworkField, NetworkTarget>? {
-        val field = limits.singleOrNull { it.name.lowercase() == key } ?: return null
+        val field = (limits + NetworkField.DOWNLOAD_SLOTS_PER_TORRENT).singleOrNull { it.name.lowercase() == key } ?: return null
         val target = if (value == -1L) NetworkTarget.Unlimited else NetworkTarget.Count(value)
         if (ClientNetworkEditor.representable(network, field, target) != null ||
             ClientNetworkEditor.satisfies(network, field, target)) return null

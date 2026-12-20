@@ -20,7 +20,8 @@ internal data class NativeNetwork(
     /** O064 upload slots; null where the client has no RPC setting. */
     val uploadSlotsGlobal: Limit? = null,
     val uploadSlotsPerTorrent: Limit? = null,
-    val transferDefaults: Boolean = false
+    val transferDefaults: Boolean = false,
+    val downloadSlotsPerTorrent: Limit? = null
 ) {
     /** A limit that is not limited is unlimited; [count] keeps the native value. */
     data class Limit(val limited: Boolean, val count: Long)
@@ -28,7 +29,7 @@ internal data class NativeNetwork(
 }
 
 internal enum class NetworkField { DHT, PEX, LSD, PORT_FORWARDING, PEERS_GLOBAL, PEERS_PER_TORRENT,
-    UPLOAD_SLOTS_GLOBAL, UPLOAD_SLOTS_PER_TORRENT }
+    UPLOAD_SLOTS_GLOBAL, UPLOAD_SLOTS_PER_TORRENT, DOWNLOAD_SLOTS_PER_TORRENT }
 
 internal sealed interface NetworkTarget {
     data class Switch(val on: Boolean) : NetworkTarget
@@ -73,11 +74,15 @@ internal class ClientNetworkEditor(
             NetworkField.PEERS_PER_TORRENT -> network.peersPerTorrent
             NetworkField.UPLOAD_SLOTS_GLOBAL -> network.uploadSlotsGlobal
             NetworkField.UPLOAD_SLOTS_PER_TORRENT -> network.uploadSlotsPerTorrent
+            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> network.downloadSlotsPerTorrent
             else -> null
         }
 
-        fun isUploadSlots(field: NetworkField) =
-            field == NetworkField.UPLOAD_SLOTS_GLOBAL || field == NetworkField.UPLOAD_SLOTS_PER_TORRENT
+        fun countUnit(field: NetworkField) = when (field) {
+            NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "upload slots"
+            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "download slots"
+            else -> "peers"
+        }
 
         fun present(network: NativeNetwork, field: NetworkField) =
             switchOf(network, field) != null || limitOf(network, field) != null
@@ -91,7 +96,7 @@ internal class ClientNetworkEditor(
                     else if (reviewed.unlimitedPeersExpressible) null else "This client needs a peer limit"
                 is NetworkTarget.Count -> if (isSwitch) "Choose on or off"
                     else if (target.count !in 1..MAX_PEERS) "Choose between 1 and $MAX_PEERS " +
-                        (if (isUploadSlots(field)) "upload slots" else "peers") else null
+                        countUnit(field) else null
             }
         }
 

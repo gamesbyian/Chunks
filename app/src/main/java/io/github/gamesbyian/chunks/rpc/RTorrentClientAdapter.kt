@@ -54,6 +54,10 @@ internal class RTorrentClientAdapter(
                 field == NetworkField.PEX && target is NetworkTarget.Switch -> remote.setNetworkValue(target.on, null)
                 field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count ->
                     remote.setNetworkValue(null, target.count)
+                field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT && reviewed.transferDefaults &&
+                    reviewed.downloadSlotsPerTorrent != null && target is NetworkTarget.Count &&
+                    target.count in 1..ClientNetworkEditor.MAX_PEERS ->
+                    remote.call("throttle.max_downloads.set", listOf("", target.count))
                 field == NetworkField.UPLOAD_SLOTS_PER_TORRENT && reviewed.transferDefaults &&
                     reviewed.uploadSlotsPerTorrent != null && target is NetworkTarget.Count &&
                     target.count in 1..ClientNetworkEditor.MAX_PEERS ->
