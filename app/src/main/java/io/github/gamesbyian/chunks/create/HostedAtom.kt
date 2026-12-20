@@ -19,7 +19,10 @@ internal class HostedAtom(
         data object Exact : Check
         data object Unconfirmed : Check
         data object Different : Check
-        data class Changes(val missing: Int, val additional: Int, val revised: Int) : Check
+        data class Changes(val missing: Set<String>, val additional: Set<String>,
+                           val revised: Map<String, List<String>>) : Check {
+            override fun toString() = "Changes(${missing.size}, ${additional.size}, ${revised.size})"
+        }
     }
 
     fun inspect(address: String, expected: ByteArray, current: () -> Boolean): Check {
@@ -38,8 +41,17 @@ internal class HostedAtom(
         } catch (_: Exception) { null }
         val local = facts(expected) ?: return Check.Different
         val remote = facts(actual) ?: return Check.Different
-        return Check.Changes((local.keys - remote.keys).size, (remote.keys - local.keys).size,
-            local.keys.count { it in remote && local[it] != remote[it] })
+        val revised = linkedMapOf<String, List<String>>()
+        for ((id, selected) in local) {
+            val published = remote[id] ?: continue
+            if (selected == published) continue
+            revised[id] = buildList {
+                if (selected.first != published.first) add("title")
+                if (selected.second != published.second) add("description")
+                if (selected.third != published.third) add("date")
+            }
+        }
+        return Check.Changes(local.keys - remote.keys, remote.keys - local.keys, revised)
     }
 
     /** Recipient preview only. A hosted JSON file or a generic Atom feed is not a Chunks snapshot. */

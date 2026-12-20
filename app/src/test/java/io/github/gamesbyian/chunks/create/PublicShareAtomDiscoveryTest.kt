@@ -119,14 +119,15 @@ class PublicShareAtomDiscoveryTest {
         val original = reviews.first()
         val revised = original.revise("Updated", "Summary", original.reviewedAt.plusSeconds(30))
         val reader = HostedAtom()
-        assertEquals(HostedAtom.Check.Changes(1, 1, 1),
+        assertEquals(HostedAtom.Check.Changes(setOf(reviews[1].shareId), setOf(reviews[2].shareId),
+            mapOf(original.shareId to listOf("title", "description", "date"))),
             reader.changes(atom(original, reviews[1]), atom(revised, reviews[2])))
         val summaryOnly = original.revise(original.title, "New summary", original.reviewedAt)
-        assertEquals(HostedAtom.Check.Changes(0, 0, 1),
+        assertEquals(HostedAtom.Check.Changes(emptySet(), emptySet(), mapOf(original.shareId to listOf("description"))),
             reader.changes(atom(original), atom(summaryOnly)))
         assertEquals(HostedAtom.Check.Different,
             reader.changes(bytes, xml.replace("term=\"public\"", "term=\"private\"").encodeToByteArray()))
-        assertEquals(HostedAtom.Check.Changes(0, 0, 0),
+        assertEquals(HostedAtom.Check.Changes(emptySet(), emptySet(), emptyMap()),
             reader.changes(bytes, PublicShareManifest.collectionBytes(reviews.reversed(), PublicShareExportFormat.ATOM)))
         assertEquals(HostedAtom.Check.Different, reader.changes(bytes, "<!DOCTYPE feed>".encodeToByteArray()))
         val parsed = FeedParser.parse(bytes) as FeedParse.Parsed
