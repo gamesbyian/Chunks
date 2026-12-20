@@ -28,6 +28,8 @@ import io.github.gamesbyian.chunks.model.MetainfoShareCopy
 import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.model.localReachabilityLines
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,7 +116,7 @@ internal fun ReviewedDetailLines(
 @Composable
 internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
-    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
+    shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)? = null,
     magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
     copyOwner: DetailCopyOwner? = null,
     expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null
@@ -131,7 +133,7 @@ internal fun LocalDetailsMetainfoReview(
 internal fun MetainfoReviewSection(
     infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String?,
     explainFailure: ((Exception) -> String)?,
-    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
+    shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)? = null,
     magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
     unavailableMessage: String? = null,
     copyOwner: DetailCopyOwner? = null
@@ -139,18 +141,23 @@ internal fun MetainfoReviewSection(
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var request by remember(infoHash) { mutableIntStateOf(0) }
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycleRevision = TransferPrivacyRuntime.lifecycleRevision
+    val credential = RemoteCredentialLock.capture()
+    var owner by remember(infoHash) { mutableStateOf<Any?>(null) }
+    var approved by remember(infoHash) { mutableStateOf<(() -> Boolean)?>(null) }
     var observedRequest by remember(infoHash) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
     var sharing by remember(infoHash) { mutableStateOf(false) }
-    var confirmFull by remember(infoHash) { mutableStateOf(false) }
+
     var shareLines by remember(infoHash) { mutableStateOf<List<String>>(emptyList()) }
     var problem by remember(infoHash) { mutableStateOf<String?>(null) }
     val requested = request
     LaunchedEffect(infoHash, requested) {
         if (requested == 0) return@LaunchedEffect
         reading = true
-        confirmFull = false
         shareLines = emptyList()
         problem = null
         var failure: String? = null
@@ -166,7 +173,15 @@ internal fun MetainfoReviewSection(
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = enabled && !reading && !sharing,
+        OutlinedButton(onClick = {
+            owner = copyOwner?.generation
+            approved = {
+                copyOwner != null && copyOwner.current() && visibility == TransferPrivacyRuntime.visibilityRevision &&
+                    policy == TransferPrivacyPolicyStore.revision && lifecycleRevision == TransferPrivacyRuntime.lifecycleRevision &&
+                    RemoteCredentialLock.current(credential)
+            }
+            request++
+        }, enabled = enabled && !reading && !sharing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(reviewTag)) {
             Text(if (review == null) "Review .torrent definition" else "Review .torrent definition again")
         }
@@ -191,7 +206,8 @@ internal fun MetainfoReviewSection(
                         val copy = withContext(Dispatchers.IO) { MetainfoShareCopy.of(read(), infoHash) }
                         when (copy) {
                             is MetainfoShareCopy.Ready -> {
-                                shareCopy(context, MetainfoShareCopy.filename(copy.preview), copy.bytes)
+                                if (shareCopy == null) offerMetainfoShareCopy(context, MetainfoShareCopy.filename(copy.preview), copy.bytes)
+                                else shareCopy(context, MetainfoShareCopy.filename(copy.preview), copy.bytes)
                                 metainfoShareCopyLines(copy)
                             }
                             MetainfoShareCopy.NotAvailable -> listOf("No complete definition is held for this transfer " +
@@ -214,54 +230,16 @@ internal fun MetainfoReviewSection(
                 Text("Share copy without trackers")
             }
             val reviewed = (review as MetainfoReview.Reviewed).preview
-            // TRANSFER-SHARING: the full definition, trackers included, only after a separate confirmation that
-            // names the tracker hosts and the passkey risk. Shared byte-for-byte from a fresh, identity-checked read.
-            if (reviewed.trackerCount > 0) {
-                if (!confirmFull) OutlinedButton(onClick = { confirmFull = true }, enabled = enabled && !sharing,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$shareTag.full")) {
-                    Text("Share with trackers…")
-                } else {
-                    Text("The full .torrent includes ${reviewed.trackerCount} tracker " +
-                        (if (reviewed.trackerCount == 1) "address" else "addresses") + " on " +
-                        reviewed.trackerHosts.take(MetainfoReview.MAX_HOSTS_SHOWN).joinToString(", ") + ". " +
-                        (if (reviewed.isPrivate) "This is a private transfer: its tracker addresses usually contain your " +
-                            "personal passkey, and anyone who gets the file can use your account. " else
-                            "A tracker address can contain a personal passkey; anyone who gets the file can use it. ") +
-                        "Share it only with someone you trust.", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(onClick = {
-                            confirmFull = false
-                            sharing = true
-                            shareLines = listOf("Reading this transfer's definition again…")
-                            scope.launch {
-                                shareLines = try {
-                                    val bytes = withContext(Dispatchers.IO) { read() }
-                                    when (val fresh = MetainfoReview.of(bytes, infoHash)) {
-                                        is MetainfoReview.Reviewed -> {
-                                            shareCopy(context, "chunks-${fresh.preview.infoHashV1.lowercase()}.torrent", requireNotNull(bytes))
-                                            listOf("Prepared a read-only copy of the full .torrent, trackers included, with the same " +
-                                                "info hash (${fresh.preview.infoHashV1}). Nothing was added, started or changed.")
-                                        }
-                                        MetainfoReview.IdentityMismatch -> listOf("The definition read back did not match this " +
-                                            "transfer's info hash, so nothing was shared.")
-                                        else -> listOf("No complete definition is held for this transfer now, so nothing was shared.")
-                                    }
-                                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                    shareLines = listOf("Sharing was interrupted. No external document was changed.")
-                                    throw cancel
-                                } catch (failure: Exception) {
-                                    listOf("Could not prepare the file. No external document was changed.")
-                                } finally { sharing = false }
-                            }
-                        }, enabled = enabled && !sharing,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.full_confirm")) {
-                            Text("Share including trackers")
-                        }
-                        OutlinedButton(onClick = { confirmFull = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-                    }
+            val exact = review as MetainfoReview.Reviewed
+            if (enabled && requested == observedRequest && exact.disclosure != null && copyOwner != null &&
+                owner == copyOwner.generation && approved?.invoke() == true) {
+                androidx.compose.runtime.key(exact, copyOwner.generation) {
+                    SensitiveDefinitionShare(exact, shareTag, read, shareCopy, magnetAction,
+                        current = { review === exact && request == requested && copyOwner.current() && approved?.invoke() == true },
+                        busy = { sharing }, setBusy = { sharing = it }, report = { shareLines = listOf(it) })
                 }
+            } else if (enabled && reviewed.trackerCount > 0 && exact.disclosure == null) {
+                Text("The addresses could not all be reviewed. Only tracker-free sharing is available.")
             }
             // TRANSFER-SHARING phase 1: a magnet from the reviewed exact identity, never with a tracker address.
             if (reviewed.infoHashV1.equals(infoHash, ignoreCase = true))
@@ -342,4 +320,87 @@ internal suspend fun offerMetainfoShareCopy(
     check(current())
     io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.openChooser(context, uri, "application/x-bittorrent",
         ".torrent file")
+}
+
+private enum class AddressExport { FILE, SHARE, COPY }
+
+@Composable
+private fun SensitiveDefinitionShare(
+    exact: MetainfoReview.Reviewed, tag: String, read: suspend () -> ByteArray?,
+    shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)?,
+    magnetAction: (android.content.Context, String, Boolean) -> Unit,
+    current: () -> Boolean, busy: () -> Boolean, setBusy: (Boolean) -> Unit, report: (String) -> Unit
+) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var confirmFull by remember { mutableStateOf(false) }
+    var epoch by remember { mutableIntStateOf(0) }
+    val active by androidx.compose.runtime.rememberUpdatedState(current)
+    val clipboard = rememberInformationClipboard(exact, sensitive = true) { active() }
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+                confirmFull = false
+                epoch++
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); epoch++ }
+    }
+    val seen = epoch
+    fun valid() = epoch == seen && active() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+    fun send(action: AddressExport) {
+        if (!valid() || !confirmFull || busy()) return
+        confirmFull = false
+        setBusy(true)
+        scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { read()?.copyOf()?.takeIf(exact::matches) }
+                if (bytes == null || !valid()) {
+                    report("The definition or access changed. Review it again. Nothing was shared.")
+                } else if (action == AddressExport.FILE) {
+                    val filename = "chunks-${exact.preview.infoHashV1.lowercase()}.torrent"
+                    if (shareCopy == null) io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
+                        context, filename, bytes, "application/x-bittorrent", ".torrent file", ::valid)
+                    else shareCopy(context, filename, bytes)
+                    report("Prepared a read-only copy of the full .torrent with the reviewed addresses.")
+                } else {
+                    val magnet = withContext(Dispatchers.IO) { exact.sensitiveMagnet(bytes) }
+                    if (magnet == null || !valid()) report("The link is unavailable or too long. Nothing was shared.")
+                    else if (action == AddressExport.COPY) {
+                        report(if (clipboard.copy(magnet)) "Copied a magnet with the reviewed addresses." else "Could not copy the magnet.")
+                    } else {
+                        magnetAction(context, magnet, false)
+                        report("Opened Android sharing for a magnet with the reviewed addresses.")
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                report("Could not complete sharing. Review the definition again.")
+            } finally { setBusy(false) }
+        }
+    }
+    val button = Modifier.heightIn(min = 48.dp)
+    if (!confirmFull) OutlinedButton(onClick = { if (valid()) confirmFull = true }, enabled = !busy(),
+        modifier = button.testTag("$tag.full")) {
+        Text(if (exact.preview.trackerCount > 0) "Share with trackers…" else "Share with web seeds…")
+    } else {
+        Text("Includes ${exact.disclosure}. " +
+            (if (exact.preview.isPrivate) "Private tracker addresses usually contain your personal passkey. " else "") +
+            "Anyone with a passkey or signed URL can use your access. The full file can include comments and other private fields. " +
+            "Magnet links flatten tracker tiers. Other apps and synced devices may read your clipboard.",
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        OutlinedButton({ send(AddressExport.FILE) }, button.testTag("$tag.full_confirm"), enabled = !busy()) {
+            Text("Share full .torrent with addresses")
+        }
+        OutlinedButton({ send(AddressExport.SHARE) }, button.testTag("$tag.address_magnet"), enabled = !busy()) {
+            Text("Share magnet with addresses")
+        }
+        OutlinedButton({ send(AddressExport.COPY) }, button.testTag("$tag.address_copy"), enabled = !busy()) {
+            Text("Copy magnet with addresses")
+        }
+        OutlinedButton({ confirmFull = false }, button) { Text("Cancel") }
+    }
 }

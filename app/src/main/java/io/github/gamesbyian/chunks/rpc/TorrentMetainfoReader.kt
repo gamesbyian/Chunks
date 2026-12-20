@@ -482,6 +482,34 @@ object TorrentMetainfoReader {
      * Never let an untrusted tracker URL crash the confirmation screen or
      * count arbitrary text as a usable tracker.
      */
+    internal class ShareAddresses(val trackers: List<String>, val seeds: List<String>)
+
+    /** Only explicit BEP 19 web seeds and ordinary tracker URLs. Reject partial or ambiguous lists. */
+    internal fun shareAddresses(bytes: ByteArray): ShareAddresses? = try {
+        require(bytes.size in 1..MAX_BYTES)
+        val root = Reader(bytes).readRoot()
+        val trackers = linkedSetOf<String>()
+        val seeds = linkedSetOf<String>()
+        fun add(value: Any?, seed: Boolean) {
+            val url = (value as ByteArray).decodeToString(throwOnInvalidSequence = true)
+            require(plausibleTrackerUrl(url) && url.all { it.code in 33..126 })
+            if (seed) {
+                require(java.net.URI(url).scheme.lowercase(java.util.Locale.ROOT) in setOf("https", "http"))
+                seeds.add(url)
+            } else trackers.add(url)
+            require(seeds.size + trackers.size <= 16)
+        }
+        root["announce"]?.let { add(it, false) }
+        root["announce-list"]?.let { tiers ->
+            (tiers as List<*>).forEach { tier -> (tier as List<*>).forEach { add(it, false) } }
+        }
+        require("httpseeds" !in root)
+        root["url-list"]?.let { urls ->
+            if (urls is List<*>) urls.forEach { add(it, true) } else add(urls, true)
+        }
+        ShareAddresses(trackers.toList(), seeds.toList())
+    } catch (_: Exception) { null }
+
     private fun plausibleTrackerUrl(value: String): Boolean {
         if (value.length !in 1..2048 || value.any { it.code < 32 || it.code == 127 }) return false
         val uri = try { java.net.URI(value) } catch (_: java.net.URISyntaxException) { return false }

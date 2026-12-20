@@ -9,7 +9,33 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
  * The review is read once, on request; it shares, saves and changes nothing.
  */
 sealed interface MetainfoReview {
-    data class Reviewed(val preview: TorrentMetainfoPreview) : MetainfoReview
+    class Reviewed internal constructor(val preview: TorrentMetainfoPreview, bytes: ByteArray) : MetainfoReview {
+        private val fingerprint = digest(bytes)
+        private fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        internal fun matches(bytes: ByteArray) = fingerprint.contentEquals(digest(bytes))
+        private val summary = TorrentMetainfoReader.shareAddresses(bytes)?.let { addresses ->
+            fun describe(items: List<String>, label: String): String {
+                val hosts = items.map { java.net.URI(it).host }.distinct()
+                return "${items.size} $label" + (if (items.size == 1) "" else "es") + " on " + hosts.joinToString()
+            }
+            buildList {
+                if (addresses.trackers.isNotEmpty()) add(describe(addresses.trackers, "tracker address"))
+                if (addresses.seeds.isNotEmpty()) add(describe(addresses.seeds, "web seed address"))
+            }.joinToString(" and ").ifEmpty { null }
+        }
+        internal val disclosure get() = summary
+        internal fun sensitiveMagnet(fresh: ByteArray): String? {
+            if (summary == null || !matches(fresh)) return null
+            val addresses = TorrentMetainfoReader.shareAddresses(fresh) ?: return null
+            val identity = TorrentIdentityHandoff.prepare(preview.infoHashV1, preview.name) ?: return null
+            fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+            return buildString {
+                append(identity)
+                addresses.trackers.forEach { append("&tr=").append(encode(it)) }
+                addresses.seeds.forEach { append("&ws=").append(encode(it)) }
+            }.takeIf { it.length <= 8192 }
+        }
+    }
     /** The engine holds no complete metadata yet (a magnet still fetching), or the transfer is gone. */
     data object NotAvailable : MetainfoReview
     /** The definition exists but this reviewer does not parse it (e.g. BitTorrent v2/hybrid). */
@@ -23,7 +49,7 @@ sealed interface MetainfoReview {
         fun of(bytes: ByteArray?, expectedInfoHash: String): MetainfoReview {
             if (bytes == null) return NotAvailable
             val preview = try { TorrentMetainfoReader.preview(bytes) } catch (_: Exception) { return Unsupported }
-            return if (preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) Reviewed(preview)
+            return if (preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) Reviewed(preview, bytes)
                 else IdentityMismatch
         }
     }
