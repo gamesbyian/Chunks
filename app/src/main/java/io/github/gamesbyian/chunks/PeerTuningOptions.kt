@@ -40,7 +40,12 @@ internal data class PeerTuningDraft(
     val maximumKiB: String,
     val bufferFactor: String,
     val reconnectSeconds: String,
-    val failureLimit: String
+    val failureLimit: String,
+    val portFirst: String,
+    val portLast: String,
+    val dscp: String,
+    val dhtBytes: String,
+    val countOverhead: Boolean
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
@@ -56,7 +61,8 @@ internal data class PeerTuningDraft(
         policy.optimisticSeconds.toString(),
         policy.minimumKiB.toString(),
         policy.maximumKiB.toString(),
-        policy.bufferFactor.toString(), policy.reconnectSeconds.toString(), policy.failureLimit.toString())
+        policy.bufferFactor.toString(), policy.reconnectSeconds.toString(), policy.failureLimit.toString(),
+        policy.portFirst.toString(), policy.portLast.toString(), policy.dscp.toString(), policy.dhtBytes.toString(), policy.countOverhead)
 
     fun target(): LocalPeerTuning? {
         val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
@@ -65,6 +71,9 @@ internal data class PeerTuningDraft(
         val low = minimumKiB.validNativeNumber(LocalPeerTuning.minimumKiBRange) ?: return null
         val high = maximumKiB.validNativeNumber(LocalPeerTuning.maximumKiBRange) ?: return null
         if (low > high) return null
+        val first = portFirst.validNativeNumber(LocalPeerTuning.portRange) ?: return null
+        val last = portLast.validNativeNumber(LocalPeerTuning.portRange) ?: return null
+        if (!LocalPeerTuning.validPorts(first, last)) return null
         return LocalPeerTuning(attempts.validNativeNumber(1..100) ?: return null,
             connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
             balance, partial, rateBased, rotation, strict, grouped,
@@ -80,7 +89,9 @@ internal data class PeerTuningDraft(
             optimisticSeconds.validNativeNumber(LocalPeerTuning.optimisticSecondsRange) ?: return null,
             low, high, bufferFactor.validNativeNumber(LocalPeerTuning.bufferFactorRange) ?: return null,
             reconnectSeconds.validNativeNumber(LocalPeerTuning.reconnectRange) ?: return null,
-            failureLimit.validNativeNumber(LocalPeerTuning.failureRange) ?: return null)
+            failureLimit.validNativeNumber(LocalPeerTuning.failureRange) ?: return null,
+            first, last, dscp.validNativeNumber(LocalPeerTuning.dscpRange) ?: return null,
+            dhtBytes.validNativeNumber(LocalPeerTuning.dhtRange) ?: return null, countOverhead)
     }
 }
 
@@ -104,7 +115,10 @@ private fun LocalPeerTuning.description() =
         " · Handshake $handshakeSeconds s · Mutual inactivity $inactiveSeconds s" +
         " · Slot review $unchokeSeconds s · Optimistic rotation $optimisticSeconds s" +
         " · Upload buffer target $minimumKiB–$maximumKiB KiB per peer · $bufferFactor% of recent upload" +
-        " · Peer reconnect delay $reconnectSeconds s · Failure limit $failureLimit"
+        " · Peer reconnect delay $reconnectSeconds s · Failure limit $failureLimit" +
+        (if (portFirst == 0) " · Automatic outgoing ports" else " · Outgoing TCP $portFirst–$portLast") +
+        " · DSCP $dscp · DHT $dhtBytes bytes/s" +
+        (if (countOverhead) " · Count TCP/IP overhead" else " · Exclude TCP/IP overhead")
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -181,6 +195,7 @@ private fun PeerTuningEditor() {
             NativeSettingNumber(SettingsRegistry.outgoingAttempts.label, draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
             NativeSettingNumber(SettingsRegistry.connectTimeout.label, draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
             PeerIntervals(draft, !busy, ::edit)
+            PeerTrafficOptions(draft, !busy, ::edit)
             PeerRetryOptions(draft, !busy, ::edit)
             PeerBufferTargets(draft, !busy, ::edit)
             NativeSettingNumber(SettingsRegistry.idleTimeout.label, draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
@@ -280,6 +295,33 @@ private fun PeerIntervals(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerT
     }
 }
 
+
+@Composable
+private fun PeerTrafficOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
+    Text("Outgoing TCP source ports · Leave both at 0 for automatic selection. For router rules, choose at least 16 ports from 1024 to 65535. A narrow range can prevent reconnection. Proxies can use different ports.")
+    NativeSettingNumber(SettingsRegistry.portFirst.label, draft.portFirst, LocalPeerTuning.portRange, enabled) {
+        edit(draft.copy(portFirst = it))
+    }
+    NativeSettingNumber(SettingsRegistry.portLast.label, draft.portLast, LocalPeerTuning.portRange, enabled) {
+        edit(draft.copy(portLast = it))
+    }
+    val first = draft.portFirst.toIntOrNull()
+    val last = draft.portLast.toIntOrNull()
+    if (first != null && last != null && !LocalPeerTuning.validPorts(first, last))
+        Text("Use two zeros or a range of at least 16 unprivileged ports.")
+    Text("Peer traffic marking includes web seeds. 0 clears the marking and 1 requests Lower Effort. Networks can ignore or rewrite it.")
+    NativeSettingNumber(SettingsRegistry.dscp.label, draft.dscp, LocalPeerTuning.dscpRange, enabled) {
+        edit(draft.copy(dscp = it))
+    }
+    Text("The DHT limit controls average outgoing discovery traffic. Excess requests can be dropped. Changing this leaves discovery permissions unchanged.")
+    NativeSettingNumber(SettingsRegistry.dhtBytes.label, draft.dhtBytes, LocalPeerTuning.dhtRange, enabled) {
+        edit(draft.copy(dhtBytes = it))
+    }
+    Text("Counting estimated TCP/IP overhead leaves less room for payload under a speed limit.")
+    OutlinedButton({ edit(draft.copy(countOverhead = !draft.countOverhead)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {
+        Text(SettingsRegistry.countOverhead.label + if (draft.countOverhead) " · On" else " · Off")
+    }
+}
 
 @Composable
 private fun PeerRetryOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {

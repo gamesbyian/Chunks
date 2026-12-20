@@ -20,7 +20,8 @@ class LocalTuningChangesTest {
         knownPeers = 2500, pausedPeers = 400,
         incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
             handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10,
-            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1, reconnectSeconds = 10, failureLimit = 1)
+            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1, reconnectSeconds = 10, failureLimit = 1,
+            portFirst = 1024, portLast = 1039, dscp = 0, dhtBytes = 1024, countOverhead = false)
 
     @Test fun everyChangedValueAppearsOnceAndRestoringReversesTheDirection() {
         fun checkFields(settings: List<SettingDescriptor>, lines: List<String>) {

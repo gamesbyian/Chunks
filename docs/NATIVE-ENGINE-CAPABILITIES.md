@@ -69,7 +69,7 @@ operations and a status distinct from ordinary completion.
 
 **Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing with automatic jobs requires a complete impact review.
 
-For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds, Return to queue and removal with files kept on verified v1, v2 and hybrid registrations. Queue deletion remains v1-only and needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
+For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds, Return to queue and removal with files kept on verified v1, v2 and hybrid registrations. Queue deletion for v1 and full hybrid registrations needs an exclusive stable file roster and separate confirmation. Pure v2 uses the stopped check in Details. An interrupted command can remain uncertain. Refresh before considering a new action.
 
 The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Session-only Return and interrupted-command handling are described below. Durable admission, safe queue reservation, complete command history, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
 
@@ -120,6 +120,9 @@ After the handle drains, the queue requires absence of the full identity
 before attempting the next action. This cannot authorize deleting v2 or
 hybrid files. Even extra deletion consent on a keep-data choice invalidates
 the entire approval.
+A hybrid deletion has a separate full-identity receipt. Check both topics and the
+native token before dispatch. Check the exact file set, file identities and lengths
+again. Require deletion completion and independent file and job absence before Start.
 Successful readbacks clear their entries. The journal does not retain a
 complete history or a resumable plan. No command is replayed.
 

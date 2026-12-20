@@ -163,6 +163,10 @@ settings leaves current transfers running as they were.
 | Peer tuning | Connect timeout | 15 s | 5–60 s |
 | Peer tuning | Peer reconnect delay | 60 s | 10–600 s, multiplied by one plus the current failure count |
 | Peer tuning | Peer failure limit | 3 | 1–10 failures before skipping a peer. A successful connection resets the count and rediscovery outside DHT can lower it. |
+| Peer tuning | Outgoing TCP source ports | Automatic (0 and 0) | First and last inclusive, at least 16 ports within 1024–65535. Narrow ranges can prevent reconnects. |
+| Peer tuning | Peer DSCP | 1 (Lower Effort) | 0–63, including web seeds. 0 requests no marking. Actual treatment depends on the network. |
+| Peer tuning | DHT upload limit | 8,000 bytes/s | 1,024–1,048,576 bytes/s on average. Does not enable discovery. |
+| Peer tuning | Include estimated TCP/IP overhead in rate limits | On | On or off |
 | Peer tuning | Idle peer timeout | 120 s | 60–600 s |
 | Peer tuning | Known peers per running transfer | 3,000 | 500–10,000 including disconnected peers |
 | Peer tuning | Known peers per paused transfer | 1,000 | 50–3,000 up to the running limit |
