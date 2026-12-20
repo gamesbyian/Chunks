@@ -73,14 +73,14 @@ class LocalEngineService : Service() {
          * the service. Reports how many pauses a readback confirmed.
          */
         internal fun pauseAll(
-            context: Context,
+            requestedEngine: LocalTorrentEngine?,
             timedOut: Boolean = false
         ): LocalServiceTimeoutNotice.PauseSummary {
             // Android gives a time-limited dataSync service only a short grace
             // period to stop after onTimeout. Spend at most one SHARED
             // readback budget across all transfers, but still issue every Stop.
             val timeoutBudget = if (timedOut) LocalServicePauseBudget() else null
-            val engine = LocalEngineHolder.current()
+            val engine = requestedEngine?.takeIf { it === LocalEngineHolder.current() }
                 // A missing or inaccessible engine is not evidence that zero
                 // torrents were running. Preserve uncertainty in the timeout
                 // notice rather than promising an empty, successfully stopped
@@ -138,6 +138,7 @@ class LocalEngineService : Service() {
     private val stallNotice = LocalServiceStallNotice()
     @Volatile private var stopping = false
     private var finished = false
+    private val requests = LocalServiceStartGate.Requests()
     private val timeoutStop = LocalServiceTimeoutStop(
         postDelayed = { runnable, delay -> handler.postDelayed(runnable, delay) },
         removeCallbacks = handler::removeCallbacks,
@@ -154,7 +155,8 @@ class LocalEngineService : Service() {
             if (stopping) return
             // A single admitted poll prevents a backlog of stale native reads.
             // A blocked poll never occupies the separate stop-command lane.
-            if (workLanes.submitPoll { refresh() }) stallNotice.newPollAdmitted()
+            val generation = requests.generation
+            if (workLanes.submitPoll { refresh(generation) }) stallNotice.newPollAdmitted()
             if (stallNotice.shouldWarn(workLanes.inFlightPollMillis())) {
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID,
@@ -203,12 +205,18 @@ class LocalEngineService : Service() {
                 handler.post(tick)
                 return START_NOT_STICKY
             }
+            val stop = requests.stop() ?: return START_NOT_STICKY
             stopping = true
-            requestStopAll()
+            requestStopAll(stop)
             return START_NOT_STICKY
         }
-        handler.removeCallbacks(tick)
-        handler.post(tick)
+        requests.started()
+        // A queued user Stop owns its native pass. Its callback schedules a fresh
+        // observation if this foreground request arrived before it settled.
+        if (!stopping) {
+            handler.removeCallbacks(tick)
+            handler.post(tick)
+        }
         // Not sticky: after process death transfers are restored stopped, never auto-restarted.
         return START_NOT_STICKY
     }
@@ -218,7 +226,7 @@ class LocalEngineService : Service() {
         stopping = true
         // Schedule on the main Handler BEFORE queuing native work. The shared
         // readback budget cannot bound JNI, engine locks, or a queued Stop.
-        if (timeoutStop.begin()) requestStopAll(timedOut = true)
+        if (timeoutStop.begin()) requestStopAll(null)
     }
 
     /**
@@ -226,29 +234,37 @@ class LocalEngineService : Service() {
      * A separate worker removes that executor-order dependency; it cannot
      * guarantee JNI itself will return or bypass libtorrent's internal locks.
      */
-    private fun requestStopAll(timedOut: Boolean = false) {
+    private fun requestStopAll(userStop: Long?) {
+        val requestedEngine = LocalEngineHolder.current()
+        fun settled(summary: LocalServiceTimeoutNotice.PauseSummary) {
+            if (userStop == null) {
+                timeoutStop.complete(summary)
+                return
+            }
+            if (finished || timeoutStop.requested) return
+            when (requests.settle(userStop)) {
+                LocalServiceStartGate.Requests.Settlement.FINISH -> finish()
+                LocalServiceStartGate.Requests.Settlement.SUPERSEDED -> Unit
+                LocalServiceStartGate.Requests.Settlement.POLL_AGAIN -> {
+                    stopping = false
+                    handler.removeCallbacks(tick)
+                    handler.post(tick)
+                }
+            }
+        }
         if (!workLanes.submitControl {
                 var summary = LocalServiceTimeoutNotice.PauseSummary(listed = null, confirmed = 0)
                 try {
-                    summary = pauseAll(this, timedOut = timedOut)
+                    summary = pauseAll(requestedEngine, timedOut = userStop == null)
                 } finally {
-                    handler.post {
-                        if (timedOut) timeoutStop.complete(summary)
-                        // A user Stop queued before onTimeout cannot bypass
-                        // the timeout result/notice or defeat its deadline.
-                        else if (!timeoutStop.requested) finish()
-                    }
+                    handler.post { settled(summary) }
                 }
             }) {
-            // Only possible once the service is shutting down. Preserve the
-            // normal foreground-service stop lifecycle.
-            if (timedOut) timeoutStop.complete(
-                LocalServiceTimeoutNotice.PauseSummary(listed = null, confirmed = 0)
-            ) else if (!timeoutStop.requested) finish()
+            settled(LocalServiceTimeoutNotice.PauseSummary(listed = null, confirmed = 0))
         }
     }
 
-    private fun refresh() {
+    private fun refresh(generation: Long) {
         if (stopping) return
         val speedConfirmed = try { LocalEngineHolder.refreshSpeedCalendar(this) }
         catch (_: Exception) { false }
@@ -344,7 +360,7 @@ class LocalEngineService : Service() {
         } catch (_: Exception) {}
         val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting)
         handler.post {
-            if (stopping) return@post
+            if (stopping || generation != requests.generation || liveEngine !== LocalEngineHolder.current()) return@post
             when (poll) {
                 LocalServicePoll.Idle -> {
                     stopping = true
@@ -382,8 +398,9 @@ class LocalEngineService : Service() {
         timeoutStop.abandon()
         handler.removeCallbacks(tick)
         // Resume persistence must likewise be independent of a stuck poll.
+        val retiring = LocalEngineHolder.current()
         workLanes.submitControl {
-            try { LocalEngineHolder.current()?.saveResumeData() } catch (_: Exception) { }
+            try { retiring?.takeIf { it === LocalEngineHolder.current() }?.saveResumeData() } catch (_: Exception) { }
         }
         workLanes.shutdown()
         super.onDestroy()
