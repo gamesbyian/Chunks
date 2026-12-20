@@ -47,13 +47,22 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
             if (file.exists()) {
                 require(file.isFile && file.length() <= 1_000_000)
                 val json = Json.parse(file.readText())
-                require(json["v"]?.int == 1)
+                val version = json["v"]?.int
+                require(version == 1 || version == 2)
                 val items = requireNotNull(json["excluded"]?.array)
                 items.forEach { rules.excluded.add(MediaTransferKey(requireNotNull(it.string))) }
                 json["exceptions"]?.let { saved ->
                     requireNotNull(saved.array).forEach {
                         val key = MediaTransferKey(requireNotNull(it.string))
                         require(key !in rules.excluded && key.earlierExclusions().any { it in rules.excluded })
+                        // A v1 file could grant a Local hybrid exception only against
+                        // its btih. It cannot waive a newly recognized btmh opt-out.
+                        val local = key.localOwner()
+                        if (version == 1 && local?.identity?.v1 != null && local.identity.v2 != null) {
+                            val original = MediaTransferKey("${local.environment.value}|${local.identity.v1}")
+                            require(original in rules.excluded)
+                            if (key.earlierExclusions().any { it != original && it in rules.excluded }) return@forEach
+                        }
                         rules.exceptions.add(key)
                     }
                 }
@@ -67,7 +76,7 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
             check(readable) { "Automatic lookup preferences need recovery" }
             val next = LookupRules(rules.excluded.toMutableSet(), rules.exceptions.toMutableSet())
             next.change(key, excluded)
-            val text = Json.obj("v" to Json.num(1),
+            val text = Json.obj("v" to Json.num(2),
                 "excluded" to Json.arr(next.excluded.map { Json.Str(it.value) }),
                 "exceptions" to Json.arr(next.exceptions.map { Json.Str(it.value) })).encode()
             require(text.toByteArray(Charsets.UTF_8).size <= 1_000_000)

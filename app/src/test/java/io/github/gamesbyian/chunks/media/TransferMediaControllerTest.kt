@@ -1579,6 +1579,25 @@ class TransferMediaControllerTest {
         assertTrue(http.requests.isEmpty())
     }
 
+    @Test fun localV2OptOutStillSuppressesProvidersAfterHybridBinding() {
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+        val digest = "b".repeat(64)
+        val topic = UnifiedTransferKey.of(environment, digest)
+        val full = UnifiedTransferKey.verified(environment,
+            io.github.gamesbyian.chunks.model.TorrentIdentity("a".repeat(40), digest))
+        val key = MediaTransferKey.of(full)
+        assertTrue(controller().prepareForAdd(topic, allowAutomaticLookup = false))
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
+        val restored = controller()
+        assertTrue(restored.prepareForAdd(full, allowAutomaticLookup = true))
+        assertFalse(restored.observe(key, name).value.automaticLookupEnabled)
+        kotlinx.coroutines.runBlocking { restored.enrichInventory(listOf(key to name)) }
+        restored.onSettingsChanged()
+        assertTrue(http.requests.isEmpty())
+        controller().observe(server, name)
+        assertTrue(http.requests.isNotEmpty())
+    }
+
     @Test fun excludedTransferNeverQueuesProvidersAcrossObservationInventoryAndRestart() {
         val c = controller()
         assertTrue(c.setAutomaticLookupEnabled(local, false))
