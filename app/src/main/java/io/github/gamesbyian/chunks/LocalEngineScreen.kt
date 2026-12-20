@@ -989,7 +989,10 @@ internal fun LocalEngineScreen(
                 addFiles = withContext(Dispatchers.Default) { AddFileChoices.declared(reviewedAdd.bytes.copyOf()) }
             }
             val declaredFiles = addFiles
-            var finishInOrderAfterAdd by remember(add?.preview?.identity) { mutableStateOf(finishInOrderDefault) }
+            val orderCategory = remember(add?.preview?.identity) { FinishOrderCategory.of(add?.preview) }
+            var finishInOrderAfterAdd by remember(add?.preview?.identity) {
+                mutableStateOf(finishInOrderStore.forReview(orderCategory, finishInOrderDefault))
+            }
             // Null until the saved default and the provider's delete support are read on IO;
             // an Add confirmed before then keeps the original untouched.
             val originalPolicy = rememberUniversalAddOriginalPolicy(
@@ -1806,6 +1809,8 @@ internal fun LocalEngineScreen(
                             defaultOn = finishInOrderDefault,
                             onDefault = { on -> if (finishInOrderStore.setDefaultForNewAdds(on)) finishInOrderDefault = on }
                         )
+                        FinishCategoryChoice(finishInOrderStore, orderCategory,
+                            !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null)
                     }
                     if (add?.watchedOrigin != null && place != null && proposedAddDestination != null &&
                         canAddTorrent && localAddAttemptSession != null && !useRecovery && !finishInOrderAfterAdd &&
