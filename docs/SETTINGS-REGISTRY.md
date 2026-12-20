@@ -119,6 +119,19 @@ current engine and proxy constraints again before saving, and separates the
 saved startup policy from the last verified running flags. Saving does not
 start, restart or disconnect the engine. Reset goes through the same review.
 
+The same editor stores `peer-handshake-mode` alongside the transport bits.
+**Allow** accepts plaintext or Message Stream Encryption (MSE). **Prefer**
+favours RC4 during MSE negotiation and still permits plaintext. **Require**
+restricts incoming and outgoing BitTorrent peers to MSE with RC4 payloads.
+It can reduce the number of compatible peers. Startup checks the native
+policies, payload mode and preference together. A proxy still blocks
+incoming connections and outgoing uTP.
+
+In Details, **Show connected peers** reports each connection’s observed
+flags at refresh. An MSE handshake can lead to a plaintext payload. These
+legacy obfuscation modes provide neither anonymity nor authenticated
+transport. HTTPS tracker certificate checks remain separate.
+
 ## Local peer exchange
 
 Privacy & network and the `PEER_EXCHANGE` shortcut share

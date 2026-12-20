@@ -124,6 +124,21 @@ Present a verified destination and plain **Save to · Change** by default, with 
 - **Remote engine**: display reported capacity only if server/provider supplies reliable scope and timestamps. Cap defaults to **advisory**; enforce via server-backed limits only if proven. Phone cap must not pause a remote seedbox download. Where capacity cannot be obtained show 'Storage capacity unavailable'.
 - Quota changes must not silently erase data already over cap. Explain that new writes are restricted while users choose a remedy. For impossible or stale measurement, warn without fabricating a precise cap status.
 
+**Local storage review.** The folder limit uses logical bytes. **Review
+combined volume limit** measures allocated blocks across the listed
+download folders with the same Android volume UUID. It counts a device
+and inode pair once. An incomplete scan leaves combined usage unknown.
+Both limits are optional warnings. Local Add compares the full payload
+and selected pieces with these limits and available space separately.
+
+**Review Downloads export receipts** can rank verified independent copies
+by estimated allocated bytes. It checks up to 12 recent receipts and
+files up to 8 MiB each. Selecting a receipt still requires a new check,
+removal review and confirmation. After verified removal, the observed
+change in free blocks covers the entire volume. Relocation cleanup uses
+the original files’ volume for this measurement. Delayed reclamation and
+other writes can change either reading.
+
 ## Cleanup wizard
 
 Entry points: storage dashboard, low-space warning, transfer file details and Places. Steps:

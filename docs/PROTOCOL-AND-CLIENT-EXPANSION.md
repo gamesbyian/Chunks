@@ -81,6 +81,24 @@ A complete hybrid destination piece must match the SHA-1 digest of its declared 
 
 An offline write requires the same verified effective roster used by Local recovery and Remove, exclusive target backing across Places and jobs, and a stopped native handle under the existing mutation fence. Stage bounded complete destination pieces with source descriptors pinned to the reviewed files. Revalidate the two exact jobs, backing identities, target reservations and free space before any commit. Recheck through libtorrent and confirm completed destination bytes independently. Keep both writer exclusion and staged recovery state across uncertainty. Prove the native cache and disk-writer handoff separately before permitting an active target. [Local recovery](TRANSFER-FILE-RECOVERY.md) · [Cross-seed and payload copy](CROSS-SEED-AND-PAYLOAD-COPY.md)
 
+### Running destinations under review
+
+[PR #3661](https://github.com/gamesbyian/Chunks/pull/3661) keeps its Details
+action disabled pending independent review. The tested path uses one
+public, single-file running destination already placed in Upload only by
+the user. One pinned donor must cover every missing piece. Only the native
+writer submits pieces. Each submission requires a current registration,
+unchanged peer download counters, an empty block queue and the exact
+remaining piece map. Pause and cancel apply between submissions.
+
+The [installed API 35 run](https://github.com/gamesbyian/Chunks/actions/runs/50608967663)
+at `7647fdfb7` passed 26 cases. Independent peers downloaded the completed
+v1 and pure-v2 payloads. Killing the process after the first hybrid
+checkpoint left a 16,384-byte gap. A new process verified the partial
+map, preserved the original intent and assigned no recovery credit.
+A complete file without the terminal receipt also receives no credit.
+This evidence excludes simultaneous peer downloads and broader layouts.
+
 ### O181 BiglyBT merge scope
 
 The engine can merge files. The bundled RPC surface does not expose a reviewed pair operation. The [global merger](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/global/impl/GlobalManagerFileMerger.java#L372-L420) scans the daemon inventory when **Merge Same Size Files** is enabled. Changing that preference can involve unrelated jobs. Its [merged byte counter](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/global/impl/GlobalManagerFileMerger.java#L2323-L2346) increases before the block write and cannot prove verified recovery.
