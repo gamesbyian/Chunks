@@ -170,11 +170,7 @@ internal object SmartRoutingAddSuggestion {
     fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>,
         trackerHosts: List<String>? = null, sizeBytes: Long? = null, displayName: String? = null): String? {
         if (text.length > 20_000) return "Sample too long. Use at most 20,000 characters."
-        val lines = text.lineSequence().map { it.trim().filterNot(Char::isISOControl) }
-            .filter { it.isNotEmpty() }.take(2002).map { it.take(4097) }.toList()
-        if (lines.isEmpty()) return null
-        val title = lines.first().take(2048)
-        val files = if (lines.size > 1) lines.drop(1) else emptyList()
+        val (title, files) = sample(text) ?: return null
         val complete = files.size <= 2000 && files.none { it.length > 4096 }
         val found = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(title,
             if (complete) files else emptyList(), completeFileList = complete))
@@ -196,6 +192,43 @@ internal object SmartRoutingAddSuggestion {
                 else "Rule ${ruleNumber(result.ruleId)} matches, but its client is no longer set up, so Add asks."
             is Result.Suggested -> if (result.suggestion.ruleId == null) "The saved fallback is ${result.suggestion.label}."
                 else "Rule ${ruleNumber(result.suggestion.ruleId)} suggests ${result.suggestion.label}."
+        }
+    }
+
+    private fun sample(text: String): Pair<String, List<String>>? {
+        val lines = text.lineSequence().map { it.trim().filterNot(Char::isISOControl) }
+            .filter { it.isNotEmpty() }.take(2002).map { it.take(4097) }.toList()
+        if (lines.isEmpty()) return null
+        val title = lines.first().take(2048)
+        val files = if (lines.size > 1) lines.drop(1) else emptyList()
+        return title to files
+    }
+
+    /** Run the production decision once in priority order and once per visible rule in isolation.
+     * A matched rule with an unavailable destination still takes precedence over later matches. */
+    fun ruleReasons(policy: SmartRoutingPolicyStore.Policy, text: String, labels: Map<String, String>,
+                    start: Int, tracker: String = "", size: Long? = null, alias: String = ""): List<String> {
+        if (text.length > 20_000 || start !in policy.rules.indices) return emptyList()
+        val (title, files) = sample(text) ?: return emptyList()
+        val complete = files.size <= 2000 && files.none { it.length > 4096 }
+        val evidence = SmartRoutingPreview.Evidence(title, if (complete) files else emptyList(),
+            canonicalHost(tracker.trim())?.let { setOf(it) }, size?.takeIf { it >= 0 }, complete,
+            runCatching { TransferDisplayNames.validateAlias(alias) }.getOrNull())
+        // Only rule identity matters here. Configured clients are labelled below without a live probe.
+        val winner = SmartRoutingPreview.decide(evidence, policy.rules, emptyList()).ruleId
+        return policy.rules.withIndex().sortedByDescending { it.value.priority }.drop(start).take(8).map { (i, rule) ->
+            val trial = SmartRoutingPreview.decide(evidence, listOf(rule), emptyList())
+            val category = trial.classification
+            val result = when {
+                rule.id == winner -> "First match"
+                trial.ruleId != null -> "Also matches, lower in the order"
+                trial.missingEvidence.isNotEmpty() -> "Missing " + trial.missingEvidence.joinToString { it.name.lowercase() }
+                rule.kind != null && category.kind != rule.kind -> "Needs ${kindLabel(rule.kind).lowercase()}"
+                rule.kind != null && category.confidence < rule.minimumConfidence ->
+                    "Confidence ${category.confidence}% is below ${rule.minimumConfidence}%"
+                else -> "Conditions do not match"
+            }
+            "Rule ${i + 1} · ${labels[rule.targetEnvironmentId] ?: "Client unavailable"} · $result"
         }
     }
 

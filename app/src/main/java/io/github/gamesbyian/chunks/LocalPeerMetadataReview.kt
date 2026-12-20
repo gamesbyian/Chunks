@@ -135,12 +135,16 @@ internal fun LocalPeerMetadataReview(
         Text("This magnet proposes ${it.size} files by native index. Check and edit the selection after metadata review. Missing or padding indices prevent review.")
     }
     Text("Public v2 metadata · ${request.digest}\n$discovery")
+    if (request.mirrorHosts.isNotEmpty()) {
+        Text("Web seeds · " + request.mirrorHosts.joinToString(" · "))
+        Text("These servers can see your IP address and file requests after Start. Metadata review does not contact them.")
+    }
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
         "This checks metadata and piece hashes for up to 30 seconds without adding a transfer or downloading files. " +
         "If piece layers are missing, choose a .torrent or check matching files.")
     MetadataTrackerChoice(request, canChoose(), tracker) { tracker = it }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
+    Text("To check offline, choose a matching public .torrent. Only trackers and web seeds listed in this magnet are kept. " +
         "The file’s trackers and web seeds are ignored. The original is kept.")
     if (problem.isNotEmpty()) Text(problem)
     fun chooseDefinition(choices: List<LocalStoppedSwarmReview.Sample>? = null) {

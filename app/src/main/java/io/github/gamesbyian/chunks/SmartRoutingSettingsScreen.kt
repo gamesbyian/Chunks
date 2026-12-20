@@ -259,6 +259,8 @@ internal fun SmartRoutingSettingsScreen(
                     Text(it, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("chunks.smart_routing.try_result"))
                 }
+                if (tryText.isNotBlank() && tryText.length <= 20_000 && policy.rules.isNotEmpty())
+                    RoutingRuleReasons(policy, tryText, labels, tryTracker, trySize, tryAlias)
                 Text(if (editingRuleId == null) "New rule" else "Edit rule",
                     style = MaterialTheme.typography.titleMedium)
                 if (editingRuleId != null || draftKind != null || draftTarget != null || conditions.isNotEmpty() || extraCondition != null) {
@@ -371,4 +373,23 @@ internal fun SmartRoutingSettingsScreen(
         }
         notice?.let { Text(it, color = ChunksColors.Yellow) }
     }
+}
+
+@Composable
+private fun RoutingRuleReasons(policy: SmartRoutingPolicyStore.Policy, text: String, labels: Map<String, String>,
+                               tracker: String, size: String, alias: String) {
+    var start by remember(policy, text, tracker, size, alias) { mutableStateOf(-1) }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = { start = if (start < 0) 0 else -1 }, modifier = button) {
+        Text(if (start < 0) "Explain each saved rule" else "Hide rule explanations")
+    }
+    if (start < 0) return
+    Text("In priority order, assuming routing is on. Client availability is not checked.")
+    val reasons = remember(policy, text, labels, start, tracker, size, alias) {
+        SmartRoutingAddSuggestion.ruleReasons(policy, text, labels, start, tracker, size.toLongOrNull(), alias)
+    }
+    if (start > 0) OutlinedButton(onClick = { start -= 8 }, modifier = button) { Text("Previous rules") }
+    reasons.forEach { Text(it) }
+    if (start + reasons.size < policy.rules.size && reasons.isNotEmpty())
+        OutlinedButton(onClick = { start += 8 }, modifier = button) { Text("Next rules") }
 }

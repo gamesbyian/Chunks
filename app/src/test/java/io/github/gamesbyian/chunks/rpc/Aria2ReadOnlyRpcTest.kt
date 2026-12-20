@@ -837,6 +837,44 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun pausedWebSeedLimitsRequireAWantedSourceAndStableCompanions() = runBlocking {
+        for (case in listOf("ready", "missing", "skipped", "waiting", "stale", "malformed", "removed")) {
+            val row = job(gid, if (case == "waiting") "waiting" else "paused", true)
+            val uris = JSONArray()
+            if (case != "missing") uris.put(JSONObject().put("uri", "https://example.invalid/private-token"))
+            row.put("files", JSONArray().put(JSONObject().put("selected", (case != "skipped").toString()).put("uris", uris)))
+            val fixture = Fixture(row, job("b123000000000001", "paused", false), expectedStatusFields = emptySet())
+            fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+            val options = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0")
+                .put("bt-max-peers", "55").put("max-tries", "5").put("retry-wait", "0")
+                .put("timeout", "60").put("connect-timeout", if (case == "malformed") "0" else "60")
+            fixture.jobOptions = options
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+                .operations(hash).client as Aria2LifecycleClient
+            var review = client.transferLimits()
+            val web = Aria2TransferLimit.entries.filter { it.webSeed }
+            assertEquals(if (case in listOf("ready", "removed", "stale")) web else emptyList(), review.available.filter { it.webSeed })
+            val portable = io.github.gamesbyian.chunks.PortableNativeSettings
+            val kind = io.github.gamesbyian.chunks.PortableNativeSettings.Client.ARIA2_TRANSFER
+            val text = portable.export(kind, portable.capture(review))
+            assertFalse(text.contains("private-token"))
+            assertEquals(portable.capture(review), portable.parse(kind, text))
+            if (case == "removed") row.remove("files")
+            if (case == "stale") options.put("timeout", "3")
+            for (field in web) {
+                val result = kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                    client.changeLimit(hash, review, field, 2L)
+                }
+                if (case == "ready") {
+                    assertTrue(result is ClientOperationOutcome.Verified)
+                    review = client.transferLimits()
+                    assertEquals(2L, review[field])
+                } else assertTrue(case, result is ClientOperationOutcome.Refused)
+            }
+            assertEquals(if (case == "ready") web.map { it.key to "2" } else emptyList(), fixture.writes)
+        }
+    }
+
     @Test fun pausedPolicyEditsRecheckTheCompanionAndNeverAddAnAbsentSeedTime() = runBlocking {
         for (case in listOf("ratio", "time", "timeout", "missing", "malformed", "stale", "waiting", "lost")) {
             val row = job(gid, if (case == "waiting") "waiting" else "paused", true)
