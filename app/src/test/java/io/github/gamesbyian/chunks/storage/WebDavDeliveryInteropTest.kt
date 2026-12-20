@@ -237,27 +237,35 @@ class WebDavFolderInteropTest {
                 val response = read(name, null)
                 assertEquals(200, response.statusCode())
                 assertArrayEquals(bytes, response.body())
-                it.append(org.json.JSONObject().put("etag", response.headers().firstValue("ETag").get()).toString())
-                it.append(LocalWebDavReceiptJournal.CONFIRMED)
+                // Simulate process death before verification, with one response lost before even recording its ETag.
+                if (index == 1) it.append(org.json.JSONObject().put("etag", response.headers().firstValue("ETag").get()).toString())
             }
             DeliveryFolderCheck.Member(scope, size)
         }
         val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(journal), place)
-        val rows = folder.plan(members)
-        fun compare(review: List<DeliveryFolderCheck.Plan> = rows) = requireNotNull(folder.compare(review, { true }, { member ->
-            sha256(payloads[members.indexOf(member)])
-        }) { receipt ->
-            val response = read(receipt.name, requireNotNull(receipt.etag))
-            when (response.statusCode()) {
+        fun local(member: DeliveryFolderCheck.Member) = sha256(payloads[members.indexOf(member)])
+        fun remote(receipt: LocalWebDavReceiptJournal.Pending): WebDavDelivery.Readback {
+            val response = read(receipt.name, receipt.etag)
+            return when (response.statusCode()) {
                 412 -> WebDavDelivery.Readback.VERSION
                 200 -> {
-                    assertEquals(receipt.etag, response.headers().firstValue("ETag").get())
+                    receipt.etag?.let { assertEquals(it, response.headers().firstValue("ETag").get()) }
                     assertEquals(receipt.digest, sha256(response.body()))
                     WebDavDelivery.Readback.MATCH
                 }
                 else -> error("Unexpected response")
             }
-        })
+        }
+        names.clear()
+        val held = folder.plan(members)
+        assertTrue(held.all { it.pending != null && it.receipt == null })
+        val recovered = requireNotNull(folder.recover(held, { true }, ::local, ::remote))
+        assertEquals(held.map { it.pending }, recovered.map { it.recovered })
+        assertEquals(listOf("check-0.bin", "check-1.bin"), names)
+        assertNull(folder.recover(held, { true }, { error("stale") }) { error("repeat") })
+        val rows = DeliveryFolderCheck(LocalWebDavReceiptJournal(journal), place).plan(members)
+        fun compare(review: List<DeliveryFolderCheck.Plan> = rows) =
+            requireNotNull(folder.compare(review, { true }, ::local, ::remote))
         names.clear()
         assertEquals(listOf(true, true), compare().map { it.matched })
         val changed = Path.of(root).resolve("check-1.bin")
