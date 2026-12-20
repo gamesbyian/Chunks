@@ -79,12 +79,12 @@
       <label id="pick" hidden
         >File to check<input id="payload" type="file"
       /></label>
-      <p id="resumeHint" hidden>Choose a partial or damaged copy starting at byte zero.
+      <p id="resumeHint" hidden>Choose one to four partial or damaged copies, each starting at byte zero.
         Only complete pieces matching this public definition can be reused. Connecting will share
-        those pieces, even before a full file checksum can be checked. The original stays unchanged.</p>
+        those pieces, even before a full file checksum can be checked. The originals stay unchanged.</p>
       <div id="repairRow" hidden>
-        <label>Additional copies (1–3)<input id="secondCopy" multiple type="file" /></label>
-        <p>Select up to three more copies, each starting at byte zero. A copy may end early.
+        <label><span id="additionalLabel">Additional copies (1–3)</span><input id="secondCopy" multiple type="file" /></label>
+        <p id="repairHint">Select up to three more copies, each starting at byte zero. A copy may end early.
         Each whole piece must match in at least one copy. Originals stay unchanged.
         Supply a trusted file SHA-256 above for an independent check before saving or sharing.</p>
       </div>
