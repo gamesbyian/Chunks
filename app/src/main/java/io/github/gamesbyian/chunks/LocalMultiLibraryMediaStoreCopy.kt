@@ -62,16 +62,18 @@ internal object LocalMultiLibraryMediaStoreCopy {
         if (path in videos) return stem to ""
         return videos.mapNotNull { video ->
             val base = video.substringBeforeLast('.')
-            if (!stem.startsWith(base)) return@mapNotNull null
-            val tag = stem.removePrefix(base)
-            if (tag.isEmpty() || language.matches(tag)) base to tag else null
-        }.singleOrNull()
+            if (!stem.startsWith(base, ignoreCase = true)) return@mapNotNull null
+            val tag = stem.drop(base.length)
+            if (tag.isEmpty() || language.matches(tag.lowercase())) base to tag else null
+        }.singleOrNull()?.takeIf { (base, tag) ->
+            stem == base + tag && (tag.isEmpty() || language.matches(tag))
+        }
     }
 
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
     fun plexNames(parent: String, paths: List<String>, roster: List<String> = paths): Map<String, String>? {
         if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
-        val candidates = roster.filter { '/' !in it && it.substringAfterLast('.') in setOf("mp4", "mkv") }
+        val candidates = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
         val videos = paths.filter { it.substringAfterLast('.') in setOf("mp4", "mkv") }
         if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
         val proposed = videos.associate { path ->
@@ -133,15 +135,16 @@ internal object LocalMultiLibraryMediaStoreCopy {
     ): Result {
         val exclusions = skipped.toSet()
         val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
+        if (reviewed.plex && !source.allWanted) return blocked("Review Plex names with all torrent files wanted.")
         val roster = reviewed.source.files.map { it.outputPath }
-        val videos = roster.filter { '/' !in it && it.substringAfterLast('.') in setOf("mp4", "mkv") }
+        val videos = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
         val targets = if (reviewed.plex) plexNames(source.sourceRoot.name, source.files.map { it.outputPath }, roster)
             ?: return blocked("Choose matching videos and sidecars with unique suggested names.") else null
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {
             if (engine !== reviewed.engine) return false
             val now = review(engine, infoHash, reviewed.token, reviewed.flatten)?.source ?: return false
-            return now.proof?.identity == reviewed.source.proof?.identity &&
+            return (!reviewed.plex || now.allWanted) && now.proof?.identity == reviewed.source.proof?.identity &&
                 now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
         }
         if (cancelled() || !sameInventory()) return blocked("The reviewed files changed or the copy was cancelled.")

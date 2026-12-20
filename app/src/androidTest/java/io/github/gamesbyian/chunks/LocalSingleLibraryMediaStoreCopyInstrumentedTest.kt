@@ -338,7 +338,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         val stem = "$marker.Show.1x05.720p.HDTV"
         val names = listOf("$stem.mkv", "$stem.srt", "$stem.eng.forced.srt")
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, names + "$stem.en.extra.srt"))
-        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, names + "$stem.en.srt", names + "$stem.en.mkv"))
+        val withEnglish = names + "$stem.en.srt"
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "$stem.en.mkv"))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "${stem.uppercase()}.EN.MP4"))
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
         withCompletedBatch(marker, names) { engine, status, _, payload ->
             val before = ownRows(marker, includePending = true)

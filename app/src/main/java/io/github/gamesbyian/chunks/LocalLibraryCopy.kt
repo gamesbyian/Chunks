@@ -49,7 +49,8 @@ internal object LocalLibraryCopySelection {
 
 /** The finished, wanted files of one transfer, laid out relative to a new library folder. */
 internal class LocalLibraryCopySource(
-    val sourceRoot: File, val files: List<LibraryCopyFile>, val proof: LocalLibraryPieceProof? = null
+    val sourceRoot: File, val files: List<LibraryCopyFile>, val proof: LocalLibraryPieceProof? = null,
+    val allWanted: Boolean = false
 ) {
     val bytes: Long = requireNotNull(LibraryCopyByteTotals.checked(files)) {
         "A library copy cannot exceed the supported total file size"
@@ -59,7 +60,7 @@ internal class LocalLibraryCopySource(
     fun excluding(skipped: Set<String>): LocalLibraryCopySource? {
         val names = files.map { it.outputPath }.toSet()
         if (names.size != files.size || !names.containsAll(skipped) || names.size == skipped.size) return null
-        return LocalLibraryCopySource(sourceRoot, files.filterNot { it.outputPath in skipped }, proof)
+        return LocalLibraryCopySource(sourceRoot, files.filterNot { it.outputPath in skipped }, proof, allWanted)
     }
 
     companion object {
@@ -97,7 +98,7 @@ internal class LocalLibraryCopySource(
                         ?: return null
                     else return null
             }
-            return LocalLibraryCopySource(root, selected, proof)
+            return LocalLibraryCopySource(root, selected, proof, wanted.size == scanned.size)
         }
     }
 }
@@ -323,7 +324,7 @@ private fun BatchDownloadsDialog(
     val shownSkipped = skipped
     val count = review.source.files.size - shownSkipped.size
     val proposed = remember(review, shownSkipped) {
-        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.sourceRoot.name, review.source.files.map { it.outputPath }.filterNot { it in shownSkipped }, review.source.files.map { it.outputPath })
+        if (!review.source.allWanted) null else LocalMultiLibraryMediaStoreCopy.plexNames(review.source.sourceRoot.name, review.source.files.map { it.outputPath }.filterNot { it in shownSkipped }, review.source.files.map { it.outputPath })
     }
     var plex by remember(review, shownSkipped) { mutableStateOf(false) }
     val shownPlex = plex
