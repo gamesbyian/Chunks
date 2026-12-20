@@ -443,6 +443,9 @@ class TransferMediaControllerTest {
     }
 
     @Test fun copiedChosenIdentitySurvivesRestartWithoutCarryingProviderUrls() {
+        val pin = io.github.gamesbyian.chunks.media.artwork.ArtworkBytesPolicy.cacheKey(
+            "natural|https://example.org/image.jpg", ArtworkRole.SQUARE, ArtworkRepository.SQUARE_SIZE)
+        ArtworkDiskCache(File(dir, "art")).pin(pin)
         val c = controller()
         c.observe(local, name)
         val target = c.observe(server, name)
@@ -461,6 +464,9 @@ class TransferMediaControllerTest {
         c.reset(server)
         assertEquals(TransferMediaController.CarriedArt.MATCH_WITH_IMPORT, carry())
         c.removeUserImage(server)
+        assertTrue(ArtworkDiskCache(File(dir, "art")).isPinned(pin))
+        c.reset(local)
+        assertFalse(ArtworkDiskCache(File(dir, "art")).isPinned(pin))
         assertEquals(expected, controller().observe(server, name).value.match)
         assertTrue(http.requests.isEmpty())
     }

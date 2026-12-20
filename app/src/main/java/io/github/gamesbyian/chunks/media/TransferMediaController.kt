@@ -1247,8 +1247,15 @@ class TransferMediaController(
     private fun releaseChosenArt(prev: TransferMediaAssignment) {
         if (prev.state != MediaAssignmentState.CHOSEN_BY_USER || prev.stateBeforeImage == MediaAssignmentState.AUTOMATIC) return
         val m = prev.match ?: return
-        val shared = store.all().any { it.key != prev.key && it.state == MediaAssignmentState.CHOSEN_BY_USER && it.match?.ref == m.ref }
-        if (!shared) m.artwork.forEach {
+        if (m.artwork.isEmpty()) return
+        // A title-only job copy is not a reference to any image. Cache keys use the
+        // image URL, which may also belong to a different record for the same work.
+        val retained = store.all().asSequence().filter { it.key != prev.key }.flatMap { other ->
+            val chosen = other.match?.artwork.orEmpty().takeIf { other.state == MediaAssignmentState.CHOSEN_BY_USER &&
+                other.stateBeforeImage != MediaAssignmentState.AUTOMATIC }.orEmpty()
+            chosen.map { it.url } + listOfNotNull(other.userArtwork?.url, other.userPosterUrl, other.userBannerUrl)
+        }.toSet()
+        m.artwork.filterNot { it.url in retained }.forEach {
             artwork.unpin(it, ArtworkRole.SQUARE)
             if (m.kind.preferredArtworkRole != ArtworkRole.SQUARE) artwork.unpin(it, m.kind.preferredArtworkRole)
         }
