@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { expectedChecksum, definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -103,4 +103,16 @@ test('public links carry only a short code on the HTTPS root', () => {
     assert.throws(() => definitionLink(page, code))
   for (const extra of ['&tracker=wss://tracker.example/', '#', 'A'.repeat(2048)])
     assert.throws(() => definitionLink(root, code + extra))
+})
+
+test('checksum lists bind the exact public name and reject ambiguous input in full', () => {
+  const digest = 'a1'.repeat(32)
+  const name = 'Track 1.ogg'
+  const row = digest.toUpperCase() + ' *' + name
+  assert.equal(expectedChecksum('', name), '')
+  assert.equal(expectedChecksum(digest, name), digest)
+  assert.equal(expectedChecksum('\uFEFF' + row + '\r\n' + digest + '  other\n', name), digest)
+  assert.equal(expectedChecksum(row, name.toLowerCase()), null)
+  for (const bad of [row, 'x', digest + '  ../other', digest + '  a\u202eb', ' '.repeat(4096)])
+    assert.equal(expectedChecksum(row + '\n' + bad, name), null)
 })
