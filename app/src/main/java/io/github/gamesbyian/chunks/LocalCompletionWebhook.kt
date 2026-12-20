@@ -21,11 +21,12 @@ internal class CompletionWebhook(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.WEBHOOKS),
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.WEBHOOKS)
 ) {
-    class Review internal constructor(val label: String, val uri: URI, internal val pins: Set<InetAddress>) {
+    class Review internal constructor(val label: String, val uri: URI, internal val pins: Set<InetAddress>,
+                                      val omitTime: Boolean = false) {
         override fun toString() = "Completion webhook review"
     }
 
-    fun review(label: String, url: String): Review? {
+    fun review(label: String, url: String, omitTime: Boolean = false): Review? {
         val name = label.trim()
         if (!LocalCompletionWatches.Rule.validName(name) || name.any { Character.getType(it) == Character.FORMAT.toInt() })
             return null
@@ -34,11 +35,11 @@ internal class CompletionWebhook(
             uri.rawPath.orEmpty().length > 1_024 || uri.normalize() != uri) return null
         val host = uri.host ?: return null
         val pins = addresses(host) ?: return null
-        return Review(name, uri, pins)
+        return Review(name, uri, pins, omitTime)
     }
 
     fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome =
-        post(review, eventId(receipt), preview(receipt).toByteArray(Charsets.UTF_8), secret, current)
+        post(review, eventId(receipt), preview(receipt, review.omitTime).toByteArray(Charsets.UTF_8), secret, current)
 
     /** One POST of [body] with [eventId] as its idempotency key. BLOCKED means nothing was sent. */
     fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Outcome {
@@ -96,8 +97,8 @@ internal class CompletionWebhook(
             else -> null
         }
 
-        fun preview(receipt: Receipt): String = "{\"event\":\"selected_files_verified_complete\"," +
-            "\"time\":\"${Instant.ofEpochMilli(receipt.recordedAt)}\",\"id\":\"${eventId(receipt)}\"}"
+        fun preview(receipt: Receipt, omitTime: Boolean = receipt.omitTime): String = "{\"event\":\"selected_files_verified_complete\"," +
+            (if (omitTime) "" else "\"time\":\"${Instant.ofEpochMilli(receipt.recordedAt)}\",") + "\"id\":\"${eventId(receipt)}\"}"
     }
 }
 
@@ -107,9 +108,9 @@ internal suspend fun submitCompletionWebhook(
     webhook: CompletionWebhook, current: () -> Boolean
 ): String {
     if (!current()) return "Review expired. Nothing sent."
-    val reservation = receipt.copy(outcome = Outcome.WEBHOOK_UNCERTAIN)
+    val reservation = receipt.copy(outcome = Outcome.WEBHOOK_UNCERTAIN, omitTime = review.omitTime)
     val reserved = withContext(Dispatchers.IO) {
-        LocalCompletionNotices.transitionHandoff(context, receipt, reservation.outcome)
+        LocalCompletionNotices.transitionHandoff(context, receipt, reservation.outcome, reservation.omitTime)
     }
     if (!reserved) return "Could not reserve this webhook. Nothing sent."
     var result = Outcome.WEBHOOK_UNCERTAIN
