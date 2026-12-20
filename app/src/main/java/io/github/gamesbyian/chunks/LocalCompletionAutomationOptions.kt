@@ -118,6 +118,12 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val shown = receipts.orEmpty().filter(filter::accepts)
     if (!reading && !receipts.isNullOrEmpty()) {
         HistoryFilterChoices(filter, !busy && !clearing) { filter = it }
+        if (filter == CompletionHistoryFilter.UNCERTAIN && shown.isNotEmpty()) {
+            Text("Check Collection membership in Details, the receiving app or the webhook log before acting again. " +
+                "Use Webhooks to compare event IDs. Chunks won’t repeat these actions.")
+        }
+        if (filter == CompletionHistoryFilter.ERRORS)
+            Text("Only outcomes specific to error rules are shown. Shared outcomes such as cancellation appear in All activity.")
         Text("Showing ${shown.size} of ${receipts.size} results from the last 14 days")
     }
     val comparison = if (!reading && !receipts.isNullOrEmpty() && filter == CompletionHistoryFilter.WEBHOOKS)

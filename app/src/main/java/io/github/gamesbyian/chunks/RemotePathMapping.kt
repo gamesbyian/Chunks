@@ -103,6 +103,11 @@ internal sealed interface MappingCheck {
 
     /** One file of the transfer, where it was found on this device. */
     data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null) {
+        fun textEligible() = payloadSha256 != null && !node.folder &&
+            (node.size ?: 0L) in 1L..LocalFileInspection.MAX_PREVIEW_BYTES.toLong() &&
+            path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in
+                setOf("txt", "nfo", "md", "srt", "vtt", "ass", "cue", "sfv", "sha1", "sha256", "md5")
+
         fun mediaEligible() = payloadSha256 != null && !node.folder && (node.size ?: 0L) in 1L..8388608L &&
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE
     }
@@ -400,11 +405,11 @@ internal object RemotePathMapper {
     }
 
     /** Only the declared payload range of a fully checked member. Never use a sampled file as evidence. */
-    suspend fun mediaSnapshot(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
+    suspend fun inspectionSnapshot(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
                               current: () -> Boolean): io.github.gamesbyian.chunks.media.inspection.MediaByteSource? {
         val expected = file.payloadSha256 ?: return null
         val size = file.node.size ?: return null
-        if (!file.mediaEligible() || !current()) return null
+        if ((!file.mediaEligible() && !file.textEligible()) || !current()) return null
         val parts = RemotePaths.below(rule.remoteRoot, directory + "/" + file.path) ?: return null
         val deadline = TimeSource.Monotonic.markNow() + DIRECTORY_BUDGET_MILLIS.milliseconds
         val operation = currentCoroutineContext()

@@ -255,7 +255,8 @@ def exercise(daemon, command):
                         assert settings() == (initial if not changes else initial | dict(changes[-1:]))
                         changes.append((key, value))
                     elif method == "aria2.getOption":
-                        if payload.get("params") != [f"token:{daemon.token}", TORRENTS[0]]:
+                        reviewed = [TORRENTS[0], selected, life] + [gid for gid, _ in additions]
+                        if payload.get("params") not in [[f"token:{daemon.token}", gid] for gid in reviewed]:
                             self.send_error(403)
                             return
                     elif method == "aria2.changeOption" and len(selections) == 2:
@@ -284,7 +285,8 @@ def exercise(daemon, command):
                                 or not isinstance(gid, str) or not re.fullmatch("[0-9a-f]{16}", gid)
                                 or gid in [BYSTANDER, *TORRENTS] or params != [f"token:{daemon.token}", encoded, [], {
                                     "gid": gid, "pause": "true", "dir": str(daemon.root),
-                                    "rpc-save-upload-metadata": "false", "select-file": "1,3"}]):
+                                    "rpc-save-upload-metadata": "false", "bt-remove-unselected-file": "false",
+                                    "select-file": "1,3"}]):
                             self.send_error(403)
                             return
                         assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
