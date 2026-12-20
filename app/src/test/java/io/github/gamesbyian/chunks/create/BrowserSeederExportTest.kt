@@ -11,6 +11,30 @@ class BrowserSeederExportTest {
         trackerTiers = listOf(listOf("https://tracker.example/announce?passkey=hidden")),
         comment = "private comment", webSeeds = listOf("https://mirror.example/example.bin"))
 
+    @Test fun compareUntrustedBrowserReportAgainstTheOriginalFileAndDefinition() {
+        val plan = requireNotNull(BrowserSeederExport.prepare(TorrentMetainfoBuilder.build(request), request))
+        val report = """{
+            "format":"chunks-browser-connection-v1", "transport":"WebRTC",
+            "verifiedAt":"2026-12-20T12:00:00.000Z", "infoHashV1":"${plan.hash}",
+            "fileSha256":"${plan.fileSha256}", "verifiedBytes":131073,
+            "previouslyCheckedBytes":16384, "expectedChecksumMatched":null
+        }"""
+        fun compare(text: String) = BrowserReceiptCheck.compare(plan, text)
+        val match = requireNotNull(compare(report))
+        assertTrue(match.sameTopic && match.sameDigest && match.sameLength)
+        assertFalse(match.expected)
+        assertTrue(requireNotNull(compare(report.replace("null", "true"))).expected)
+        assertFalse(requireNotNull(compare(report.replace(plan.hash, "0".repeat(40)))).sameTopic)
+        assertFalse(requireNotNull(compare(report.replace(plan.fileSha256!!, "0".repeat(64)))).sameDigest)
+        assertFalse(requireNotNull(compare(report.replace("131073", "131072"))).sameLength)
+        assertNull(compare(report.replace("16384", "131073")))
+        assertNull(compare(report.replace("WebRTC", "TCP")))
+        assertNull(compare(report.replace("null", "false")))
+        assertNull(compare(report.replace("{", """{"verifiedBytes":131073,""")))
+        assertNull(compare(report.replace("{", """{"extra":1,""")))
+        assertNull(compare(report + " ".repeat(2048)))
+    }
+
     @Test fun compactCreationMatchesBrowserQrAndNativeReader() {
         val name = "shared.bin"
         val bytes = ByteArray(1_048_577) { 37 }

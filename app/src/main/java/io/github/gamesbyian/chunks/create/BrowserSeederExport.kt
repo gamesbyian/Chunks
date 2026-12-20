@@ -118,6 +118,7 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
             OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(digest) }) {
                 Text("Copy file SHA-256")
             }
+            if (enabled && !busy) BrowserReceiptReview(plan) { authorized() && export === plan }
         }
         if (enabled && !busy) BrowserDefinitionQr(peerCode) { authorized() && export === plan }
     } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
