@@ -290,7 +290,9 @@ private fun RollingWarningOptions(now: Long) {
     LaunchedEffect(now, saving) {
         if (!saving) {
             snapshot = withContext(Dispatchers.IO) {
-                try { LocalRollingBudget.read(context) } catch (_: RuntimeException) { null }
+                try { LocalRollingBudget.read(context) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { null }
             }
         }
     }
