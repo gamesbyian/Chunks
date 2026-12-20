@@ -179,7 +179,9 @@ class InstalledAria2QueueTest {
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { error("Unsafe cleanup") }) {
                 check(client.changeLimit(row.infoHash, first, cleanup, 1L) is ClientOperationOutcome.Refused)
             }
-            for (field in Aria2TransferLimit.entries.filterNot { it == cleanup }) {
+            // These peer-only fixtures have no web seed addresses.
+            check(first.available.none { it.webSeed })
+            for (field in Aria2TransferLimit.entries.filterNot { it == cleanup || it.webSeed }) {
                 val target = when (field) {
                     Aria2TransferLimit.PEERS -> 42L
                     Aria2TransferLimit.TRACKER_CONNECT, Aria2TransferLimit.TRACKER_TIMEOUT -> 7L
