@@ -21,6 +21,61 @@ import org.robolectric.annotation.SQLiteMode
 class LocalDonorGroupTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun interruptedBeforeNativeSwitchRequiresExplicitOriginalCheckpointAfterRestart() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("app-state").canonicalFile
+        val place = temp.newFolder("original").canonicalFile
+        val file = File(place, "payload.bin")
+        val bytes = kotlin.random.Random(401).nextBytes(65536)
+        file.writeBytes(bytes)
+        val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+        val owner = TorrentMetainfoReader.inspectV2(definition).identity
+        val original = bytes.copyOf().apply { fill(0, 32768) }
+        file.writeBytes(original)
+        val id = LocalStoppedReconstruction.newId()
+        val staged = File(LocalStoppedReconstruction.destination(root, id).apply { check(mkdir()) }, file.name)
+        staged.writeBytes(bytes)
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val log = File(File(root, "stopped-merge-receipts").apply { check(mkdir()) }, "$id.log")
+        fun digest(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(data).toHexString()
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val added = engine.addStoppedChecked(definition, place, owner) as LocalAddResult.AddedStopped
+            val row = requireNotNull(engine.recheckRegistration(added.status).status)
+            val sample = requireNotNull(LocalStoppedSwarmReview.originalTarget(engine, row))
+            val pins = "${digest(bytes)}:${LocalStoppedReconstruction.originalScope(sample)}:${digest(original)}"
+            val source = io.github.gamesbyian.chunks.model.TorrentIdentity(null, "a".repeat(64))
+            log.writeText("V1 ${source.encode()} ${owner.encode()} 32768 65536 $pins\nSWITCH\n")
+            assertTrue(engine.saveResumeDataFor(row.infoHash))
+        }
+        val receipt = log.readText()
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val row = requireNotNull(engine.exactStatus(owner))
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+            val token = row.nativeReviewToken
+            var offer: LocalStoppedReconstruction.Interrupted? = null
+            LocalStoppedReconstruction.history(root, engine, owner, token, place.path) { offer = it }
+            val reviewed = requireNotNull(offer)
+            assertTrue(reviewed.originalFolder)
+            assertFalse(LocalStoppedReconstruction.readyForNextMerge(root, engine, owner, token, place.path) { false })
+            assertFalse(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { true })
+            file.writeBytes(original.copyOf().apply { this[lastIndex]++ })
+            assertFalse(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { false })
+            file.writeBytes(original)
+            assertTrue(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { false })
+            assertFalse(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { false })
+            assertTrue(LocalStoppedReconstruction.readyForNextMerge(root, engine, owner, token, place.path) { false })
+            val current = requireNotNull(engine.exactStatus(owner))
+            assertTrue(current.stopped)
+            assertEquals(place.path, current.savePath)
+            assertEquals(32768L, current.doneBytes)
+            assertEquals(receipt, log.readText())
+            assertArrayEquals(original, file.readBytes())
+            assertArrayEquals(bytes, staged.readBytes())
+        }
+    }
+
     @Test fun interruptedSwitchUsesExactStoppedBytesEvenBesideAnUnreadableLog() {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("root").canonicalFile

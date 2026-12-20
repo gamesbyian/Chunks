@@ -496,7 +496,7 @@ internal object LocalStoppedSwarmReview {
 
     class Review internal constructor(
         val evidence: StoppedPieceComparison.Evidence,
-        internal val a: Sample, internal val b: Sample, private val sourceDigest: String, private val targetDigest: String
+        internal val a: Sample, internal val b: Sample, private val sourceDigest: String, internal val targetDigest: String
     ) {
         /** Reopen both original files after the switch and compare the entire pinned contents. */
         fun originalsIntact(): Boolean {
@@ -537,6 +537,9 @@ internal object LocalStoppedSwarmReview {
             if (!approved.same(result)) null else result.b.plan.reconstruct(source, target, result.b.have, result.evidence, cancelled)
         }
     }
+
+    internal fun originalTarget(engine: LocalTorrentEngine, row: LocalTransferStatus): Sample? =
+        job(row)?.let { sample(engine, it, destination = true) }
 
     fun unchanged(engine: LocalTorrentEngine, approved: Review): Boolean =
         approved.a.unchanged(sample(engine, approved.a.job)) && approved.b.unchanged(sample(engine, approved.b.job, destination = true))

@@ -388,6 +388,25 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertArrayEquals(expectedBytes, File(LocalStoppedReconstruction.destination(storage, abandoned), "data.bin").readBytes())
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
+                if (partial) {
+                    // Simulate interruption after writing SWITCH and before calling libtorrent.
+                    val pending = File(storage, "stopped-merge-receipts/$abandoned.log")
+                    pending.appendText("SWITCH\n")
+                    val interrupted = pending.readText()
+                    var offer: LocalStoppedReconstruction.Interrupted? = null
+                    LocalStoppedReconstruction.history(storage, engine, target.key.identity, target.token, target.place) {
+                        offer = it
+                    }
+                    val checkpoint = requireNotNull(offer)
+                    assertTrue(checkpoint.originalFolder)
+                    assertFalse(LocalStoppedReconstruction.readyForNextMerge(storage, engine,
+                        target.key.identity, target.token, target.place) { false })
+                    assertTrue(LocalStoppedReconstruction.checkpoint(storage, engine, checkpoint) { false })
+                    assertFalse(LocalStoppedReconstruction.checkpoint(storage, engine, checkpoint) { false })
+                    assertEquals(interrupted, pending.readText())
+                    assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
+                    assertArrayEquals(last, b.readBytes())
+                }
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
                 assertEquals(result.message, if (noTargetPieces) 65_536L else 32_768L, result.recovered)
                 assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
@@ -424,14 +443,15 @@ class LocalStoppedSwarmInstrumentedTest {
                 val history = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
                 assertEquals(2, history.size)
                 assertTrue(history.any { it.contains(if (noTargetPieces) "65536 recovered bytes" else "32768 recovered bytes") })
-                assertTrue(history.any { it.contains("before switching") })
+                val priorStatus = if (partial) "later stopped checkpoint" else "before switching"
+                assertTrue(history.any { it.contains(priorStatus) })
                 // Simulate death after pointer commit but before the terminal receipt.
                 val interrupted = record.readText().removeSuffix("VERIFIED\n")
                 val invalid = interrupted.removeSuffix("SWITCH\n") + "VERIFIED\n"
                 record.writeText(invalid)
                 val damaged = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
                 assertTrue(damaged.none { it.contains("recovered bytes") || it.contains("independently verifies") })
-                assertTrue(damaged.any { it.contains("before switching") })
+                assertTrue(damaged.any { it.contains(priorStatus) })
                 assertTrue(damaged.any { it.contains("history is incomplete") })
                 assertEquals(invalid, record.readText())
                 if (partial) {
@@ -449,7 +469,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(row.nativeReviewToken, seed.status(hash)?.nativeReviewToken)
                 assertTrue(seed.status(hash)?.stopped == true)
                 if (partial) {
-                    assertTrue(history.any { it.contains("32768 bytes remained missing") })
+                    assertTrue(history.any { it.contains("32768 bytes") && it.contains("missing") })
                     fun assertMap() {
                         assertEquals(listOf(true, false, true), (0..2).map { seed.hasVerifiedPiece(hash, it) })
                         val current = requireNotNull(seed.status(hash))
