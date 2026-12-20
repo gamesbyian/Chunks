@@ -299,6 +299,7 @@ internal fun PortableNativeSettingsControls(
         lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(ticket)
     if (!authorized() || values.isEmpty()) return
 
+    val grouped = groupedSettings(client, owner, values) { authorized() }
     var open by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
     var input by remember(owner, policy, lifecycle, ticket) { mutableStateOf("") }
     val local = rememberSettingsComparison(owner, client.wire)
@@ -329,6 +330,13 @@ internal fun PortableNativeSettingsControls(
         OutlinedButton(onClick = { if (authorized()) clipboard.copy(exact) }, modifier = target) {
             Text("Copy native settings snapshot")
         }
+        if (grouped != null) OutlinedButton(onClick = {
+            if (authorized()) {
+                saved = grouped
+                input = ""
+                invalid = false
+            }
+        }, modifier = target) { Text("Compare loaded ${client.title} section") }
         OutlinedTextField(value = input, onValueChange = {
             if (authorized()) {
                 input = it.take(PortableNativeSettings.MAX_CHARS + 1)
