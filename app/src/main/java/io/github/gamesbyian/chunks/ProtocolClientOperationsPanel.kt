@@ -565,7 +565,7 @@ internal fun ProtocolClientOperationsPanel(
             if (copyHash == null) {
                 Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
             }
-            moveTargets.sortedByDescending { it.id == routingSuggestion?.first }.forEach { target ->
+            JobCopyTargets(moveTargets, routingSuggestion?.first) { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
                 val history = remember(sourceAliasScope, target.aliasScope, copyHash) {
@@ -1202,5 +1202,14 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
                 bigly.changeSequential(hash, desired)
             }
         }
+    }
+}
+
+/** Reordering the suggestion must retain each account's own draft, history and connection. */
+@Composable
+private fun JobCopyTargets(targets: List<ProtocolMoveTarget>, suggested: String?,
+                           actions: @Composable (ProtocolMoveTarget) -> Unit) {
+    targets.sortedByDescending { it.id == suggested }.forEach { target ->
+        key(target.id, target.connectionWitness) { actions(target) }
     }
 }
