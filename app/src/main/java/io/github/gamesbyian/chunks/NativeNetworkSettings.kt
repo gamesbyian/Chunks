@@ -375,9 +375,10 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
+    NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "Download slots per transfer"
 }
 
-private fun networkCountUnit(field: NetworkField) = if (ClientNetworkEditor.isUploadSlots(field)) "upload slots" else "peers"
+private fun networkCountUnit(field: NetworkField) = ClientNetworkEditor.countUnit(field)
 
 internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.DHT -> "DHT"
@@ -388,6 +389,7 @@ internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
+    NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "per-transfer download-slot limit"
 }
 
 private fun networkOutcomeText(name: String, outcome: SettingEditOutcome<NativeNetwork>): String = when (outcome) {

@@ -53,17 +53,23 @@ class RTorrentRemoteFixtureTest {
     @Test fun uploadSlotDefaultRequiresFreshPositiveReadAndOneAuthenticatedWrite() = runBlocking {
         val slots = java.util.concurrent.atomic.AtomicLong(50)
         val setter = "<methodName>throttle.max_uploads.set</methodName>"
+        val downloads = java.util.concurrent.atomic.AtomicLong(50)
+        val downloadSetter = "<methodName>throttle.max_downloads.set</methodName>"
         Fixture { request, auth ->
             when {
                 auth == null -> Reply(401, "Credentials required")
                 "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
+                downloadSetter in request && "<i8>12</i8>" in request -> {
+                    downloads.set(12)
+                    Reply(200, result("<int>0</int>"))
+                }
                 setter in request && "<i8>7</i8>" in request -> {
                     slots.set(7)
                     Reply(200, result("<int>0</int>"))
                 }
-                "system.multicall" in request && "throttle.max_uploads" in request -> {
+                "system.multicall" in request && "throttle.max_uploads" in request && "throttle.max_downloads" in request -> {
                     val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
-                        "<int>${slots.get()}</int>").joinToString("") {
+                        "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>").joinToString("") {
                         "<value><array><data><value>$it</value></data></array></value>"
                     }
                     Reply(200, result("<array><data>$rows</data></array>"))
@@ -86,6 +92,12 @@ class RTorrentRemoteFixtureTest {
             assertFalse(fixture.methods.any { setter in it })
             slots.set(50)
             assertTrue(editor.apply(initial, field, target) is SettingEditOutcome.Verified)
+            val downloadField = NetworkField.DOWNLOAD_SLOTS_PER_TORRENT
+            val count = NetworkTarget.Count(12)
+            assertTrue(editor.apply(initial, downloadField, count) is SettingEditOutcome.ChangedSinceReview)
+            assertTrue(editor.apply(requireNotNull(client.nativeNetwork()), downloadField, count) is SettingEditOutcome.Verified)
+            assertEquals(7L, slots.get())
+            assertEquals(1, fixture.methods.count { downloadSetter in it })
             assertEquals(1, fixture.methods.count { setter in it })
         }
     }

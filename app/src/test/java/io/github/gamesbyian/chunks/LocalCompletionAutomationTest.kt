@@ -119,14 +119,17 @@ class LocalCompletionAutomationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preset = LocalCompletionWatches.Rule("Template", requireWifi = true,
             minimumBatteryPercent = 37, match = LocalCompletionWatches.Rule.Match.ANY, offerHandoff = true)
-        val saved = requireNotNull(LocalCompletionTemplates.save(context, emptyList(), preset))
+        val initial = requireNotNull(LocalCompletionTemplates.save(context, emptyList(), preset))
         val watches = LocalCompletionWatches()
         assertTrue(watches.watch(row("template-edit"), listOf(2), LocalCompletionWatches.Rule("Original", requireCharging = true)))
         val review = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+        val selection = requireNotNull(watches.selectionFor(review))
+        val saved = requireNotNull(LocalCompletionTemplates.restrict(context, initial, initial.single(), selection))
+        assertFalse(saved.single().accepts(null))
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CompletionTemplateEditor(null, null, emptyList(), true, cancel = {}, test = null,
-                    active = review.rule, save = { watches.revise(review, it) })
+                    active = review.rule, selection = selection, save = { watches.revise(review, it) })
             }
         }
         fun tap(text: String) {
@@ -141,6 +144,8 @@ class LocalCompletionAutomationTest {
         assertEquals(saved, LocalCompletionTemplates.read(context))
         tap("Apply to this active rule")
         val after = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+        assertNull(watches.selectionFor(review))
+        assertTrue(saved.single().accepts(watches.selectionFor(after)))
         assertEquals(preset.copy(name = "Original"), after.rule)
         assertEquals(review.selectedFiles, after.selectedFiles)
         assertEquals(review.selectedBytes, after.selectedBytes)

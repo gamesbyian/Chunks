@@ -173,15 +173,16 @@ private fun QueueEditReview(
                 else "Choose 1 to 10,000 slots, zero for no automatic slots, or unlimited.")
         }
         val count = draft.toLongOrNull()
-        val valid = count != null &&
-            ClientQueueEditor.representable(reviewed, field, QueueTarget.Slots(count)) == null
-        OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
-            label = { Text("New ${queueFieldName(field)} (transfers)") }, singleLine = true,
+        val interval = field == QueueField.STALLED_MINUTES
+        val proposed = count?.let { if (interval) QueueTarget.Minutes(it) else QueueTarget.Slots(it) }
+        val valid = proposed != null && ClientQueueEditor.representable(reviewed, field, proposed) == null
+        OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(if (interval) 10 else 5) },
+            label = { Text(if (interval) "New stalled interval (minutes)" else "New ${queueFieldName(field)} (transfers)") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { target = QueueTarget.Slots(requireNotNull(count)) }, enabled = valid,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+            Button(onClick = { target = proposed }, enabled = valid,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(if (interval) "Review interval" else "Review limit") }
             if (ClientQueueEditor.representable(reviewed, field, QueueTarget.Unlimited) == null) {
                 OutlinedButton(onClick = { target = QueueTarget.Unlimited },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
@@ -191,6 +192,7 @@ private fun QueueEditReview(
     } else {
         val value = when (chosen) {
             QueueTarget.Unlimited -> "unlimited"
+            is QueueTarget.Minutes -> "${chosen.count} minutes"
             is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
             is QueueTarget.Switch -> if (field == QueueField.EXEMPT_SLOW) {
                 if (chosen.on) "on (slow transfers may free slots for waiting jobs)"
@@ -265,6 +267,7 @@ internal fun queueFieldName(field: QueueField): String = when (field) {
     QueueField.TOTAL -> "overall active limit"
     QueueField.QUEUEING -> "queueing"
     QueueField.EXEMPT_SLOW -> "slow transfer exemption"
+    QueueField.STALLED_MINUTES -> "stalled interval"
     QueueField.CHECKING -> "checking limit"
 }
 

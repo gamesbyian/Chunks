@@ -474,6 +474,7 @@ internal class QBittorrentClient(
             NetworkField.PEX -> "pex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
+            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
             NetworkField.PEERS_GLOBAL -> "max_connec"
             NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_uploads"
@@ -500,6 +501,7 @@ internal class QBittorrentClient(
             QueueField.DOWNLOADS -> "max_active_downloads"
             QueueField.SEEDS -> "max_active_uploads"
             QueueField.TOTAL -> "max_active_torrents"
+            QueueField.STALLED_MINUTES -> throw ClientRefusedException("Transmission setting only")
             QueueField.CHECKING -> if (reviewed.checking != null) "max_active_checking_torrents"
                 else throw ClientRefusedException("This qBittorrent has no checking limit")
             QueueField.EXEMPT_SLOW -> {
@@ -515,7 +517,7 @@ internal class QBittorrentClient(
                 throw ClientRefusedException("Choose a number of checking transfers") else -1L
             is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
-            is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }

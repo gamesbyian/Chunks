@@ -9,11 +9,14 @@ internal data class TransmissionQueueActivity private constructor(private val ro
     private data class Row(val id: Long, val hash: String, val position: Int, val status: Int, val name: String)
 
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
-        if (field == QueueField.EXEMPT_SLOW) {
-            if (reviewed.exemptSlow == null || reviewed.stalledMinutes == null || target !is QueueTarget.Switch) return null
+        if (field == QueueField.EXEMPT_SLOW || field == QueueField.STALLED_MINUTES) {
+            if (reviewed.stalledMinutes == null || ClientQueueEditor.representable(reviewed, field, target) != null) return null
             val involved = rows.filter { it.status in 3..6 }
             return buildList {
                 add("Stalled interval · ${reviewed.stalledMinutes} minutes")
+                if (target is QueueTarget.Minutes) add(if (reviewed.exemptSlow == true)
+                    "A shorter interval may free slots sooner. A longer interval can delay waiting jobs."
+                    else "Exemption is off. The interval takes effect only if exemption is enabled.")
                 add("Waiting or active downloads and seeds · ${involved.size}")
                 involved.take(8).forEach { add("Queue position ${it.position + 1} · ${it.name}") }
                 if (involved.size > 8) add("Showing 8 of ${involved.size} jobs in native queue order.")
@@ -29,7 +32,7 @@ internal data class TransmissionQueueActivity private constructor(private val ro
         val after = when (target) {
             QueueTarget.Unlimited -> Long.MAX_VALUE
             is QueueTarget.Slots -> target.count
-            is QueueTarget.Switch -> return null
+            is QueueTarget.Minutes, is QueueTarget.Switch -> return null
         }
         val relevant = if (after > before) rows.filter { it.status == mode.second }
             else rows.filter { it.status == mode.second + 1 }

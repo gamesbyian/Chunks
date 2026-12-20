@@ -39,6 +39,33 @@ class TransmissionQueueOrderTest {
     private fun client(wire: Wire) =
         TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", ""), wire)
 
+    @Test fun stalledMinutesAreSeparateFromTheExemptionAndRejectStaleReview(): Unit = runBlocking {
+        fun reading(minutes: Int, on: Boolean = false) = """{"result":"success","arguments":{"download-queue-enabled":true,
+            "download-queue-size":5,"seed-queue-enabled":false,"seed-queue-size":3,
+            "queue-stalled-enabled":$on,"queue-stalled-minutes":$minutes}}"""
+        for (case in listOf("changed", "stale", "switch", "ignored")) {
+            val wire = Wire(reading(30), reading(if (case == "stale") 31 else 30),
+                """{"result":"success","arguments":{}}""", reading(if (case == "ignored") 30 else 47, case == "switch"))
+            val connection = client(wire)
+            val before = requireNotNull(connection.nativeQueue())
+            val editor = ClientQueueEditor(connection, 1, 0)
+            val field = QueueField.STALLED_MINUTES
+            assertTrue(editor.apply(before, field, QueueTarget.Unlimited) is SettingEditOutcome.Refused)
+            val result = editor.apply(before, field, QueueTarget.Minutes(47))
+            val writes = wire.calls.filter { it.getString("method") == "session-set" }
+            if (case == "stale") {
+                assertTrue(result is SettingEditOutcome.ChangedSinceReview)
+                assertTrue(writes.isEmpty())
+            } else {
+                if (case == "changed") assertTrue(result is SettingEditOutcome.Verified)
+                else assertTrue(result is SettingEditOutcome.Pending)
+                val args = writes.single().getJSONObject("arguments")
+                assertEquals(1, args.length())
+                assertEquals(47, args.getInt("queue-stalled-minutes"))
+            }
+        }
+    }
+
     @Test fun stalledExemptionKeepsTheIntervalAndSlotCounts(): Unit = runBlocking {
         fun reading(on: Boolean) = """{"result":"success","arguments":{"download-queue-enabled":true,
             "download-queue-size":5,"seed-queue-enabled":false,"seed-queue-size":3,
