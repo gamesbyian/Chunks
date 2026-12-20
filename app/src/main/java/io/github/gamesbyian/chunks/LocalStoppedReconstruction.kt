@@ -84,8 +84,18 @@ internal object LocalStoppedReconstruction {
         return ExclusiveFsyncJournal.readCompleteLines(File(directory, "$id.log").toPath()) == listOf(confirmation(lines))
     }
 
+    class Interrupted internal constructor(val owner: TorrentIdentity, val token: String, val place: String,
+                                           val witness: String, val verifiedBytes: Long)
+
+    fun checkpoint(root: File, engine: LocalTorrentEngine, reviewed: Interrupted, cancelled: () -> Boolean): Boolean =
+        settle(root, engine, reviewed.owner, reviewed.token, reviewed.place, reviewed, cancelled)
+
     internal fun readyForNextMerge(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity,
-        token: String, place: String, cancelled: () -> Boolean): Boolean {
+        token: String, place: String, cancelled: () -> Boolean): Boolean =
+        settle(root, engine, owner, token, place, null, cancelled)
+
+    private fun settle(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity,
+        token: String, place: String, reviewed: Interrupted?, cancelled: () -> Boolean): Boolean {
         val directory = records(root)
         if (directory.canonicalFile != directory || !directory.isDirectory) return false
         val prior = directory.listFiles()?.takeIf { it.size < 256 } ?: return false
@@ -96,8 +106,10 @@ internal object LocalStoppedReconstruction {
             if (record.target == owner && record.stage == LocalStoppedMergeReceipt.Stage.SWITCH &&
                 !confirmed(root, log.nameWithoutExtension, lines)) Triple(log, lines, record) else null
         }
-        if (unresolved.isEmpty()) return true
+        if (unresolved.isEmpty()) return reviewed == null
         val (log, lines, record) = unresolved.singleOrNull() ?: return false
+        if (reviewed != null && (reviewed.witness != confirmation(lines) ||
+                engine.status(owner.legacyLocator())?.doneBytes != reviewed.verifiedBytes)) return false
         val id = log.nameWithoutExtension
         val expected = destination(root, id)
         val live = engine.swarmSearchPieces(owner, token, place) ?: return false
@@ -116,7 +128,7 @@ internal object LocalStoppedReconstruction {
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
     fun history(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity, token: String,
-                place: String? = null): List<String> {
+                place: String? = null, offer: (Interrupted) -> Unit = {}): List<String> {
         val hash = owner.legacyLocator()
         val folder = records(root)
         if (Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
@@ -126,6 +138,8 @@ internal object LocalStoppedReconstruction {
         require(token.isNotBlank() && before.nativeReviewToken == token && !before.identityUnresolved)
         require(place == null || before.savePath == place)
         require(engine.readVerifiedInfohashes(hash)?.identity == owner)
+        var pending: Interrupted? = null
+        var unresolved = 0
         var unreadable = 0
         val entries = logs.sortedWith(compareByDescending<File> {
             idPattern.matches(it.nameWithoutExtension) && before.savePath == destination(root, it.nameWithoutExtension).path
@@ -150,9 +164,13 @@ internal object LocalStoppedReconstruction {
                 LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Both originals were kept."
                 LocalStoppedMergeReceipt.Stage.SWITCH -> if (confirmed(root, log.nameWithoutExtension, requireNotNull(lines)))
                     "Interrupted switch. A later stopped checkpoint was verified.$remainder"
-                else if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token))
-                    "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
-                else "Folder switch unconfirmed. Recheck the current destination before starting."
+                else {
+                    unresolved++
+                    if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token)) {
+                        pending = Interrupted(owner, token, expected.path, confirmation(lines), before.doneBytes)
+                        "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
+                    } else "Folder switch unconfirmed. Recheck the current destination before starting."
+                }
                 LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."
             }
             val location = if (before.savePath == expected.path) "Current destination." else "Not the current destination."
@@ -160,6 +178,8 @@ internal object LocalStoppedReconstruction {
             "$stage $location ${expected.path}\nReviewed source · ${donor.joinToString(" · ")}"
         }
         require(engine.registrationCurrent(before))
+        if (unreadable == 0 && unresolved == 1 && logs.size < 256 && engine.registrationStillStopped(before))
+            pending?.let(offer)
         if (unreadable == 0) return entries
         return entries + "Local merge history is incomplete. Unreadable records across all transfers: $unreadable. No retry occurred."
     }

@@ -492,7 +492,7 @@ internal fun LocalDetailsOperations(
                 reviewedRegistration.metadataPending == false && reviewedRegistration.started == false) {
                 LocalDetailsDefinitionRecovery(reviewedRegistration, copyOwner)
             }
-            LocalMergeStatus(reviewedRegistration)
+            LocalMergeStatus(reviewedRegistration, if (locked) null else copyOwner)
             LocalCandidateCopyProgress(reviewedRegistration)
             if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)
         }
