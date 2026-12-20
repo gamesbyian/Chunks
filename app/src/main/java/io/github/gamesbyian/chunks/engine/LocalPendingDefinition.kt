@@ -17,6 +17,7 @@ internal class LocalPendingDefinition private constructor(
     val identity: TorrentIdentity, val name: String, val size: Long,
     private val definition: ByteArray, private val witness: ByteArray
 ) {
+    class Target(val key: String, val token: String, val place: String)
     fun bytes() = definition.copyOf()
     fun matches(digest: ByteArray) = digest.contentEquals(witness)
 

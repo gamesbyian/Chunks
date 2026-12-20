@@ -583,6 +583,13 @@ class LocalV2DiskCheckTest {
         assertTrue(receiver.addMagnet(magnet, place) is LocalAddResult.FetchingMetadata)
         assertEquals(LocalCommandOutcome.VERIFIED, receiver.pause(key).outcome)
         val token = requireNotNull(receiver.status(key)).nativeReviewToken
+        val donor = requireNotNull(left.first().job.key.identity.v2)
+        fun candidates(request: LocalPendingDefinition.Target?) =
+            LocalStoppedSwarmReview.layerSources(receiver, null, donor, request) { true }
+        assertTrue(candidates(null).isEmpty())
+        assertTrue(candidates(LocalPendingDefinition.Target(key, "stale", place.path)).isEmpty())
+        assertTrue(candidates(LocalPendingDefinition.Target(key, token, left.first().job.place)).isEmpty())
+        assertEquals(2, candidates(LocalPendingDefinition.Target(key, token, place.path)).size)
         fun pending(selected: List<LocalStoppedSwarmReview.Sample>, current: Boolean = true) =
             LocalStoppedSwarmReview.pendingLayers(receiver, key, token, place.path, incomplete, selected, emptyList()) { current }
         assertNull(pending(all, false))

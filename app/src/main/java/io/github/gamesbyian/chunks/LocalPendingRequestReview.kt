@@ -174,7 +174,8 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
         }, enabled = enabled && copies.size < 32, modifier = touch) {
             Text(if (copies.isEmpty()) "Choose files for missing layers" else "Add matching files")
         }
-        LocalLayerSourcePicker(engine, null, enabled, { finding = it }) { chosen, total, _ ->
+        LocalLayerSourcePicker(engine, null, enabled, { finding = it },
+            LocalPendingDefinition.Target(hash, token, place)) { chosen, total, _ ->
             val extra = if (copies.isEmpty()) "" else " and ${copies.size} selected documents"
             OutlinedButton(enabled = enabled && chosen.size + copies.size <= 32,
                 modifier = touch, onClick = { choose(chosen) }) {

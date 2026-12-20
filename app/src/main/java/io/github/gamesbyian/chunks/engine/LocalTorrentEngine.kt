@@ -3197,7 +3197,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             independentBacking(live, donor = true)
     }
 
-    private fun independentBacking(row: LocalTransferStatus, donor: Boolean): Boolean {
+    /** Read-only layer capture. The one stopped metadata-free job has no
+     * file roster, so exclude its entire folder from this source review. */
+    @Synchronized
+    internal fun independentLayerSource(row: LocalTransferStatus, target: LocalPendingDefinition.Target): Boolean {
+        if (row.infoHash == target.key || !row.stopped || !registrationStillStopped(row) ||
+            stoppedRequestDigest(target.key, target.token, target.place) == null) return false
+        val roots = try {
+            listOf(row.savePath, target.place).map { path ->
+                val root = File(path).toPath().toRealPath()
+                val folder = LocalExclusiveRename.folder(root) ?: return false
+                LocalPayloadCollisionSurvey.aliasKey(root.toString()).trimEnd('/') + "/" to folder
+            }
+        } catch (_: Exception) { return false }
+        if (roots[0].second == roots[1].second || roots[0].first.startsWith(roots[1].first) ||
+            roots[1].first.startsWith(roots[0].first)) return false
+        return independentBacking(row, donor = true, layerTarget = target)
+    }
+
+    private fun independentBacking(row: LocalTransferStatus, donor: Boolean,
+                                   layerTarget: LocalPendingDefinition.Target? = null): Boolean {
         val key = row.infoHash
         if (checkedPayloadReservations.isRebinding(key) ||
             indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
@@ -3206,7 +3225,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), files.map { it.path },
             requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
         return !checkedPayloadReservations.claimedByOthers(key, selected.keys) &&
-            competingBackingProblem(key, selected.keys) == null
+            competingBackingProblem(key, selected.keys, layerTarget) == null
     }
 
     /** Only an independent, full-length copy with the reviewed piece map can become backing. Neither original is a deletion candidate. */
@@ -7266,7 +7285,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return !checkedPayloadReservations.claimedByAnyone(keys) && competingBackingProblem("", keys) == null
     }
 
-    private fun competingBackingProblem(key: String, selected: Set<String>): String? {
+    private fun competingBackingProblem(key: String, selected: Set<String>,
+                                        layerTarget: LocalPendingDefinition.Target? = null): String? {
         if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
         pendingVerifiedBackingProblem(key, selected)?.let { return it }
         // Other registered native jobs could reference the same backing
@@ -7274,6 +7294,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // An unreadable competing inventory is not proof of disjointness.
         for ((otherKey, otherHandle) in synchronized(handles) { handles.toList() }) {
             if (otherKey == key) continue
+            if (layerTarget != null && otherKey == layerTarget.key) {
+                if (handles[otherKey] !== otherHandle ||
+                    stoppedRequestDigest(otherKey, layerTarget.token, layerTarget.place) == null)
+                    return "Pending metadata request changed"
+                continue
+            }
             val otherInfo = try { otherHandle.torrentFile()?.files() } catch (_: Exception) { null }
                 ?: return "Other transfer inventory unavailable"
             if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(otherInfo.numFiles()))
