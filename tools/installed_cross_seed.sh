@@ -51,7 +51,8 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
     echo "Cold native recheck passed for family $family after interrupted dispatch"
   done
   for method in activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart \
-      partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer; do
+      partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer \
+      bothPartialDownloadsStopSeparatelyAndColdHybridServesAllBytes; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#$method"
     raw="$RUNNER_TEMP/chunks-$method-status.txt"
     status=0

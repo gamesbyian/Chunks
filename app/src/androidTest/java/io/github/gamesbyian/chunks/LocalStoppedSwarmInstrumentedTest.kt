@@ -255,12 +255,16 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun runningHybridStopsBeforeReconstructionAndSeedsAfterRestart() =
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true)
 
+    @Test fun bothPartialDownloadsStopSeparatelyAndColdHybridServesAllBytes() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true, startPartial = true)
+
     @Test fun activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer() =
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true, fullSource = true)
 
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
-                            noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false) {
+                            noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
+                            startPartial: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -343,6 +347,26 @@ class LocalStoppedSwarmInstrumentedTest {
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
                         target.key.environment, requireNotNull(started.status))
                     assertEquals(true, running.started)
+                    if (startPartial) {
+                        val leftKey = source.key.identity.legacyLocator()
+                        assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(leftKey).outcome)
+                        val review = requireNotNull(LocalSwarmSourceStop.review(engine, running,
+                            source.key.storedIdentity()) { true })
+                        assertEquals(32768, review.possible)
+                        assertTrue(fence.beginMutation())
+                        assertEquals(LocalSwarmSourceStop.Result.REFUSED,
+                            LocalSwarmSourceStop.stop(engine, running, review) { false })
+                        assertFalse(requireNotNull(engine.status(leftKey)).stopped)
+                        assertEquals(LocalSwarmSourceStop.Result.SAVED,
+                            LocalSwarmSourceStop.stop(engine, running, review) { true })
+                        assertEquals(LocalSwarmSourceStop.Result.REFUSED,
+                            LocalSwarmSourceStop.stop(engine, running, review) { true })
+                        assertFalse(requireNotNull(engine.status(locator)).stopped)
+                        assertArrayEquals(first, a.readBytes())
+                        assertArrayEquals(last, b.readBytes())
+                        readBackPair(engine, source, target)
+                        verifyStopped(source, sourcePieces)
+                    }
                     if (fullSource) {
                         val seedKey = source.key.identity.legacyLocator()
                         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(seedKey).outcome)
