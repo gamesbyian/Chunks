@@ -163,6 +163,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     Text("Manual review through this device · ${shown.sumOf { it.size }} bytes shown. Find receipts to sync files without a saved copy.")
     Text("Files ${start + 1}–${start + shown.size} of ${sources.size}")
     if (start > 0) OutlinedButton({ start -= 5 }, button, enabled = !busy) { Text("Previous files") }
+    val displayedStart = start
+    val displayedAll = all
+    DeliverySelection(shown, !busy) { !busy && active() && displayedStart == start && displayedAll == all }
     val rows = plan
     val checked = results
     shown.forEachIndexed { index, source ->
