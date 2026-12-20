@@ -2,6 +2,12 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import io.github.gamesbyian.chunks.snapshots.addSource
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -26,6 +32,38 @@ class AddHandoffRecreationTest {
 
     private fun show(restoration: StateRestorationTester, owner: LocalAddAttemptOwner) {
         restoration.setContent { ChunksTheme { ChunksApp(owner, RemoteSessionOwner()) } }
+    }
+
+    @Test fun snapshotKeepsTheWholeIdentityWithoutAcquiringTheArchiveGrantOrOverwritingIntake() {
+        for (format in listOf("v2", "hybrid")) {
+            val bytes = requireNotNull(javaClass.getResourceAsStream("/bep52/$format.torrent")).use { it.readBytes() }
+            val original = TorrentMetainfoReader.reviewLocalFile(bytes)
+            val row = SnapshotManifestV1.Bep52Inventory(original.identity, original.name, hasDefinition = true)
+            val hash = requireNotNull(original.v2InfoHash)
+            val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T18:00:00Z",
+                SnapshotManifestV1.Source.LOCAL, emptyList(), listOf(row))
+            val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, mapOf(hash to bytes)))
+            assertThrows(IllegalArgumentException::class.java) { archive.addSource(hash.take(40), row) }
+            assertThrows(IllegalArgumentException::class.java) { archive.addSource(hash, row.copy(originalName = "wrong")) }
+            val (review, copy) = archive.addSource(hash, row)
+            val draft = PendingLocalAdd(review, copy)
+            val owner = LocalAddAttemptOwner()
+            owner.pendingSharedMagnet.value = other
+            assertFalse(owner.stageSnapshotSource(draft))
+            owner.pendingSharedMagnet.value = null
+            owner.sourceDraft.value = magnet
+            assertFalse(owner.stageSnapshotSource(draft))
+            owner.sourceDraft.value = ""
+            assertTrue(owner.stageSnapshotSource(draft))
+            assertFalse(owner.stageSnapshotSource(draft))
+            assertEquals(UniversalAddRouteTarget.Local, owner.addDestination.value)
+            assertEquals(original.routingKey(), owner.routingPersonChoiceFor.value)
+            assertEquals(original.identity, review.identity)
+            assertNull(draft.originalDocument)
+            assertTrue(draft.stillMatchesReviewedSource(bytes))
+            assertSame(draft, owner.reviewedTorrent.value)
+            assertNull(owner.session.attemptedTicket)
+        }
     }
 
     @Test fun anEmptyDraftReceivesTheHandoffOnceAndRecreationNeverReplaysIt() {

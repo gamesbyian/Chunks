@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.PendingLocalAdd
+import io.github.gamesbyian.chunks.rememberGuardedSettingApply
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -74,7 +76,7 @@ internal object SnapshotDocumentReaderV1 {
  * does NOT authorize duplicate-target decisions or any restore.
  */
 @Composable
-internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
+internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -85,6 +87,32 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
     var pageIndex by remember { mutableIntStateOf(0) }
     var savingTorrent by remember { mutableStateOf(false) }
     var saveNotice by remember { mutableStateOf<String?>(null) }
+    val guard = rememberGuardedSettingApply(inspected ?: Unit) { true }
+    val latest = androidx.compose.runtime.rememberUpdatedState(onReview)
+    fun reviewDefinition(source: SnapshotManifestV1.Verified, hash: String,
+                         row: SnapshotManifestV1.Bep52Inventory? = null) {
+        val witness = guard.capture()
+        if (busy || savingTorrent || inspected !== source || !witness.current()) return
+        val selection = Triple(search, pageIndex, recoveryFilter)
+        savingTorrent = true
+        saveNotice = null
+        scope.launch {
+            try {
+                val draft = withContext(Dispatchers.Default) {
+                    val (preview, bytes) = source.addSource(hash, row)
+                    PendingLocalAdd(preview, bytes)
+                }
+                if (inspected !== source || !witness.current() || selection != Triple(search, pageIndex, recoveryFilter))
+                    saveNotice = "The selection changed. Review the definition again."
+                else if (!latest.value(draft))
+                    saveNotice = "Check the current Add draft and any pending requests before opening this definition."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                saveNotice = "Could not verify the original definition again."
+            } finally { savingTorrent = false }
+        }
+    }
     fun shareDefinition(source: SnapshotManifestV1.Verified, hash: String,
                         row: SnapshotManifestV1.Bep52Inventory? = null) {
         if (busy || savingTorrent || inspected !== source) return
@@ -155,7 +183,7 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
             "separately share a verified original .torrent definition for another app to save. " +
             "No transfer is added, started, stopped, deleted or altered.")
         Button(
-            onClick = { choose.launch(arrayOf("*/*")) },
+            onClick = { if (!busy && !savingTorrent) choose.launch(arrayOf("*/*")) },
             enabled = !busy && !savingTorrent,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
         ) { Text(if (busy) "Checking snapshot…" else "Choose .chunksnap file") }
@@ -189,10 +217,11 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
             }
             Text("No payload files are included. A historical completion percentage " +
                 "does not prove bytes exist on a replacement remote client.")
-            Text("Inspection never changes torrent sessions. The optional export saves " +
-                "one raw original .torrent to a separately selected Android document. " +
-                "It can contain private tracker passkeys, so keep exported files private. " +
-                "Automatic restoring to a target engine is not yet available.")
+            if (manual > 0 || items.any { it.recovery == SnapshotManifestV1.Recovery.METAINFO }) {
+                Text("Review in Add opens one original definition on this device. It may contain private tracker passkeys. " +
+                    "Choose a client, folder and Start option there. Adding to a remote client sends it the definition. " +
+                    "Saved settings, aliases, file choices and paths stay in the snapshot.")
+            }
             saveNotice?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
@@ -233,6 +262,7 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                 Text(item.originalName + "\n" + item.infoHashV1 + " · " +
                     item.recovery.wire, style = MaterialTheme.typography.bodySmall)
                 if (item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
+                    SnapshotAddButton(!busy && !savingTorrent) { reviewDefinition(checked, item.infoHashV1) }
                     OutlinedButton(
                         onClick = { shareDefinition(checked, item.infoHashV1) },
                         enabled = !busy && !savingTorrent,
@@ -245,11 +275,13 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                     appendLine(row.originalName)
                     row.identity.v1?.let { appendLine("v1 $it") }
                     appendLine("v2 ${row.identity.v2}")
-                    append(if (row.hasDefinition) "Verified definition. Open it in Local Add for a new review."
+                    append(if (row.hasDefinition) "Verified definition available for Add."
                         else "Inventory only. No definition or restore permission.")
                 }, style = MaterialTheme.typography.bodySmall)
                 row.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
                 row.displayAlias?.let { Text("Saved display alias · $it") }
+                if (row.hasDefinition)
+                    SnapshotAddButton(!busy && !savingTorrent) { reviewDefinition(checked, requireNotNull(row.identity.v2), row) }
                 if (row.hasDefinition) OutlinedButton(
                     onClick = { shareDefinition(checked, requireNotNull(row.identity.v2), row) },
                     enabled = !busy && !savingTorrent,
@@ -280,4 +312,10 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+@Composable
+private fun SnapshotAddButton(enabled: Boolean, review: () -> Unit) {
+    OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        onClick = review) { Text("Review in Add") }
 }

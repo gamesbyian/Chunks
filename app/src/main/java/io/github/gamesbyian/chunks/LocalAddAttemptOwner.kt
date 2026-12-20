@@ -49,6 +49,20 @@ internal class LocalAddAttemptOwner : ViewModel() {
     var incomingDelivery by mutableStateOf<ExternalIntakeDelivery?>(null)
         private set
 
+    /** An archive entry carries no grant to archive or delete the containing snapshot. */
+    fun stageSnapshotSource(source: PendingLocalAdd): Boolean {
+        if (source.originalDocument != null || source.watchedOrigin != null || source.proposedFiles != null ||
+            incomingDelivery != null || pendingSharedDocument.value != null || readingSharedDocument.value != null ||
+            pendingSharedMagnet.value != null || handoff.staged != null || remoteHandoff != null ||
+            sourceDraft.value.isNotBlank() || reviewedTorrent.value != null || aliasDraft.value.isNotBlank() ||
+            protocolAttempt.profileId != null || session.attemptedTicket != null ||
+            session.originalDocument.deleting || session.originalDocument.deletion != null) return false
+        adoptSharedDocument(source, forAuthenticatedRemote = false)
+        routingPersonChoiceFor.value = source.preview.routingKey()
+        addDestination.value = UniversalAddRouteTarget.Local
+        return true
+    }
+
     fun offerAdd(candidate: ExternalAddSource?) {
         if (candidate == null) return
         // Until a consumer claims this exact event, this slot is its only
@@ -139,3 +153,6 @@ internal class LocalAddAttemptOwner : ViewModel() {
             pendingSharedDocument.value != null ||
             readingSharedDocument.value != null || reviewedTorrent.value?.originalDocument != null
 }
+
+internal fun io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview.routingKey(): String? =
+    v2InfoHash?.let { "$infoHashV1/$it" } ?: infoHashV1
