@@ -195,6 +195,8 @@ if [[ "$scope" == browser-sharing ]]; then
 fi
 if [[ "$scope" == local-layout ]]; then
     cases=('InstalledLocalFileReattachTest#confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen'
+           'InstalledLocalFileRenameTest#confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen'
+           'InstalledLocalFileRenameTest#renameSmallestFileAfterPagingAndPathSearchRetainsAllLargerSiblings'
            'InstalledLocalFileReattachTest#pureV2ReattachmentRequiresMerkleProofAndColdReadback'
            'InstalledLocalFileReattachTest#hybridReattachmentRequiresBothHashesAndColdReadback'
            'InstalledLocalFileReattachTest#v1SharedBoundaryReattachesBothEqualLengthFilesInReversePickerOrder'
