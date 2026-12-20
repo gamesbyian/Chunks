@@ -137,7 +137,7 @@ private fun ScopedSelectedFileSearch(
             if (!filters.valid) Text("Enter an extension without a dot and a valid range of whole bytes.",
                 color = MaterialTheme.colorScheme.error)
             if (targets.any { it.requiresDefinition && it.read != null && (filters.owner == null || it.key == filters.owner) }) {
-                Text("Stopped qBittorrent 5.1.0 and 5.3.1 v2 and hybrid jobs need two private .torrent reads to confirm the files. Chunks does not save the definitions. Other jobs can be searched separately.")
+                Text("For v2 and hybrid jobs, paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0 and 5.3.1 need two private .torrent reads to confirm the files. Chunks does not save the definitions. Other jobs can be searched separately.")
                 OutlinedButton(onClick = {
                     includeDefinitions = !includeDefinitions
                     result = null

@@ -3054,13 +3054,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Read-only offer for the exact stopped registration, including a magnet after metadata. */
-    internal fun foreignPartialOffer(infoHash: String): ForeignPartialAddPlan.Offer? = try {
+    internal fun foreignPartialOffer(infoHash: String, suffix: String? = null): ForeignPartialAddPlan.Offer? = try {
         val key = normal(infoHash)
         val (layout, owner) = synchronized(this) {
             (stoppedJobLayout(key) ?: return null) to (partialOwner(key) ?: return null)
         }
         val (folder, paths) = layout
-        ForeignPartialAddPlan.offerForPaths(paths, folder)?.let { offer ->
+        ForeignPartialAddPlan.offerForPaths(paths, folder, suffix)?.let { offer ->
             synchronized(this) {
                 if (partialOwner(key) != owner || stoppedJobLayout(key) != layout) null
                 else offer.copy(registration = owner, restriction = partialPlaceProblem(folder, offer, key))

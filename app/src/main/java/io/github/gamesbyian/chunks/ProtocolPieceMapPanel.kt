@@ -67,9 +67,9 @@ private fun ReportedDefinitionControls(
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     ownerCurrent: () -> Boolean
 ) {
-    Text("For stopped transfers on qBittorrent 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
+    Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
         "The private definition is read for this check and is not saved.")
-    Text("Reviewing a tracker-free copy reads two private definitions and file lists from qBittorrent 5.1.0 and 5.3.1. " +
+    Text("Reviewing a tracker-free copy reads two private definitions and file lists from those builds. " +
         "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
     VerifiedV2ShareReview(registration, ownerCurrent) {
         val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
@@ -95,7 +95,7 @@ internal fun ProtocolPieceMapPanel(
     generation: String, ownerCurrent: () -> Boolean
 ) {
     val source = when {
-        client is QBittorrentClient && sessionVersion in QBittorrentClient.v1PieceMapVersions -> PieceSource.QBITTORRENT
+        client is QBittorrentClient && sessionVersion in QBittorrentClient.reportVersions -> PieceSource.QBITTORRENT
         client is TransmissionClient && sessionVersion in TransmissionClient.pieceMapVersions -> PieceSource.TRANSMISSION
         client is DelugeClient && sessionVersion in DelugePieceStates.versions -> PieceSource.DELUGE
         else -> return

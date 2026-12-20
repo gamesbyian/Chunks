@@ -108,15 +108,26 @@ class InstalledLocalFileRenameTest {
         exerciseRename(context, downloads)
     }
 
-    private fun exerciseRename(context: Context, root: File) {
+    @Test fun renameSmallestFileAfterPagingAndPathSearchRetainsAllLargerSiblings() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        exerciseRename(context, context.filesDir, paged = true)
+    }
+
+    private fun exerciseRename(context: Context, root: File, paged: Boolean = false) {
         val place = Files.createTempDirectory(root.toPath(), "rename-place-").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "rename-state-").toFile()
-        val bytes = Random(78).nextBytes(150_001)
-        val declared = File(place, "Show.S01E03.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
-        val renamed = File(place, "Show - S01E03 - Third.720p.x264-GRP.mkv")
-        val occupant = File(place, "occupied.mkv").apply { writeBytes(ByteArray(5) { 4 }) }
-        val definition = TorrentBuilder().path(declared).pieceSize(16 * 1024)
+        val bytes = Random(78).nextBytes(if (paged) 4096 else 150_001)
+        val directory = if (paged) File(place, "season").apply { check(mkdir()) } else place
+        val siblings = if (!paged) emptyMap() else (1..50).associate { index ->
+            val data = Random(index).nextBytes(8192)
+            File(directory, "other-$index.bin").apply { writeBytes(data) } to data
+        }
+        val declared = File(directory, "Show.S01E03.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
+        val renamed = File(directory, "Show - S01E03 - Third.720p.x264-GRP.mkv")
+        val definition = TorrentBuilder().path(if (paged) directory else declared).pieceSize(16 * 1024)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val occupant = File(directory, "occupied.mkv").apply { writeBytes(ByteArray(5) { 4 }) }
+        val paths = (siblings.keys + renamed).map { it.relativeTo(place).path }.sorted()
         fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
             stateDirectory = state,
             fileRenameRoots = { LocalDownloadPlaces.fileRenameRoots(context) })).also { it.start() }
@@ -146,6 +157,14 @@ class InstalledLocalFileRenameTest {
                 // The screen's next confirmed list observation releases the readback latch.
                 readback.accept(device, hash)
                 rule.onNodeWithTag("local.fileRename.begin").performClick()
+                if (paged) {
+                    rule.waitUntil(20_000) { rule.onAllNodesWithTag("local.fileRename.next").fetchSemanticsNodes().isNotEmpty() }
+                    if (name == occupant.name) rule.onNodeWithTag("local.fileRename.next").performClick()
+                    else {
+                        rule.onNodeWithTag("local.fileRename.search").performTextReplacement("SEASON/show.s01")
+                        rule.onNodeWithTag("local.fileRename.find").performClick()
+                    }
+                }
                 rule.waitUntil(20_000) { rule.onAllNodesWithTag("local.fileRename.name").fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithTag("local.fileRename.name").performTextReplacement(name)
                 rule.onNodeWithTag("local.fileRename.review").performClick()
@@ -168,7 +187,7 @@ class InstalledLocalFileRenameTest {
             assertFalse(declared.exists())
             assertEquals("the same file, renamed in place", inode, identity(renamed))
             assertArrayEquals(bytes, renamed.readBytes())
-            assertEquals(listOf(renamed.name), device.files(hash)?.map { it.path })
+            assertEquals(paths, device.files(hash)?.map { it.path }?.sorted())
             assertEquals(1_000_000, device.status(hash)?.progressPpm)
             assertTrue(device.status(hash)!!.stopped)
             readback.accept(device, hash)
@@ -177,11 +196,12 @@ class InstalledLocalFileRenameTest {
             first = null
             val reopened = engine().also { second = it }
             assertTrue(reopened.restoreProblems.toString(), reopened.restoreProblems.isEmpty())
-            assertEquals(listOf(renamed.name), reopened.files(hash)?.map { it.path })
+            assertEquals(paths, reopened.files(hash)?.map { it.path }?.sorted())
             assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
             seeding(reopened, hash)
             assertArrayEquals(bytes, renamed.readBytes())
-            assertEquals(setOf(renamed.name, occupant.name), place.list()!!.toSet())
+            assertEquals(setOf(renamed.name, occupant.name) + siblings.keys.map { it.name }, directory.list()!!.toSet())
+            siblings.forEach { (file, data) -> assertArrayEquals(data, file.readBytes()) }
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
