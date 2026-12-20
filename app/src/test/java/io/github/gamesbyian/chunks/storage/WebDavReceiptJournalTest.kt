@@ -98,11 +98,21 @@ class WebDavReceiptJournalTest {
         })
         assertEquals(listOf("clip-1.bin"), reads)
         assertEquals(listOf(true, false, false, false, false), checked.map { it.matched })
+        val summary = io.github.gamesbyian.chunks.folderReviewSummary(page, checked)
+        assertTrue(summary.contains("1 of 5 matched"))
+        assertTrue(summary.contains("Byte conflicts · 1 · Unable to verify · 0 · Skipped · 3"))
+        val changed = requireNotNull(checker.compare(page, { true }, { digest }) {
+            if (it.name == "clip-1.bin") Readback.DIGEST else Readback.VERSION
+        })
+        assertEquals(DeliveryFolderCheck.Status.CONFLICT, changed[0].status)
+        assertEquals(DeliveryFolderCheck.Status.UNVERIFIED, changed[1].status)
         val refused = requireNotNull(checker.compare(page, { true }, { digest }) {
             reads += it.name
             Readback.DENIED
         })
         assertEquals(Readback.NOT_CHECKED.description, refused[1].message)
+        assertTrue(io.github.gamesbyian.chunks.folderReviewSummary(page, refused)
+            .contains("Byte conflicts · 0 · Unable to verify · 1 · Skipped · 4"))
         assertEquals(2, reads.size)
         assertNull(checker.compare(page, { false }, { error("Local") }) { error("Remote") })
         assertNull(DeliveryFolderCheck(journal, "d".repeat(64)).compare(page, { true }, { error("Local") }) { error("Remote") })

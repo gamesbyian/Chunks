@@ -116,6 +116,7 @@ internal object SettingsRegistry {
     val dscp = tuning("peer.dscp", "Peer DSCP", "peer_dscp", SettingControl.TEXT)
     val dhtBytes = tuning("peer.dhtBytes", "DHT upload limit (bytes/s)", "dht_upload_rate_limit", SettingControl.TEXT)
     val countOverhead = tuning("peer.countOverhead", "Include estimated TCP/IP overhead", "rate_limit_ip_overhead", SettingControl.SWITCH)
+    val limitLan = tuning("peer.limitLan", "Apply global limits to LAN peers", "peer_class_filter", SettingControl.SWITCH)
     val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
         "max_paused_peerlist_size", SettingControl.TEXT)
 
@@ -125,7 +126,7 @@ internal object SettingsRegistry {
         incomingRequests, outgoingRequests, pieceSeconds, requestSeconds,
         handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds,
         minimumKiB, maximumKiB, bufferFactor, reconnectSeconds, failureLimit,
-        portFirst, portLast, dscp, dhtBytes, countOverhead)
+        portFirst, portLast, dscp, dhtBytes, countOverhead, limitLan)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",

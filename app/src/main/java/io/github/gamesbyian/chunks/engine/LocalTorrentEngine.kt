@@ -606,7 +606,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             params.set_posix_disk_io_constructor()
             val review = org.libtorrent4j.swig.session(params)
             try {
-                if (config.rateLimitLocalPeers) {
+                if (config.rateLimitLocalPeers || config.peerTuning.limitLan) {
                     val peerClasses = native.get_peer_class_filter()
                     try { review.set_peer_class_filter(peerClasses) } finally { peerClasses.delete() }
                 }
@@ -1458,15 +1458,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         nativeStopping = false
         session.start(params)
         alertLoopGuardInstallation = alertLoopShutdownGuard.install(session)
-        if (config.rateLimitLocalPeers) {
-            // Every address in the global peer class only, dropping the exempt local class.
-            val filter = ip_filter()
-            val none = error_code()
-            filter.add_rule(address.from_string("0.0.0.0", none), address.from_string("255.255.255.255", none), 1)
-            filter.add_rule(address.from_string("::", none),
-                address.from_string("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", none), 1)
-            session.swig().set_peer_class_filter(filter)
-        }
+        val limitLan = config.rateLimitLocalPeers || effectivePeers.limitLan
+        if (limitLan) LocalPeerClasses.installGlobal { session.swig().set_peer_class_filter(it) }
         started = true
         sessionStatistics = LocalSessionStatistics()
         config.requiredRoute?.let { wanted ->
@@ -1483,7 +1476,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
-        check(peerTuning() == effectivePeers) { "Peer tuning could not be verified" }
+        check(peerTuning() == effectivePeers.copy(limitLan = limitLan)) { "Peer tuning could not be verified" }
         check(queuePolicy() == config.queuePolicy) { "Queue policy could not be verified" }
         if (store != null) {
             // Only this newly started native session can complete a stranded
@@ -3225,6 +3218,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
         return !checkedPayloadReservations.claimedByOthers(key, selected.keys) &&
             competingBackingProblem(key, selected.keys, layerTarget) == null
+    }
+
+    /** No registration, including the reviewed one, may already claim this new name. */
+    @Synchronized
+    internal fun availableMemberCopy(root: File, path: String): Boolean {
+        if (fileRenamePlaceProblem(root.path) != null || !LocalExclusiveRename.absent(File(root, path).toPath()))
+            return false
+        val keys = LocalPayloadCollisionSurvey.ownershipKeys(root, listOf(path)) ?: return false
+        return !checkedPayloadReservations.claimedByOthers("", keys) && competingBackingProblem("", keys) == null
     }
 
     /** Only an independent, full-length copy with the reviewed piece map can become backing. Neither original is a deletion candidate. */
@@ -7460,8 +7462,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     @Synchronized
-    internal fun peerTuning(): LocalPeerTuning? =
-        if (started) session.settings()?.let(LocalPeerTuning::read) else null
+    internal fun peerTuning(): LocalPeerTuning? {
+        if (!started) return null
+        val settings = session.settings()?.let(LocalPeerTuning::read) ?: return null
+        val filter = session.swig().get_peer_class_filter()
+        val global = try { LocalPeerClasses.globalForLan(filter) } finally { filter.delete() }
+        return settings.copy(limitLan = global ?: return null)
+    }
 
     @Synchronized
     internal fun queuePolicy(): LocalQueuePolicy? =

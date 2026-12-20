@@ -45,7 +45,8 @@ internal data class PeerTuningDraft(
     val portLast: String,
     val dscp: String,
     val dhtBytes: String,
-    val countOverhead: Boolean
+    val countOverhead: Boolean,
+    val limitLan: Boolean
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
@@ -62,7 +63,7 @@ internal data class PeerTuningDraft(
         policy.minimumKiB.toString(),
         policy.maximumKiB.toString(),
         policy.bufferFactor.toString(), policy.reconnectSeconds.toString(), policy.failureLimit.toString(),
-        policy.portFirst.toString(), policy.portLast.toString(), policy.dscp.toString(), policy.dhtBytes.toString(), policy.countOverhead)
+        policy.portFirst.toString(), policy.portLast.toString(), policy.dscp.toString(), policy.dhtBytes.toString(), policy.countOverhead, policy.limitLan)
 
     fun target(): LocalPeerTuning? {
         val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
@@ -91,7 +92,7 @@ internal data class PeerTuningDraft(
             reconnectSeconds.validNativeNumber(LocalPeerTuning.reconnectRange) ?: return null,
             failureLimit.validNativeNumber(LocalPeerTuning.failureRange) ?: return null,
             first, last, dscp.validNativeNumber(LocalPeerTuning.dscpRange) ?: return null,
-            dhtBytes.validNativeNumber(LocalPeerTuning.dhtRange) ?: return null, countOverhead)
+            dhtBytes.validNativeNumber(LocalPeerTuning.dhtRange) ?: return null, countOverhead, limitLan)
     }
 }
 
@@ -118,7 +119,8 @@ private fun LocalPeerTuning.description() =
         " · Peer reconnect delay $reconnectSeconds s · Failure limit $failureLimit" +
         (if (portFirst == 0) " · Automatic outgoing ports" else " · Outgoing TCP $portFirst–$portLast") +
         " · DSCP $dscp · DHT $dhtBytes bytes/s" +
-        (if (countOverhead) " · Count TCP/IP overhead" else " · Exclude TCP/IP overhead")
+        (if (countOverhead) " · Count TCP/IP overhead" else " · Exclude TCP/IP overhead") +
+        (if (limitLan) " · Global limits for LAN peers" else " · Default LAN exemptions")
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -316,6 +318,10 @@ private fun PeerTrafficOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (
     Text("The DHT limit controls average outgoing discovery traffic. Excess requests can be dropped. Changing this leaves discovery permissions unchanged.")
     NativeSettingNumber(SettingsRegistry.dhtBytes.label, draft.dhtBytes, LocalPeerTuning.dhtRange, enabled) {
         edit(draft.copy(dhtBytes = it))
+    }
+    Text("By default, private network and loopback peers can bypass speed and upload slot limits. Applying global limits also removes their extra connection allowance. This leaves peer discovery and blocked addresses unchanged.")
+    OutlinedButton({ edit(draft.copy(limitLan = !draft.limitLan)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {
+        Text(SettingsRegistry.limitLan.label + if (draft.limitLan) " · On" else " · Off")
     }
     Text("Counting estimated TCP/IP overhead leaves less room for payload under a speed limit.")
     OutlinedButton({ edit(draft.copy(countOverhead = !draft.countOverhead)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {

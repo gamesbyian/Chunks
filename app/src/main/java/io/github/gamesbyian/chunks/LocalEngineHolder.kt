@@ -151,7 +151,8 @@ internal object LocalEngineHolder {
             getInt("peer-portLast", defaults.portLast),
             getInt("peer-dscp", defaults.dscp),
             getInt("peer-dhtBytes", defaults.dhtBytes),
-            getBoolean("peer-countOverhead", defaults.countOverhead))
+            getBoolean("peer-countOverhead", defaults.countOverhead),
+            getBoolean("peer-limitLan", defaults.limitLan))
     }
 
     @Synchronized
@@ -193,7 +194,8 @@ internal object LocalEngineHolder {
             .putInt("peer-portLast", value.portLast)
             .putInt("peer-dscp", value.dscp)
             .putInt("peer-dhtBytes", value.dhtBytes)
-            .putBoolean("peer-countOverhead", value.countOverhead).commit()
+            .putBoolean("peer-countOverhead", value.countOverhead)
+            .putBoolean("peer-limitLan", value.limitLan).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

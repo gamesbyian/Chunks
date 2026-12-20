@@ -84,6 +84,26 @@ internal object LocalSftpDelivery {
         }.takeIf { sameReview() }
     }
 
+    /** Confirm only the reviewed final name. A missing or changed file never falls back to resume. */
+    @Synchronized
+    fun confirmFinal(context: Context, review: Review, password: String, current: () -> Boolean): Boolean {
+        val prior = review.prior ?: return false
+        val stages = review.attempts ?: return false
+        if (review.blocked || prior.id != review.id) return false
+        val source = review.source
+        val receipts = journal(context)
+        val place = scope(review.destination)
+        fun unchanged() = current() && receipts.findPending(source.scope, place) == prior &&
+            attempts(context, prior) == stages && current()
+        if (!unchanged()) return false
+        val payload = LocalWebDavDelivery.read(source, current) ?: return false
+        if (payload.sha256 != prior.digest || !unchanged()) return false
+        val verified = review.destination.readBack(password, prior.id, payload.captured) {
+            current() && LocalWebDavDelivery.matches(source) && current()
+        }
+        return verified && unchanged() && LocalWebDavDelivery.matches(source) && current() && receipts.confirm(prior)
+    }
+
     @Synchronized
     fun send(context: Context, review: Review, password: String, current: () -> Boolean): Boolean {
         val source = review.source

@@ -71,6 +71,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    var finalSeen by remember(selected) { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
     fun current() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -165,7 +166,10 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                     }
                                     if (current()) status = when {
                                         progress == null -> "Review changed. Reopen to check the pending delivery."
-                                        progress.published -> "Final file matches. The receipt is still pending. Check again to confirm delivery."
+                                        progress.published -> {
+                                            finalSeen = true
+                                            "Final file matches. Enter the password again to confirm without uploading."
+                                        }
                                         else -> "Partial file matches · ${progress.matched} of ${review.source.size} bytes. No upload."
                                     }
                                 } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -177,7 +181,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                         }
                     }) { Text("Check progress without uploading") }
                 }
-                OutlinedButton(enabled = !busy && password.length in 1..512, onClick = {
+                fun submit(finalOnly: Boolean) {
                     if (!busy && !finished) {
                         busy = true
                         val credential = password
@@ -188,19 +192,34 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                 val ok = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
                                     fun active() = job.isActive && current() && engine() === review.source.engine
-                                    if (record == null) LocalSftpDelivery.send(context, review, credential, ::active)
+                                    if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
+                                    else if (record == null) LocalSftpDelivery.send(context, review, credential, ::active)
                                     else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
                                 status = if (ok && current()) "Verified destination bytes · ${record?.name ?: review.name}"
+                                    else if (finalOnly) "Final copy unverified. No upload. Reopen to review the receipt."
                                     else if (record != null) "Could not verify the saved copy. No files changed."
                                     else "Delivery unverified. Reopen to check the saved copy."
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
                             } catch (_: Exception) {
-                                status = if (record != null) "Could not verify the saved copy. Check access and the destination file."
+                                status = if (finalOnly) "Final copy unverified. No upload. Reopen to review the receipt."
+                                    else if (record != null) "Could not verify the saved copy. Check access and the destination file."
                                     else "Delivery unverified. Check access and storage, then reopen to review any pending copy."
                             } finally { finished = true; busy = false }
                         }
                     }
-                }) { Text(if (record != null) "Check saved copy only" else if (review.prior == null) "Send new copy" else if (review.attempts?.size == SftpDelivery.MAX_ATTEMPTS) "Check final copy only" else "Check and resume") }
+                }
+                val ready = !busy && password.length in 1..512
+                val pending = record == null && review.prior != null
+                if (pending) {
+                    OutlinedButton(enabled = ready, onClick = { submit(true) }) { Text("Confirm final copy only") }
+                }
+                if (!pending || (!finalSeen && review.attempts.orEmpty().size < SftpDelivery.MAX_ATTEMPTS)) {
+                    OutlinedButton(enabled = ready, onClick = { submit(false) }) {
+                        Text(if (record != null) "Check saved copy only" else if (pending) "Check and resume" else "Send new copy")
+                    }
+                }
             }
             if (!finished && review != null && earlier == null && record == null) {
                 OutlinedButton(enabled = !busy, onClick = {

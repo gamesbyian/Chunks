@@ -924,6 +924,19 @@ class LocalDonorGroupTest {
         }
     }
 
+    @Test fun stoppedHybridRecoversOneMemberWithoutChangingOriginalOrSiblings() = memberRecovery(true)
+    @Test fun stoppedV1RecoversOneMemberWithoutChangingOriginalOrSiblings() = memberRecovery(false)
+
+    @Test fun stoppedPureV2RecoversOneMemberAndSeedsAfterColdReopen() {
+        DesktopLibtorrent.ensureLoaded()
+        StoppedMemberFixture.run(temp, 2)
+    }
+
+    private fun memberRecovery(hybrid: Boolean) {
+        DesktopLibtorrent.ensureLoaded()
+        StoppedMemberFixture.run(temp, if (hybrid) 3 else 1)
+    }
+
     @Test fun smallMemberOfLargeSourceCanReconstructWithoutReadingItsSibling() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("seed")

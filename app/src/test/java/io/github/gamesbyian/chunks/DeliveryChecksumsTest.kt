@@ -11,7 +11,7 @@ class DeliveryChecksumsTest {
     @Test fun mappedAndWebDavChecksAgreeByExactLocalPathsDespiteGeneratedObjectNames() {
         val receipts = listOf(row, row.copy(source = "other", name = "copy-2.bin", digest = "b".repeat(64)))
         val plan = receipts.map { DeliveryFolderCheck.Plan(DeliveryFolderCheck.Member(it.source, it.size), it, null) }
-        val checked = List(2) { DeliveryFolderCheck.Result("Match", true) }
+        val checked = List(2) { DeliveryFolderCheck.Result("Match", DeliveryFolderCheck.Status.MATCH) }
         val paths = mapOf("other" to "Winter/雪.txt", "source" to "Winter/first file.txt")
         val local = requireNotNull(checkedLocalPaths(plan, checked, paths))
         val copied = requireNotNull(PayloadChecksums.export(local))
@@ -33,7 +33,7 @@ class DeliveryChecksumsTest {
             val saved = row.copy(source = "source$it", name = "file$it")
             DeliveryFolderCheck.Plan(DeliveryFolderCheck.Member(saved.source, saved.size), saved, null)
         }
-        val ok = List(32) { DeliveryFolderCheck.Result("Verified", true) }
+        val ok = List(32) { DeliveryFolderCheck.Result("Verified", DeliveryFolderCheck.Status.MATCH) }
         assertEquals(plan.map { it.receipt }, matchedFolderReceipts(plan, ok))
         val longRows = requireNotNull(matchedFolderReceipts(plan, ok)).map { it.copy(name = "x".repeat(120) + it.name) }
         val text = longRows.reversed().joinToString("\r\n") { "${it.digest}  ${it.name}" }

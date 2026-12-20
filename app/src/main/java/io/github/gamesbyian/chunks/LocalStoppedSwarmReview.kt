@@ -62,14 +62,15 @@ internal object LocalStoppedSwarmReview {
      * contain every earlier verified piece and leave some checked donor work outstanding. */
     class StopEvidence(
         private val source: Sample, private val destination: UnifiedTransferKey, private val registration: String,
-        private val before: List<Boolean>, pieces: java.util.BitSet
+        private val before: List<Boolean>, pieces: java.util.BitSet,
+        val member: LocalTransferFile? = null, private val offset: Int = 0
     ) {
         private val checked = pieces.clone() as java.util.BitSet
 
         // The exact same native snapshot must have supplied all these proofs.
         // Never combine results of separate searches even for identical bitmaps.
         fun covers(plan: StoppedPieceComparison, proofs: List<StopEvidence>): Boolean {
-            if (proofs.any { it.before !== before || it.destination != destination || it.registration != registration }) return false
+            if (proofs.any { it.member != member || it.offset != offset || it.before !== before || it.destination != destination || it.registration != registration }) return false
             val coverage = plan.coverage(before, proofs.map { it.checked }, null) ?: return false
             return coverage.matched == coverage.missing && coverage.missing > 0
         }
@@ -78,7 +79,10 @@ internal object LocalStoppedSwarmReview {
             if (row.nativeReviewToken != registration || source.job != job ||
                 UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
                 !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
-            val after = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
+            val all = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
+            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size ||
+                all.indices.any { it !in offset until offset + before.size && !all[it] }) return false
+            val after = all.subList(offset, offset + before.size)
             return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
         }
     }
@@ -116,6 +120,14 @@ internal object LocalStoppedSwarmReview {
         val members = StoppedPieceComparison.donors(bytes, key.identity, inventory.files,
             metadataOnly = true, destination = true) ?: return null
         return members.keys.toList().takeIf { it.isNotEmpty() && current() && engine.registrationCurrent(row) }
+    }
+
+    fun memberTarget(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
+                     file: LocalTransferFile): Job? {
+        val row = engine.status(expected.key.identity.legacyLocator()) ?: return null
+        if (!row.stopped || !file.belongsTo(expected) || !expected.matchesLocalLifecycle(row) ||
+            engine.fileRenamePlaceProblem(row.savePath) != null) return null
+        return candidate(row, false, StoppedPieceComparison.SEARCH_LIMIT)?.copy(member = file)
     }
 
     /** Metadata search never creates a destination Job or reconstruction approval. */
@@ -262,8 +274,8 @@ internal object LocalStoppedSwarmReview {
                     bits.and(it)
                     bits.cardinality()
                 }
-                val evidence = if (running && member == null && bytes > 0) {
-                    samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job)) }
+                val evidence = if (running && bytes > 0) {
+                    samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job), member, destination.firstNativePiece) }
                 } else null
                 Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence)
             }
@@ -304,7 +316,7 @@ internal object LocalStoppedSwarmReview {
                 }
         } else {
             // Resolve across the full roster before bounding work. Never fall back to scanning other jobs.
-            val only = sourceAtLimit(engine, sourceHash, limit, allowSeed = member == null) ?: return null
+            val only = sourceAtLimit(engine, sourceHash, limit, allowSeed = true) ?: return null
             if (only.key == key) return null
             listOf(only)
         }
@@ -468,7 +480,15 @@ internal object LocalStoppedSwarmReview {
         } else {
             if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != expected.size)
                 return null
-            memberPlans(engine, definition, expected, inventory.files)?.get(member)
+            if (destination) {
+                // Only an independently bounded, incomplete member with a fully
+                // verified sibling roster may enter the separate layout commit.
+                if (inventory.files.any { it != member && it.doneBytes != it.sizeBytes } ||
+                    engine.declaredRelinkRoster(member.registration ?: return null, inventory.files) != inventory.files)
+                    return null
+                StoppedPieceComparison.donors(definition, key.identity, inventory.files,
+                    metadataOnly = true, destination = true)?.get(member)
+            } else memberPlans(engine, definition, expected, inventory.files)?.get(member)
         } ?: return null
         // Only the donor may use a confirmed mapping. Staged destinations retain their declared path.
         if (member == null && file.path != plan.name &&
@@ -718,7 +738,7 @@ internal object LocalStoppedSwarmReview {
         progress: (Long) -> Unit, accept: (Review, List<ByteArray>, ByteArray) -> T?
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        if (target.complete || target.member != null || sources.size !in 1..MAX_BYTE_CHECKS ||
+        if (target.complete || target.readSize !in 1L..StoppedPieceComparison.LIMIT.toLong() || sources.size !in 1..MAX_BYTE_CHECKS ||
             !distinctFiles(sources) || sources.any { it.key == target.key } ||
             sources.sumOf { it.readSize } > StoppedPieceComparison.LIMIT || cancelled()) return null
         return try {

@@ -265,14 +265,46 @@ class InstalledSftpDeliveryTest {
             ui.setContent {
                 LocalSftpEntry(transfer, { engine }, true, TransferPrivacyPolicyStore.revision)
             }
-            fun chooseFile() {
+            fun chooseFile(folder: String = "delivery") {
                 ui.onNodeWithText("Deliver to SFTP…").performClick()
-                type("address", "sftp://127.0.0.1:42224/delivery")
+                type("address", "sftp://127.0.0.1:42224/$folder")
                 type("user", "fixture")
                 type("pin", pin)
                 tap("Choose completed file")
                 tap("fixture.bin")
             }
+            // Seed a pending acknowledgement for the independently prepared final file.
+            val published = SftpDelivery("sftp://127.0.0.1:42224/published", "fixture", pin)
+            val finalId = "b".repeat(32)
+            val intent = LocalWebDavReceiptJournal.Intent(recovery.source.scope, sha256(published.identity().toByteArray()),
+                "copy-$finalId.bin", bytes.size.toLong(), sha256(bytes))
+            checkNotNull(journal.tryBegin(finalId, intent)).use {
+                it.append(org.json.JSONObject().put("etag", requireNotNull(recovery.prior).etag).toString())
+            }
+            val held = LocalSftpDelivery.review(context, source(), published)
+            assertFalse(LocalSftpDelivery.confirmFinal(context, held, password) { false })
+            chooseFile("published")
+            type("password", password)
+            tap("Check progress without uploading")
+            waitText("Final file matches. Enter the password again to confirm without uploading.")
+            ui.onNodeWithText("Check and resume").assertDoesNotExist()
+            ui.onNodeWithText("Confirm final copy only").assertIsNotEnabled()
+            type("password", password)
+            tap("Confirm final copy only")
+            waitText("Verified destination bytes · copy-$finalId.bin")
+            ui.onNodeWithText("Close").performClick()
+            ui.waitForIdle()
+            assertEquals(finalId, LocalSftpDelivery.history(context, held).single().id)
+            assertFalse(LocalSftpDelivery.confirmFinal(context, held, password) { true })
+
+            chooseFile()
+            type("password", password)
+            tap("Confirm final copy only")
+            waitText("Final copy unverified. No upload. Reopen to review the receipt.")
+            ui.onNodeWithText("Close").performClick()
+            ui.waitForIdle()
+            assertEquals(recovery.prior, journal.findPending(recovery.source.scope, place))
+            assertEquals(recovery.attempts, LocalSftpDelivery.attempts(context, requireNotNull(recovery.prior)))
             chooseFile()
             ui.onNodeWithText("Check and resume").assertIsNotEnabled()
             type("password", password)

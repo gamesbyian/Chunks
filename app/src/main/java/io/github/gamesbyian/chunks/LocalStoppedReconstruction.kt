@@ -232,6 +232,7 @@ internal object LocalStoppedReconstruction {
             cancelled: () -> Boolean, switching: () -> Unit = {}, progress: (Long) -> Unit): Result {
         val source = review.a.job
         val target = review.b.job
+        if (target.member != null) return blocked(REFUSED)
         val hash = target.key.identity.legacyLocator()
         val receipt = target.key.identity.receiptKey()
         val folder = destination(root, id)
