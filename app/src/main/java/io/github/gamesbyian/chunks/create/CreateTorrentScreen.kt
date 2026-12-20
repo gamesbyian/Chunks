@@ -539,6 +539,7 @@ internal fun CreateTorrentScreen(
                 } else null
             PublicShareManifestPanel(done, finished.request, trackerOptions, currentResult)
         }
+        TrackerHistory(null, isSourceCurrent)
         SavedPublicSharesPanel(isSourceCurrent)
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Back") }
