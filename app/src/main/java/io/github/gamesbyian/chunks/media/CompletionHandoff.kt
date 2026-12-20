@@ -420,16 +420,19 @@ internal object CompletionHandoff {
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null) continue
                     val at = clock()
-                    val record = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, at,
+                    val initial = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, at,
                         webhookAt = at.takeIf { rule.webhook }, omitTime = rule.webhook && rule.omitTime)
                     val path = if (rule.webhook) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
                     if (path == null) {
-                        if (store.begin(record.copy(state = State.UNMAPPED))) handled += t.hash
+                        if (store.begin(initial.copy(state = State.UNMAPPED))) handled += t.hash
                         else issue = OPEN_LIMIT
                         continue
                     }
                     val apiKey = store.apiKey(rule.id)
                     if (apiKey == null) { issue = "The saved API key cannot be opened. Remove and add this handoff again."; break }
+                    // Zero is outside the command ID space. This only permits comparing an unacknowledged path.
+                    val record = if (rule.kind == null) initial else initial.copy(
+                        scanBinding = scanBinding(rule, initial.key, 0, path))
                     if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
@@ -472,6 +475,21 @@ internal object CompletionHandoff {
             return plex.page(rule.address, token, section, rule.managerRoot, start, ::active) { path ->
                 scanBinding(rule, record.key, section.toLong(), path) == binding
             }?.takeIf { active() }
+        }
+
+        /** A manually supplied command may be older or unrelated. Never settle the receipt or release the claim. */
+        suspend fun compareCandidate(rule: Rule, record: Record, id: Long,
+                                     current: () -> Boolean): MediaManagerImport.CommandState? {
+            val kind = rule.kind ?: return null
+            val binding = record.scanBinding ?: return null
+            if (id <= 0 || record.state != State.UNCERTAIN || record.commandId != null ||
+                record.ruleId != rule.id || record.key != recordKey(rule.id, record.hash)) return null
+            fun active() = current() && store.rules().singleOrNull { it.id == rule.id } == rule &&
+                store.journal().singleOrNull { it.key == record.key } == record && current()
+            if (!active()) return null
+            val key = store.apiKey(rule.id) ?: return null
+            return importer(kind).observedScan(rule.address, key, id,
+                { path -> scanBinding(rule, record.key, 0, path) == binding }, ::active)?.takeIf { active() }
         }
 
         /** Foreground action on a single accepted command. No rule scheduling or duplicate-protection changes. */

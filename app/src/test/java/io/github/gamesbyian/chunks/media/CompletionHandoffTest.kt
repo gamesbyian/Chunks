@@ -239,6 +239,21 @@ class CompletionHandoffTest {
         assertEquals(1, tick(client))
         assertEquals(State.UNCERTAIN, store.journal().single().state)
         manager.loseReply = false
+        store = CompletionHandoff.Store(context, keys)
+        val uncertain = store.journal().single()
+        val saved = store.rules().single()
+        fun candidate(current: () -> Boolean) = runBlocking { runner().compareCandidate(saved, uncertain, 1, current) }
+        assertNull(candidate { false })
+        manager.alternatePath = "/data/complete/Show 7"
+        assertNull(candidate { true })
+        manager.alternatePath = null
+        var allowed = true
+        manager.onCommand = { allowed = false }
+        assertNull(candidate { allowed })
+        manager.onCommand = {}
+        assertEquals(MediaManagerImport.CommandState.COMPLETED, candidate { true })
+        assertEquals(uncertain, store.journal().single())
+        assertTrue(store.sent(saved.id, hash(6)))
         assertEquals(0, tick(client))
         assertEquals(1, manager.scans.size)
         manager.unreachable = true

@@ -371,7 +371,8 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
             destination?.plexSection != null && client != null && view.readable) {
             androidx.compose.runtime.key(record, destination, policy, foreground) { CheckLibrary(destination, record, current) }
         }
-        if (record.state == CompletionHandoff.State.ACCEPTED && record.scanBinding != null && record.commandId != null) {
+        if (record.scanBinding != null && ((record.state == CompletionHandoff.State.ACCEPTED && record.commandId != null) ||
+                (record.state == CompletionHandoff.State.UNCERTAIN && record.commandId == null))) {
             val rule = view.rules.singleOrNull { it.id == record.ruleId && it.kind != null }
             if (view.readable && rule != null && view.clients.any { it.id == rule.profileId && it.binding == rule.clientBinding }) {
                 androidx.compose.runtime.key(record, policy, foreground) { CheckAcceptedScan(rule, record, current, refresh) }
@@ -408,23 +409,41 @@ private fun CheckAcceptedScan(rule: CompletionHandoff.Rule, record: CompletionHa
     var message by remember { mutableStateOf<String?>(null) }
     fun visible() = current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
         policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision
-    Text("${rule.kind?.title} · ${rule.address} · Command ${record.commandId}")
+    val uncertain = record.commandId == null
+    var candidate by remember(rule, record) { mutableStateOf("") }
+    val id = record.commandId ?: candidate.toLongOrNull()?.takeIf { it > 0 && it.toString() == candidate }
+    Text("${rule.kind?.title} · ${rule.address}")
+    if (uncertain) {
+        Text("Compare a possible Copy command from this manager. A matching path can belong to an older scan. The handoff will remain unconfirmed.")
+        OutlinedTextField(candidate, {
+            if (!reading && it.length <= 19 && it.all { digit -> digit in '0'..'9' }) {
+                candidate = it
+                message = null
+            }
+        }, enabled = !reading, singleLine = true, label = { Text("Possible command number") })
+    }
     Text("Read this command once with the saved key. A finished scan cannot confirm import. No scan will be sent.")
-    OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-        if (reading || !visible()) return@OutlinedButton
+    OutlinedButton(enabled = !reading && id != null, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (reading || !visible() || id == null || (uncertain && candidate != id.toString())) return@OutlinedButton
         reading = true
         message = null
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                    CompletionHandoff.runner(context).recheck(rule, record) {
+                    val active = {
                         job?.isActive == true && visible() &&
                             RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == rule.profileId }
                                 ?.let { CompletionHandoff.clientBinding(it) } == rule.clientBinding
                     }
+                    val runner = CompletionHandoff.runner(context)
+                    if (uncertain) runner.compareCandidate(rule, record, id, active)?.let {
+                        "Command $id reports a matching Copy path · ${it.name.lowercase()}. Handoff still unconfirmed."
+                    } to null else null to runner.recheck(rule, record, active)
                 }
-                if (visible()) when (result) {
+                if (visible() && uncertain && candidate == id.toString()) {
+                    message = result.first ?: "Could not verify the number, Copy command and folder together."
+                } else if (visible() && !uncertain) when (result.second) {
                     CompletionHandoff.State.COMPLETED, CompletionHandoff.State.FAILED -> refresh()
                     CompletionHandoff.State.ACCEPTED -> message = "Scan still queued or running."
                     else -> message = "Could not confirm this command. Refresh handoff history."
@@ -435,7 +454,7 @@ private fun CheckAcceptedScan(rule: CompletionHandoff.Rule, record: CompletionHa
                 if (visible()) message = "Could not check this command."
             } finally { reading = false }
         }
-    }) { Text(if (reading) "Checking scan…" else "Check scan ${record.commandId}") }
+    }) { Text(if (reading) "Checking scan…" else if (uncertain) "Compare command" else "Check scan ${record.commandId}") }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
