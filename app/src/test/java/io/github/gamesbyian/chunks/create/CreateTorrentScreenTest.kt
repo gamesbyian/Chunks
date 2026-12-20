@@ -92,6 +92,27 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Create torrent").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun includedPathCopyUsesOriginalTextAndRejectsRevocation() {
+        val selected = source("Café  Season").withFile(1, false)
+        val current = AtomicBoolean(true)
+        screen(selected, current::get)
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        fun copy(label: String, expected: String) {
+            rule.onNodeWithText(label).performScrollTo().performClick()
+            rule.runOnIdle {
+                assertEquals(expected, clipboard.primaryClip?.getItemAt(0)?.text)
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            }
+        }
+        rule.onNodeWithText("Select included file text").performScrollTo().performClick()
+        copy("Copy torrent name", "Café  Season")
+        copy("Copy path 2", "Episode 3.mkv")
+        copy("Copy exact bytes 2", "20003")
+        current.set(false)
+        copy("Copy path 1", "20003")
+        rule.onNodeWithText("Done selecting").performClick()
+    }
+
     @Test fun publicTorrentOffersSaveShareAndCopyWithAnHonestSeedingNote() {
         val picked = source("Café  Season")
         val current = AtomicBoolean(true)
