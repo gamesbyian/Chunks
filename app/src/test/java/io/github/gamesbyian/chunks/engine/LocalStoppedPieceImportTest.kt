@@ -13,6 +13,11 @@ import org.libtorrent4j.*
 class LocalStoppedPieceImportTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun activeNativePiecePause() {
+        DesktopLibtorrent.ensureLoaded()
+        ActivePiecePauseFixture.run(temp)
+    }
+
     @Test fun suggestionsMatchOnlyMissingHashesWithSourceCoverage() {
         DesktopLibtorrent.ensureLoaded()
         val bytes = ByteArray(65537).also { java.util.Random(44).nextBytes(it) }

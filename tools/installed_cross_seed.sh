@@ -15,8 +15,8 @@ case_id="$pkg.LocalDetailsOperationsInstrumentedTest#importedDefinitionComparesA
 adb shell wm size 1080x2400
 adb shell wm density 420
 adb shell settings put system font_scale 1.0
-adb install -r -t "$dir/app.apk" | grep -Fx Success
-adb install -r -t "$dir/test.apk" | grep -Fx Success
+adb install --no-incremental -r -t "$dir/app.apk" | grep -Fx Success
+adb install --no-incremental -r -t "$dir/test.apk" | grep -Fx Success
 {
   printf 'source_sha=%s\nsource_tree=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})"
   app_path="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r')"
@@ -24,6 +24,18 @@ adb install -r -t "$dir/test.apk" | grep -Fx Success
   bash tools/verify_installed_apk_bytes.sh "$dir/app.apk" "$app_path" "$RUNNER_TEMP/cross-seed-app.apk"
   bash tools/verify_installed_apk_bytes.sh "$dir/test.apk" "$test_path" "$RUNNER_TEMP/cross-seed-test.apk"
 } | tee "$out/installed-identity.txt"
+
+# Keep the isolated native capability probe off normal app regression runs.
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cross-seed ]]; then
+  active="$pkg.LocalStoppedSwarmInstrumentedTest#activeNativePiecePause"
+  raw="$RUNNER_TEMP/chunks-active-pause-status.txt"
+  status=0
+  timeout 240 adb shell am instrument -w -r -e class "$active" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+  python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-active-pause.xml" \
+    --require-case "$active"
+  test "$status" -eq 0
+fi
 
 raw="$RUNNER_TEMP/chunks-cross-seed-status.txt"
 status=0

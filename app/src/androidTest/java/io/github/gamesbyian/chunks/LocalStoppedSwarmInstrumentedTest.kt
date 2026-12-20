@@ -36,6 +36,14 @@ class LocalStoppedSwarmInstrumentedTest {
         assertFalse(fence.blocksMutations())
     }
 
+    @Test fun activeNativePiecePause() {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
+        temp.create()
+        try { io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.run(temp) }
+        finally { temp.delete() }
+    }
+
     @Test fun isolatedPausedPieceSurvivesColdRecheckAndSeedsToIndependentLoopbackPeer() {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
