@@ -1982,8 +1982,8 @@
       "id": "share-full-torrent-without-confirmation",
       "invariant": "A .torrent with tracker addresses is shared only after its own passkey warning and confirmation",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsReachability.kt",
-      "old": "                if (!confirmFull) OutlinedButton(onClick = { confirmFull = true }",
-      "new": "                if (false) OutlinedButton(onClick = { confirmFull = true }",
+      "old": "    if (!confirmFull) OutlinedButton(onClick = { if (valid()) confirmFull = true }",
+      "new": "    if (false) OutlinedButton(onClick = { if (valid()) confirmFull = true }",
       "tests": [
         "*LocalDetailsReachabilityTest"
       ]
