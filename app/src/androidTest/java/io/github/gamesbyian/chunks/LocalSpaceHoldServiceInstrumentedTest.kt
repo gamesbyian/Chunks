@@ -26,6 +26,15 @@ import org.libtorrent4j.TorrentBuilder
 
 @RunWith(AndroidJUnit4::class)
 class LocalSpaceHoldServiceInstrumentedTest {
+    @Test fun unansweredRequestsHoldOneExactNativeRegistration() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("chunksSpaceHold") == "1")
+        val temp = org.junit.rules.TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        temp.create()
+        try {
+            io.github.gamesbyian.chunks.engine.StalledPeerFixture.exercise(temp)
+        } finally { temp.delete() }
+    }
+
     @Test fun realVolumeFloorHoldsOnlyTheIncompleteJobAndKeepsTheExplicitResume() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue("The isolated installed lifecycle lane explicitly opts in",
