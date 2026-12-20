@@ -63,7 +63,9 @@ internal fun FinishInOrderReview(
      * The client stores no distinct Low (rTorrent, qBittorrent): Balanced and
      * Finish first set the same levels, so no mode choice that promises Low is shown.
      */
-    twoBands: Boolean = false
+    twoBands: Boolean = false,
+    fixedMembers: Boolean = false,
+    allowNewChoices: Boolean = true
 ) {
     val byIndex = remember(files) { files.associateBy { it.index } }
     var order by remember(initialOrder) { mutableStateOf(initialOrder) }
@@ -97,8 +99,21 @@ internal fun FinishInOrderReview(
                 }
             }
     }
-    val withSidecars = remember(files, order) { FinishInOrderPlanner.withCompanions(files, order, false) }
-    val withExtras = remember(files, order) { FinishInOrderPlanner.withCompanions(files, order, true) }
+    if (!fixedMembers && allowNewChoices) {
+        val displayed = order
+        OrderMembers(files, displayed, busy) { revised ->
+            if (order == displayed) {
+                order = revised
+                page = 0
+            }
+        }
+    }
+    val withSidecars = remember(files, order, fixedMembers) {
+        if (fixedMembers) order else FinishInOrderPlanner.withCompanions(files, order, false)
+    }
+    val withExtras = remember(files, order, fixedMembers) {
+        if (fixedMembers) order else FinishInOrderPlanner.withCompanions(files, order, true)
+    }
     if (withSidecars != order || withExtras != order || order != initialOrder) {
         Text("These edits change the priority order only. Selected files outside it keep their own priorities.",
             style = MaterialTheme.typography.bodySmall)
@@ -117,6 +132,7 @@ internal fun FinishInOrderReview(
     }
     if (pages > 1) Text("Order page ${page + 1} of $pages (${order.size} files)",
         style = MaterialTheme.typography.bodySmall)
+    val displayedOrder = order
     order.drop(page * REVIEW_ROWS).take(REVIEW_ROWS).forEachIndexed { offset, index ->
         val position = page * REVIEW_ROWS + offset
         val name = byIndex[index]?.path ?: "File $index"
@@ -133,12 +149,12 @@ internal fun FinishInOrderReview(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
-                order = order.toMutableList().apply { add(position - 1, removeAt(position)) }
+                if (order == displayedOrder) order = displayedOrder.toMutableList().apply { add(position - 1, removeAt(position)) }
             }, enabled = !busy && position > 0,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .semantics { contentDescription = "Move $name earlier" }) { Text("Earlier") }
             OutlinedButton(onClick = {
-                order = order.toMutableList().apply { add(position + 1, removeAt(position)) }
+                if (order == displayedOrder) order = displayedOrder.toMutableList().apply { add(position + 1, removeAt(position)) }
             }, enabled = !busy && position < order.lastIndex,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .semantics { contentDescription = "Move $name later" }) { Text("Later") }
@@ -157,6 +173,7 @@ internal fun FinishInOrderReview(
                 enabled = !busy, isError = rank.isNotEmpty() && requested == null,
                 modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = {
+                if (order != displayedOrder) return@OutlinedButton
                 val target = (requested ?: return@OutlinedButton) - 1
                 order = order.toMutableList().apply { add(target, removeAt(position)) }
                 page = target / REVIEW_ROWS
@@ -166,13 +183,13 @@ internal fun FinishInOrderReview(
         }
     }
     if (pages > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { moving = null; page-- }, enabled = page > 0,
+        OutlinedButton(onClick = { moving = null; page = (page - 1).coerceAtLeast(0) }, enabled = page > 0,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
-        OutlinedButton(onClick = { moving = null; page++ }, enabled = page < pages - 1,
+        OutlinedButton(onClick = { moving = null; page = (page + 1).coerceAtMost((order.size - 1) / REVIEW_ROWS) }, enabled = page < pages - 1,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { onConfirm(mode, order) }, enabled = !busy && order.size >= 2,
+        Button(onClick = { if (order == displayedOrder && order.size in 2..FinishInOrderPlanner.MAX_FILES) onConfirm(mode, order) }, enabled = !busy && order.size in 2..FinishInOrderPlanner.MAX_FILES,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(confirmLabel) }
         OutlinedButton(onClick = onCancel,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel") }
@@ -342,7 +359,7 @@ private fun RegisteredFinishInOrderPanel(
             Text(finishInOrderStatus(current, plan, names), style = MaterialTheme.typography.bodySmall)
             if (reviewing && current.pending.isEmpty()) {
                 FinishInOrderReview(files, current.policy.order.map { it.index }, null, busy || working,
-                    initialMode = current.policy.mode, confirmLabel = "Use this order",
+                    initialMode = current.policy.mode, confirmLabel = "Use this order", allowNewChoices = false,
                     sequentialSupported = true,
                     onConfirm = { mode, order ->
                         reviewing = false
@@ -426,4 +443,42 @@ private fun RegisteredFinishInOrderPanel(
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+/** Only new policies can change membership. Editing a saved policy preserves all manual pins. */
+@Composable
+private fun OrderMembers(files: List<LocalTransferFile>, order: List<Int>, busy: Boolean,
+                         change: (List<Int>) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val max = FinishInOrderPlanner.MAX_FILES
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton({ open = !open }, button, enabled = !busy) {
+        Text(if (open) "Close file choices" else "Choose files for this order")
+    }
+    if (order.size !in 2..max) Text("Choose 2–$max files to use this order.")
+    if (!open) return
+    Text("In this order · ${order.size}. Files outside the order stay selected at their own priorities. " +
+        "Skipped files stay skipped. Added files go to the end until you reorder them.")
+    var query by remember { mutableStateOf("") }
+    OutlinedTextField(query, { query = it.take(256) }, enabled = !busy, singleLine = true,
+        label = { Text("Find a file to include or leave out") })
+    val available = remember(files, query) {
+        files.filter { it.wanted && it.priority > 0 && it.sizeBytes > 0 && it.path.contains(query, true) }
+    }
+    var start by remember(query) { mutableStateOf(0) }
+    val first = start.coerceAtMost((available.lastIndex.coerceAtLeast(0) / 8) * 8)
+    val end = minOf(first + 8, available.size)
+    if (available.isEmpty()) Text("No matching selected files.")
+    else Text("Files ${first + 1}–$end of ${available.size}")
+    for (item in available.subList(first, end)) {
+        val included = item.index in order
+        Text("File ${item.index} · ${item.path}")
+        OutlinedButton({
+            change(if (included) order - item.index else order + item.index)
+        }, button, enabled = !busy && (included || order.size < max)) {
+            Text(if (included) "Leave file ${item.index} out of the order" else "Append file ${item.index} to the order")
+        }
+    }
+    if (first > 0) OutlinedButton({ start = first - 8 }, button) { Text("Previous file choices") }
+    if (end < available.size) OutlinedButton({ start = end }, button) { Text("Next file choices") }
 }
