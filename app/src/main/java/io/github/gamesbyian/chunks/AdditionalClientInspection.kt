@@ -521,6 +521,8 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
 @Composable
 internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, torrent: Aria2Rpc.Torrent,
     ownerCurrent: () -> Boolean) {
+    if (torrent.state == Aria2Rpc.State.ACTIVE && !torrent.metadataPending)
+        AriaPeerActivity(registration, torrent, ownerCurrent)
     val row = ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash", torrent.infoHash,
         torrent.totalBytes, readFiles = if (registration.canReadFiles(torrent)) ({
             registration.files(torrent).map {
