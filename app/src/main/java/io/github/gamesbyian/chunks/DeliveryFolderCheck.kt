@@ -14,7 +14,20 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             return copy(receipt = saved, reason = null)
         }
     }
-    data class Result(val message: String, val matched: Boolean = false, val recovered: Pending? = null)
+    enum class Status { MATCH, CONFLICT, UNVERIFIED, SKIPPED }
+    data class Result(val message: String, val status: Status = Status.SKIPPED, val recovered: Pending? = null) {
+        val matched get() = status == Status.MATCH
+    }
+
+    private fun Readback.failure(prefix: String): Result {
+        val status = when (this) {
+            Readback.LENGTH, Readback.DIGEST -> Status.CONFLICT
+            Readback.NOT_CHECKED -> Status.SKIPPED
+            Readback.VERSION, Readback.NOT_FOUND, Readback.DENIED, Readback.UNKNOWN -> Status.UNVERIFIED
+            Readback.MATCH -> error("Successful readback")
+        }
+        return Result(prefix + description, status)
+    }
 
     fun plan(members: List<Member>): List<Plan> {
         require(members.size in 1..32 && members.distinctBy { it.scope }.size == members.size)
@@ -61,19 +74,20 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             val digest = localDigest(row.member)
             if (digest != prior.digest) {
                 stopped = digest == null
-                return@map Result("Local bytes could not be matched. WebDAV not checked.")
+                return@map Result("Local bytes could not be matched. WebDAV not checked.",
+                    if (digest == null) Status.UNVERIFIED else Status.CONFLICT)
             }
             if (!current() || !unchanged(listOf(row)) || !current()) return null
             val remote = try { read(prior) } catch (_: IOException) { Readback.UNKNOWN }
             if (!current()) return null
             stopped = remote == Readback.DENIED || remote == Readback.UNKNOWN
             if (row.pending == null) {
-                if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", true)
-                else Result("WebDAV · " + remote.description)
-            } else if (remote != Readback.MATCH) Result("Still pending · " + remote.description)
+                if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", Status.MATCH)
+                else remote.failure("WebDAV · ")
+            } else if (remote != Readback.MATCH) remote.failure("Still pending · ")
             else {
                 if (!journal.confirm(prior)) return null
-                Result("Confirmed saved delivery · ${prior.name}", matched = true, recovered = prior)
+                Result("Confirmed saved delivery · ${prior.name}", Status.MATCH, recovered = prior)
             }
         }
     }
@@ -105,15 +119,27 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             val digest = localDigest(row.member)
             if (digest == null) {
                 stopped = true
-                return@map Result("Could not verify Local bytes. WebDAV not checked.")
+                return@map Result("Could not verify Local bytes. WebDAV not checked.", Status.UNVERIFIED)
             }
-            if (digest != saved.digest) return@map Result("Local bytes differ from receipt. WebDAV not checked.")
+            if (digest != saved.digest) return@map Result("Local bytes differ from receipt. WebDAV not checked.", Status.CONFLICT)
             if (!current() || !unchanged(listOf(row)) || !current()) return null
             val remote = try { read(saved) } catch (_: IOException) { Readback.UNKNOWN }
             stopped = remote == Readback.DENIED || remote == Readback.UNKNOWN
-            if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", true)
-            else Result("WebDAV · " + remote.description)
+            if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", Status.MATCH)
+            else remote.failure("WebDAV · ")
         }
         return results.takeIf { current() && unchanged(reviewed) && current() }
     }
+}
+
+/** Only the shown selection. Unknown and refused reads give no evidence of a byte conflict. */
+internal fun folderReviewSummary(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>): String {
+    require(plan.size == results.size && plan.size in 1..32)
+    val matched = results.indices.filter { results[it].matched }
+    val verifiedBytes = matched.sumOf { plan[it].member.size }
+    val conflicts = results.count { it.status == DeliveryFolderCheck.Status.CONFLICT }
+    val unknown = results.count { it.status == DeliveryFolderCheck.Status.UNVERIFIED }
+    val skipped = results.count { it.status == DeliveryFolderCheck.Status.SKIPPED }
+    return "Last check · ${matched.size} of ${plan.size} matched · $verifiedBytes of ${plan.sumOf { it.member.size }} bytes verified\n" +
+        "Byte conflicts · $conflicts · Unable to verify · $unknown · Skipped · $skipped"
 }
