@@ -1,0 +1,110 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.WebDavPlace
+import kotlinx.coroutines.*
+
+@Composable
+internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDelivery.ReviewedPlace,
+                             receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean) {
+    val context = LocalContext.current.applicationContext
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val button = Modifier.heightIn(min = 48.dp)
+    var open by remember(source, from, receipt, foreground, visibility) { mutableStateOf(false) }
+    OutlinedButton({ if (current()) open = true }, button, enabled = enabled) {
+        Text("Copy ${receipt.name} to another WebDAV folder…")
+    }
+    if (!open) return
+    val scope = rememberCoroutineScope()
+    val fence = remember { LocalMutationFence.revision.snapshot() }
+    val allowed by rememberUpdatedState(enabled)
+    var busy by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var destination by remember { mutableStateOf<WebDavDelivery.ReviewedPlace?>(null) }
+    var message by remember { mutableStateOf("") }
+    fun active() = open && allowed && current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+        visibility == TransferPrivacyRuntime.visibilityRevision && LocalMutationFence.revision.isCurrent(fence)
+    val checked = destination
+    fun submit() {
+        if (busy || finished || !active() || checked !== destination) return
+        val place = checked?.place ?: WebDavPlace.review(address, username, secret)
+        if (place == null || place.collection == from.place.collection || place.scope == from.place.scope) {
+            message = "Use a different HTTPS folder ending in / and enter its sign-in."
+            return
+        }
+        busy = true
+        message = if (checked == null) "Checking destination…" else "Checking, copying and reading back…"
+        scope.launch {
+            try {
+                if (checked == null) {
+                    val target = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        WebDavDelivery().inspect(place) { job.isActive && active() }
+                    }
+                    if (active()) {
+                        destination = target
+                        secret = ""
+                        message = ""
+                    }
+                } else {
+                    finished = true
+                    val result = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        LocalWebDavDelivery.relay(context, source, from, receipt, checked) {
+                            job.isActive && active() && destination === checked
+                        }
+                    }
+                    message = when (result) {
+                        is LocalWebDavDelivery.Outcome.Verified -> "Verified new copy · ${result.name}"
+                        is LocalWebDavDelivery.Outcome.Refused -> result.message
+                        is LocalWebDavDelivery.Outcome.Held -> "Check ${result.name} by reopening delivery for the destination. Do not resend."
+                        else -> "Check destination history before continuing."
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message = if (checked == null) "Could not confirm this folder."
+                    else "Copy unconfirmed. Check delivery history at the destination before continuing."
+            } finally { busy = false }
+        }
+    }
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Copy between WebDAV folders") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("From ${from.place.collection} · ${from.place.principal}\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
+                if (checked == null) {
+                    Text("Checking sends this separate sign-in to the destination. No file is copied until you confirm.")
+                    OutlinedTextField(address, { if (it.length <= 1400) address = it }, label = { Text("Destination HTTPS folder") },
+                        singleLine = true, enabled = !busy)
+                    OutlinedTextField(username, { if (it.length <= 128) username = it }, label = { Text("Destination username") },
+                        singleLine = true, enabled = !busy)
+                    SecurePasswordInput(secret, { if (it.length <= 512) secret = it }, label = "Destination password", enabled = !busy)
+                } else {
+                    Text("To ${checked.place.collection} · ${checked.place.principal}\n${source.destinationPattern(false)}")
+                    Text("Download through this device, verify, upload a new copy and verify by reading it back. Up to ${3 * receipt.size} bytes of file traffic. No replacement or removal. Anyone with access to the destination may read it.")
+                }
+                if (message.isNotEmpty()) Text(message)
+                if (busy) Text("An upload already submitted may finish after closing.")
+            }
+        },
+        confirmButton = {
+            if (!finished) OutlinedButton({ submit() }, button, enabled = !busy && allowed) {
+                Text(if (checked == null) "Check destination" else "Copy once")
+            }
+        },
+        dismissButton = { TextButton({ open = false }, button) { Text("Close") } })
+}
