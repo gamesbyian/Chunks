@@ -51,6 +51,7 @@ import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
+import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -579,13 +580,14 @@ internal fun ProtocolClientOperationsPanel(
                         RoutingHistoryPanel(incoming, target, operations, copyHash, true, !busy, captureCopyOwner(target))
                     }
                 }
-                OutlinedButton(onClick = {
-                    val key = targetKey ?: return@OutlinedButton
-                    val ownerCurrent = captureCopyOwner(target)
-                    if (busy || latched || !ownerCurrent()) return@OutlinedButton
+                val dispatchCopy: (LateRoute?) -> Unit = send@{ late ->
+                    val key = targetKey ?: return@send
+                    val connected = captureCopyOwner(target)
+                    val ownerCurrent = { connected() && (late == null || late.current()) }
+                    if (!enabled || busy || latched || !ownerCurrent()) return@send
                     val generation = RemoteCredentialLock.capture().toString()
                     val ticket = receiptOwner.begin(key, generation, ProtocolOperationKind.COPY_TARGET)
-                        ?: return@OutlinedButton
+                        ?: return@send
                     inFlightReceipt.set(ticket)
                     busy = true
                     copied = null
@@ -593,11 +595,15 @@ internal fun ProtocolClientOperationsPanel(
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
-                                if (!ownerCurrent()) null else history.begin(when (routingSuggestion?.first) {
+                                if (!ownerCurrent()) null else history.begin(when (late?.target ?: routingSuggestion?.first) {
                                     null -> RoutingHistory.Match.MANUAL
                                     target.id -> RoutingHistory.Match.SUGGESTED
                                     else -> RoutingHistory.Match.OVERRIDE
                                 })
+                            }
+                            if (late != null && routeRecord == null) {
+                                notice = "Automatic copy needs a durable receipt. Nothing sent."
+                                return@launch
                             }
                             if (!ownerCurrent()) return@launch
                             val transfer = try {
@@ -618,7 +624,7 @@ internal fun ProtocolClientOperationsPanel(
                                             throw ClientRefusedException("The selected connection changed")
                                     }
                                 ) {
-                                    transfer.copy(hash, targetDirectory = null, startOnTarget = observedStarted == true,
+                                    transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && observedStarted == true, late = late,
                                         stillAuthorized = ownerCurrent)
                                 }
                             } catch (cancel: CancellationException) {
@@ -669,7 +675,15 @@ internal fun ProtocolClientOperationsPanel(
                             busy = false
                         }
                     }
-                }, enabled = enabled && targetKey != null && targetReceipt?.blocksWrites != true,
+                }
+                if (operations.client is LocalTorrentClient && history != null && copyHash != null) {
+                    key(operations, target.id, target.connectionWitness) {
+                        LateRouteControl(copyHash, target, routingMetadataPending,
+                            enabled && targetReceipt?.blocksWrites != true && copied == null,
+                            captureCopyOwner(target), dispatchCopy)
+                    }
+                }
+                OutlinedButton(onClick = { dispatchCopy(null) }, enabled = enabled && targetKey != null && targetReceipt?.blocksWrites != true,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.PROTOCOL_MOVE + "." + target.id)) {
                     Text("Copy job to ${target.label}")
