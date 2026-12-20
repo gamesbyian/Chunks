@@ -11,12 +11,14 @@ internal class MonitStatus(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
 ) {
-    fun read(address: String, service: String, user: String, password: String, current: () -> Boolean): String {
+    enum class Check { Process, System, Filesystem, Network }
+
+    fun read(address: String, service: String, user: String, password: String, kind: Check = Check.Process, current: () -> Boolean): String {
         val root = URI(address.trim())
         require(root.scheme == "https" && root.host != null && root.rawUserInfo == null &&
             root.port != 0 && root.port <= 65535 && root.rawQuery == null && root.rawFragment == null &&
             root.rawPath.matches(Regex("(/[a-zA-Z0-9_-]+)*/?")))
-        require(service.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")))
+        require(service.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")))
         require(user.isNotBlank() && password.isNotEmpty() && password.none(Char::isISOControl))
         val uri = URI(root.toASCIIString().trimEnd('/') + "/_status?service=$service")
         check(current())
@@ -35,7 +37,7 @@ internal class MonitStatus(
                 it.header("Content-Type")?.substringBefore(';')?.trim() == "text/plain")
             val bytes = it.body().use { input -> input.readAtMost(32769) }
             check(bytes.size <= 32768 && current())
-            val report = parse(service, bytes.decodeToString(throwOnInvalidSequence = true))
+            val report = parse(service, bytes.decodeToString(throwOnInvalidSequence = true), kind)
             check(current())
             "$root · $service\n$report"
         }
@@ -46,10 +48,32 @@ internal class MonitStatus(
         private val percent = Regex("[0-9]{1,5}(?:[.][0-9]{1,3})?%")
         private val collected = Regex("[A-Za-z]{3}, [ 0-9][0-9] [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}")
 
-        internal fun parse(service: String, body: String): String {
+        // Keep only numeric readings. Mount flags and other host details can contain private paths.
+        private fun hostMetrics(kind: Check, fields: Map<String, String>): String {
+            val size = "[0-9]{1,15}(?:[.][0-9]{1,3})? [kKMGTPE]?B"
+            val usage = "$size \\[[0-9]{1,3}(?:[.][0-9]{1,3})?%\\]"
+            fun value(key: String, pattern: String) = fields[key]?.takeIf { it.matches(Regex(pattern)) } ?: "unknown"
+            return when (kind) {
+                Check.System -> {
+                    val load = value("load average", """\[[0-9.]{1,12}] \[[0-9.]{1,12}] \[[0-9.]{1,12}]""")
+                    "Load average · $load\nMemory used · ${value("memory usage", usage)}\n" +
+                        "Swap used · ${value("swap usage", usage)}"
+                }
+                Check.Filesystem -> {
+                    val total = fields["space total"]?.substringBefore(" (")?.takeIf { it.matches(Regex(size)) } ?: "unknown"
+                    "Filesystem total · $total\nFree for ordinary users · ${value("space free for non superuser", usage)}\n" +
+                        "Total free · ${value("space free total", usage)}\nAccount quota unknown."
+                }
+                Check.Network -> "Download · ${value("download bytes", "$size/s")}\n" +
+                    "Upload · ${value("upload bytes", "$size/s")}\nLink · ${value("link", "[0-9]{1,19} errors?")}"
+                Check.Process -> error("Process uses its own status fields")
+            }
+        }
+
+        internal fun parse(service: String, body: String, kind: Check = Check.Process): String {
             val lines = body.replace(color, "").trimEnd().lines()
             require(lines.size >= 6 && lines.first().startsWith("Monit 5.34.3 uptime: ") &&
-                lines[1].isEmpty() && lines[2] == "Process '$service'")
+                lines[1].isEmpty() && lines[2] == "$kind '$service'")
             val fields = mutableMapOf<String, String>()
             for (line in lines.drop(3)) {
                 require(line.startsWith("  ") && line.length > 31 && line.none(Char::isISOControl))
@@ -58,6 +82,16 @@ internal class MonitStatus(
             }
             val time = requireNotNull(fields["data collected"]?.takeIf(collected::matches))
             val monitored = fields["monitoring status"] == "Monitored"
+            if (kind != Check.Process) {
+                val state = when {
+                    !monitored -> "Unknown"
+                    fields["status"] == "OK" -> "OK"
+                    fields["status"].isNullOrBlank() || fields["status"] == "Initializing" -> "Unknown"
+                    else -> "Check monitor"
+                }
+                return "Monit 5.34.3 · $kind · $state\nCollected $time (monitor clock)\n" +
+                    hostMetrics(kind, if (monitored) fields else emptyMap())
+            }
             val running = monitored && fields["status"] == "OK" && (fields["pid"]?.toLongOrNull() ?: 0L) > 0
             val state = when {
                 running -> "Running"
