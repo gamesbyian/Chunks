@@ -459,7 +459,7 @@ internal object LocalStoppedSwarmReview {
         return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
             if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
-            sample(engine, job)?.takeIf { it.have.all { present -> present } }
+            sample(engine, job)?.takeIf { it.have.any { present -> present } }
         }
     }
 
@@ -485,16 +485,35 @@ internal object LocalStoppedSwarmReview {
         if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
             documents.size > StoppedPieceComparison.MAX_MEMBERS - selected.size) return null
         val sizes = selected.map { it.job.readSize.toInt() } + documents.map { it.size }
-        if (selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
+        if (selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || it.job.seeding || it.have.none { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
-            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(sizes) ||
-            target != null && engine.stoppedLayerInput(target, sizes) == null) return null
-        val copies = selected.map { source ->
+            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(sizes)) return null
+        // Complete files are independent even at equal lengths. Partial copies of each size
+        // must together verify as the very same file against every contributing definition.
+        val (whole, partial) = selected.partition { sample -> sample.have.all { it } }
+        val groups = partial.groupBy { it.plan.size }
+        if (groups.values.any { it.size < 2 || it.distinctBy { sample -> sample.job.key }.size != it.size }) return null
+        val lengths = whole.map { it.plan.size } + groups.keys + documents.map { it.size }
+        if (target != null && engine.stoppedLayerInput(target, lengths) == null) return null
+        fun read(source: Sample): ByteArray? {
             if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
-            val bytes = LocalPinnedPayloadRead.captureForReview(
+            return LocalPinnedPayloadRead.captureForReview(
                 source.root, source.backing, source.physical, ::cancelled) {}
+        }
+        val copies = whole.map { source ->
+            val bytes = read(source) ?: return null
             if (!source.plan.verifiesWholeFile(bytes, ::cancelled)) return null
             bytes
+        } + groups.map { (size, sources) ->
+            val combined = ByteArray(size)
+            val covered = java.util.BitSet(size)
+            for (source in sources) {
+                val bytes = read(source) ?: return null
+                if (!source.plan.contributeToLayer(bytes, source.have, combined, covered, ::cancelled)) return null
+            }
+            if (covered.nextClearBit(0) != size ||
+                sources.any { !it.plan.verifiesWholeFile(combined, ::cancelled) }) return null
+            combined
         }
         if (cancelled()) return null
         val review = verify(copies + documents, ::cancelled) ?: return null
