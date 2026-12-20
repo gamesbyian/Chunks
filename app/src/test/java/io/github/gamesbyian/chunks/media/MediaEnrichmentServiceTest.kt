@@ -564,6 +564,24 @@ class MediaEnrichmentServiceTest {
             .similar(key('a'), setOf(key('a'), key('b')))
         assertEquals("Same artist: Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(crossMedia.single(), "Local"))
 
+        val score = lookupCredits(claims.replace(""""P161":""",
+            """"P86":[${item("Q171905")},${item("Q229")},${item("Q300")}],"P161":"""))
+        assertEquals(listOf("wikidata:composer:$artist"), score.creatorRefs.map { it.id }.filter { it.startsWith("wikidata:composer:") })
+        assertTrue(score.creatorRefs.none { it.id.startsWith("wikidata:performer:") })
+        assertTrue("Composed by Jamie Foxx" in io.github.gamesbyian.chunks.media.ui.matchFactLines(score))
+        fun related(other: MediaCandidate): List<String> {
+            val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+                key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, score),
+                key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, other))))
+            return listOf('a', 'b').flatMap { index.similar(key(it), setOf(key('a'), key('b'))) }
+                .map { io.github.gamesbyian.chunks.media.ui.similarRelationLabel(it, "Local") }
+        }
+        assertEquals(List(2) { "Composer and artist · Jamie Foxx" }, related(album))
+        assertTrue(related(album.copy(creatorRefs = listOf(MediaCreatorRef("musicbrainz:artist:$second", "Jamie Foxx")))).isEmpty())
+        val game = score.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q999"), kind = MediaKind.GAME,
+            crossReferences = emptyList(), creatorRefs = score.creatorRefs.filter { it.id.startsWith("wikidata:composer:") })
+        assertEquals(List(2) { "Same composer · Jamie Foxx" }, related(game))
+
         // A throttled query service is left alone until Retry-After passes; writers use the small fallback meanwhile.
         val clock = FakeClock()
         val provider = io.github.gamesbyian.chunks.media.providers.WikidataProvider(clock::now)
