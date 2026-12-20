@@ -72,163 +72,7 @@ class LocalCapacityStartReviewTest {
         }
     }
 
-    @Test fun fiveActiveCancelRejectUnapprovedDeleteThenExecuteEveryMixedChoice() = mixedQueue(false)
-
-    @Test fun hybridDeleteRequiresBothTopicsAndFreshConsentBeforeMixedQueueStart() = mixedQueue(true)
-
-    private fun mixedQueue(hybrid: Boolean) = runBlocking {
-        DesktopLibtorrent.ensureLoaded()
-        val payload = temp.newFolder("payload")
-        val source = temp.newFolder("source")
-        val state = temp.newFolder("state")
-        val canary = File(payload, "unrelated").apply { writeText("keep this") }
-        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)).use { engine ->
-            engine.start()
-            val jobs = (1..6).map { index ->
-                val file = File(source, "job-$index.bin").apply { writeBytes(ByteArray(33_000) { index.toByte() }) }
-                val metainfo = TorrentBuilder().path(file).pieceSize(16_384)
-                    .apply { if (!hybrid || index != 3) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
-                val add = if (hybrid && index == 3) engine.addStoppedChecked(metainfo, payload,
-                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metainfo).identity)
-                    else engine.addStoppedChecked(metainfo, payload)
-                val job = (add as LocalAddResult.AddedStopped).status
-                if (index < 6) assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(job.infoHash).outcome)
-                job.infoHash
-            }
-            withTimeout(15_000L) {
-                while (engine.list().any { it.state != LocalTransferState.DOWNLOADING }) delay(50)
-            }
-            val original = ByteArray(17_001) { 42 }
-            val kept = File(payload, "job-2.bin").apply { writeBytes(original) }
-            val deleted = File(payload, "job-3.bin").apply { writeBytes(original) }
-            val receipts = mutableListOf<String>()
-            val history = mutableListOf<List<Persisted>>()
-            var writable = false
-            val journal = object : ProtocolOperationReceiptOwner.Journal {
-                override fun load() = history.lastOrNull().orEmpty()
-                override fun save(entries: List<Persisted>): Boolean {
-                    if (entries.isNotEmpty() && !writable) return false
-                    history += entries.toList()
-                    return true
-                }
-            }
-            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
-            val review = LocalCapacityStartReview(engine, jobs.last(), setOf(jobs.last()), { true }, { true },
-                receipts, owner)
-            val choices = jobs.take(5).associateWith { key ->
-                when (key) {
-                    jobs[1] -> Action.REMOVE
-                    jobs[2] -> Action.DELETE
-                    jobs[4] -> Action.RETURN
-                    else -> Action.HOLD
-                }
-            }
-            assertEquals(LocalCommandOutcome.REFUSED, review.start { request ->
-                assertEquals(5, request.plan.eligible.size)
-                val scope = request.deletionScopes.getValue(jobs[2])
-                assertEquals(original.size.toLong(), scope.bytes)
-                assertEquals(deleted.absolutePath, scope.files.single().path)
-                null
-            })
-            assertEquals(LocalCommandOutcome.REFUSED, review.start {
-                LocalCapacityStartReview.Approval(choices, emptySet(), false)
-            })
-            // Same registration and path, but the payload grew while consent was open.
-            assertEquals(LocalCommandOutcome.REFUSED, review.start {
-                deleted.appendBytes(byteArrayOf(1))
-                LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
-            })
-            assertEquals(17_002L, deleted.length())
-            deleted.writeBytes(original)
-            val current = requireNotNull(engine.status(jobs[2]))
-            val stale = engine.queueDeletionScope(current) as LocalQueueDeletion.Scope
-            val stored = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, current).storedIdentity()
-            if (hybrid) {
-                val identity = requireNotNull(current.verifiedV2Identity)
-                assertEquals(identity.encode(), stored)
-                assertEquals(identity, stale.owner)
-                val wrong = identity.copy(v2 = "d".repeat(64))
-                assertTrue(engine.queueDeletionScope(current.copy(verifiedV2Identity = null)) is LocalQueueDeletion.Blocked)
-                assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(
-                    current.copy(verifiedV2Identity = wrong), stale.copy(owner = wrong)).dispatch)
-                assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale.copy(owner = wrong)).dispatch)
-                assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale.copy(registration = "old")).dispatch)
-                assertArrayEquals(original, deleted.readBytes())
-            }
-            val moved = File(payload, "prior.bin")
-            assertTrue(deleted.renameTo(moved))
-            deleted.writeBytes(original)
-            assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale).dispatch)
-            assertArrayEquals(original, moved.readBytes())
-            assertArrayEquals(original, deleted.readBytes())
-            // No write is permitted if its recovery record could not be committed.
-            assertTrue(history.flatten().isEmpty())
-            assertEquals(LocalCommandOutcome.REFUSED, review.start {
-                LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
-            })
-            assertTrue(receipts.any { "Could not save the pending action" in it })
-            writable = true
-            assertTrue(jobs.take(5).all { engine.status(it)?.stopped == false })
-            assertTrue(requireNotNull(engine.status(jobs.last())).stopped)
-            assertArrayEquals(original, deleted.readBytes())
-            receipts.clear()
-            val outcome = review.start {
-                LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
-            }
-            assertEquals(receipts.toString(), LocalCommandOutcome.VERIFIED, outcome)
-            assertEquals(5, receipts.count { it.endsWith("confirmed") })
-            val returned = requireNotNull(engine.status(jobs[4]))
-            assertTrue(returned.automaticallyManaged)
-            assertFalse(returned.stopped)
-            val before = requireNotNull(engine.queueActivity())
-            assertTrue(requireNotNull(before.managedImpact()).single().contains(jobs[4]))
-            assertTrue(engine.setQueueLimit(before, LocalSlot.OVERALL, 0))
-            withTimeout(45_000L) {
-                while (engine.status(jobs[4])?.waitingForSlot != true) delay(100)
-            }
-            val waiting = requireNotNull(engine.queueActivity())
-            assertEquals(0, waiting.overall)
-            assertFalse(engine.setQueueLimit(before, LocalSlot.OVERALL, 2))
-            assertFalse(engine.setQueueLimit(waiting.copy(jobs = waiting.jobs.map {
-                if (it.managed) it.copy(registration = "replaced") else it
-            }), LocalSlot.OVERALL, 2))
-            assertFalse(requireNotNull(engine.status(jobs.last())).stopped)
-            assertTrue(engine.setQueueLimit(waiting, LocalSlot.OVERALL, 1))
-            withTimeout(45_000L) {
-                while (engine.status(jobs[4])?.waitingForSlot != false) delay(100)
-            }
-            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(jobs[4]).outcome)
-            assertFalse(requireNotNull(engine.status(jobs[4])).automaticallyManaged)
-            for (i in listOf(0, 3, 4)) assertTrue(requireNotNull(engine.status(jobs[i])).stopped)
-            assertNull(engine.status(jobs[1]))
-            assertNull(engine.status(jobs[2]))
-            assertFalse(requireNotNull(engine.status(jobs.last())).stopped)
-            assertFalse(deleted.exists())
-            assertArrayEquals(original, kept.readBytes())
-            assertEquals("keep this", canary.readText())
-            val pending = history.flatten()
-            assertEquals(6, pending.size)
-            assertEquals(jobs.toSet() - jobs[2] + stored, pending.map { it.hash }.toSet())
-            assertEquals("START", pending.last().kind)
-            assertEquals("REMOVE_DATA", pending.single { it.hash == stored }.kind)
-            assertEquals("REMOVE", pending.single { it.hash == jobs[1] }.kind)
-            assertEquals("RETURN_TO_QUEUE", pending.single { it.hash == jobs[4] }.kind)
-            assertEquals(2, pending.count { it.kind == "STOP" })
-            assertTrue(pending.all { it.phase == "POSSIBLE_WRITE" && it.profileId == EnvironmentSnapshots.LOCAL.value })
-            assertTrue(journal.load().isEmpty())
-
-            // Restore the exact durable state at the deletion interruption point.
-            history += listOf(pending.single { it.hash == stored })
-            val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
-            val receipt = restored.checkable(EnvironmentSnapshots.LOCAL.value).single()
-            assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
-            assertTrue(restored.reconcile(receipt.ticket, present = false))
-            val result = requireNotNull(restored.receipt(receipt.ticket.key)).description()
-            assertTrue(result.contains("still not independently verified"))
-            assertTrue(result.contains("Nothing was retried"))
-            assertTrue(journal.load().isEmpty())
-        }
-    }
+    @Test fun fiveActiveCancelRejectUnapprovedDeleteThenExecuteEveryMixedChoice() = mixedQueue(temp, false)
 
     @Test fun pendingTargetNeedsItsOwnDownloadSlotAndCannotDisplaceAnotherJob() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
@@ -420,5 +264,170 @@ class LocalCapacityStartReviewTest {
             assertFalse(requireNotNull(engine.status(last)).stopped)
             assertTrue(requireNotNull(engine.status(first)).stopped)
         }
+    }
+}
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(manifest = org.robolectric.annotation.Config.NONE, sdk = [35],
+    shadows = [ResumeHostOsShadow::class])
+@org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.NATIVE)
+class LocalHybridQueueDeletionTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun hybridDeleteRequiresBothTopicsAndFreshConsentBeforeMixedQueueStart() = mixedQueue(temp, true)
+}
+
+private fun mixedQueue(temp: TemporaryFolder, hybrid: Boolean) = runBlocking {
+    DesktopLibtorrent.ensureLoaded()
+    val payload = temp.newFolder("payload")
+    val source = temp.newFolder("source")
+    val state = temp.newFolder("state")
+    val canary = File(payload, "unrelated").apply { writeText("keep this") }
+    LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)).use { engine ->
+        engine.start()
+        val jobs = (1..6).map { index ->
+            val file = File(source, "job-$index.bin").apply { writeBytes(ByteArray(33_000) { index.toByte() }) }
+            val metainfo = TorrentBuilder().path(file).pieceSize(16_384)
+                .apply { if (!hybrid || index != 3) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
+            val add = if (hybrid && index == 3) engine.addStoppedChecked(metainfo, payload,
+                io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metainfo).identity)
+                else engine.addStoppedChecked(metainfo, payload)
+            check(add is LocalAddResult.AddedStopped) { "Checked Add failed at job $index" }
+            val job = add.status
+            if (index < 6) assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(job.infoHash).outcome)
+            job.infoHash
+        }
+        withTimeout(15_000L) {
+            while (engine.list().any { it.state != LocalTransferState.DOWNLOADING }) delay(50)
+        }
+        val original = ByteArray(17_001) { 42 }
+        val kept = File(payload, "job-2.bin").apply { writeBytes(original) }
+        val deleted = File(payload, "job-3.bin").apply { writeBytes(original) }
+        val receipts = mutableListOf<String>()
+        val history = mutableListOf<List<Persisted>>()
+        var writable = false
+        val journal = object : ProtocolOperationReceiptOwner.Journal {
+            override fun load() = history.lastOrNull().orEmpty()
+            override fun save(entries: List<Persisted>): Boolean {
+                if (entries.isNotEmpty() && !writable) return false
+                history += entries.toList()
+                return true
+            }
+        }
+        val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+        val review = LocalCapacityStartReview(engine, jobs.last(), setOf(jobs.last()), { true }, { true },
+            receipts, owner)
+        val choices = jobs.take(5).associateWith { key ->
+            when (key) {
+                jobs[1] -> Action.REMOVE
+                jobs[2] -> Action.DELETE
+                jobs[4] -> Action.RETURN
+                else -> Action.HOLD
+            }
+        }
+        assertEquals(LocalCommandOutcome.REFUSED, review.start { request ->
+            assertEquals(5, request.plan.eligible.size)
+            val scope = request.deletionScopes.getValue(jobs[2])
+            assertEquals(original.size.toLong(), scope.bytes)
+            assertEquals(deleted.absolutePath, scope.files.single().path)
+            null
+        })
+        assertEquals(LocalCommandOutcome.REFUSED, review.start {
+            LocalCapacityStartReview.Approval(choices, emptySet(), false)
+        })
+        // Same registration and path, but the payload grew while consent was open.
+        assertEquals(LocalCommandOutcome.REFUSED, review.start {
+            deleted.appendBytes(byteArrayOf(1))
+            LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
+        })
+        assertEquals(17_002L, deleted.length())
+        deleted.writeBytes(original)
+        val current = requireNotNull(engine.status(jobs[2]))
+        val stale = engine.queueDeletionScope(current) as LocalQueueDeletion.Scope
+        val stored = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, current).storedIdentity()
+        if (hybrid) {
+            val identity = requireNotNull(current.verifiedV2Identity)
+            assertEquals(identity.encode(), stored)
+            assertEquals(identity, stale.owner)
+            val wrong = identity.copy(v2 = "d".repeat(64))
+            assertTrue(engine.queueDeletionScope(current.copy(verifiedV2Identity = null)) is LocalQueueDeletion.Blocked)
+            assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(
+                current.copy(verifiedV2Identity = wrong), stale.copy(owner = wrong)).dispatch)
+            assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale.copy(owner = wrong)).dispatch)
+            assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale.copy(registration = "old")).dispatch)
+            assertArrayEquals(original, deleted.readBytes())
+        }
+        val moved = File(payload, "prior.bin")
+        assertTrue(deleted.renameTo(moved))
+        deleted.writeBytes(original)
+        assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale).dispatch)
+        assertArrayEquals(original, moved.readBytes())
+        assertArrayEquals(original, deleted.readBytes())
+        // No write is permitted if its recovery record could not be committed.
+        assertTrue(history.flatten().isEmpty())
+        assertEquals(LocalCommandOutcome.REFUSED, review.start {
+            LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
+        })
+        assertTrue(receipts.any { "Could not save the pending action" in it })
+        writable = true
+        assertTrue(jobs.take(5).all { engine.status(it)?.stopped == false })
+        assertTrue(requireNotNull(engine.status(jobs.last())).stopped)
+        assertArrayEquals(original, deleted.readBytes())
+        receipts.clear()
+        val outcome = review.start {
+            LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
+        }
+        assertEquals(receipts.toString(), LocalCommandOutcome.VERIFIED, outcome)
+        assertEquals(5, receipts.count { it.endsWith("confirmed") })
+        val returned = requireNotNull(engine.status(jobs[4]))
+        assertTrue(returned.automaticallyManaged)
+        assertFalse(returned.stopped)
+        val before = requireNotNull(engine.queueActivity())
+        assertTrue(requireNotNull(before.managedImpact()).single().contains(jobs[4]))
+        assertTrue(engine.setQueueLimit(before, LocalSlot.OVERALL, 0))
+        withTimeout(45_000L) {
+            while (engine.status(jobs[4])?.waitingForSlot != true) delay(100)
+        }
+        val waiting = requireNotNull(engine.queueActivity())
+        assertEquals(0, waiting.overall)
+        assertFalse(engine.setQueueLimit(before, LocalSlot.OVERALL, 2))
+        assertFalse(engine.setQueueLimit(waiting.copy(jobs = waiting.jobs.map {
+            if (it.managed) it.copy(registration = "replaced") else it
+        }), LocalSlot.OVERALL, 2))
+        assertFalse(requireNotNull(engine.status(jobs.last())).stopped)
+        assertTrue(engine.setQueueLimit(waiting, LocalSlot.OVERALL, 1))
+        withTimeout(45_000L) {
+            while (engine.status(jobs[4])?.waitingForSlot != false) delay(100)
+        }
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(jobs[4]).outcome)
+        assertFalse(requireNotNull(engine.status(jobs[4])).automaticallyManaged)
+        for (i in listOf(0, 3, 4)) assertTrue(requireNotNull(engine.status(jobs[i])).stopped)
+        assertNull(engine.status(jobs[1]))
+        assertNull(engine.status(jobs[2]))
+        assertFalse(requireNotNull(engine.status(jobs.last())).stopped)
+        assertFalse(deleted.exists())
+        assertArrayEquals(original, kept.readBytes())
+        assertEquals("keep this", canary.readText())
+        val pending = history.flatten()
+        assertEquals(6, pending.size)
+        assertEquals(jobs.toSet() - jobs[2] + stored, pending.map { it.hash }.toSet())
+        assertEquals("START", pending.last().kind)
+        assertEquals("REMOVE_DATA", pending.single { it.hash == stored }.kind)
+        assertEquals("REMOVE", pending.single { it.hash == jobs[1] }.kind)
+        assertEquals("RETURN_TO_QUEUE", pending.single { it.hash == jobs[4] }.kind)
+        assertEquals(2, pending.count { it.kind == "STOP" })
+        assertTrue(pending.all { it.phase == "POSSIBLE_WRITE" && it.profileId == EnvironmentSnapshots.LOCAL.value })
+        assertTrue(journal.load().isEmpty())
+
+        // Restore the exact durable state at the deletion interruption point.
+        history += listOf(pending.single { it.hash == stored })
+        val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+        val receipt = restored.checkable(EnvironmentSnapshots.LOCAL.value).single()
+        assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
+        assertTrue(restored.reconcile(receipt.ticket, present = false))
+        val result = requireNotNull(restored.receipt(receipt.ticket.key)).description()
+        assertTrue(result.contains("still not independently verified"))
+        assertTrue(result.contains("Nothing was retried"))
+        assertTrue(journal.load().isEmpty())
     }
 }
