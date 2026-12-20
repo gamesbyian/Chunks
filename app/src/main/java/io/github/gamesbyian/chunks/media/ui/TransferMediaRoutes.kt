@@ -82,6 +82,14 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var refreshAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
     var moreAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
     val canRefresh = remember(state.assignment, settings) { controller.canRefreshDetails(key) }
+    val visible = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
+    val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+    val policy = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    fun currentReview() = shown.get() && visible == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision &&
+        foreground == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision &&
+        policy == io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val chosen = state.assignment
+    val related = remember(key, chosen, visible, foreground, policy) { controller.relatedForChoice(key) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
             scope.launch {
@@ -100,10 +108,12 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onRemoveImage = { controller.removeUserImage(key) },
         onImageUrl = { controller.importImageUrl(key, it) },
         localCoverName = localCover?.path?.substringAfterLast('/')?.takeIf { readLocalFile != null },
-        related = remember(state.assignment) { controller.relatedForChoice(key) },
-        relatedKept = remember(state.assignment) { controller.relatedKeptCount(key) },
+        related = related,
+        relatedKept = remember(key, chosen, visible, foreground, policy) { controller.relatedKeptCount(key) },
         onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
-        onApplyToRelated = { targets, withPoster -> controller.applyChoiceTo(key, targets, withPoster) },
+        onApplyToRelated = { targets, withPoster ->
+            controller.applyChoiceTo(key, targets, withPoster, related, chosen, ::currentReview)
+        },
         onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
         ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
             (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
@@ -164,8 +174,8 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onRemoveBanner = { controller.removeBanner(key) },
         onDetailFocus = controller::setDetailFocus,
         onSquareCrop = { controller.setSquareCrop(key, it) },
-        appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(rev, state.assignment) { controller.appliedUndoCount(key) } },
-        onUndoApplied = { controller.undoApplied(key) },
+        appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(key, rev, state.assignment, visible, foreground, policy) { controller.appliedUndoCount(key) } },
+        onUndoApplied = { controller.undoApplied(key, ::currentReview) },
         onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null,
         onUseVideoFrame = if (mainVideo != null && openLocalFile != null) ({
             framing = true

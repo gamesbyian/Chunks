@@ -1598,6 +1598,45 @@ class TransferMediaControllerTest {
         c.saveRuleFrom(key)
         assertTrue("An undated chosen film must not seed a title-only rule", c.rules().isEmpty())
     }
+    @Test fun relatedChoiceRequiresTheReviewedNameAndSourceAndLiveAuthorization() {
+        val c = controller()
+        val source = MediaTransferKey("local|" + "a".repeat(40))
+        val target = MediaTransferKey("local|" + "b".repeat(40))
+        val origin = c.observe(source, "Babylon.5.S01E01.mkv")
+        val other = c.observe(target, "Babylon.5.S01E02.mkv")
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"),
+            MediaKind.TV_EPISODE, "Babylon 5", 1993, season = 1, episode = 1,
+            attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(source, show)
+        val choice = requireNotNull(origin.value.assignment)
+        val old = c.relatedForChoice(source)
+        assertEquals(target, old.single().key)
+        c.observe(target, "Babylon.5.S01E03.mkv")
+        c.applyChoiceTo(source, listOf(target), reviewed = old)
+        assertNull(other.value.assignment)
+        c.setSquareCrop(source, 1)
+        c.applyChoiceTo(source, listOf(target), choice = choice)
+        assertNull(other.value.assignment)
+        c.applyChoiceTo(source, listOf(target), current = { false })
+        assertNull(other.value.assignment)
+        c.applyChoiceTo(source, listOf(target))
+        assertEquals(3, other.value.match!!.episode)
+        var visible = true
+        val remote = MediaTransferKey("other|" + "c".repeat(40))
+        val account = c.observe(remote, "Babylon.5.S01E04.mkv", isAuthorized = { visible })
+        c.applyChoiceTo(source, listOf(remote))
+        assertEquals(1, c.appliedUndoCount(source))
+        visible = false
+        assertEquals(0, c.appliedUndoCount(source))
+        c.undoApplied(source)
+        assertEquals(4, account.value.match!!.episode)
+        visible = true
+        c.undoApplied(source) { false }
+        assertEquals(4, account.value.match!!.episode)
+        c.undoApplied(source)
+        assertNull(account.value.assignment)
+    }
+
     @Test fun applyToRelatedCanBeUndoneExceptWhereChangedSince() {
         val c = controller()
         val k = { n: Int -> MediaTransferKey("local|" + "%040x".format(n)) }

@@ -847,7 +847,7 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
                 color = ChunksColors.Text, modifier = Modifier.weight(1f))
         }
         Button(onClick = { onApply(chosen, withPoster); done = true }, enabled = chosen.isNotEmpty() && !done,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text(if (done) "Applied" else "Apply to ${chosen.size}") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(if (done) "Requested" else "Apply to ${chosen.size}") }
     }
 }
 
