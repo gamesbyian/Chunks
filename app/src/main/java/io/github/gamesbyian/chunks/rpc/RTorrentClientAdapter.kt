@@ -54,6 +54,14 @@ internal class RTorrentClientAdapter(
                 field == NetworkField.PEX && target is NetworkTarget.Switch -> remote.setNetworkValue(target.on, null)
                 field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count ->
                     remote.setNetworkValue(null, target.count)
+                field == NetworkField.SEED_PEERS && ClientNetworkEditor.representable(reviewed, field, target) == null -> {
+                    val count = when (target) {
+                        NetworkTarget.Inherit -> -1L
+                        is NetworkTarget.Count -> target.count
+                        else -> throw ClientRefusedException("Choose a peer count or inherit")
+                    }
+                    remote.call("throttle.max_peers.seed.set", listOf("", count))
+                }
                 field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT && reviewed.transferDefaults &&
                     reviewed.downloadSlotsPerTorrent != null && target is NetworkTarget.Count &&
                     target.count in 1..ClientNetworkEditor.MAX_PEERS ->

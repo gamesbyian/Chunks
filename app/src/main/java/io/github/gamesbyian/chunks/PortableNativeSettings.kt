@@ -112,10 +112,11 @@ internal object PortableNativeSettings {
         )
         Client.TRANSMISSION_NETWORK, Client.RTORRENT_NETWORK, Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK ->
             PortableNetworkSettings.fields(client).associate { field ->
+                val inherit = field == io.github.gamesbyian.chunks.rpc.NetworkField.SEED_PEERS
                 val unlimited = client == Client.QBITTORRENT_NETWORK || client == Client.DELUGE_NETWORK
                 field.name.lowercase() to Field(networkFieldName(field),
-                    { it in 1..Int.MAX_VALUE.toLong() || (unlimited && it == -1L) },
-                    { if (it == -1L) "Unlimited" else it.toString() })
+                    { it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
+                    { if (it != -1L) it.toString() else if (inherit) "Normal limit" else "Unlimited" })
             }
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
             PortableQueueSettings.fields(client).associate { field ->
