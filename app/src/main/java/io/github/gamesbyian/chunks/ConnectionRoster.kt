@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +59,7 @@ internal fun unifiedConnectionRoster(
 
 @Composable
 internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean,
-                                  onPrimary: () -> Unit, onManage: () -> Unit) {
+                                  onPrimary: () -> Unit, onManage: () -> Unit, onSettings: (() -> Unit)? = null) {
     Card(Modifier.fillMaxWidth().testTag("connection-profile-" + entry.id),
         colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -77,6 +78,10 @@ internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean
                 OutlinedButton(onClick = onManage, modifier = cell.semantics {
                     contentDescription = "Manage " + entry.name + (entry.disambiguation?.let { ", $it" } ?: "")
                 }) { Text("Manage") }
+            }
+            if (entry.connected && onSettings != null) OutlinedButton(onClick = onSettings,
+                enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Review client settings")
             }
         }
     }
