@@ -361,6 +361,42 @@ class FeedAutoIntakeTest {
         assertEquals(((20..24) + 30).map { hash(it) }, client.adds.map { it.source.infoHash }.sorted())
     }
 
+    @Test fun changesDuringClientPreflightWithdrawOnlyTheUnsentClaim() {
+        val client = Client()
+        tick(client)
+        entries = listOf(entry(41))
+        var current = feed
+        var filters = listOf(filterText)
+        var ticket = true
+        val runner = FeedAutoIntake.Runner(store, gate, { listOf(current) }, { filters },
+            { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) },
+            clock = { now }, sourceGuard = { { ticket } })
+        fun checkAgain() {
+            later()
+            runBlocking { runner.tick("client-1", { true }) { ClientOperations(client, 2, 1) } }
+        }
+        for (change in listOf<() -> Unit>(
+            { current = feed.copy(url = "https://other.example/rss") },
+            { filters = emptyList() },
+            { ticket = false }
+        )) {
+            current = feed
+            filters = listOf(filterText)
+            ticket = true
+            var looked = false
+            client.afterLookup = { looked = true; change() }
+            checkAgain()
+            assertTrue(looked)
+            assertTrue(client.adds.isEmpty())
+            assertTrue(store.journal().isEmpty())
+            assertFalse(store.has(feed.id, hash(41)))
+        }
+        ticket = true
+        client.afterLookup = {}
+        checkAgain()
+        assertEquals(listOf(hash(41)), client.adds.map { it.source.infoHash })
+    }
+
     @Test fun aChangedFeedOrRemovedFilterPausesTheRule() {
         val client = Client()
         entries = emptyList()
