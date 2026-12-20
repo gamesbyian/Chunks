@@ -2633,6 +2633,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return state
     }
 
+    /** Both markers belong to checked Add. After dispatch the missing first-start
+     * record prevents a second implicit check. Keeping the one-shot marker would
+     * permanently block later stopped rename, reattachment and layout recovery. */
+    private fun retireFirstStart(key: String) {
+        checkedFirstStarts.remove(key)
+        stoppedVerificationRequests.remove(key)
+    }
+
     private fun resumeWithReview(
         infoHash: String, readbackTimeoutMs: Long, review: LocalTransferStatus? = null,
         startHold: () -> String? = ::effectiveStartHold, authorize: () -> Boolean = { true },
@@ -2714,7 +2722,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             handle.resume()
             // Only after native Start submission: an exception keeps the gate.
             // Future Stop/Start and process restoration remain separate P0.
-            checkedFirstStarts.remove(key)
+            retireFirstStart(key)
             true
         }
 
@@ -4273,7 +4281,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     key = key, refuseUnknown = true) ||
                 effectiveStartHold() != null || !currentMagnetRequest(key, handle) || !authorize()) return@command false
             handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
-            checkedFirstStarts.remove(key)
+            retireFirstStart(key)
             true
         }
         if (result.outcome == LocalCommandOutcome.REFUSED) return result.outcome
