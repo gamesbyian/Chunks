@@ -29,7 +29,7 @@ internal class LocalSettingsDocument : ActivityResultContracts.OpenDocument() {
 /** One existing numeric report, with no profile, job identifier or durable URI permission. */
 @Composable
 internal fun NativeReportFile(
-    client: Client, open: Boolean, values: Map<String, Long>, current: () -> Boolean,
+    client: Client, open: Boolean, values: Map<String, Long>, lifecycle: Int, current: () -> Boolean,
     compared: (Map<String, Long>?) -> Unit
 ) {
     var awaiting by remember { mutableStateOf(false) }
@@ -39,8 +39,6 @@ internal fun NativeReportFile(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(current)
-    val deliver by rememberUpdatedState(compared)
-    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     var sharing by remember(lifecycle) { mutableStateOf(false) }
     var notice by remember(lifecycle) { mutableStateOf("") }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -82,17 +80,17 @@ internal fun NativeReportFile(
     val uri = selected
     if (uri != null) LaunchedEffect(uri, lifecycle) {
         try {
-            if (!latest()) return@LaunchedEffect
+            if (!current()) return@LaunchedEffect
             val report = withContext(Dispatchers.IO) {
                 require(uri.scheme == "content")
                 context.contentResolver.openInputStream(uri)?.let(NativeSettingsGroup::readText)
                     ?.let { PortableNativeSettings.parse(client, it) }
             }
-            if (latest() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) deliver(report)
+            if (current() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) compared(report)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (latest() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) deliver(null)
+            if (current() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) compared(null)
         } finally { selected = null }
     }
     if (open) OutlinedButton(onClick = {

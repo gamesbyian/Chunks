@@ -333,7 +333,7 @@ internal fun PortableNativeSettingsControls(
     // Keep only a pending document request across a picker background transition.
     // Imported comparisons and the ordinary editor are still lifecycle scoped.
     key(client, owner, policy, ticket) {
-        NativeReportFile(client, open, values, ::authorized) { report ->
+        NativeReportFile(client, open, values, lifecycle, { authorized() }) { report ->
             if (authorized()) {
                 open = true
                 saved = report
