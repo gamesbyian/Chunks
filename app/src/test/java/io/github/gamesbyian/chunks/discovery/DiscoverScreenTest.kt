@@ -193,9 +193,10 @@ class DiscoverScreenTest {
         LazyComposeActions.replaceText(rule, hasTestTag(queryField), query)
         fun activate(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
         activate("Review scheduling on Exact indexer")
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.schedule.category"), "2000")
         activate("Schedule this saved search")
         val watch = DiscoveryWatchStore(context)
-        rule.waitUntil(5_000) { watch.settings().searches[source.id] == DiscoveryWatchPolicy.filterIdentity(query) }
+        rule.waitUntil(5_000) { watch.settings().searches[source.id] == DiscoveryWatchPolicy.filterIdentity(query) + ":2000" }
         assertTrue(!watch.settings().enabled)
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
         rule.waitUntil(5_000) { watch.settings().enabled }
@@ -203,7 +204,7 @@ class DiscoverScreenTest {
         assertTrue("Watch setup is not a request", requests.isEmpty())
         assertEquals(0, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
             fetcher = fetcher))
-        assertEquals("t=search&q=distro%20release&apikey=only-fixture-key", requests.single().rawQuery)
+        assertEquals("t=search&q=distro%20release&apikey=only-fixture-key&limit=50&offset=0&cat=2000", requests.single().rawQuery)
         assertTrue(DiscoveryResults.searchQuery.value == null)
         activate("View checked results from Exact indexer")
         list.performScrollToNode(hasText("Distro 1.0"))
