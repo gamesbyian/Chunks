@@ -38,7 +38,9 @@ internal data class PeerTuningDraft(
     val optimisticSeconds: String,
     val minimumKiB: String,
     val maximumKiB: String,
-    val bufferFactor: String
+    val bufferFactor: String,
+    val reconnectSeconds: String,
+    val failureLimit: String
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
@@ -54,7 +56,7 @@ internal data class PeerTuningDraft(
         policy.optimisticSeconds.toString(),
         policy.minimumKiB.toString(),
         policy.maximumKiB.toString(),
-        policy.bufferFactor.toString())
+        policy.bufferFactor.toString(), policy.reconnectSeconds.toString(), policy.failureLimit.toString())
 
     fun target(): LocalPeerTuning? {
         val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
@@ -76,7 +78,9 @@ internal data class PeerTuningDraft(
             inactiveSeconds.validNativeNumber(LocalPeerTuning.inactiveSecondsRange) ?: return null,
             unchokeSeconds.validNativeNumber(LocalPeerTuning.unchokeSecondsRange) ?: return null,
             optimisticSeconds.validNativeNumber(LocalPeerTuning.optimisticSecondsRange) ?: return null,
-            low, high, bufferFactor.validNativeNumber(LocalPeerTuning.bufferFactorRange) ?: return null)
+            low, high, bufferFactor.validNativeNumber(LocalPeerTuning.bufferFactorRange) ?: return null,
+            reconnectSeconds.validNativeNumber(LocalPeerTuning.reconnectRange) ?: return null,
+            failureLimit.validNativeNumber(LocalPeerTuning.failureRange) ?: return null)
     }
 }
 
@@ -99,7 +103,8 @@ private fun LocalPeerTuning.description() =
         " · Piece stall $pieceSeconds s · Block timeout cap $requestSeconds s" +
         " · Handshake $handshakeSeconds s · Mutual inactivity $inactiveSeconds s" +
         " · Slot review $unchokeSeconds s · Optimistic rotation $optimisticSeconds s" +
-        " · Upload buffer target $minimumKiB–$maximumKiB KiB per peer · $bufferFactor% of recent upload"
+        " · Upload buffer target $minimumKiB–$maximumKiB KiB per peer · $bufferFactor% of recent upload" +
+        " · Peer reconnect delay $reconnectSeconds s · Failure limit $failureLimit"
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -176,6 +181,7 @@ private fun PeerTuningEditor() {
             NativeSettingNumber(SettingsRegistry.outgoingAttempts.label, draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
             NativeSettingNumber(SettingsRegistry.connectTimeout.label, draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
             PeerIntervals(draft, !busy, ::edit)
+            PeerRetryOptions(draft, !busy, ::edit)
             PeerBufferTargets(draft, !busy, ::edit)
             NativeSettingNumber(SettingsRegistry.idleTimeout.label, draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
             Text("With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers.")
@@ -274,6 +280,17 @@ private fun PeerIntervals(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerT
     }
 }
 
+
+@Composable
+private fun PeerRetryOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
+    Text("The wait before reconnecting grows by one delay for each failure. At the limit, Chunks stops trying that peer until its failure count falls. Rediscovering the peer can lower the count.")
+    NativeSettingNumber(SettingsRegistry.reconnectSeconds.label, draft.reconnectSeconds, LocalPeerTuning.reconnectRange, enabled) {
+        edit(draft.copy(reconnectSeconds = it))
+    }
+    NativeSettingNumber(SettingsRegistry.failureLimit.label, draft.failureLimit, LocalPeerTuning.failureRange, enabled) {
+        edit(draft.copy(failureLimit = it))
+    }
+}
 
 @Composable
 private fun PeerBufferTargets(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {

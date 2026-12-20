@@ -185,11 +185,12 @@ internal object LocalWebDavDelivery {
     }
 
     fun checkPrior(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-                   current: () -> Boolean): Outcome {
+                   expected: LocalWebDavReceiptJournal.Pending, current: () -> Boolean): Outcome {
         return try {
             val journal = LocalWebDavReceiptJournal(context)
             val prior = journal.findPending(source.scope, place.place.scope)
                 ?: return Outcome.Refused("There is no pending receipt for this transfer and destination.")
+            if (prior != expected || !current()) return Outcome.Refused("Pending delivery changed. Review the saved receipt again.")
             if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current = current)) return Outcome.Held(prior.name)
             if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name)
             Outcome.Verified(prior.name)

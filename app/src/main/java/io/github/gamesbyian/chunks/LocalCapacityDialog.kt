@@ -88,7 +88,10 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
     val selectedRows = plan.active.filter { it.infoHash in choices }
     fun available(action: Action, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus) = when (action) {
         Action.RETURN -> plan.canReturn(row)
-        Action.DELETE -> row.verifiedV2Identity == null && row.infoHash in request.deletionScopes
+        Action.DELETE -> row.infoHash in request.deletionScopes && row.verifiedV2Identity?.let {
+            val scope = request.deletionScopes.getValue(row.infoHash)
+            it.v1 == row.infoHash && scope.owner == it && scope.registration == row.nativeReviewToken
+        } != false
         else -> true
     }
     val list = androidx.compose.runtime.key(preview, deleting) { rememberLazyListState() }
@@ -209,7 +212,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             "Each file must have exclusive ownership. Changed or shared files block the request. Cancel sends no changes.")
                     }
                     for (id in deletes.sorted()) {
-                        item { Text("Delete files for $id", Modifier.semantics { heading() }) }
+                        item { Text("Delete files for ${selectedRows.single { it.infoHash == id }.queueTopics()}", Modifier.semantics { heading() }) }
                         val scope = request.deletionScopes.getValue(id)
                         val transfer = selectedRows.single { it.infoHash == id }
                         item {

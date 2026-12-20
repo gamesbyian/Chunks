@@ -204,6 +204,8 @@ if [[ "$scope" == local-layout ]]; then
            'InstalledLocalFileReattachTest#renamedFolderChecksEveryPureV2FileAndRefusesAChangedLastMember'
            'InstalledLocalFileReattachTest#renamedFolderVerifiesBothHybridDigestFamiliesBeforeOneCommit'
            'InstalledLocalFileReattachTest#hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether'
+           'engine.LocalFullCapacityInstrumentedTest#reviewedRemovalRetainsBothV2AndHybridFilesBeforeStartingTheTarget'
+           'engine.LocalFullCapacityInstrumentedTest#onlyTheConsentedHybridPayloadIsDeletedBeforeStartingTheTarget'
            'engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts'
            'engine.LocalFolderIdentityInstrumentedTest#stoppedPureV2FindMoveAndColdRecovery'
            'engine.LocalFolderIdentityInstrumentedTest#stoppedHybridFindMoveAndColdRecovery'
@@ -221,7 +223,8 @@ fi
 if [[ "$scope" == sftp-delivery ]]; then
     cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'
            'InstalledSftpDeliveryTest#interruptAfterTheLocalCreateReceipt'
-           'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource')
+           'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource'
+           'InstalledWebDavDeliveryTest#lostWriteResponseHoldsTheCopyUntilAReviewedReadbackAfterReopening')
     python3 -m pip install 'WsgiDAV==4.3.3' 'cheroot==10.0.1'
     bash tools/interop/installed_sftp.sh start "$scratch"
     trap 'if [[ -n "${dav_pid:-}" ]]; then kill "$dav_pid" || true; fi; docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; docker volume rm "$(cat "$scratch/quota-volume")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
