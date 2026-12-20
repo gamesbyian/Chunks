@@ -1286,16 +1286,16 @@ internal class QBittorrentClient(
 
     class SequenceReview(val on: Boolean, val toggle: suspend () -> ClientOperationOutcome)
 
-    // Both supported versions expose only a toggle. Never replay a lost response.
+    // The supported versions expose only a toggle. Never replay a lost response.
     suspend fun reviewV1Sequence(hash: String, firstLast: Boolean = false): SequenceReview? = optionalRead {
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-        if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
-        val owner = requireV1Owner(exact, fullRoster = true)
+        if (version !in v1TransferSettingsVersions) return@optionalRead null
+        val owner = requireV1Owner(exact, fullRosterVersion = version)
         val before = owner.sequence ?: return@optionalRead null
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        suspend fun read() = requireV1Owner(exact, owner, fullRoster = true).sequence
+        suspend fun read() = requireV1Owner(exact, owner, fullRosterVersion = version).sequence
         val conflictingPreference = if (firstLast) before.on else before.edges
         if (conflictingPreference) return@optionalRead null
         val method = if (firstLast) "toggleFirstLastPiecePrio" else "toggleSequentialDownload"
@@ -1328,14 +1328,14 @@ internal class QBittorrentClient(
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-        if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
+        if (version !in v1TransferSettingsVersions) return@optionalRead null
         val generation = loginGeneration
         var owner: V1WriteOwner? = null
         suspend fun read(): Long? {
-            owner = requireV1Owner(exact, owner, fullRoster = true)
+            owner = requireV1Owner(exact, owner, fullRosterVersion = version)
             if (generation !== loginGeneration) return null
             val value = readTransferCap(exact, direction) ?: return null
-            requireV1Owner(exact, owner, fullRoster = true)
+            requireV1Owner(exact, owner, fullRosterVersion = version)
             return value
         }
         capReview(exact, exact, direction, generation, ::read)
@@ -1741,7 +1741,9 @@ internal class QBittorrentClient(
     }
 
     private suspend fun requireV1Owner(hash: String, prior: V1WriteOwner? = null,
-        fullRoster: Boolean = false): V1WriteOwner {
+        fullRosterVersion: String? = null): V1WriteOwner {
+        val fullRoster = fullRosterVersion != null
+        val legacy = fullRosterVersion == LEGACY_TRANSFER_VERSION
         val owner = optionalRead {
             lateinit var generation: Any
             val path = if (fullRoster) "torrents/info" else "torrents/info?hashes=$hash"
@@ -1761,7 +1763,11 @@ internal class QBittorrentClient(
             val size = row.exactFileInteger("total_size")?.takeIf { it > 0 } ?: return@optionalRead null
             val added = row.exactFileInteger("added_on")?.takeIf { it > 0 } ?: return@optionalRead null
             val place = (row.opt("save_path") as? String)?.takeIf { it.isNotBlank() } ?: return@optionalRead null
-            val sequence = if (fullRoster && row.opt("state") == "stoppedDL" &&
+            // Restrict the older Web API to the verified unforced, paused download state.
+            if (legacy && (row.opt("state") != "pausedDL" || row.opt("force_start") != false))
+                return@optionalRead null
+            val stopped = if (legacy) "pausedDL" else "stoppedDL"
+            val sequence = if (fullRoster && row.opt("state") == stopped &&
                 row.opt("force_start") == false) {
                 val edges = row.opt("f_l_piece_prio") as? Boolean
                 val on = row.opt("seq_dl") as? Boolean
@@ -2085,6 +2091,8 @@ internal class QBittorrentClient(
     }
 
     internal companion object {
+        private const val LEGACY_TRANSFER_VERSION = "v4.6.3"
+        val v1TransferSettingsVersions = setOf(LEGACY_TRANSFER_VERSION, "v5.1.0", "v5.3.1")
         const val PIECE_MAP_VERSION = "v5.3.1"
         val pieceMapVersions = setOf(PIECE_MAP_VERSION, "v5.1.0")
         const val MAX_PIECE_RESPONSE = 150_000

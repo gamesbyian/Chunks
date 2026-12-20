@@ -83,7 +83,7 @@ class QBittorrentStopTest {
 
     @Test fun sequentialToggleIsStoppedExactAndNeverReplayed() = runBlocking {
         val hash = "a".repeat(40)
-        for (firstLast in listOf(false, true)) for (case in listOf("enable", "disable", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported",
+        for (firstLast in listOf(false, true)) for (case in listOf("legacy", "legacyRunning", "enable", "disable", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported",
             "stale", "otherChanged", "replacement", "changedLimit", "lost", "ignored", "late", "journal")) {
             var calls = 0
             var writes = 0
@@ -95,6 +95,7 @@ class QBittorrentStopTest {
                             mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
                         "app/version" -> ok(when (case) {
                             "unsupported" -> "v5.2.0"
+                            "legacy", "legacyRunning" -> "v4.6.3"
                             "enable" -> "v5.1.0"
                             else -> "v5.3.1"
                         })
@@ -108,7 +109,11 @@ class QBittorrentStopTest {
                                 .put("infohash_v2", if (case == "hybrid") hash + "b".repeat(24) else "")
                                 .put("added_on", if (case == "replacement" && calls > 1) 43 else 42)
                                 .put("total_size", 32768).put("save_path", "/jobs").put("amount_left", 32768)
-                                .put("state", if (case == "running") "downloading" else "stoppedDL")
+                                .put("state", when (case) {
+                                    "legacy" -> "pausedDL"
+                                    "running", "legacyRunning" -> "downloading"
+                                    else -> "stoppedDL"
+                                })
                                 .put("force_start", case == "forced").put("f_l_piece_prio", if (firstLast) setting else conflict)
                                 .put("seq_dl", if (firstLast) conflict else setting).put("dl_limit", 0)
                                 .put("up_limit", if (case == "changedLimit" && calls > 1) 1024 else 0)
@@ -129,11 +134,11 @@ class QBittorrentStopTest {
                 if (case == "journal") throw ClientRefusedException("journal")
             }) {
                 val review = client.reviewV1Sequence(hash, firstLast)
-                if (case in setOf("running", "forced", "conflict", "hybrid", "duplicate", "unsupported")) assertNull(review)
+                if (case in setOf("legacyRunning", "running", "forced", "conflict", "hybrid", "duplicate", "unsupported")) assertNull(review)
                 else {
                     val result = requireNotNull(review).toggle()
                     when (case) {
-                        "enable", "disable" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "legacy", "enable", "disable" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "ignored", "late" -> assertTrue(result is ClientOperationOutcome.Pending)
                         "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
                         else -> assertTrue(case, result is ClientOperationOutcome.Refused)
@@ -141,14 +146,14 @@ class QBittorrentStopTest {
                     assertTrue(review.toggle() is ClientOperationOutcome.Refused)
                 }
             }
-            assertEquals(case, if (case in setOf("enable", "disable", "ignored", "late", "lost")) 1 else 0, writes)
+            assertEquals(case, if (case in setOf("legacy", "enable", "disable", "ignored", "late", "lost")) 1 else 0, writes)
         }
     }
 
     @Test fun v1LimitRequiresExplicitUniqueOwnerAndFreshRate() = runBlocking {
         val hash = "a".repeat(40)
         for (direction in QBittorrentClient.CapDirection.entries)
-        for (scenario in listOf("set", "clear", "missing", "hybrid", "duplicate", "changed", "stale", "journal", "ignored")) {
+        for (scenario in listOf("legacy", "running", "set", "clear", "missing", "hybrid", "duplicate", "changed", "stale", "journal", "ignored")) {
             var writes = 0
             var reads = 0
             val target = if (scenario == "clear") 0L else 24576L
@@ -158,11 +163,12 @@ class QBittorrentStopTest {
                     when (call.url.path.substringAfter("/api/v2/")) {
                         "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
                             mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
-                        "app/version" -> ok("v5.1.0")
+                        "app/version" -> ok(if (scenario in listOf("legacy", "running")) "v4.6.3" else "v5.1.0")
                         "torrents/info" -> {
                             val added = if (scenario == "changed" && reads == 2) 43 else 42
                             val row = JSONObject().put("hash", hash).put("added_on", added)
                                 .put("total_size", 32768).put("save_path", "/jobs")
+                                .put("state", if (scenario == "running") "downloading" else "pausedDL").put("force_start", false)
                             if (scenario != "missing") row.put("infohash_v1", hash)
                                 .put("infohash_v2", if (scenario == "hybrid") hash + "b".repeat(24) else "")
                             ok(if (scenario == "duplicate") "[$row,$row]" else "[$row]")
@@ -191,18 +197,18 @@ class QBittorrentStopTest {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
                 val review = client.reviewV1Cap(hash, direction)
-                if (scenario in setOf("missing", "hybrid", "duplicate")) assertNull(review)
+                if (scenario in setOf("running", "missing", "hybrid", "duplicate")) assertNull(review)
                 else {
                     val result = requireNotNull(review).apply(target)
                     when (scenario) {
-                        "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "legacy", "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
                         "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
                         else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
                     }
                     assertTrue(review.apply(target) is ClientOperationOutcome.Refused)
                 }
             }
-            assertEquals(scenario, if (scenario in setOf("set", "clear", "ignored")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("legacy", "set", "clear", "ignored")) 1 else 0, writes)
         }
     }
 
