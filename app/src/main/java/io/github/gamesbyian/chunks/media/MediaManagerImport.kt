@@ -28,7 +28,7 @@ import org.json.JSONObject
  */
 internal class MediaManagerImport(
     private val kind: MediaManagerKind,
-    private val http: ServiceHttp = managerHttp(),
+    private val http: ServiceHttp = managerHttp(kind),
     private val receipts: Receipts = Receipts(),
     private val pollDelayMs: Long = 1_000L,
     private val polls: Int = 30

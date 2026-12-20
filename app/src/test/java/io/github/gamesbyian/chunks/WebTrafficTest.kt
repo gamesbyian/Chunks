@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.media.*
 import io.github.gamesbyian.chunks.discovery.*
 import java.io.File
 import java.net.UnknownHostException
@@ -43,7 +44,7 @@ class WebTrafficTest {
         val parent = "127.0.0.1:1081\nfirst.example=93.184.216.34"
         val own = "127.0.0.1:1082\nsecond.example=93.184.216.35"
         for (group in listOf(WebTraffic.PROWLARR, WebTraffic.PUBLISHING, WebTraffic.WEBHOOKS, WebTraffic.PLEX,
-                WebTraffic.INDEXERS, WebTraffic.INTAKE, WebTraffic.MONIT)) {
+                WebTraffic.INDEXERS, WebTraffic.INTAKE, WebTraffic.MONIT, WebTraffic.SONARR, WebTraffic.RADARR, WebTraffic.ARTWORK)) {
             val base = requireNotNull(group.parent)
             val before = group.lease()
             assertTrue(base.save("", parent))
@@ -100,6 +101,24 @@ class WebTrafficTest {
                 FeedAutoIntake.fetchTorrentLink("https://index.example/file.torrent", { true }, DownloadSignInSource.NONE)
             }
             assertTrue(refused is TorrentLinkResult.Refused)
+        }
+    }
+
+    @Test fun managersAndArtworkHaveSeparateProductionTunnels() {
+        for ((route, kind) in listOf(WebTraffic.SONARR to MediaManagerKind.SONARR, WebTraffic.RADARR to MediaManagerKind.RADARR)) {
+            deniedTunnel(route) {
+                val result = kotlinx.coroutines.runBlocking {
+                    MediaManagerConnectionCheck(kind).read("https://index.example", "a".repeat(32))
+                }
+                assertEquals(MediaManagerCheckResult.Refused.REACHABILITY, result)
+            }
+        }
+        deniedTunnel(WebTraffic.ARTWORK) {
+            assertNull(WebTraffic.MEDIA.lease().route())
+            assertThrows(MediaHttpException::class.java) {
+                UrlConnectionMediaHttp(artwork = true).get("https://index.example/cover",
+                    io.github.gamesbyian.chunks.media.artwork.UserImageUrlPolicy.hostPolicy())
+            }
         }
     }
 

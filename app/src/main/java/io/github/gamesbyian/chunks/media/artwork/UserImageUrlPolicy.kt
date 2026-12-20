@@ -57,7 +57,7 @@ object UserImageUrlPolicy {
      * [resolve] is injectable for tests. On direct connections the connected peer is re-checked too, so
      * a rebinding resolver cannot swap in a LAN address between this check and the connection.
      */
-    fun hostPolicy(resolve: (String) -> List<InetAddress> = io.github.gamesbyian.chunks.WebTraffic.MEDIA.lease().resolver { InetAddress.getAllByName(it).toList() }): MediaHostPolicy =
+    fun hostPolicy(resolve: (String) -> List<InetAddress> = io.github.gamesbyian.chunks.WebTraffic.ARTWORK.lease().resolver { InetAddress.getAllByName(it).toList() }): MediaHostPolicy =
         object : MediaHostPolicy {
             override fun allows(host: String): Boolean {
                 val h = host.lowercase(Locale.ROOT).trimEnd('.')

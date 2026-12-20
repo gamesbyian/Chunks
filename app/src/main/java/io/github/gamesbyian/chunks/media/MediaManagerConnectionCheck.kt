@@ -48,7 +48,7 @@ internal sealed interface MediaManagerCheckResult {
 }
 
 /** A foreground read of one explicitly selected response after rechecking the service and API key. */
-internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, private val http: ServiceHttp = managerHttp()) {
+internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, private val http: ServiceHttp = managerHttp(kind)) {
     suspend fun read(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = false)
 
     suspend fun readLibraryFolders(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = true)
