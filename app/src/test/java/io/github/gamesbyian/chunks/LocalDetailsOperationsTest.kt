@@ -208,6 +208,23 @@ class LocalDetailsOperationsTest {
         assertTrue(port.calls.isEmpty())
     }
 
+    @Test fun browserStatusRequiresTheSameRegistrationBeforeAndAfterReading() {
+        val row = status.copy(verifiedV2Identity = TorrentIdentity(hash, "ab".repeat(32)))
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val port = FakePort(row)
+        assertTrue(port.readBrowserSharing(hash, observed) != null)
+        val switched = object : LocalDetailsPort by port {
+            override fun browserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus? {
+                port.current = row.copy(nativeReviewToken = "replaced")
+                return null
+            }
+        }
+        assertEquals(null, switched.readBrowserSharing(hash, observed))
+        port.current = row.copy(verifiedV2Identity = TorrentIdentity(hash, "cd".repeat(32)))
+        assertEquals(null, port.readBrowserSharing(hash, observed))
+        assertTrue(port.calls.isEmpty())
+    }
+
     @Test fun hybridSourceListsRequireBothTopicsThroughoutReadback() {
         val row = status.copy(verifiedV2Identity = TorrentIdentity(hash, "ab".repeat(32)))
         val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)

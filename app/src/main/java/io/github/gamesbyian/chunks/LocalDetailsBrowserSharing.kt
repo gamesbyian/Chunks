@@ -15,6 +15,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,6 +35,14 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal class BrowserSharingReading(val status: LocalBrowserShareStatus?)
+
+internal fun LocalDetailsPort.readBrowserSharing(hash: String, expected: UnifiedTransferObservation?): BrowserSharingReading? {
+    if (expected == null) return BrowserSharingReading(browserSharing(hash))
+    if (expected.key.identity.v1 != hash) return null
+    return readVerifiedSources(expected) { BrowserSharingReading(browserSharing(it)) }
+}
+
 /**
  * O108: share one running public transfer with WebTorrent browsers over WebRTC, through a wss
  * signaling service the person types. Off by default and collapsed; never saved, and it ends when
@@ -44,15 +57,29 @@ internal fun LocalDetailsBrowserSharing(
     expected: UnifiedTransferObservation? = null
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
-    var view by remember(infoHash) { mutableStateOf<Pair<LocalBrowserShareStatus?, Boolean>?>(null) }
-    var refresh by remember(infoHash) { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestEngine by rememberUpdatedState(engine)
+    val owner = remember(infoHash, expected?.key, expected?.localRegistration,
+        expected?.reportedSaveFolder, expected?.localIdentityUnresolved) { Any() }
+    var refresh by remember(owner) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision, refresh) {
+    var view by remember(owner, expanded, revision, refresh) { mutableStateOf<BrowserSharingReading?>(null) }
+    var loading by remember(owner, expanded, revision, refresh) { mutableStateOf(true) }
+    LaunchedEffect(owner, expanded, revision, refresh, lifecycle) {
         if (!expanded) return@LaunchedEffect
-        view = withContext(Dispatchers.IO) {
-            try { engine()?.let { it.browserSharing(infoHash) to true } }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            loading = true
+            do {
+                val reading = withContext(Dispatchers.IO) {
+                    try { latestEngine()?.readBrowserSharing(infoHash, expected) }
+                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                }
+                view = reading
+                loading = false
+                if (reading?.status == null) break
+                delay(5_000)
+            } while (true)
         }
     }
     OutlinedButton(onClick = { expanded = !expanded },
@@ -61,24 +88,29 @@ internal fun LocalDetailsBrowserSharing(
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide browser sharing" else "Share with browsers…")
     }
-    if (expanded) BrowserSharingBody(infoHash, locked, view, change, expected) { refresh++ }
+    if (expanded) androidx.compose.runtime.key(owner) {
+        BrowserSharingBody(infoHash, locked, view, loading, change, expected) { refresh++ }
+    }
 }
 
 @Composable
 private fun BrowserSharingBody(
-    infoHash: String, locked: Boolean, view: Pair<LocalBrowserShareStatus?, Boolean>?,
+    infoHash: String, locked: Boolean, view: BrowserSharingReading?, loading: Boolean,
     change: (block: (LocalDetailsPort) -> String?) -> Unit, expected: UnifiedTransferObservation?,
     refresh: () -> Unit
 ) {
     // Not saveable: a signaling address is the person's choice for this session only.
     var address by remember(infoHash) { mutableStateOf("") }
-    val status = view?.first
+    val status = view?.status
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(BROWSER_SHARING_EXPLANATION, style = MaterialTheme.typography.bodySmall)
-        if (view == null) {
-            Text("Browser sharing could not be read. The local engine may not be running.",
+        if (loading) {
+            Text("Checking browser sharing…")
+        } else if (view == null) {
+            Text("Could not confirm browser sharing for this transfer. Refresh to check again.",
                 style = MaterialTheme.typography.bodySmall)
         } else if (status != null) {
+            Text("Connection counts refresh every five seconds while this panel is visible.", style = MaterialTheme.typography.bodySmall)
             Text(browserSharingLine(status), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick = { change { port -> browserSharingFeedback(port.stopBrowserSharing(infoHash)) } },
