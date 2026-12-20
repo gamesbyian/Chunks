@@ -107,6 +107,37 @@ class LocalShareModeEngineTest {
         assertEquals(original, priorities(engine, hash))
     }
 
+    @Test fun interruptedExitWithCompletePayloadCannotStartOrPublishBeforeRecovery() {
+        val state = temp.newFolder("interrupted")
+        var engine = engine(state)
+        val row = added(engine)
+        val hash = row.infoHash
+        val folder = File(row.savePath, "pack").apply { check(mkdir()) }
+        for ((i, name) in listOf("a.bin", "b.bin", "c.bin").withIndex())
+            File(folder, name).writeBytes(ByteArray(40000) { (i + 1).toByte() })
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+        val full = requireNotNull(engine.status(hash))
+        assertEquals(1_000_000, full.progressPpm)
+        val prior = handle(engine, hash).filePriorities()
+        assertEquals(LocalShareModeOutcome.ENTERED, engine.enterShareMode(full))
+        // The process stopped after restoring priorities but before verifying the saved exit.
+        handle(engine, hash).apply {
+            unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+            prioritizeFiles(prior)
+        }
+        engine = restart(engine, state)
+        val held = requireNotNull(engine.status(hash))
+        assertTrue(held.stopped)
+        assertFalse(requireNotNull(engine.shareMode(hash)).live)
+        assertEquals(0, held.progressPpm)
+        assertTrue(held.error.orEmpty().contains("Share mode"))
+        assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(held).outcome)
+        assertEquals(LocalShareModeOutcome.EXITED, engine.exitShareMode(held))
+        val restored = requireNotNull(engine.status(hash))
+        assertEquals(1_000_000, restored.progressPpm)
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(restored).outcome)
+    }
+
     @Test fun entryIsRefusedWhileRunningOrWithoutDurableState() {
         val memory = engine(null)
         val row = added(memory)

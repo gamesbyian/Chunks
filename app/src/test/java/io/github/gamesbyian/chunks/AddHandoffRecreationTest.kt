@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft
 import io.github.gamesbyian.chunks.snapshots.addSource
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import org.junit.Assert.assertFalse
@@ -64,6 +65,48 @@ class AddHandoffRecreationTest {
             assertSame(draft, owner.reviewedTorrent.value)
             assertNull(owner.session.attemptedTicket)
         }
+    }
+
+    @Test fun decodedFallbackStagesOnlyTheSelectedMagnetAndNeverStartsOrReplaysIt() {
+        val hash = "c".repeat(40)
+        val link = magnet + "&tr=https%3A%2F%2Fexample.invalid%2Fprivate-key"
+        fun archive(raw: String): SnapshotManifestV1.Verified {
+            val item = SnapshotManifestV1.Item(hash, "handoff", SnapshotManifestV1.Recovery.MAGNET, raw)
+            val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T18:00:00Z",
+                SnapshotManifestV1.Source.LOCAL, listOf(item))
+            return SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, emptyMap()))
+        }
+        val source = archive(link)
+        val item = source.manifest.items.single()
+        val draft = SnapshotAddDraft.Magnet.prepare(source, item)
+        assertFalse(draft.toString().contains("private-key"))
+        assertThrows(IllegalArgumentException::class.java) {
+            SnapshotAddDraft.Magnet.prepare(source, item.copy(magnet = magnet))
+        }
+        for (extra in listOf("&so=1", "&xs=https://example.invalid/one", "&%78t=urn:btmh:1220" + "d".repeat(64))) {
+            val changed = archive(link + extra)
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotAddDraft.Magnet.prepare(changed, changed.manifest.items.single())
+            }
+        }
+        val owner = LocalAddAttemptOwner()
+        owner.pendingSharedMagnet.value = other
+        assertFalse(owner.stageSnapshotSource(draft))
+        owner.pendingSharedMagnet.value = null
+        assertTrue(owner.stageSnapshotSource(draft))
+        assertFalse(owner.stageSnapshotSource(draft))
+        assertEquals(UniversalAddRouteTarget.Local, owner.addDestination.value)
+        assertEquals(hash, owner.routingPersonChoiceFor.value)
+        assertEquals(link, owner.sourceDraft.value)
+        assertNull(owner.reviewedTorrent.value)
+        assertNull(owner.session.attemptedTicket)
+        val restoration = StateRestorationTester(rule)
+        show(restoration, owner)
+        rule.runOnIdle { owner.sourceDraft.value = "" }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertEquals("", owner.sourceDraft.value)
+        assertNull(owner.session.attemptedTicket)
     }
 
     @Test fun anEmptyDraftReceivesTheHandoffOnceAndRecreationNeverReplaysIt() {
