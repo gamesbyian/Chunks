@@ -31,7 +31,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     if (selected.size !in 1..LocalStoppedSwarmReview.MAX_BYTE_CHECKS) return refused
     val sources = selected.map { it.source }
     val proofs = selected.map { it.stopEvidence ?: return refused }
-    if (sources.distinctBy { it.key }.size != sources.size || selected.any { it.bytes <= 0 } ||
+    if (!LocalStoppedSwarmReview.distinctFiles(sources) || selected.any { it.bytes <= 0 } ||
         sources.sumOf { it.readSize } > StoppedPieceComparison.LIMIT ||
         sources.size > 1 && (sources.any { it.seeding } || selected.any { it.additional <= 0 })) return refused
     fun stillEligible() = sources.all { it in LocalStoppedSwarmReview.choices(this, it.copy(member = null)) }

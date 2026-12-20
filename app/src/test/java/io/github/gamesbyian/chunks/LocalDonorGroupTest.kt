@@ -622,7 +622,13 @@ class LocalDonorGroupTest {
     @Test fun partialGroupKeepsTheGapUnverifiedAcrossInterruptedCheckpointAndColdReview() =
         recoverGroup(false, gap = 16384)
 
-    private fun recoverGroup(empty: Boolean, running: Boolean = false, gap: Int = 0) {
+    @Test fun twoMembersOfOneHybridCanStopAndRecoverAnEmptyDestination() =
+        recoverGroup(true, running = true, siblings = true)
+
+    @Test fun interruptedPartialSiblingRecoveryKeepsOneOwnerAndTheExactGap() =
+        recoverGroup(false, gap = 16384, siblings = true)
+
+    private fun recoverGroup(empty: Boolean, running: Boolean = false, gap: Int = 0, siblings: Boolean = false) {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(88).nextBytes(65536 + gap)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
@@ -652,14 +658,31 @@ class LocalDonorGroupTest {
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
                 return requireNotNull(engine.status(row.infoHash)) to file
             }
-            val (left, a) = register("left", 0, 32768, 1)
-            val (right, b) = register("right", 16384, needed, 2)
+            val (left, right) = if (!siblings) {
+                fun source(pair: Pair<LocalTransferStatus, File>) =
+                    requireNotNull(LocalStoppedSwarmReview.job(pair.first)) to pair.second
+                source(register("left", 0, 32768, 1)) to source(register("right", 16384, needed, 2))
+            } else {
+                val root = temp.newFolder("source")
+                val set = File(root, "pair").apply { check(mkdir()) }
+                val a = File(set, "left.bin").apply { writeBytes(bytes) }
+                val b = File(set, "right.bin").apply { writeBytes(bytes) }
+                val definition = TorrentBuilder().path(set).pieceSize(16384).generate().entry().bencode()
+                a.writeBytes(bytes.copyOf().apply { fill(0, 32768) })
+                b.writeBytes(bytes.copyOf().apply { fill(0, 0, 16384); fill(0, needed) })
+                val added = engine.addStoppedChecked(definition, root, TorrentMetainfoReader.inspectV2(definition).identity)
+                    as LocalAddResult.AddedStopped
+                val row = requireNotNull(engine.recheckRegistration(added.status).status)
+                val choices = LocalStoppedSwarmReview.choices(engine, requireNotNull(LocalStoppedSwarmReview.job(row)))
+                (choices.single { it.member?.path == "pair/left.bin" } to a) to
+                    (choices.single { it.member?.path == "pair/right.bin" } to b)
+            }
+            val (first, a) = left
+            val (second, b) = right
             val (initial, c) = register("target", needed + gap, bytes.size, 3)
             val (_, duplicate) = register("duplicate", 0, 32768, 1)
             val duplicateBytes = duplicate.readBytes()
             val originals = listOf(a, b, c).map { file -> file.readBytes() }
-            val first = requireNotNull(LocalStoppedSwarmReview.job(left))
-            val second = requireNotNull(LocalStoppedSwarmReview.job(right))
             val target = if (!running) initial else {
                 val started = requireNotNull(engine.toggleReviewed(initial).status)
                 val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, started)
@@ -741,7 +764,7 @@ class LocalDonorGroupTest {
             if (gap > 0) {
                 assertFalse(requireNotNull(cold.hasVerifiedPiece(row.infoHash, 3)))
                 val log = File(storage, "stopped-merge-receipts/$operation.log")
-                assertTrue(log.readText().startsWith("G2 "))
+                assertTrue(log.readText().startsWith(if (siblings) "R2 " else "G2 "))
                 log.writeText(log.readText().removeSuffix("VERIFIED\n"))
                 var proposal: LocalStoppedReconstruction.Interrupted? = null
                 LocalStoppedReconstruction.history(storage, cold, owner, row.nativeReviewToken) { proposal = it }

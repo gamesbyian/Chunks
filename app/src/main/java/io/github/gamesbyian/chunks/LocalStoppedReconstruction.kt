@@ -255,12 +255,14 @@ internal object LocalStoppedReconstruction {
                 return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
                 val pins = "${digest(bytes)}:${originalScope(review.b)}:${review.targetDigest}"
-                val sources = review.donors.joinToString("/") { it.sample.job.key.identity.encode() }
+                // Receipts track registrations. File pins belong only to this approval.
+                val owners = review.donors.map { it.sample.job.key.identity }.distinct()
+                val sources = owners.joinToString("/") { it.encode() }
                 val details = "$sources $receipt ${review.evidence.compatible} ${bytes.size} $pins"
                 val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
                 journal.append(when {
-                    review.donors.size > 1 && !review.completeTarget -> "G2 $details $bitmap ${review.remaining}"
-                    review.donors.size > 1 -> "G1 $details"
+                    owners.size > 1 && !review.completeTarget -> "G2 $details $bitmap ${review.remaining}"
+                    owners.size > 1 -> "G1 $details"
                     review.completeTarget -> "V1 $details"
                     else -> "R2 $details $bitmap ${review.remaining}"
                 })
