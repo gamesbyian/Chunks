@@ -32,7 +32,9 @@ function stop(message) {
   ui.qrStatus.textContent = ''
   ui.created.hidden = ui.prepareReceive.hidden = true
   ui.continueSeed.hidden = ui.seedHint.hidden = false
-  ui.expected.value = ui.createdTracker.value = ''
+  ui.expected.value = ui.createdTracker.value = ui.repairTracker.value = ''
+  ui.finishRepair.hidden = true
+  ui.finishRepair.disabled = false
   ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
   ui.publicLink.value = ''
@@ -363,7 +365,11 @@ ui.review.onclick = async () => {
     }
     showReview(s)
   } catch (error) {
-    if (session === s && repairing && error instanceof MissingPieces) return stop(error.message)
+    if (session === s && repairing && error instanceof MissingPieces) {
+      s.incomplete = true
+      ui.finishRepair.hidden = false
+      return report(error.message + ' No connection started.')
+    }
     if (session === s)
       stop(
         creating
@@ -376,6 +382,31 @@ ui.review.onclick = async () => {
           ? 'File match unconfirmed. Check the definition and selected file.'
           : 'Check the public definition, original file and WSS address including its path.',
       )
+  }
+}
+
+ui.reviewRepair.onclick = async () => {
+  const s = session
+  if (!s?.incomplete || document.hidden || ui.finishRepair.disabled) return
+  if (!window.RTCPeerConnection) return report('Use a WebRTC browser for peer recovery.')
+  ui.finishRepair.disabled = true
+  report('Rechecking copies locally…')
+  try {
+    const tracker = signaling(ui.repairTracker.value.trim())
+    const partial = await resumePieces(s.plan, ui.payload.files[0],
+      () => session === s && !document.hidden, ui.secondCopy.files)
+    if (session !== s) return
+    if (!partial.reused) return stop('No complete pieces match. Choose another copy or Receive a file.')
+    if (partial.reused === s.plan.length) return stop('All pieces now match. Check the changed files offline.')
+    s.incomplete = false
+    s.tracker = tracker
+    s.partial = partial
+    ui.finishRepair.hidden = true
+    showReview(s)
+  } catch {
+    if (session !== s) return
+    ui.finishRepair.disabled = false
+    report('Check the copies and WSS address. No connection started.')
   }
 }
 
