@@ -676,12 +676,10 @@ internal fun ConnectionScreen(
                     if (inventoryOnly && pendingForget != profile.id) {
                         BiglyManageActions(!loading) { panel -> onViewReadOnlyProfile(profile, panel) }
                     }
-                    if (!inventoryOnly && readOnlyConnectedProfileId == profile.id)
+                    if (!inventoryOnly && pendingForget != profile.id && !loading)
                         ProtocolBandwidthSettingsEntry(profile,
-                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id)
-                    else if (!inventoryOnly)
-                        Text("This client is not the connected client now. Its settings appear here once it is connected.",
-                            style = MaterialTheme.typography.bodySmall)
+                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id,
+                            reconnect = readOnlyConnectedProfileId != profile.id)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)

@@ -85,6 +85,47 @@ class CombinedProtocolPrivacyLockTest {
         }
     }
 
+    @Test fun savedSettingsNeedFreshExactInventoryAndDiscardRetiredReads() {
+        val reads = AtomicInteger()
+        val late = CompletableDeferred<Unit>()
+        val account = profile.copy(inspect = {
+            when (reads.incrementAndGet()) {
+                1 -> profile.inspect().copy(backend = RemoteBackendKind.TRANSMISSION)
+                2 -> { late.await(); profile.inspect() }
+                else -> profile.inspect()
+            }
+        })
+        rule.setContent {
+            if (savedSettingsReady(account)) Text("Exact settings opened")
+        }
+        fun waitFor(label: String) = rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val action = "Reconnect for settings"
+        try {
+            rule.waitForIdle()
+            assertTrue(reads.get() == 0)
+            rule.onNodeWithText(action).performClick()
+            waitFor("Could not verify this saved client")
+            rule.onNodeWithText("Exact settings opened").assertDoesNotExist()
+            rule.onNodeWithText(action).performClick()
+            rule.waitUntil(5_000) { reads.get() == 2 }
+            rule.runOnIdle { TransferPrivacyRuntime.onForeground() }
+            waitFor(action)
+            late.complete(Unit)
+            rule.onNodeWithText("Exact settings opened").assertDoesNotExist()
+            rule.onNodeWithText(action).performClick()
+            waitFor("Exact settings opened")
+            rule.onNodeWithText("SecretTitle", substring = true).assertDoesNotExist()
+            rule.runOnIdle { TransferPrivacyRuntime.onForeground() }
+            waitFor(action)
+            rule.onNodeWithText("Exact settings opened").assertDoesNotExist()
+            assertTrue(reads.get() == 3)
+        } finally {
+            late.complete(Unit)
+        }
+    }
+
     @Test fun foregroundingRetiresAnInFlightReadWithoutBlockingTheNextManualRead() {
         val readCount = AtomicInteger()
         val oldRead = CompletableDeferred<Unit>()

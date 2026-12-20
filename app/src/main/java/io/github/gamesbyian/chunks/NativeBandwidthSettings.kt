@@ -99,25 +99,26 @@ internal fun RTorrentBandwidthSettingsEntry(
 }
 
 @Composable
-internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile, initiallyOpen: Boolean = false) {
+internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile,
+    initiallyOpen: Boolean = false, reconnect: Boolean = false) {
     val bound = remember(profile) { RemoteProtocolCombinedProfiles.saved(listOf(profile)).singleOrNull() } ?: return
     // Only a saved, verified typed client can be switched back later without Chunks open.
     val timed = remember(profile) {
         if (RemoteBackgroundMonitor.automatable(profile) && RemoteBackgroundMonitor.eligible(profile))
             TimedSwitchTarget(profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(profile)) else null
     }
-    ProtocolBandwidthSettingsEntry(bound, initiallyOpen, timed)
+    ProtocolBandwidthSettingsEntry(bound, initiallyOpen, timed, reconnect)
 }
 
 @Composable
 internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolProfile, initiallyOpen: Boolean = false,
-                                            timed: TimedSwitchTarget? = null) {
+                                            timed: TimedSwitchTarget? = null, reconnect: Boolean = false) {
     val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
     if (profile.backend == RemoteBackendKind.ARIA2) {
-        var opened by remember(profile.identityWitness) { mutableStateOf(initiallyOpen) }
+        var opened by remember(profile, reconnect) { mutableStateOf(initiallyOpen) }
         BandwidthSettingsToggle(opened) { opened = !opened }
         if (opened) ProtocolTransferPrivacyGate(privacyScope, "aria2", onBack = { opened = false }, controlsInContent = true) {
-            Aria2Settings(profile)
+            if (!reconnect || savedSettingsReady(profile)) Aria2Settings(profile)
         }
         return
     }
@@ -128,10 +129,11 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         RemoteBackendKind.DELUGE -> "Deluge"
         RemoteBackendKind.BIGLYBT, RemoteBackendKind.ARIA2, RemoteBackendKind.RTORRENT -> return
     }
-    var opened by remember(profile) { mutableStateOf(initiallyOpen) }
+    var opened by remember(profile, reconnect) { mutableStateOf(initiallyOpen) }
     val latestWitness = androidx.compose.runtime.rememberUpdatedState(profile.identityWitness)
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) ProtocolTransferPrivacyGate(privacyScope, kind, onBack = { opened = false }, controlsInContent = true) {
+        if (reconnect && !savedSettingsReady(profile)) return@ProtocolTransferPrivacyGate
         val client = remember(profile) { operations().client }
         val editor = remember(client) { ClientBandwidthEditor(client) }
         val queueEditor = remember(client) { ClientQueueEditor(client) }
@@ -198,6 +200,33 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             latestWitness.value == boundWitness
         }
         }
+    }
+}
+
+/**
+ * Called only inside the selected account's privacy gate. Reuse the catalog's manual
+ * read and exact receipt checks. Nothing is published to the app-wide connection.
+ */
+@Composable
+internal fun savedSettingsReady(profile: CombinedReadOnlyProtocolProfile): Boolean {
+    val policy = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val lifecycle = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+    val generation = RemoteCredentialLock.capture()
+    return androidx.compose.runtime.key(profile, policy, lifecycle, generation) {
+        val id = profile.environment
+        val source = rememberCombinedProtocolSources(listOf(profile), setOf(id), System.currentTimeMillis(), null)
+        val listing = source.listings[id]
+        val ready = source.sources.singleOrNull()?.canClaimCompleteLiveInventory == true &&
+            listing?.witness == profile.identityWitness && RemoteCredentialLock.current(generation)
+        if (!ready) {
+            val busy = listing?.loading == true
+            Text(if (listing?.failed == true) "Could not verify this saved client. Check the connection before trying again."
+                else "Read the saved client’s inventory to verify this account before opening settings.")
+            OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
+                if (RemoteCredentialLock.current(generation)) source.reload(id)
+            }) { Text(if (busy) "Checking saved account…" else "Reconnect for settings") }
+        }
+        ready
     }
 }
 
