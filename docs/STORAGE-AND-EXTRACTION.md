@@ -130,6 +130,11 @@ download folders with the same Android volume UUID. It counts a device
 and inode pair once. An incomplete scan leaves combined usage unknown.
 Both limits are optional warnings. Local Add compares the full payload
 and selected pieces with these limits and available space separately.
+For either limit, enter a whole percentage from 1 to 99 to add a warning
+on review. Clear the field and save to return to the standard warning
+levels. The first whole byte at or above the chosen percentage triggers
+the warning. Local Add distinguishes an existing crossing from projected
+growth, including shared pieces in a file selection.
 
 **Review Downloads export receipts** can rank verified independent copies
 by estimated allocated bytes. It checks up to 12 recent receipts and
@@ -138,6 +143,12 @@ removal review and confirmation. After verified removal, the observed
 change in free blocks covers the entire volume. Relocation cleanup uses
 the original files’ volume for this measurement. Delayed reclamation and
 other writes can change either reading.
+
+For confirmed archive cleanup, review each original path and logical
+length. The allocation estimate requires distinct regular files with one
+link each, matching the reviewed device, inode and size. After removal,
+the source-volume reading can rise, fall or stay unchanged. Mixed devices
+and unavailable readings give no measured change.
 
 ## Cleanup wizard
 
@@ -167,7 +178,7 @@ Entry points: storage dashboard, low-space warning, transfer file details and Pl
     - an unread inventory or a save folder above the copy keeps it;
     - an unrecordable request is never sent.
   - Two invariant controls are killed.
-- **Not covered:** reclaim of torrent backing data, extracted output elsewhere, caches, batch cleanup, per-volume caps and measured released blocks remain open.
+- **Remaining coverage** includes general torrent backing cleanup, other providers, caches, batch removal, enforcement and attribution of released blocks to a specific copy.
 
 No automatic recommendation executes a destructive mutation. Never follow symlinks, delete outside approved scoped roots, assume exclusive ownership, or delete while torrent mapping/write operations are uncertain. A shared physical file may block deletion even if one Transfer appears stopped. Native Android SAF deletion and remote assisted FS mutation have different permission/recovery gates.
 
