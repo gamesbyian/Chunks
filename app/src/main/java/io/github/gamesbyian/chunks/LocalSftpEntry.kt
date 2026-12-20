@@ -476,11 +476,11 @@ private fun SiblingApproval(rows: List<LocalSftpDelivery.Member>, busy: Boolean,
     OutlinedButton({ if (!loading && !busy) back() }, enabled = !loading && !busy) { Text("Back to source folder") }
     if (targets == null) {
         Text("Choose a different private folder under the same parent, host, account and fingerprint.")
-        OutlinedTextField(address, { address = it; problem = false }, singleLine = true, enabled = !loading,
+        OutlinedTextField(address, { if (!loading && plan == null) { address = it; problem = false } }, singleLine = true, enabled = !loading,
             label = { Text("sftp://host:22/absolute/folder") })
         if (problem) Text("Check the destination address and resolve any pending or conflicting copies individually.")
         OutlinedButton(enabled = !loading && address.isNotBlank(), onClick = {
-            if (!current() || loading) return@OutlinedButton
+            if (!current() || loading || plan != null) return@OutlinedButton
             val input = address
             loading = true
             scope.launch {
@@ -499,7 +499,7 @@ private fun SiblingApproval(rows: List<LocalSftpDelivery.Member>, busy: Boolean,
         }) { Text("Review destination names") }
         return
     }
-    Text("Destination · $address")
+    Text("Destination · ${targets.first().review.destination.identity()}")
     Text("Missing copies pass through private cache and are checked against Local. Existing destination files are read back. Each read, upload and verification can use a separate sign-in. Interrupted copies require individual review.")
     for ((source, target) in rows.zip(targets)) {
         Text("${source.review.source.memberPath} · ${source.review.source.size} bytes\n${source.name} → " +
