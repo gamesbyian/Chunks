@@ -120,7 +120,7 @@ internal object LocalAddExecution {
     }
 
     /** Called under the engine command lock after the destination survey. Add never chooses victims. */
-    private fun addCapacityHold(engine: LocalTorrentEngine, added: LocalTransferStatus): String? {
+    internal fun addCapacityHold(engine: LocalTorrentEngine, added: LocalTransferStatus): String? {
         val unknown = "Queue capacity could not be confirmed. Refresh Transfers and review Start there."
         return try {
             val limits = engine.queueActivity() ?: return unknown

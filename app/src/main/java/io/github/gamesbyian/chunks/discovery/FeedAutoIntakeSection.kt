@@ -114,6 +114,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     val due = if (rule.nextDueMillis > 0) DateFormat.getDateTimeInstance().format(Date(rule.nextDueMillis)) else null
                     Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
                 }
+                if (rule?.localDownloads == true && current.showLocal && rule.localFiles)
+                    Text(if (rule.start && rule.localFileStart) "Local .torrent Start requested" else "Local .torrent files stay stopped")
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text("Also while minimized during Local transfers")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
@@ -187,6 +189,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }
     var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
+    var fileStart by remember(feed, client, start, links) {
+        mutableStateOf(existing?.localFileStart == true && client == "local" && start && links)
+    }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Automatic intake from ${feed.label}") },
         text = {
@@ -216,14 +221,19 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 }
                 if (client == "local") {
                     SwitchRow("Also check when Chunks is minimized while a Local transfer is running", background) { background = it }
-                    if (background) Text("Hourly checks can use mobile data and saved sign-ins while the screen is off. Closing the activity ends checks. Checks never start a background service.")
-                    Text("With Local privacy lock off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links always register stopped and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
+                    if (background) Text("Scheduled checks can use mobile data and saved sign-ins while the screen is off. Closing the activity ends checks. Checks never start a background service.")
+                    Text("With Local privacy lock off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links register stopped first and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
                         "The file is added only if it is a v1 torrent with the hash the feed states.")
+                }
+                if (client == "local" && links) {
+                    if (start) SwitchRow("Also start newly added .torrent files after checking queue capacity", fileStart) { fileStart = it }
+                    Text(if (start && fileStart) "Each eligible file can download immediately and use mobile data. A refused Start is never retried."
+                        else "Local .torrent files stay stopped.")
                 }
                 IntakeInterval(hours) { hours = it }
                 Text("Saving starts again from the feed as it is now. The first check records existing items. Later checks may be delayed by connection, permission or retry limits.")
@@ -237,7 +247,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
-                    intervalHours = hours))
+                    intervalHours = hours, localFileStart = chosenClient == "local" && links && start && fileStart))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
