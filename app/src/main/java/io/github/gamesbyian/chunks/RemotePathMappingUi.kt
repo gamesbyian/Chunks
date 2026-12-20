@@ -515,21 +515,29 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
 
 @Composable
 private fun MappedChecksumTools(files: List<MappingCheck.Found>, owner: DetailCopyOwner) {
-    val manifest = remember(files) { MappedChecksums.export(files) } ?: return
+    val rows = remember(files) { MappedChecksums.rows(files) } ?: return
+    PayloadChecksumTools(rows, owner, "all ${files.size} mapped files",
+        "Uses the last full check across all pages. Run another full check if the files may have changed.")
+}
+
+@Composable
+internal fun PayloadChecksumTools(files: List<LocalChecksumComparison.Row>, owner: DetailCopyOwner,
+                                  scope: String, note: String) {
+    val manifest = remember(files) { PayloadChecksums.export(files) } ?: return
     val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
     key(owner.generation, foreground, manifest) {
         var expanded by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { if (owner.current()) expanded = !expanded },
             modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (expanded) "Hide checksums" else "Compare or copy checksums for all ${files.size} mapped files")
+            Text(if (expanded) "Hide checksums" else "Compare or copy checksums for $scope")
         }
         if (expanded) {
-            Text("Uses the last full check across all pages. Run another full check if the files may have changed.")
-            CopyDetailValue(owner, "Copy SHA256SUMS for all ${files.size} mapped files", manifest)
+            Text(note)
+            CopyDetailValue(owner, "Copy SHA256SUMS for $scope", manifest)
             var input by remember { mutableStateOf("") }
-            OutlinedTextField(input, { input = it.take(MappedChecksums.LIMIT + 1) },
+            OutlinedTextField(input, { input = it.take(PayloadChecksums.LIMIT + 1) },
                 maxLines = 6, label = { Text("Paste SHA256SUMS with exact relative paths") })
-            val report = remember(input) { MappedChecksums.compare(files, input) }
+            val report = remember(input) { PayloadChecksums.compare(files, input) }
             report.forEachIndexed { index, line ->
                 Text(line, modifier = if (index == 0) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
             }
