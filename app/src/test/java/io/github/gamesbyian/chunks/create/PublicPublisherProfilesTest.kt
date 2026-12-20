@@ -15,6 +15,26 @@ class PublicPublisherProfilesTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val row = PublicPublisherProfile("https://github.com/me/public", "me")
 
+    @Test fun namingKeepsTheAccountAndCannotDuplicateItOrOverwriteStaleState() {
+        val original = requireNotNull(store.change(context, emptyList(), row, true) { true })
+        val file = java.io.File(context.noBackupFilesDir, "public-publishers.bin")
+        val v1 = file.readBytes()
+        for (invalid in listOf("a".repeat(65), "hide\u202Esite", "bad\nname")) {
+            assertNull(store.rename(context, original, row, invalid) { true })
+        }
+        val named = requireNotNull(store.rename(context, original, row, "Café releases") { true })
+        val saved = named.single()
+        assertEquals(row.copy(label = "Café releases"), saved)
+        assertEquals(named, store.read(context))
+        assertNull(store.change(context, named, row, true) { true })
+        assertNull(store.rename(context, original, row, "Stale") { true })
+        var checks = 0
+        assertNull(store.rename(context, named, saved, "Withdrawn") { ++checks == 1 })
+        assertEquals(named, store.read(context))
+        assertEquals(original, store.rename(context, named, saved, "") { true })
+        assertArrayEquals(v1, file.readBytes())
+    }
+
     @Test fun saveReopenAndRemoveWithoutStaleReplacementOrLostAuthorization() {
         val second = PublicPublisherProfile("https://code.example/me/public", "other")
         assertEquals(emptyList<PublicPublisherProfile>(), store.read(context))

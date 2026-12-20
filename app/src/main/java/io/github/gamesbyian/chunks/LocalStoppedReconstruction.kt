@@ -74,6 +74,38 @@ internal object LocalStoppedReconstruction {
             engine.independentStoppedBacking(row) && engine.readVerifiedInfohashes(hash)?.identity == owner
     }
 
+    internal fun originalScope(sample: LocalStoppedSwarmReview.Sample): String {
+        val bits = sample.have.joinToString("") { if (it) "1" else "0" }
+        val pin = sample.physical
+        return digest(listOf("original-v1", sample.job.key.identity.encode(), sample.job.place,
+            sample.file.path, pin.dev, pin.inode, pin.size, bits).joinToString("\u0000").toByteArray())
+    }
+
+    private fun original(engine: LocalTorrentEngine, record: LocalStoppedMergeReceipt, token: String,
+                         place: String): LocalStoppedSwarmReview.Sample? {
+        val scope = record.originalScope ?: return null
+        val row = engine.status(record.target.legacyLocator()) ?: return null
+        if (row.nativeReviewToken != token || row.savePath != place || row.wantedBytes != record.size.toLong() ||
+            row.doneBytes != (record.size - record.remaining - record.gained).toLong()) return null
+        return LocalStoppedSwarmReview.originalTarget(engine, row)?.takeIf {
+            it.job.key.identity == record.target && originalScope(it) == scope
+        }
+    }
+
+    /** A different Place never inherits staged credit. The original is read only on explicit confirmation. */
+    private fun checkpointOriginal(engine: LocalTorrentEngine, record: LocalStoppedMergeReceipt, token: String,
+                                   place: String, cancelled: () -> Boolean, current: () -> Boolean): Boolean {
+        val sample = original(engine, record, token, place) ?: return false
+        val row = engine.status(record.target.legacyLocator()) ?: return false
+        fun verified(): Boolean {
+            if (!current() || !sample.unchanged(original(engine, record, token, place))) return false
+            val bytes = LocalPinnedPayloadRead.captureForReview(sample.root, sample.backing, sample.physical, cancelled) {}
+            return digest(bytes) == record.originalDigest && sample.plan.verifiedMap(bytes, sample.have, cancelled) &&
+                sample.unchanged(original(engine, record, token, place)) && current()
+        }
+        return verified() && engine.checkpointStoppedSwarm(row, sample.have) && verified()
+    }
+
     // Record a fresh independent checkpoint separately. Never reopen the interrupted
     // journal for writing, infer whether its original command succeeded, or retry it.
     private fun confirmation(lines: List<String>) = "CHECKPOINT " + digest(lines.joinToString("\n").toByteArray())
@@ -85,7 +117,7 @@ internal object LocalStoppedReconstruction {
     }
 
     class Interrupted internal constructor(val owner: TorrentIdentity, val token: String, val place: String,
-                                           val witness: String, val verifiedBytes: Long)
+                                           val witness: String, val verifiedBytes: Long, val originalFolder: Boolean = false)
 
     fun checkpoint(root: File, engine: LocalTorrentEngine, reviewed: Interrupted, cancelled: () -> Boolean): Boolean =
         settle(root, engine, reviewed.owner, reviewed.token, reviewed.place, reviewed, cancelled)
@@ -112,12 +144,16 @@ internal object LocalStoppedReconstruction {
                 engine.status(owner.legacyLocator())?.doneBytes != reviewed.verifiedBytes)) return false
         val id = log.nameWithoutExtension
         val expected = destination(root, id)
+        val priorFolder = place != expected.path
+        if (priorFolder != (reviewed?.originalFolder == true)) return false
         val live = engine.swarmSearchPieces(owner, token, place) ?: return false
-        fun current() = !cancelled() && token.isNotBlank() && place == expected.path &&
+        fun current() = !cancelled() && token.isNotBlank() &&
             engine.swarmSearchPieces(owner, token, place) == live &&
             engine.status(owner.legacyLocator())?.let { it.nativeReviewToken == token && it.savePath == place } == true &&
             ExclusiveFsyncJournal.readCompleteLines(log.toPath()) == lines
-        if (!current() || !confirmedOnDisk(expected, engine, record, token, checkpoint = true, cancelled = cancelled) ||
+        if (priorFolder) {
+            if (!checkpointOriginal(engine, record, token, place, cancelled, ::current)) return false
+        } else if (!current() || !confirmedOnDisk(expected, engine, record, token, checkpoint = true, cancelled = cancelled) ||
             !current() || !confirmedOnDisk(expected, engine, record, token, cancelled = cancelled) || !current()) return false
         val proofs = File(root, "stopped-merge-checkpoints")
         if (proofs.mkdir()) sync(root)
@@ -169,6 +205,9 @@ internal object LocalStoppedReconstruction {
                     if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token)) {
                         pending = Interrupted(owner, token, expected.path, confirmation(lines), before.doneBytes)
                         "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
+                    } else if (before.savePath != expected.path && original(engine, receipt, token, before.savePath) != null) {
+                        pending = Interrupted(owner, token, before.savePath, confirmation(lines), before.doneBytes, true)
+                        "Interrupted switch. The original folder is still selected. No recovered bytes credited."
                     } else "Folder switch unconfirmed. Recheck the current destination before starting."
                 }
                 LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."
@@ -211,7 +250,8 @@ internal object LocalStoppedReconstruction {
             if (!readyForNextMerge(root, engine, target.key.identity, target.token, target.place, cancelled))
                 return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
-                val details = "${source.key.identity.encode()} $receipt ${review.evidence.compatible} ${bytes.size} ${digest(bytes)}"
+                val pins = "${digest(bytes)}:${originalScope(review.b)}:${review.targetDigest}"
+                val details = "${source.key.identity.encode()} $receipt ${review.evidence.compatible} ${bytes.size} $pins"
                 val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
                 journal.append(if (review.completeTarget) "V1 $details" else "R2 $details $bitmap ${review.remaining}")
                 if (cancelled()) return blocked(REFUSED)

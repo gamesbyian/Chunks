@@ -216,6 +216,29 @@ class LocalDetailsOperationsTest {
         }
     }
 
+    @Test fun v1ReplacementCannotSupplyAConfirmationOrStatisticsToThePreviousJob() {
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, status)
+        val replacement = status.copy(nativeReviewToken = "next")
+        val port = FakePort(status)
+        assertEquals(null, port.readForDetails(hash, observed) {
+            transferCounters(hash).also { port.current = replacement }
+        })
+        assertEquals(null, port.readForDetails(hash, observed) { transferCounters(hash) })
+        assertEquals(1, port.counterReads)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalDetailsOperations(hash, current = true, stale = false, reviewedRegistration = observed,
+                        engine = { port })
+                }
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performScrollTo().performClick()
+        waitText("current identity could not be read")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertDoesNotExist()
+        assertTrue(port.calls.isEmpty())
+    }
+
     @Test fun sameV1WithDifferentHybridDigestCannotOpenTheRemovalConfirmation() {
         val identity = TorrentIdentity(hash, "cd".repeat(32))
         val row = status.copy(verifiedV2Identity = identity)

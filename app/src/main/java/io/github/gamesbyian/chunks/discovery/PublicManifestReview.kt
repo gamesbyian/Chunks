@@ -15,6 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.ClearableTransferSearchField
+import io.github.gamesbyian.chunks.rememberInformationClipboard
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.PublicQr
 import io.github.gamesbyian.chunks.QrAddSourceButton
@@ -129,6 +134,12 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
             } else {
                 if (hosted && snapshotDigest(text) != null) Text("Snapshot matches the SHA-256 in the link.")
                 Text("Collection SHA-256 · ${entries.digest}")
+                val clipboard = rememberInformationClipboard(ticket to entries, sensitive = true) {
+                    current() && rows === entries
+                }
+                OutlinedButton(modifier = button, onClick = { clipboard.copy(entries.digest) }) {
+                    Text("Copy collection SHA-256")
+                }
                 OutlinedTextField(expected, { expected = it.take(65) }, singleLine = true,
                     label = { Text("Sender’s collection SHA-256 (optional)") }, modifier = Modifier.fillMaxWidth(),
                     isError = !entries.accepts(expected))
@@ -145,20 +156,13 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                         }
                     }
                 }
-                entries.forEachIndexed { index, item ->
-                    HorizontalDivider()
-                    Text("Item ${index + 1} of ${entries.size}")
-                    Text(item.title, style = MaterialTheme.typography.titleMedium)
-                    if (item.description.isNotEmpty()) Text(item.description)
-                    Text(item.magnet)
-                    OutlinedButton(modifier = button, enabled = entries.accepts(expected), onClick = {
-                        gate.publishIfAllowed(ticket) {
-                            if (current() && rows === entries && entries.accepts(expected)) {
-                                permission = null
-                                onReview(ExternalAddSource.Magnet(item.magnet))
-                            }
+                SharedCollectionItems(entries, expected, { current() && rows === entries && entries.accepts(expected) }) { item ->
+                    gate.publishIfAllowed(ticket) {
+                        if (current() && rows === entries && entries.accepts(expected)) {
+                            permission = null
+                            onReview(ExternalAddSource.Magnet(item.magnet))
                         }
-                    }) { Text("Review item ${index + 1} in Add") }
+                    }
                 }
             }
         }
@@ -222,4 +226,45 @@ private fun PublicFeedSubscription(address: String, watch: DiscoveryWatchStore.S
     Text("Subscribing does not create an automatic intake rule.")
     OutlinedButton(modifier = button, onClick = save) { Text("Subscribe to this address") }
     TextButton(modifier = button, onClick = { reviewing = false }) { Text("Keep one-time preview") }
+}
+
+@Composable
+internal fun SharedCollectionItems(entries: PublicShareManifest.CollectionPreview, expected: String,
+                                   current: () -> Boolean, review: (PublicShareManifest.Preview) -> Unit) {
+    var query by remember(entries) { mutableStateOf("") }
+    var start by remember(entries, query) { mutableStateOf(0) }
+    val matches = remember(entries, query) {
+        val term = query.trim()
+        entries.withIndex().filter { (_, item) ->
+            term.isEmpty() || item.title.contains(term, true) || item.description.contains(term, true) ||
+                item.magnet.contains(term, true)
+        }
+    }
+    val end = minOf(start + 5, matches.size)
+    val button = Modifier.heightIn(min = 48.dp)
+    if (entries.size > 1) {
+        ClearableTransferSearchField(query, { query = it.take(256) }, "Search title, description or hash",
+            semanticTag = "shared.collection.search")
+        Text(if (matches.isEmpty()) "No shared items match." else "Showing ${start + 1}–$end of ${matches.size} shared items",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    if (start > 0) OutlinedButton(modifier = button, onClick = { start -= 5 }) { Text("Previous shared items") }
+    val accepted = entries.accepts(expected)
+    for ((index, item) in matches.subList(start, end)) {
+        key(index, item) {
+            val clipboard = rememberInformationClipboard(item, sensitive = true) { accepted && current() }
+            HorizontalDivider()
+            Text("Item ${index + 1} of ${entries.size}")
+            Text(item.title, style = MaterialTheme.typography.titleMedium)
+            if (item.description.isNotEmpty()) Text(item.description)
+            Text(item.magnet)
+            OutlinedButton(modifier = button, enabled = accepted, onClick = { clipboard.copy(item.magnet) }) {
+                Text("Copy magnet for item ${index + 1}")
+            }
+            OutlinedButton(modifier = button, enabled = accepted, onClick = {
+                if (current()) review(item)
+            }) { Text("Review item ${index + 1} in Add") }
+        }
+    }
+    if (end < matches.size) OutlinedButton(modifier = button, onClick = { start = end }) { Text("More shared items") }
 }

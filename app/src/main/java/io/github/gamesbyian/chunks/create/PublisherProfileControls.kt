@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.create
 
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,11 +27,13 @@ internal fun PublisherProfileControls(
     var open by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var rows by remember { mutableStateOf<List<PublicPublisherProfile>?>(null) }
+    var edit by remember { mutableStateOf<PublicPublisherProfile?>(null) }
     var remove by remember { mutableStateOf<PublicPublisherProfile?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     fun active() = open && latest() && lifecycle.currentState == Lifecycle.State.RESUMED
     OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
         if (!latest()) return@OutlinedButton
+        edit = null
         open = !open
         remove = null
         rows = null
@@ -54,21 +57,23 @@ internal fun PublisherProfileControls(
         Text("Could not confirm saved profiles. Reopen to check.")
         return
     }
-    fun change(row: PublicPublisherProfile, save: Boolean) {
+    fun change(row: PublicPublisherProfile, save: Boolean, label: String? = null) {
         if (busy || !active()) return
         busy = true
         scope.launch {
             try {
                 rows = withContext(Dispatchers.IO) {
-                    PublicPublisherProfiles.change(context, saved, row, save) {
+                    if (label != null) PublicPublisherProfiles.rename(context, saved, row, label, ::active)
+                    else PublicPublisherProfiles.change(context, saved, row, save) {
                         active() && (!save || latestVerified == row)
                     }
                 }
+                edit = null
                 remove = null
             } finally { busy = false }
         }
     }
-    if (verified != null && verified !in saved && saved.size < PublicPublisherProfiles.LIMIT) {
+    if (verified != null && saved.none(verified::sameAccount) && saved.size < PublicPublisherProfiles.LIMIT) {
         OutlinedButton(onClick = { change(verified, true) }, enabled = enabled, modifier = button) {
             Text("Save ${verified.login} · ${verified.repository}")
         }
@@ -76,19 +81,32 @@ internal fun PublisherProfileControls(
     if (saved.isEmpty()) Text("No publisher profiles saved.")
     if (saved.size == PublicPublisherProfiles.LIMIT) Text("Remove a profile to save another.")
     for (row in saved) {
+        if (row.label.isNotEmpty()) Text(row.label)
         Text("${row.repository} · ${row.login}")
-        if (remove == row) {
+        if (edit == row) {
+            var name by remember(row) { mutableStateOf(row.label) }
+            val valid = PublicPublisherProfile.validLabel(name.trim())
+            OutlinedTextField(name, { name = it }, singleLine = true, isError = !valid, enabled = enabled,
+                label = { Text("Publisher profile name") },
+                supportingText = { Text("Local only. Use up to 64 letters, numbers or symbols. Leave blank to remove the name.") })
+            OutlinedButton(onClick = { change(row, false, name.trim()) },
+                enabled = enabled && valid && name.trim() != row.label, modifier = button) { Text("Save profile name") }
+            OutlinedButton(onClick = { edit = null }, modifier = button) { Text("Cancel naming") }
+        } else if (remove == row) {
             Text("Remove this local profile? Published releases will stay on the site.")
             OutlinedButton(onClick = { change(row, false) }, enabled = enabled, modifier = button) { Text("Confirm removal") }
             OutlinedButton(onClick = { remove = null }, modifier = button) { Text("Keep profile") }
         } else {
             OutlinedButton(onClick = {
                 if (active()) {
-                    apply(row)
+                    apply(row.copy(label = ""))
                     open = false
                 }
             }, enabled = enabled, modifier = button) { Text("Use this profile") }
-            OutlinedButton(onClick = { remove = row }, enabled = enabled, modifier = button) { Text("Remove profile") }
+            OutlinedButton(onClick = { edit = row; remove = null }, enabled = enabled, modifier = button) {
+                Text(if (row.label.isEmpty()) "Name profile" else "Rename profile")
+            }
+            OutlinedButton(onClick = { edit = null; remove = row }, enabled = enabled, modifier = button) { Text("Remove profile") }
         }
     }
 }
