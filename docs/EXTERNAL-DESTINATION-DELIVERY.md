@@ -1,6 +1,6 @@
 # External destination delivery for local torrents
 
-**Status:** owner-approved planned secondary workflow; no claim of implemented automatic cloud/FTP delivery. **Decision:** D-EXTERNAL-DELIVERY-20261030. Authority: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [WORK-QUEUE](WORK-QUEUE.md).
+**Status:** Manual WebDAV delivery is available for eligible verified Local members up to 8 MiB. The dialog counts bytes submitted for upload and bytes read back separately. Confirmation requires complete verification. The SFTP adapter and recovery UI remain disabled pending directory exclusivity, quota and independent safety review. O094 and O116 in the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) track the exact coverage. **Decision:** D-EXTERNAL-DELIVERY-20261030. Authority: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [WORK-QUEUE](WORK-QUEUE.md).
 
 ## Purpose and scope
 
@@ -51,7 +51,7 @@ Use a durable versioned DeliveryPlan/DeliveryJournal with exact file path mappin
 | 200% font, TalkBack, offline, simultaneous local+remote environments | Clear destination vs execution labels, distinct statuses, accessible controls |
 | Capability unavailable | Honest Keep local/Choose another Place fallback; no pretend cloud-backed torrent storage |
 
-**Evidence:** all new states and behaviors are **planned**, and need JVM adapter tests, fault injection, Android API29/API35 SAF checks, real provider/host interoperability, and physical handset recovery/accessibility proof before being called verified.
+**Evidence:** The [installed SFTP proof](https://github.com/gamesbyian/Chunks/actions/runs/50572224968) used Android API 35 and 37 emulators with a disposable OpenSSH account. Independent server reads checked recovered bytes and preserved partial files. This leaves other providers, account limits, physical handset recovery and accessibility to qualify separately.
 
 ## Dependencies and related artifacts
 
