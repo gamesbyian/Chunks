@@ -182,11 +182,29 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
             available.rows.isEmpty() -> Text("No Downloads export receipts were found.")
             else -> {
                 if (available.limited) Text("Showing up to 12 receipts from the bounded local history.")
-                if (!verifying && checked == null && android.os.Build.VERSION.SDK_INT >= 29)
-                    DownloadsCleanupEstimate(available) { open && canShow() && inventory === available && !verifying }
-                available.rows.forEach { row ->
+                var chosen by remember(available, revision, lifecycle, visibility) { mutableStateOf<String?>(null) }
+                val selected = chosen
+                if (selected != null) {
+                    OutlinedButton(onClick = {
+                        if (verifying) return@OutlinedButton
+                        checked = null
+                        replacement = null
+                        removalReview = null
+                        removalResult = null
+                        chosen = null
+                    }, enabled = !verifying, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Back to all receipts and new estimate")
+                    }
+                } else if (!verifying && checked == null && android.os.Build.VERSION.SDK_INT >= 29) {
+                    DownloadsCleanupEstimate(available, { chosen = it }) {
+                        open && canShow() && inventory === available && !verifying && checked == null && chosen == null
+                    }
+                }
+                available.rows.filter { selected == null || selected == it.operationId }.forEach { row ->
                     val evidence = row.recorded
-                    val owner = DetailCopyOwner(listOf(row, revision, lifecycle, visibility)) { open && canShow() && inventory === available }
+                    val owner = DetailCopyOwner(listOf(row, revision, lifecycle, visibility, selected)) {
+                        open && canShow() && inventory === available && chosen == selected
+                    }
                     SelectableDetailText(owner, row) {
                         Text(evidence?.let { it.requestedName + " · ${it.expectedSize} bytes" }
                             ?: "Unrecognized export receipt")
