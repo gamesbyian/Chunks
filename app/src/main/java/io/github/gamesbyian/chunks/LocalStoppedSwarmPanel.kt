@@ -335,7 +335,7 @@ private fun mergeReceipt(key: UnifiedTransferKey, token: String) = "local-merge:
 private val activeMerges = mutableStateMapOf<String, MergeProgress>()
 
 @Composable
-internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
+internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: DetailCopyOwner?) {
     val token = observation.localRegistration ?: return
     val receipt = mergeReceipt(observation.key, token)
     val app = LocalContext.current.applicationContext
@@ -363,16 +363,37 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
         }
         return
     }
-    var history by remember(observation.key, token, observation.reportedSaveFolder, LocalDetailsRuns.revisions[receipt]) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(observation.key, token, LocalDetailsRuns.revisions[receipt], observation.reportedSaveFolder) {
-        history = withContext(Dispatchers.IO) {
-            val engine = LocalEngineHolder.current() ?: return@withContext emptyList()
-            try { LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine, observation.key.identity, token, observation.reportedSaveFolder) }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
+    val engine = LocalEngineHolder.current() ?: return
+    val place = observation.reportedSaveFolder ?: return
+    key(engine, receipt, place, observation.started, LocalDetailsRuns.revisions[receipt]) {
+        var history by remember { mutableStateOf(emptyList<String>()) }
+        var pending by remember { mutableStateOf<LocalStoppedReconstruction.Interrupted?>(null) }
+        LaunchedEffect(Unit) {
+            var candidate: LocalStoppedReconstruction.Interrupted? = null
+            history = withContext(Dispatchers.IO) {
+                try {
+                    LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine,
+                        observation.key.identity, token, place) { candidate = it }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
+            }
+            pending = candidate
+        }
+        history.forEach { Text(it) }
+        val reviewed = pending
+        if (reviewed != null && observation.started == false && access != null && run == null) {
+            Text("Save the current ${reviewed.verifiedBytes} verified bytes in the stopped transfer’s resume data. " +
+                "Chunks will check the pieces again. No files will be copied or switched.")
+            OutlinedButton(onClick = {
+                fun current() = access.current() && engine === LocalEngineHolder.current()
+                if (current()) LocalDetailsRuns.run(receipt) {
+                    if (LocalStoppedReconstruction.checkpoint(app.noBackupFilesDir.canonicalFile, engine, reviewed) { !current() })
+                        "Saved and verified the stopped piece map. The transfer remains stopped."
+                    else "Could not confirm a fresh checkpoint. Reopen Details and check the current folder."
+                }
+            }, modifier = touch) { Text("Verify and save stopped pieces") }
         }
     }
-    history.forEach { Text(it) }
 }
 
 /** An explicit Stop may retain a source selection, never permission to copy. */

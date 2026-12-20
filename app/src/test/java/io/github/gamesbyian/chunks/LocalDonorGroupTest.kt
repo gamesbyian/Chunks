@@ -113,7 +113,16 @@ class LocalDonorGroupTest {
             val history = LocalStoppedReconstruction.history(root, engine, owner, token, folder.path)
             assertTrue(history.single().contains("independently verifies"))
             assertFalse(proof.exists())
-            val settled = ready()
+            var offered: LocalStoppedReconstruction.Interrupted? = null
+            LocalStoppedReconstruction.history(root, engine, owner, token, folder.path) { offered = it }
+            val reviewed = requireNotNull(offered)
+            assertFalse(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { true })
+            valid.writeText(receipt.replace("16384 65536", "8192 65536"))
+            assertFalse(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { false })
+            assertFalse(proof.exists())
+            valid.writeText(receipt)
+            val settled = LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { false }
+            assertFalse(LocalStoppedReconstruction.checkpoint(root, engine, reviewed) { false })
             // Decode an independent copy before close can write another snapshot.
             val state = requireNotNull(config.stateDirectory)
             val saved = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state)).use {
