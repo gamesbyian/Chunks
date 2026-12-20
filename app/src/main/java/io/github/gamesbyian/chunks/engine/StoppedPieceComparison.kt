@@ -153,7 +153,7 @@ internal class StoppedPieceComparison private constructor(
                     source.key(i)?.let { add(it) }
             } else if (v2 != null && source.v2 != null && width > source.width) {
                 // Same grid as compare(). A missing constituent piece invalidates the entire window.
-                for (window in 0 until sourceBytes.size / width) {
+                for (window in 0 until source.size / width) {
                     val from = window * width
                     val pieces = from / source.width..(from + width - 1) / source.width
                     if (pieces.all { sourceHave[it] })
@@ -209,7 +209,7 @@ internal class StoppedPieceComparison private constructor(
             (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
         val locations = mutableMapOf<String, Int>()
         val shifted = mutableMapOf<Int, Int>()
-        for (window in 0 until source.size / width) {
+        for (window in 0 until sourceBytes.size / width) {
             if (cancelled()) return null
             val offset = window * width
             if (!covered(offset, offset + width)) continue

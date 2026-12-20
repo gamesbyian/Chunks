@@ -344,8 +344,8 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer() =
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true, fullSource = true)
 
-    @Test fun shortV1SourceStopsBeforeColdHybridRecovery() =
-        reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
+    @Test fun shortV2SourceStopsBeforeColdHybridRecovery() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true,
             active = true, startPartial = true, shortDonor = true)
 
     @Test fun shortHybridTargetRequiresFullReplacementProof() =
