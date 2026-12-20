@@ -37,7 +37,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The client's alternative-speed schedule, with separate review for each changed field. */
 @Composable
 internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientScheduleEditor,
-    ownerCurrent: () -> Boolean = { true }, load: suspend () -> NativeSchedule?) {
+    ownerCurrent: () -> Boolean = { true }, refreshBandwidth: () -> Unit = {},
+    load: suspend () -> NativeSchedule?) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
     var schedule by remember(editor) { mutableStateOf<NativeSchedule?>(null) }
@@ -77,7 +78,8 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (schedule != null) Text("While on, the client itself switches to its alternative limits when the window " +
             "starts and back when it ends. Turning the schedule off does not switch back: use Switch to normal limits " +
-            "now under Speed & bandwidth.", style = MaterialTheme.typography.bodySmall)
+            "now under Speed & bandwidth. That panel refreshes with this schedule. The client can take time " +
+            "to switch, and a manual switch can stay in effect within the window.", style = MaterialTheme.typography.bodySmall)
         val current = schedule?.takeIf { reviewedAuthority?.current() == true }
         current?.let {
             CopyableClientSettingValues(editor, scheduleLines(it), "Copy schedule settings") {
@@ -132,12 +134,13 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
                             }
                             editing = null
                             refresh++
+                            refreshBandwidth()
                         },
                         release = { applying = false })
                 }
             }
         }
-        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+        OutlinedButton(onClick = { loading = true; refresh++; refreshBandwidth() }, enabled = !loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh speed schedule") }
     }
 }

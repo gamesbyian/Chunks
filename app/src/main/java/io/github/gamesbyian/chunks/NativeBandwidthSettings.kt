@@ -145,11 +145,13 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val diskEditor = remember(client) { ClientDiskCacheEditor(client) }
         val boundWitness = remember(client) { profile.identityWitness }
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
+        var scheduleRevision by remember(client) { mutableIntStateOf(0) }
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             GroupedNativeSettings(kind, client, { latestWitness.value == boundWitness }) {
                 val modeEditor = remember(client) { ClientSpeedModeEditor(client) }
-                NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor, timed = timed) {
+                NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor,
+                    timed = timed, scheduleRevision = scheduleRevision) {
                     if (client is TransmissionClient) {
                         client.authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
                     } else {
@@ -196,6 +198,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
                 ForegroundTrafficPanel(client, kind, { latestWitness.value == boundWitness }, client::trafficTotals)
                 NativeScheduleSettings(profile.label, kind, scheduleEditor,
+                    refreshBandwidth = { if (latestWitness.value == boundWitness) scheduleRevision++ },
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
                 NativeDownloadsSettings(profile.label, kind, downloadsEditor,
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
@@ -253,21 +256,23 @@ internal fun NativeBandwidthSettings(
     restartNote: String? = null,
     modeEditor: ClientSpeedModeEditor? = null,
     timed: TimedSwitchTarget? = null,
+    scheduleRevision: Int = 0,
     load: suspend () -> BandwidthReading?
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var duration by remember(identity, editor) { mutableStateOf<Long?>(null) }
     var refresh by remember(identity, editor) { mutableIntStateOf(0) }
-    var loading by remember(identity, editor) { mutableStateOf(true) }
-    var reading by remember(identity, editor) { mutableStateOf<BandwidthReading?>(null) }
-    var editing by remember(identity, editor) { mutableStateOf<BandwidthField?>(null) }
-    var importedTarget by remember(identity, editor, refresh) { mutableStateOf<BandwidthTarget?>(null) }
-    var modeTarget by remember(identity, editor) { mutableStateOf<Boolean?>(null) }
+    // A schedule change can switch modes. Never carry an old proposal onto new rates.
+    var duration by remember(identity, editor, refresh, scheduleRevision) { mutableStateOf<Long?>(null) }
+    var loading by remember(identity, editor, refresh, scheduleRevision) { mutableStateOf(true) }
+    var reading by remember(identity, editor, refresh, scheduleRevision) { mutableStateOf<BandwidthReading?>(null) }
+    var editing by remember(identity, editor, refresh, scheduleRevision) { mutableStateOf<BandwidthField?>(null) }
+    var importedTarget by remember(identity, editor, refresh, scheduleRevision) { mutableStateOf<BandwidthTarget?>(null) }
+    var modeTarget by remember(identity, editor, refresh, scheduleRevision) { mutableStateOf<Boolean?>(null) }
     var applying by remember(identity, editor) { mutableStateOf(false) }
     var result by remember(identity, editor) { mutableStateOf<String?>(null) }
     val comparisonReport = rememberSettingsComparison(identity to editor, kind)
     val scope = rememberCoroutineScope()
-    LaunchedEffect(identity, editor, refresh) {
+    LaunchedEffect(identity, editor, refresh, scheduleRevision) {
         loading = true
         reading = null
         try {
