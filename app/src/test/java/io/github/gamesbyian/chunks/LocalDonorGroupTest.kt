@@ -53,6 +53,19 @@ class LocalDonorGroupTest {
             assertArrayEquals(ByteArray(payload.size), file.readBytes())
             assertEquals(receipt, valid.readText())
             assertEquals("incomplete", torn.readText())
+            file.writeBytes(payload)
+            var recovery: LocalStoppedReconstruction.Interrupted? = null
+            fun inspect() = LocalStoppedReconstruction.history(root, engine, owner, token, folder.path) { recovery = it }
+            inspect()
+            assertNull(recovery)
+            assertTrue(torn.delete())
+            inspect()
+            val offer = requireNotNull(recovery)
+            assertEquals(payload.size.toLong(), offer.verifiedBytes)
+            assertTrue(LocalStoppedReconstruction.checkpoint(root, engine, offer) { false })
+            assertTrue(history().single().contains("later stopped checkpoint"))
+            assertEquals(receipt, valid.readText())
+            assertArrayEquals(payload, file.readBytes())
             assertTrue(requireNotNull(engine.exactStatus(owner)).stopped)
         }
     }
