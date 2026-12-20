@@ -50,6 +50,7 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
     var imported by remember(editor) { mutableStateOf<QueueTarget?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
+    val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     LaunchedEffect(editor, refresh) {
         loading = true
@@ -88,6 +89,7 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
                 PortableQueueSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableQueueSettings.capture(current),
                         transferLabel = "Transfer queue limits",
+                        comparison = comparisonReport,
                         reviewable = { key, value -> PortableQueueSettings.review(current, key, value) != null },
                         onReview = { draft ->
                             PortableQueueSettings.review(current, draft.key, draft.value)?.let { (choice, target) ->

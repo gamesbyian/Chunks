@@ -62,6 +62,7 @@ internal fun NativeNetworkSettings(
         mutableStateOf(presetJournalKey?.let(ConnectionPresetJournal::earlier))
     }
     val runner = remember(editor) { ClientConnectionPresetRunner(editor) }
+    val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
     // The authority this reading was taken under; Apply needs both to be current.
@@ -128,6 +129,7 @@ internal fun NativeNetworkSettings(
                 PortableNetworkSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableNetworkSettings.capture(client, current),
                         transferLabel = "Transfer peer limits",
+                        comparison = comparisonReport,
                         reviewable = { key, value -> PortableNetworkSettings.review(current, key, value) != null },
                         onReview = { draft ->
                             PortableNetworkSettings.review(current, draft.key, draft.value)?.let { (choice, target) ->

@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** A new authenticated receipt on every opening. No saved session ID or retained option dictionary. */
 @Composable
 internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profile.identityWitness) {
+    val comparisonReport = rememberSettingsComparison(profile.identityWitness, "aria2")
     val scope = rememberCoroutineScope()
     val ticket = remember { RemoteCredentialLock.capture() }
     fun current() = RemoteCredentialLock.current(ticket)
@@ -73,6 +74,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             var portableDraft by remember(before) { mutableStateOf<NativeSettingsDraft?>(null) }
             PortableNativeSettingsControls(PortableNativeSettings.Client.ARIA2, before,
                 PortableNativeSettings.capture(before),
+                comparison = comparisonReport,
                 reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
                 onReview = { portableDraft = it }) { current() && before === limits && !busy }
             Aria2LimitForm(profile.label, before, portableDraft) { field, target ->

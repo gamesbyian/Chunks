@@ -226,6 +226,7 @@ internal fun NativeBandwidthSettings(
     var modeTarget by remember(identity, editor) { mutableStateOf<Boolean?>(null) }
     var applying by remember(identity, editor) { mutableStateOf(false) }
     var result by remember(identity, editor) { mutableStateOf<String?>(null) }
+    val comparisonReport = rememberSettingsComparison(identity to editor, kind)
     val scope = rememberCoroutineScope()
     LaunchedEffect(identity, editor, refresh) {
         loading = true
@@ -269,6 +270,7 @@ internal fun NativeBandwidthSettings(
         if (portableClient != null && configured != null && editing == null && modeTarget == null && !loading && !applying) {
             PortableNativeSettingsControls(portableClient, Triple(identity, editor, configured),
                 PortableBandwidthSettings.capture(configured),
+                comparison = comparisonReport,
                 reviewable = { key, value -> editor != null && PortableBandwidthSettings.review(configured, key, value) != null },
                 onReview = { draft ->
                     PortableBandwidthSettings.review(configured, draft.key, draft.value)?.let { (field, target) ->

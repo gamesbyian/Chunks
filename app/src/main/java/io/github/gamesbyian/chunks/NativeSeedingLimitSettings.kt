@@ -59,6 +59,7 @@ internal fun NativeSeedingLimitSettings(
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     var explanation by remember(editor) { mutableStateOf<EffectiveSeedingExplanation.Explanation?>(null) }
+    val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     LaunchedEffect(editor, refresh) {
         loading = true
@@ -121,6 +122,7 @@ internal fun NativeSeedingLimitSettings(
                 PortableSeedingLimits.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableSeedingLimits.capture(current),
                         transferLabel = "Transfer seeding limits",
+                        comparison = comparisonReport,
                         reviewable = { key, value -> PortableSeedingLimits.review(current, key, value) != null },
                         onReview = { draft ->
                             PortableSeedingLimits.review(current, draft.key, draft.value)?.let { (choice, target) ->
