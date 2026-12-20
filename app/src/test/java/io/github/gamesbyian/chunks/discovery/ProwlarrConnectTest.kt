@@ -78,6 +78,25 @@ class ProwlarrConnectTest {
     private fun prowlarr(base: String = "https://prowlarr.example/base") = Http(mapOf(
         "$base/api/v1/system/status" to (200 to status), "$base/api/v1/indexer" to (200 to indexers)))
 
+    @Test fun reviewReportsOnlyBoundedNumericCategoriesAndGeneralSearchCapability() {
+        val base = "https://prowlarr.example/base"
+        val json = """[{"id":1,"name":"Music","protocol":"torrent","enable":true,
+            "capabilities":{"searchParams":["Q"],"categories":[{"id":3000,"name":"Audio",
+            "subCategories":[{"id":3010,"name":"MP3"},{"id":3020.5,"name":"Wrong"}]}]}},
+            {"id":2,"name":"Special","protocol":"torrent","enable":true,"capabilities":{"searchParams":[]}},
+            {"id":2.5,"name":"Ambiguous","protocol":"torrent","enable":true}]"""
+        val http = Http(mapOf("$base/api/v1/system/status" to (200 to status), "$base/api/v1/indexer" to (200 to json)))
+        val seen = ProwlarrClient(DiscoveryGate(Gate()), http).check(base, key) as ProwlarrCheck.Connected
+        assertEquals(2, http.seen.size)
+        assertEquals(listOf(1, 2), seen.indexers.map { it.id })
+        val music = seen.indexers.first()
+        assertEquals(mapOf(3000 to "Audio", 3010 to "MP3"), music.categories)
+        assertTrue(music.categoriesIncomplete)
+        assertEquals(true, music.textSearch)
+        assertNull(music.unsupported)
+        assertNotNull(seen.indexers.last().unsupported)
+    }
+
     @Test fun addressesAreStrict() {
         assertEquals("https://prowlarr.example/base", ProwlarrClient.normalBase(" https://Prowlarr.Example/base/ "))
         assertEquals("https://prowlarr.example:9696", ProwlarrClient.normalBase("https://prowlarr.example:9696"))
