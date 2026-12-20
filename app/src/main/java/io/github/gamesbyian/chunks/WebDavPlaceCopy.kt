@@ -57,7 +57,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     var finished by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
-    var secret by remember { mutableStateOf("") }
+    var secret by remember(address, username) { mutableStateOf("") }
     var destination by remember { mutableStateOf<WebDavDelivery.ReviewedPlace?>(null) }
     var message by remember { mutableStateOf("") }
     fun active() = open && allowed && route.current() && current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
@@ -114,9 +114,9 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                 } else Text("From $origin\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
                 if (checked == null) {
                     Text("Checking sends this separate sign-in to the destination using the WebDAV remote copy destination route. No file is copied until you confirm.")
-                    OutlinedTextField(address, { if (it.length <= 1400) address = it }, label = { Text("Destination HTTPS folder") },
+                    OutlinedTextField(address, { if (it.length <= 1400) { secret = ""; address = it } }, label = { Text("Destination HTTPS folder") },
                         singleLine = true, enabled = !busy)
-                    OutlinedTextField(username, { if (it.length <= 128) username = it }, label = { Text("Destination username") },
+                    OutlinedTextField(username, { if (it.length <= 128) { secret = ""; username = it } }, label = { Text("Destination username") },
                         singleLine = true, enabled = !busy)
                     SecurePasswordInput(secret, { if (it.length <= 512) secret = it }, label = "Destination password", enabled = !busy)
                 } else {

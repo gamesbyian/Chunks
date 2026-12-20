@@ -39,7 +39,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var account by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var password by remember(address, account) { mutableStateOf("") }
     var review by remember { mutableStateOf<AtomDelivery?>(null) }
     var verifiedName by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -120,9 +120,9 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                     }
                 } else if (plan == null) {
                     Text("Choose a folder you control. Checking sends your sign-in to this HTTPS address using the WebDAV Atom route. Credentials stay in this dialog.")
-                    OutlinedTextField(address, { address = it }, enabled = !busy, singleLine = true,
+                    OutlinedTextField(address, { password = ""; address = it }, enabled = !busy, singleLine = true,
                         label = { Text("HTTPS folder ending in /") })
-                    OutlinedTextField(account, { account = it }, enabled = !busy, singleLine = true,
+                    OutlinedTextField(account, { password = ""; account = it }, enabled = !busy, singleLine = true,
                         label = { Text("Username") })
                     SecurePasswordInput(password, { password = it }, enabled = !busy,
                         label = "Password")
