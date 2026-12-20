@@ -116,6 +116,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         else -> {
             val eligible = rows.mapNotNull { it.receipt }
             if (checked != null) Text("${checked.count { it.matched }} of ${shown.size} files matched in the last check. No files changed by Chunks.", feedback)
+            if (checked != null && checked.all { it.matched }) FolderChecksumTools(rows, checked, ::active)
             if (eligible.isNotEmpty()) {
                 Text("Verify Local bytes and read up to ${eligible.sumOf { it.size }} bytes from ${eligible.size} saved WebDAV copies. No uploads or replacements.")
                 OutlinedButton({ run(rows) }, button) { Text("Compare these files with WebDAV") }
