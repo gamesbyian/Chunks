@@ -54,6 +54,7 @@ internal object PortableNativeSettings {
         TRANSMISSION_BANDWIDTH("transmission-bandwidth", "Transmission bandwidth"),
         TRANSMISSION_TRANSFER("transmission-transfer", "Transmission transfer settings"),
         DELUGE_TRANSFER("deluge-transfer", "Deluge transfer settings"),
+        BIGLYBT_TRANSFER("biglybt-transfer", "BiglyBT transfer"),
         QBITTORRENT_TRANSFER("qbittorrent-transfer", "qBittorrent transfer limits"),
         QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
         DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth")
@@ -62,6 +63,8 @@ internal object PortableNativeSettings {
     const val MAX_CHARS = 4096
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
+    private fun sequencePreference() = Field("Sequential download", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
+
     private fun fields(client: Client): Map<String, Field> = when (client) {
         Client.TRANSMISSION_DOWNLOADS, Client.QBITTORRENT_DOWNLOADS, Client.DELUGE_DOWNLOADS ->
             PortableDownloadSettings.fields(client).associate { field ->
@@ -100,7 +103,7 @@ internal object PortableNativeSettings {
             val deluge = client == Client.DELUGE_TRANSFER
             fun count(label: String) = Field(label, { it in 1..65_535L || deluge && it == -1L },
                 { if (it == -1L) "Unlimited" else it.toString() })
-            put("sequential", Field("Sequential download", { it in 0L..1L }, { if (it == 1L) "On" else "Off" }))
+            put("sequential", sequencePreference())
             put("peers", count("Transfer peer limit"))
             if (deluge) put("upload-slots", count("Transfer upload slots"))
             val step = if (client == Client.TRANSMISSION_TRANSFER) 1000L else 1024L
@@ -111,7 +114,9 @@ internal object PortableNativeSettings {
                     put("stored-$direction", Field("Stored $direction rate", valid, ::bandwidthBytes))
             }
         }
+        Client.BIGLYBT_TRANSFER -> mapOf("sequential" to sequencePreference())
         Client.QBITTORRENT_TRANSFER -> mapOf(
+            "sequential" to sequencePreference(),
             "download" to Field("Transfer download limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy),
             "upload" to Field("Transfer upload limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy)
         )
