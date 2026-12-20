@@ -21,8 +21,8 @@ BUILD
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
         chown fixture /metered
         chmod 0700 /metered
-        mkdir -p /shared/child /delivery/unknown /published
-        chown fixture /delivery/unknown /published
+        mkdir -p /shared/child /delivery/unknown /published /reverse
+        chown fixture /delivery/unknown /published /reverse
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -76,6 +76,7 @@ elif [[ "$1" == verify ]]; then
         stat -c "%i %s %y %z" /published/copy-*.bin' > "$dir/published-after"
     cmp "$dir/published-before" "$dir/published-after"
     docker exec "$id" cat /published/copy-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin > "$dir/published"
+    docker exec "$id" sh -ec 'test "$(ls -A /reverse | wc -l)" = 1; cat /reverse/copy-*.bin' > "$dir/reverse"
     quota_id="$(cat "$dir/quota-id")"
     [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
     docker exec "$id" cat "/metered/copy-$quota_id.bin" > "$dir/quota-final"
@@ -103,6 +104,7 @@ import hashlib, sys
 root = Path(sys.argv[1])
 local = bytes(i % 239 for i in range(131071))
 assert (root/'published').read_bytes() == local
+assert (root/"reverse").read_bytes() == local
 print('OpenSSH witnessed final confirmation without rewriting the published file or leaving a stage')
 assert (root/'quota-final').read_bytes() == local
 print('OpenSSH recovered the quota-limited payload and retained the original stage and control')

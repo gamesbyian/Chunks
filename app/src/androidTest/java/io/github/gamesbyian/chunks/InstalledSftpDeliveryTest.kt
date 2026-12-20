@@ -541,6 +541,22 @@ class InstalledSftpDeliveryTest {
                 is LocalWebDavDelivery.Outcome.Verified)
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
             assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
+            val reverse = SftpDelivery("sftp://127.0.0.1:42224/reverse", "fixture", pin)
+            val davRecord = LocalWebDavReceiptJournal(context).verified(refreshed.source.scope, mirror.place.scope).single()
+            fun reverseCopy(row: LocalWebDavReceiptJournal.Pending = davRecord, allowed: Boolean = true, sole: Boolean = true): Boolean {
+                val destinationReview = LocalSftpDelivery.review(context, refreshed.source, reverse)
+                val input = LocalSftpDelivery.FromDav(refreshed.source, mirror, row) { allowed }
+                return LocalSftpDelivery.deliver(context, destinationReview, password, sole, input) { true }
+            }
+            assertFalse(reverseCopy(davRecord.copy(digest = "0".repeat(64))))
+            assertFalse(reverseCopy(allowed = false))
+            assertFalse(reverseCopy(sole = false))
+            assertEquals(3, requests.size)
+            assertTrue(reverseCopy())
+            assertFalse(reverseCopy())
+            assertEquals(listOf("PROPFIND", "PUT", "GET", "GET"), requests)
+            val reverseReview = LocalSftpDelivery.review(context, refreshed.source, reverse)
+            assertEquals(davRecord.digest, LocalSftpDelivery.history(context, reverseReview).single().digest)
             assertArrayEquals(bytes, file.readBytes())
         }
         assertTrue(work.deleteRecursively())

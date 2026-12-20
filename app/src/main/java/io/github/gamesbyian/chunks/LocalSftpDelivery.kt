@@ -107,9 +107,17 @@ internal object LocalSftpDelivery {
         return verified && unchanged() && LocalWebDavDelivery.matches(source) && current() && receipts.confirm(prior)
     }
 
-    @Synchronized
+    class FromDav(val source: LocalWebDavDelivery.Source,
+                  val place: io.github.gamesbyian.chunks.storage.WebDavDelivery.ReviewedPlace,
+                  val receipt: LocalWebDavReceiptJournal.Pending, val active: () -> Boolean)
+
     fun send(context: Context, review: Review, password: String, soleWriter: Boolean,
-             current: () -> Boolean): Boolean {
+             current: () -> Boolean) = deliver(context, review, password, soleWriter, null, current)
+
+    @Synchronized
+    fun deliver(context: Context, review: Review, password: String, soleWriter: Boolean,
+             from: FromDav?, allowed: () -> Boolean): Boolean {
+        fun current() = allowed() && (from == null || from.active())
         if (!soleWriter) return false
         val source = review.source
         val destination = review.destination
@@ -119,15 +127,25 @@ internal object LocalSftpDelivery {
         if (review.blocked || !current() || receipts.findPending(source.scope, place) != prior) return false
         val stages = review.attempts ?: return false
         if (prior != null && attempts(context, prior) != stages) return false
-        val payload = LocalWebDavDelivery.read(source, current) ?: return false
+        val bytes = if (from == null) LocalWebDavDelivery.read(source, ::current)?.captured else {
+            val record = from.receipt
+            if (source !== from.source || record.size != source.size ||
+                record !in LocalWebDavReceiptJournal(context).verified(source.scope, from.place.place.scope) ||
+                receipts.verified(source.scope, place).isNotEmpty() || !current()) return false
+            WebDavRetrieval.relayBytes(context, source, from.place, record, place, {}) {
+                current() && LocalWebDavDelivery.matches(source)
+            }?.takeIf { sha256(it) == record.digest && current() &&
+                record in LocalWebDavReceiptJournal(context).verified(source.scope, from.place.place.scope) }
+        } ?: return false
+        val digest = sha256(bytes)
         if (prior != null && (prior.name != review.name || prior.size != source.size ||
-                prior.digest != payload.sha256 || owner(prior) == null)) return false
+                prior.digest != digest || owner(prior) == null)) return false
 
         var handle: ExclusiveFsyncJournal? = null
         val receipt = object : SftpDelivery.Receipt {
             override fun beforeCreate() {
                 check(prior == null && current())
-                val intent = LocalWebDavReceiptJournal.Intent(source.scope, place, review.name, source.size, payload.sha256)
+                val intent = LocalWebDavReceiptJournal.Intent(source.scope, place, review.name, source.size, digest)
                 val reserved = checkNotNull(receipts.tryBegin(review.id, intent))
                 handle = reserved
                 // Still inside beforeCreate. No remote OPEN has been dispatched.
@@ -143,7 +161,7 @@ internal object LocalSftpDelivery {
                 check(prior != null && current() && stages.size < SftpDelivery.MAX_ATTEMPTS)
                 check(receipts.findPending(source.scope, place) == prior && attempts(context, prior) == stages)
                 val intent = LocalWebDavReceiptJournal.Intent(attemptScope(prior, stages.size), place,
-                    "resume-$attempt.part", source.size, payload.sha256)
+                    "resume-$attempt.part", source.size, digest)
                 val reserved = checkNotNull(receipts.tryBegin(attempt, intent))
                 handle = reserved
                 if (!current()) {
@@ -160,7 +178,7 @@ internal object LocalSftpDelivery {
         }
         try {
             val endpoint = if (prior == null) destination else destination.forOwner(checkNotNull(owner(prior)))
-            val verified = endpoint.deliver(password, review.id, payload.captured, prior != null,
+            val verified = endpoint.deliver(password, review.id, bytes, prior != null,
                 { current() && LocalWebDavDelivery.matches(source) && current() }, receipt)
             if (!verified || !current()) return false
             if (prior != null) return receipts.confirm(prior)

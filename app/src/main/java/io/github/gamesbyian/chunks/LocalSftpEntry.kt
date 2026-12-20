@@ -54,8 +54,8 @@ internal fun LocalSftpEntry(transfer: LocalTransferStatus, engine: () -> LocalTo
 }
 
 @Composable
-private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                       revision: Int, close: () -> Unit) {
+internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
+                       revision: Int, from: LocalSftpDelivery.FromDav? = null, close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -76,7 +76,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var finished by remember { mutableStateOf(false) }
 
     val route = remember { WebTraffic.SFTP.lease() }
-    fun current() = route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    fun current() = (from == null || from.active()) && route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
@@ -92,6 +92,11 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     }
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (from != null) {
+                Text("Copy from WebDAV · ${from.place.place.collection} · ${from.place.place.principal}")
+                Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
+                Text("Sending reads WebDAV again and checks the completed Local file. Interrupted reads may resume from private cache. Existing verified SFTP deliveries block another copy.")
+            }
             val review = selected
             val members = choices
             val record = checking
@@ -113,12 +118,14 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                 val reviews = withContext(Dispatchers.IO) {
                                     val owner = engine()
                                     if (owner == null || !current()) emptyList()
+                                    else if (from != null) listOf(LocalSftpDelivery.review(context, from.source, place))
                                     else LocalWebDavDelivery.reviewSources(owner, transfer).map {
                                         LocalSftpDelivery.review(context, it, place)
                                     }
                                 }
                                 if (current() && reviews.isNotEmpty()) {
                                     choices = reviews
+                                    if (from != null) selected = reviews.single()
                                     status = ""
                                 } else status = "No eligible files. Reopen after completion."
                             } catch (_: Exception) {
@@ -126,7 +133,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                             } finally { busy = false }
                         }
                     }
-                }) { Text("Choose completed file") }
+                }) { Text(if (from == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && review == null) {
                 Text("Choose one completed file up to 8 MiB. The local copy stays in place.")
                 DeliverySelection(members.orEmpty().map { it.source }, !busy) {
@@ -204,7 +211,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                         copy = SftpRetrieval.copy(context, review, record, credential, current = ::active)
                                         copy != null
                                     } else if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
-                                    else if (record == null) LocalSftpDelivery.send(context, review, credential, soleWriter, ::active)
+                                    else if (record == null) LocalSftpDelivery.deliver(context, review, credential, soleWriter, from, ::active)
                                     else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
                                 val saved = copy
@@ -260,7 +267,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                     }
                 }
             }
-            if (!finished && review != null && earlier == null && record == null) {
+            if (from == null && !finished && review != null && earlier == null && record == null) {
                 OutlinedButton(enabled = !busy, onClick = {
                     password = ""
                     status = ""
