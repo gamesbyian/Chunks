@@ -105,6 +105,79 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun offlineSavedMagnetBindsV1AndHybridWithOriginalSelectionAndOrder() {
+        for (mode in 0..3) {
+            val state = temp.newFolder("pending-$mode")
+            val place = temp.newFolder("target-$mode")
+            val set = temp.newFolder("set-$mode")
+            val canary = File(place, "keep").apply { writeText("unchanged") }
+            for (n in 0..1) File(set, "$n.bin").writeBytes(ByteArray(32769) { (it+n).toByte() })
+            val bytes = TorrentBuilder().path(set).pieceSize(16384).apply {
+                if (mode == 0) flags(TorrentBuilder.V1_ONLY)
+            }.addTracker("http://127.0.0.1:9/never-import").generate().entry().bencode()
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val id = reader.reviewLocalFile(bytes).identity
+            val index = org.libtorrent4j.TorrentInfo.bdecode(bytes).files().let { files ->
+                (0 until files.numFiles()).last { !files.padFileAt(it) }
+            }
+            val key = requireNotNull(id.v1)
+            val magnet = "magnet:?xt=urn:btih:$key&so=$index" + if (mode >= 2) "&xt=urn:btmh:1220${id.v2}" else ""
+            val order = "f".repeat(32)
+            val first = engine(state)
+            val initial = (first.addMagnet(magnet, place, orderId = order) as LocalAddResult.FetchingMetadata).status
+            assertNull(LocalPendingDefinition.review(first, key, initial.nativeReviewToken, place.path, bytes))
+            first.close()
+            engines.remove(first)
+            val local = engine(state)
+            val row = requireNotNull(local.status(key))
+            assertTrue(row.stopped && !row.metadataKnown)
+            fun review(input: ByteArray) = LocalPendingDefinition.review(local, key, row.nativeReviewToken, place.path, input)
+            assertNull(LocalPendingDefinition.review(local, key, initial.nativeReviewToken, place.path, bytes))
+            assertNull(review(TorrentBuilder().path(canary).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()))
+            val proposal = if (mode < 3) requireNotNull(review(bytes)) { "mode $mode" } else {
+                val partial = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
+                val files = (0..1).map { File(set, "$it.bin").readBytes() }
+                fun supply(selected: List<ByteArray>) = LocalPendingDefinition.review(local, key,
+                    row.nativeReviewToken, place.path, partial, selected)
+                assertNull(review(partial))
+                assertNull(supply(files.drop(1)))
+                assertNull(supply(files + files.first()))
+                assertNull(supply(listOf(files.first(), ByteArray(32769))))
+                requireNotNull(supply(files.reversed())).also { files.forEach { it.fill(0) } }
+            }
+            bytes.fill(0)
+            assertEquals(id, proposal.identity)
+            assertEquals(0, reader.reviewLocalFile(proposal.bytes()).trackerCount)
+            assertEquals(LocalCommandOutcome.REFUSED, local.supplyPendingDocument(proposal) { false })
+            val moved = File(place.parentFile, "held-$mode")
+            assertTrue(place.renameTo(moved))
+            assertTrue(place.mkdir())
+            assertEquals(LocalCommandOutcome.REFUSED, local.supplyPendingDocument(proposal) { true })
+            assertTrue(place.delete())
+            assertTrue(moved.renameTo(place))
+            assertEquals(LocalCommandOutcome.VERIFIED, local.supplyPendingDocument(proposal) { true })
+            assertEquals(LocalCommandOutcome.REFUSED, local.supplyPendingDocument(proposal) { true })
+            fun verify(device: LocalTorrentEngine) {
+                val current = requireNotNull(device.status(key))
+                assertTrue(current.stopped && current.metadataKnown && current.nativeReviewToken != row.nativeReviewToken)
+                assertEquals(0L, current.payloadDownloadedBytes)
+                assertEquals(order, device.confirmedOrderId(current))
+                assertEquals(id, device.readVerifiedInfohashes(key)?.identity)
+                assertEquals(listOf(index), requireNotNull(device.files(key)).filter { it.wanted }.map { it.index })
+                assertEquals("unchanged", canary.readText())
+                assertEquals(listOf("keep"), place.list()?.toList())
+            }
+            verify(local)
+            local.close()
+            engines.remove(local)
+            val cold = engine(state)
+            verify(cold)
+            cold.close()
+            engines.remove(cold)
+        }
+    }
+
     @Test fun confirmedBep52MappingUsesDeclaredPieceRootsAndCurrentPathsForAnotherReview() {
         for (pure in listOf(true, false)) {
             val device = engine(temp.newFolder())
