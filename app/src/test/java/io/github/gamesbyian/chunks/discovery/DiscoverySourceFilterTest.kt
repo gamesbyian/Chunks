@@ -34,6 +34,27 @@ class DiscoverySourceFilterTest {
         }
     }
 
+    @Test fun matchingSizeRequiresTwoLatestHostsAndEveryVisibleLatestSize() {
+        val entry = item.copy(magnet = "magnet:?$v1", infoHash = hash, sizeBytes = 900L)
+        val update = FeedRefreshState.Updated(null, listOf(entry), 0, false)
+        val a = DiscoverListing(entry, "A", "Example.org", update, false, null, "a", subscriptionId = "a")
+        val alias = a.copy(host = "example.org.", subscriptionId = "alias")
+        val b = a.copy(host = "b.example", subscriptionId = "b")
+        val old = b.copy(earlier = true, entry = entry.copy(sizeBytes = 700L))
+        val same = ListingGroupFilter.SAME_SIZE
+        assertNotNull(same.exclusion(listOf(a, alias, old)))
+        assertNotNull(same.exclusion(listOf(a, b, old.copy(earlier = false))))
+        assertNotNull(same.exclusion(listOf(a, b.copy(entry = entry.copy(sizeBytes = null)))))
+        val many = DiscoverRow("many", listOf(a, b, old))
+        val one = DiscoverRow("one", listOf(a, alias, old))
+        assertNull(same.exclusion(many.listings))
+        assertSame(many, DiscoveryResults.sortRows(listOf(one, many), DiscoverSort.HOSTS).first())
+        val hidden = DiscoveryResults.filterRows(listOf(many), DiscoveryFilter.parse(""), 0,
+            DiscoverSort.HOSTS, group = same) { it === b }
+        assertTrue(hidden.first.isEmpty())
+        assertEquals(3, hidden.second.size)
+    }
+
     @Test fun sourceUsesAllMagnetTopicsAndRefusesConflictingClaims() {
         fun kinds(entry: FeedEntry) = DiscoverySourceFilter.entries.filter {
             it != DiscoverySourceFilter.ALL && it.accepts(entry)

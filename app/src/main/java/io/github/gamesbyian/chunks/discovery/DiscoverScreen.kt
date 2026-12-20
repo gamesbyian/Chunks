@@ -765,6 +765,10 @@ internal fun DiscoverScreen(
                         label = { Text("Hide earlier results after a failed refresh") }, modifier = Modifier.heightIn(min = 48.dp))
                 }
                 DiscoverySourceOptions(sourceFilter) { sourceFilter = it }
+                if (sort == DiscoverSort.HOSTS || groupFilter == ListingGroupFilter.SAME_SIZE) {
+                    Text("Counts distinct hostnames after filtering. Earlier results stay available for comparison and do not count. Matching sizes do not verify content or prove independent sources.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (sort == DiscoverSort.BEST_SEEDS || sort == DiscoverSort.BEST_PEERS) {
                     Text("Shows the highest reported count among matching listings for each magnet. Counts can be stale. Compare listings before adding.")
                 }
@@ -1319,6 +1323,8 @@ private fun ResultCard(
                     Text("Reported sizes differ for this magnet. Check the listing before adding.",
                         color = MaterialTheme.colorScheme.error)
                 }
+                Text("Distinct hosts in latest listings · ${latestHostCount(row.listings)}",
+                    style = MaterialTheme.typography.bodySmall)
                 val currentIndex = comparisonIndex
                 if (currentIndex == null) {
                     OutlinedButton(onClick = { onCompare(0) }, modifier = Modifier.heightIn(min = 48.dp)
@@ -1486,6 +1492,7 @@ private fun ListingPicker(row: DiscoverRow, current: Int, choose: (Int) -> Unit)
                 val listing = row.listings[index]
                 val size = listing.entry.sizeBytes?.let { "$it bytes" } ?: "Size unknown"
                 val seeds = listing.entry.seeders?.let { "$it reported seeders" } ?: "Seeders unknown"
+                val peers = listing.entry.peers?.let { "$it reported peers" } ?: "Peers unknown"
                 val state = if (listing.earlier) " · Earlier result" else ""
                 OutlinedButton(onClick = {
                     open = false
@@ -1496,7 +1503,7 @@ private fun ListingPicker(row: DiscoverRow, current: Int, choose: (Int) -> Unit)
                         Text("${index + 1}. ${listing.label} · ${listing.host}" +
                             if (index == current) " · Current" else "")
                         Text(listing.entry.title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Text("$size · $seeds$state", style = MaterialTheme.typography.bodySmall)
+                        Text("$size · $seeds · $peers$state", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
