@@ -218,6 +218,9 @@ internal class LocalAddAttemptSession(
     val originalDocument = OriginalAddDocumentState()
     private var ticketWithReceipt: UniversalAddCoordinator.Ticket? = null
     private var nativeGenerationReceipt: String? = null
+    private var returnedNotice: LocalAddNotice? = null
+    fun noticeFor(ticket: UniversalAddCoordinator.Ticket) =
+        returnedNotice.takeIf { ticket === attemptedTicket && ticketWithReceipt === ticket }
     /** A positive registration may be shown in Combined once, separately from Start proof. */
     private var announcedRegistrationTicket: UniversalAddCoordinator.Ticket? = null
     private var ticketWithPlace: UniversalAddCoordinator.Ticket? = null
@@ -240,6 +243,7 @@ internal class LocalAddAttemptSession(
         frozenPlace = place
         ticketWithReceipt = null
         nativeGenerationReceipt = null
+        returnedNotice = null
         announcedRegistrationTicket = null
     }
 
@@ -248,6 +252,7 @@ internal class LocalAddAttemptSession(
         if (coordinator.retainedTicket !== ticket) return
         ticketWithReceipt = ticket
         nativeGenerationReceipt = LocalUniversalAddAdapter.registrationToken(ticket, result, place)
+        returnedNotice = nativeGenerationReceipt?.let { LocalAddNotice.from(result, ticket.intent.source.proposedHybrid) }
         coordinator.requireReadback(ticket)
     }
 
@@ -359,6 +364,7 @@ internal class LocalAddAttemptSession(
         if (done) {
             ticketWithReceipt = null
             nativeGenerationReceipt = null
+            returnedNotice = null
             announcedRegistrationTicket = null
             ticketWithPlace = null
             frozenPlace = null
