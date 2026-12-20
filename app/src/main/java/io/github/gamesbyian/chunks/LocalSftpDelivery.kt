@@ -11,6 +11,9 @@ import org.json.JSONObject
 internal object LocalSftpDelivery {
     private const val CREATED = "\"sftp-exclusive-create\""
 
+    internal fun resumable(prior: LocalWebDavReceiptJournal.Pending, size: Long) =
+        prior.etag == CREATED && prior.name == "copy-${prior.id}.bin" && prior.size == size
+
     class Review(
         val source: LocalWebDavDelivery.Source,
         val destination: SftpDelivery,
@@ -18,6 +21,7 @@ internal object LocalSftpDelivery {
         val id: String
     ) {
         val name = "copy-$id.bin"
+        val blocked = prior != null && !resumable(prior, source.size)
     }
 
     private fun journal(context: Context) =
@@ -37,7 +41,7 @@ internal object LocalSftpDelivery {
         val place = scope(destination)
         val receipts = journal(context)
         val prior = review.prior
-        if (!current() || receipts.findPending(source.scope, place) != prior) return false
+        if (review.blocked || !current() || receipts.findPending(source.scope, place) != prior) return false
         val payload = LocalWebDavDelivery.read(source, current) ?: return false
         if (prior != null && (prior.name != review.name || prior.size != source.size ||
                 prior.digest != payload.sha256 || prior.etag != CREATED)) return false
@@ -47,7 +51,13 @@ internal object LocalSftpDelivery {
             override fun beforeCreate() {
                 check(prior == null && current())
                 val intent = LocalWebDavReceiptJournal.Intent(source.scope, place, review.name, source.size, payload.sha256)
-                handle = checkNotNull(receipts.tryBegin(review.id, intent))
+                val reserved = checkNotNull(receipts.tryBegin(review.id, intent))
+                handle = reserved
+                // Still inside beforeCreate. No remote OPEN has been dispatched.
+                if (!current()) {
+                    reserved.append(LocalWebDavReceiptJournal.NOT_SENT)
+                    throw java.io.IOException("SFTP authorization ended before create")
+                }
             }
 
             override fun created() {

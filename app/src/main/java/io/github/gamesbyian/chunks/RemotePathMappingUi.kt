@@ -260,7 +260,8 @@ internal fun RemoteFilesOnThisDevice(
 
     /** One exact read of this transfer and its torrent from the client; the check itself runs on IO too. */
     suspend fun readTransfer(): Pair<ClientTorrent?, ByteArray?> = withContext(Dispatchers.IO) {
-        client.torrent(hash) to metainfo(hash)
+        val row = client.torrent(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) }
+        row to if (row != null) metainfo(hash) else null
     }
 
     fun clientFailure(error: Exception) = "$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
@@ -268,7 +269,8 @@ internal fun RemoteFilesOnThisDevice(
     Column(Modifier.fillMaxWidth().testTag(REMOTE_PATHS_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Files on this device", style = MaterialTheme.typography.titleSmall)
         val saved = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-        OutlinedButton(onClick = {
+        fun find(allPieces: Boolean) {
+            if (busy || !current) return
             busy = true; status = null; found = emptyList()
             scope.launch {
                 try {
@@ -279,10 +281,18 @@ internal fun RemoteFilesOnThisDevice(
                         torrent == null -> status = "$clientLabel no longer lists this transfer."
                         rule == null -> status = "No folder on this device is set up for ${dir ?: "this transfer's folder"} on $clientLabel."
                         else -> when (val check = withContext(Dispatchers.IO) {
-                            RemotePathMapper.check(rule.remoteRoot, treeFactory(context, rule.treeUri), torrent, metainfo)
+                            fun stillMapped() = rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                            val changed = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
+                            if (!stillMapped()) changed else {
+                                val result = RemotePathMapper.check(rule.remoteRoot, treeFactory(context, rule.treeUri),
+                                    torrent, metainfo, allPieces = allPieces)
+                                if (stillMapped()) result else changed
+                            }
                         }) {
                             is MappingCheck.Verified -> { found = check.files; status = "Found ${check.files.size} " +
-                                (if (check.files.size == 1) "file" else "files") + " here; ${check.pieces} pieces match the torrent." }
+                                (if (check.files.size == 1) "file" else "files") +
+                                if (allPieces) " here. All ${check.pieces} v1 pieces match the torrent."
+                                else " here; ${check.pieces} pieces match the torrent." }
                             is MappingCheck.Refused -> status = RemotePathMapper.explain(check)
                         }
                     }
@@ -290,9 +300,16 @@ internal fun RemoteFilesOnThisDevice(
                 } catch (error: Exception) { status = clientFailure(error) }
                 busy = false
             }
-        }, enabled = current && !busy && saved.isNotEmpty(),
+        }
+        OutlinedButton(onClick = { find(false) }, enabled = current && !busy && saved.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.find")) {
             Text(if (busy) "Checking…" else "Find on this device")
+        }
+        if (saved.isNotEmpty()) {
+            Text("A full check reads up to 128 MiB from the mapped folder. The provider may download these files.",
+                style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { find(true) }, enabled = current && !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check every v1 piece") }
         }
         status?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"),

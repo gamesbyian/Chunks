@@ -123,11 +123,11 @@ internal object PortableSetup {
 
     fun parse(text: String): Parsed {
         if (text.length > MAX_TEXT) return Parsed.Refused("This setup is too large")
-        val document = try { JSONObject(text.trim()) } catch (_: Exception) {
+        val document = try { io.github.gamesbyian.chunks.rpc.ExactRpcJson.objectBody(text.trim()) } catch (_: Exception) {
             return Parsed.Refused("This is not a Chunks setup")
         }
         if (document.optString("format") != FORMAT) return Parsed.Refused("This is not a Chunks setup")
-        if (document.optInt("version", -1) != VERSION)
+        if (document.opt("version") != VERSION.toLong())
             return Parsed.Refused("This setup was made by a different Chunks version")
         val profiles = document.optJSONArray("profiles") ?: return Parsed.Refused("This setup lists no clients")
         if (profiles.length() > MAX_PROFILES) return Parsed.Refused("This setup lists too many clients")
@@ -136,7 +136,7 @@ internal object PortableSetup {
         for (i in 0 until profiles.length()) {
             val row = profiles.optJSONObject(i)
             val client = RemoteBackendKind.values().firstOrNull { clientKey(it) == row?.optString("client") }
-            val label = row?.optString("label").orEmpty().trim()
+            val label = (row?.opt("label") as? String).orEmpty().trim()
             val raw = row?.optString("address").orEmpty()
             // The address must already be in exported form: nothing hidden in user info or a query.
             val address = address(raw)?.takeIf { it == raw }
@@ -208,10 +208,21 @@ internal object PortableSetup {
     }
 }
 
+/** Never retain raw paste, document grants or credentials. Invalidate when the app leaves the foreground. */
+internal class SetupImportReview {
+    var templates by mutableStateOf<PortableSetup.Parsed.Ok?>(null)
+}
+
+@Composable
+internal fun rememberSetupImportReview() =
+    remember(TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) { SetupImportReview() }
+
 @Composable
 internal fun PortableSetupPanel(
     saved: List<PortableSetup.Entry>,
     additionalProtocols: Boolean,
+    review: SetupImportReview? = null,
+    canUse: Boolean = true,
     onUse: (PortableSetup.Entry) -> Unit
 ) {
     val context = LocalContext.current
@@ -219,11 +230,12 @@ internal fun PortableSetupPanel(
     var importing by rememberSaveable { mutableStateOf(false) }
     // Untrusted paste may contain secrets even though exported setup does not.
     // Do not persist its raw text through the Activity saved-state mechanism.
-    var pasted by remember { mutableStateOf("") }
-    var parsed by remember { mutableStateOf<PortableSetup.Parsed?>(null) }
+    var pasted by remember(review) { mutableStateOf("") }
+    var parsed by remember(review) { mutableStateOf<PortableSetup.Parsed?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf(false) }
     var sharingFile by remember { mutableStateOf(false) }
+    val retained = review?.templates
     val latestSaved by rememberUpdatedState(saved)
     val scope = rememberCoroutineScope()
     val contract = remember {
@@ -260,6 +272,22 @@ internal fun PortableSetupPanel(
             OutlinedButton(onClick = {
                 importing = !importing; exporting = false; notice = null; pasted = ""; parsed = null
             }, enabled = !reading && !sharingFile, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
+        }
+        if (retained != null && review != null) {
+            val remaining = retained.entries.count { it !in saved }
+            if (parsed != retained) OutlinedButton(onClick = {
+                exporting = false
+                importing = true
+                pasted = ""
+                parsed = retained
+                notice = null
+            }, enabled = !reading && !sharingFile, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.resume")) {
+                Text("Continue setup · $remaining of ${retained.entries.size} templates differ from saved profiles")
+            }
+            OutlinedButton(onClick = {
+                if (parsed == retained) parsed = null
+                review.templates = null
+            }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.discard")) { Text("Discard retained setup") }
         }
         if (exporting) {
             var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }
@@ -370,6 +398,17 @@ internal fun PortableSetupPanel(
                         "yourself. Nothing is saved or connected until you do." +
                         if (result.skipped > 0) " ${result.skipped} unreadable or repeated entries were skipped." else "",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    var keep by remember(result) { mutableStateOf(false) }
+                    if (review != null && result.entries.size > 1 && result != retained) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Checkbox(checked = keep, onCheckedChange = { keep = it },
+                                modifier = Modifier.testTag("$TAG.keep").semantics {
+                                    contentDescription = "Keep setup for the next client"
+                                })
+                            Text("Keep this list in memory after choosing a client. Return to More offline tools to continue. " +
+                                "Closing or leaving the app clears it.")
+                        }
+                    }
                     result.entries.forEach { entry ->
                         val conflict = PortableSetup.conflict(entry, saved)
                         val available = additionalProtocols || entry.client == RemoteBackendKind.RTORRENT
@@ -386,8 +425,11 @@ internal fun PortableSetupPanel(
                             else -> null
                         }
                         explanation?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        OutlinedButton(onClick = { onUse(entry) },
-                            enabled = available && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
+                        OutlinedButton(onClick = {
+                            if (keep) review?.templates = result
+                            onUse(entry)
+                        },
+                            enabled = canUse && available && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.use")) {
                             Text("Set up ${entry.label}…")
                         }

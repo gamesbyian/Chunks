@@ -16,7 +16,7 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 @Composable
 internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, saved: List<Template>, enabled: Boolean,
                                      cancel: () -> Unit, test: ((Rule) -> Unit)?, save: (Rule) -> Unit,
-                                     active: Rule? = null) {
+                                     active: Rule? = null, selection: LocalCompletionTemplates.Selection? = null) {
     val base = active ?: original?.rule ?: imported ?: Rule.DEFAULT
     var charging by remember { mutableStateOf(base.requireCharging) }
     var wifi by remember { mutableStateOf(base.requireWifi) }
@@ -31,7 +31,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (active != null) {
         Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
         Text("Choosing a template replaces only the settings in this preview.")
-        LocalCompletionTemplatePicker(enabled = enabled, onError = base.onError, applyDraft = { preset ->
+        LocalCompletionTemplatePicker(enabled = enabled, onError = base.onError, selection = selection, applyDraft = { preset ->
             charging = preset.requireCharging
             wifi = preset.requireWifi
             unmetered = preset.requireUnmetered

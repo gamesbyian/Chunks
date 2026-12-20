@@ -148,6 +148,10 @@ class RealClientInteropTest {
             assertTrue(editor.apply(current, QueueField.CHECKING, QueueTarget.Unlimited) is SettingEditOutcome.Refused)
         }
         original.exemptSlow?.let { on ->
+            original.stalledMinutes?.let { minutes ->
+                current = set(current, QueueField.STALLED_MINUTES, QueueTarget.Minutes(if (minutes == 47L) 30 else 47))
+                current = set(current, QueueField.STALLED_MINUTES, QueueTarget.Minutes(minutes))
+            }
             current = set(current, QueueField.EXEMPT_SLOW, QueueTarget.Switch(!on))
             current = set(current, QueueField.EXEMPT_SLOW, QueueTarget.Switch(on))
         }
@@ -267,20 +271,27 @@ class RealClientInteropTest {
             }
             val plan = requireNotNull(client.reviewAdmission(id))
             val held = hashes.take(2).toSet()
-            val remove = setOf(hashes[1])
+            val remove = if (plan.stopOnly) {
+                assertTrue(step(plan, RemoteAdmission.Mode.MAKE_ROOM, held, remove = setOf(hashes[1]))
+                    is ClientOperationOutcome.Refused)
+                emptySet()
+            } else setOf(hashes[1])
             for (index in hashes.indices) {
                 val outcome = step(plan, RemoteAdmission.Mode.MAKE_ROOM, held, hashes.take(index).toSet(), remove)
                 assertTrue(outcome is ClientOperationOutcome.Verified && outcome.hash == hashes[index])
             }
             assertEquals(5, writes)
             observe(hashes[0], ClientRunState.STOPPED)
-            assertEquals(null, client.torrent(hashes[1]))
+            if (plan.stopOnly) observe(hashes[1], ClientRunState.STOPPED)
+            else assertEquals(null, client.torrent(hashes[1]))
             observe(id, running)
             if (seedRoot != null) {
                 for (job in fixtures) for ((name, bytes) in job.files)
                     assertTrue(bytes.contentEquals(File(File(seedRoot, job.name), name).readBytes()))
-                stage("transmission_seed_admission=verified_queue_override_mixed_stop_unregister_start_payload_kept")
-            } else stage("transmission_admission=stale_refused_queued_override_mixed_stop_unregister_start")
+                if (plan.stopOnly) stage("transmission_seed_admission=verified_queue_override_stop_start_removal_refused_payload_kept")
+                else stage("transmission_seed_admission=verified_queue_override_mixed_stop_unregister_start_payload_kept")
+            } else if (plan.stopOnly) stage("transmission_admission=stale_refused_queued_override_stop_start_removal_refused")
+            else stage("transmission_admission=stale_refused_queued_override_mixed_stop_unregister_start")
         } finally {
             try {
                 for (hash in hashes) {

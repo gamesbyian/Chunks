@@ -207,7 +207,8 @@ if [[ "$scope" == cross-seed-copy ]]; then
            'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures')
 fi
 if [[ "$scope" == sftp-delivery ]]; then
-    cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial')
+    cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'
+           'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource')
     bash tools/interop/installed_sftp.sh start "$scratch"
     trap 'docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
     timeout 20s adb reverse tcp:42224 tcp:42224

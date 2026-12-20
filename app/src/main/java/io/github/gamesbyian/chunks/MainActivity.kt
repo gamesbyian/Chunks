@@ -376,6 +376,7 @@ internal fun ChunksApp(
     // The optional backend choice persists as nonsecret UI state; a password,
     // accepted read, client transport or authentication ticket never does.
     var chosenBackend by rememberSaveable { mutableStateOf(RemoteBackendKind.RTORRENT) }
+    val setupImport = rememberSetupImportReview()
     val connectionUi = remember(retainedAddOwner) { ConnectionUiState(retainedAddOwner.savedAddReconnect) }
     // The verified typed (Transmission/qBittorrent/Deluge) connection is
     // retained with the rTorrent session through recreation (A2611-02).
@@ -2082,6 +2083,7 @@ internal fun ChunksApp(
         } else if (connectedScreenRemote == null || section == Section.SERVER) {
             ConnectionScreen(
                 addLogin = connectionUi.addLogin,
+                setupImport = setupImport,
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
                 connectedSessionName = server?.let {

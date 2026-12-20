@@ -216,6 +216,7 @@ internal class TransmissionClient(
             NetworkField.PEX -> "pex-enabled"
             NetworkField.LSD -> "lpd-enabled"
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
+            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT ->
@@ -299,7 +300,7 @@ internal class TransmissionClient(
             "seed-queue-enabled", "seed-queue-size", "queue-stalled-enabled", "queue-stalled-minutes")
         val settings = call("session-get", JSONObject().put("fields", JSONArray(fields)), mutating = false,
             exactResponse = true, requireChallenge = pressureOnly)
-        val qualified = (settings.opt("version") as? String) in admissionVersions
+        val version = settings.opt("version") as? String
         val generation = requireNotNull(csrfSession).generation
         val limits = requireNotNull(queueLimits(settings))
         if (pressureOnly && !limits.downloads.limited && !limits.seeds.limited) return null
@@ -311,8 +312,8 @@ internal class TransmissionClient(
             searchBounded = true, exactResponse = true)
         require(generation === csrfSession?.generation)
         return RemoteAdmission.transmission(this, generation, hash, limits,
-            response.getJSONArray("torrents"), pressureOnly, stalled)?.also {
-            if (!qualified) throw UnqualifiedAdmissionVersion()
+            response.getJSONArray("torrents"), pressureOnly, stalled, version)?.also {
+            if (version !in admissionVersions) throw UnqualifiedAdmissionVersion()
         }
     }
 
@@ -348,6 +349,12 @@ internal class TransmissionClient(
         val (prefix, current) = when (field) {
             QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
+            QueueField.STALLED_MINUTES -> {
+                if (target !is QueueTarget.Minutes || ClientQueueEditor.representable(reviewed, field, target) != null)
+                    throw ClientRefusedException("Review a positive stalled interval first")
+                call("session-set", JSONObject().put("queue-stalled-minutes", target.count), mutating = true, allowNegotiation = false)
+                return
+            }
             QueueField.EXEMPT_SLOW -> {
                 if (reviewed.exemptSlow == null || reviewed.stalledMinutes == null || target !is QueueTarget.Switch)
                     throw ClientRefusedException("Review the stalled queue interval first")
@@ -366,7 +373,7 @@ internal class TransmissionClient(
                     ?: throw ClientRefusedException("Transmission queues need at least one slot"))
                 if (!current.limited) args.put("$prefix-enabled", true)
             }
-            is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         call("session-set", args, mutating = true)
     }
@@ -816,7 +823,8 @@ internal class TransmissionClient(
         }
 
     companion object {
-        val admissionVersions = setOf("4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
+        const val NON_REMOVAL_ADMISSION_VERSION = "4.1.5 (004527f8d1)"
+        val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
         private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         private val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",

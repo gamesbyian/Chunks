@@ -265,7 +265,9 @@ private fun ActiveCompletionRuleDetails(
                     Text(reviewed.rule.name)
                     Text("${reviewed.selectedFiles} selected files · ${reviewed.selectedBytes} bytes")
                     CompletionTemplateEditor(null, null, emptyList(), true, cancel = { editing = false },
-                        test = null, active = reviewed.rule, save = { draft ->
+                        test = null, active = reviewed.rule,
+                        selection = remember(reviewed) { LocalCompletionNotices.watches.selectionFor(reviewed) },
+                        save = { draft ->
                             if (editing && policy == TransferPrivacyPolicyStore.revision &&
                                 foreground == TransferPrivacyRuntime.lifecycleRevision &&
                                 lifecycle.currentState == Lifecycle.State.RESUMED && isCurrent()) {
