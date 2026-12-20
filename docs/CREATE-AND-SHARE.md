@@ -47,6 +47,8 @@ After Chunks has verified and started a copy of a newly created public v1 torren
 
 The tracker answers compact HTTP announces for that torrent and invitation only. It returns the one reviewed Local seed endpoint and keeps no recipient roster. The link is sensitive and uses cleartext on that network. Other discovery routes may still advertise the underlying public torrent. The listener closes when the Create screen leaves the foreground, when its authorization or verified seed is lost, or after 15 minutes. Revocation ends tracker discovery through the invitation. Established peer connections and the seed job have their own lifetimes.
 
+Choose **Stop after one seed reply** before starting to limit an invitation to a single attempt to return the seed address. The first compatible requester with the link can use it. A lost response still consumes the invitation. This cannot verify who used it or whether they downloaded anything.
+
 Android 17 requires local network permission. Chunks also checks for a verified incoming TCP listener and refuses the tracker while there is a peer proxy or VPN. A successful announce is an observation about discovery. Recipients still need a reachable seed and a compatible torrent app to download bytes.
 
 ### Local, remote and private safety
