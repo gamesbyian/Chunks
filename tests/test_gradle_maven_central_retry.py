@@ -14,7 +14,7 @@ TASKS = ("--no-daemon", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
 
 
 class GradleMavenCentralRetryTest(unittest.TestCase):
-    def invoke(self, first_status, first_output, second_status=0, always=False):
+    def invoke(self, first_status, first_output, second_status=0, always=False, simulate_valid_pins=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             gradle = root / "gradle"
@@ -38,6 +38,14 @@ printf 'wrong bytes' > "${!#}"
 """)
             for executable in (gradle, sleep, curl):
                 executable.chmod(0o700)
+            if simulate_valid_pins:
+                verifier = root / "sha256sum"
+                verifier.write_text("""#!/usr/bin/env bash
+while read -r digest artifact; do
+  [[ ${#digest} == 64 && -f "$artifact" ]] || exit 1
+done
+""")
+                verifier.chmod(0o700)
             calls = root / "calls"
             env = dict(
                 os.environ, PATH=f"{temp}:{os.environ['PATH']}",
@@ -111,6 +119,28 @@ printf 'wrong bytes' > "${!#}"
                     attempted = ["mirror"] * 3 if version == "1.77.0" else []
                     self.assertEqual([build, *attempted, "sleep 30", build], calls)
                     self.assertNotIn("Using verified", result.stdout)
+
+    def test_test_classpath_staging_requires_exact_coordinate_and_valid_bytes(self):
+        for group, name, version in (("org/robolectric", "robolectric", "4.17"),
+                                     ("com/dropbox/differ", "differ-jvm", "0.3.0")):
+            for variant in (version, version + ".1"):
+                with self.subTest(name=name, version=variant):
+                    failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+                        f"{group}/{name}/{variant}/{name}-{variant}.jar")
+                    result, calls = self.invoke(20, failure, 21)
+                    self.assertEqual(21, result.returncode)
+                    self.assertEqual(3 if variant == version else 0, calls.count("mirror"))
+                    self.assertNotIn("Using verified", result.stdout)
+
+    def test_one_roborazzi_throttle_stages_other_observed_blockers_before_next_attempt(self):
+        failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+            "io/github/takahirom/roborazzi/roborazzi/1.77.0/roborazzi-1.77.0.aar")
+        result, calls = self.invoke(20, failure, simulate_valid_pins=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(15, calls.count("mirror"))
+        self.assertEqual(5, calls[-1].count("--init-script"))
+        for name in ("roborazzi", "roborazzi-core-android", "roborazzi-compose", "differ-jvm", "robolectric"):
+            self.assertIn(f"/{name}.gradle", calls[-1])
 
     def test_coroutines_bom_only_stages_exact_version_and_never_uses_corrupt_files(self):
         for version in ("1.8.1", "1.8.2"):
