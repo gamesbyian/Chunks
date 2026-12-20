@@ -496,12 +496,12 @@ internal object LocalCompletionNotices {
         }
 
     fun transitionHandoff(context: Context, receipt: LocalCompletionHistoryStore.Receipt,
-        next: LocalCompletionWatches.Outcome): Boolean = synchronized(historyLock) {
+        next: LocalCompletionWatches.Outcome, omitTime: Boolean = receipt.omitTime): Boolean = synchronized(historyLock) {
         val entry = liveEntry(receipt) ?: return@synchronized false
         if (receipt.outcome == LocalCompletionWatches.Outcome.DELIVERED &&
             (!activityVisible(context) || !entry.offerHandoff || retryHistoryAt != 0L)) return@synchronized false
         try {
-            LocalCompletionHistoryStore(context).transition(receipt, next) && watches.settleOffer(entry, next)
+            LocalCompletionHistoryStore(context).transition(receipt, next, omitTime = omitTime) && watches.settleOffer(entry, next)
         } catch (_: Exception) {
             // A failed commit may still change the preference cache. Retire the live authority too.
             watches.settleOffer(entry, when (next) {

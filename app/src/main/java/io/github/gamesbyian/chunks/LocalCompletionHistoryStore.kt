@@ -10,7 +10,8 @@ import org.json.JSONObject
 
 /** Anonymous Local completion receipts. A record is never an executable rule or recovery request. */
 internal class LocalCompletionHistoryStore(context: Context) {
-    data class Receipt(val key: String, val recordedAt: Long, val outcome: LocalCompletionWatches.Outcome) {
+    data class Receipt(val key: String, val recordedAt: Long, val outcome: LocalCompletionWatches.Outcome,
+                       val omitTime: Boolean = false) {
         fun currentAt(now: Long): Boolean = recordedAt <= now && now - recordedAt <= RETENTION_MS
 
         init {
@@ -62,7 +63,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
     }
 
     /** The history owner serializes this compare-and-set with append and clear. */
-    fun transition(expected: Receipt, next: Outcome, now: Long = System.currentTimeMillis()): Boolean {
+    fun transition(expected: Receipt, next: Outcome, now: Long = System.currentTimeMillis(), omitTime: Boolean = expected.omitTime): Boolean {
         val allowed = when (expected.outcome) {
             Outcome.DELIVERED -> next in setOf(Outcome.HANDOFF_UNCERTAIN, Outcome.HANDOFF_REVOKED,
                 Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_REVOKED)
@@ -72,10 +73,11 @@ internal class LocalCompletionHistoryStore(context: Context) {
                 Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_BLOCKED)
             else -> false
         }
+        if (omitTime != expected.omitTime && next != Outcome.WEBHOOK_UNCERTAIN) return false
         if (!allowed || !expected.currentAt(now)) return false
         val rows = read(now)
         if (expected !in rows) return false
-        if (!save(rows.map { if (it == expected) it.copy(outcome = next) else it }))
+        if (!save(rows.map { if (it == expected) it.copy(outcome = next, omitTime = omitTime) else it }))
             throw IOException("Could not confirm external action history")
         return true
     }
@@ -100,15 +102,19 @@ internal class LocalCompletionHistoryStore(context: Context) {
             val outcome = LocalCompletionWatches.Outcome.entries.firstOrNull {
                 it != LocalCompletionWatches.Outcome.WATCHING && it.name == row.opt("result")
             } ?: throw IOException("Unknown completion receipt result")
-            if (row.length() != 3) throw IOException("Unsupported completion receipt fields")
-            Receipt(key, time, outcome)
+            val omitted = row.opt("omitTime") == true
+            if (row.length() != (if (omitted) 4 else 3) || (omitted && outcome !in setOf(
+                    Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_BLOCKED, Outcome.WEBHOOK_ACKNOWLEDGED,
+                    Outcome.WEBHOOK_UNACKNOWLEDGED))) throw IOException("Unsupported completion receipt fields")
+            Receipt(key, time, outcome, omitted)
         }
     }
 
     private fun save(receipts: List<Receipt>, marks: Set<String>? = null): Boolean {
         val wire = JSONObject().put("schema", 1).put("receipts", JSONArray().apply {
             receipts.forEach {
-                put(JSONObject().put("id", it.key).put("time", it.recordedAt).put("result", it.outcome.name))
+                put(JSONObject().put("id", it.key).put("time", it.recordedAt).put("result", it.outcome.name)
+                    .put("omitTime", if (it.omitTime) true else null))
             }
         }).toString()
         val editor = prefs.edit().putString(KEY, wire)
