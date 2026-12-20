@@ -146,7 +146,8 @@ async function exercise() {
       })
     } else if (image) await p.setInputFiles('#qr', image)
     else if (role !== 'test') await p.fill('#code', code)
-    if (second) await p.setInputFiles('#secondCopy', { name: 'other.bin', mimeType: 'application/octet-stream', buffer: second })
+    if (second) await p.setInputFiles('#secondCopy', (Array.isArray(second) ? second : [second]).map((buffer, i) =>
+      ({ name: 'other' + i + '.bin', mimeType: 'application/octet-stream', buffer })))
     if (expected) await p.fill('#expected', expected)
     await p.click('#review')
     await p.waitForFunction(() => {
@@ -259,7 +260,7 @@ async function exercise() {
   damaged[0] ^= 1
   const prefix = data.subarray(0, 16384)
   const repairedPage = await page('repair', damaged, null, sums, prefix)
-  assert.match(await repairedPage.textContent('#status'), /second copy: 1/)
+  assert.match(await repairedPage.textContent('#status'), /selection order: 8, 1/)
   assert.equal(await repairedPage.textContent('#digest'), expected)
   const [rebuilt] = await Promise.all([repairedPage.waitForEvent('download'), repairedPage.click('#save')])
   assert.deepEqual(fs.readFileSync(await rebuilt.path()), data)
@@ -275,6 +276,21 @@ async function exercise() {
     assert.deepEqual(await refused.evaluate(() => window.ice), [])
     await refused.close()
   }
+  const truncated = damaged.subarray(0, -1)
+  const last = Buffer.from(damaged)
+  last[16384] ^= 1
+  const multi = await page('repair', truncated, null, sums, [prefix, last])
+  assert.match(await multi.textContent('#status'), /selection order: 7, 1, 1/)
+  const [complete] = await Promise.all([multi.waitForEvent('download'), multi.click('#save')])
+  assert.deepEqual(fs.readFileSync(await complete.path()), data)
+  assert.deepEqual(await multi.evaluate(() => window.ice), [])
+  await multi.close()
+  const gap = await page('repair', truncated, null, sums, [prefix, last.subarray(0, -1)])
+  assert.match(await gap.textContent('#status'), /1.*131072–131072/)
+  assert.equal(await gap.getAttribute('#save', 'href'), null)
+  assert.equal(await gap.isVisible('#created'), false)
+  assert.deepEqual(await gap.evaluate(() => window.ice), [])
+  await gap.close()
   const mismatch = await page('verify', Buffer.alloc(data.length))
   assert.match(await mismatch.textContent('#status'), /match unconfirmed/)
   assert.equal(await mismatch.isVisible('#start'), false)
