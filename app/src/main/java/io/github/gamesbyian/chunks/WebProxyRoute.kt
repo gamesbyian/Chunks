@@ -13,7 +13,16 @@ import java.util.Locale
 /** Only numeric CONNECT. Neither the system resolver nor a proxy DNS answer may substitute the origin. */
 internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress,
                                                  private val pins: Map<String, InetAddress>,
-                                                 private val socks: Boolean) {
+                                                 private val socks: Boolean,
+                                                 private val overrides: Map<String, WebProxyRoute> = emptyMap()) {
+
+    /** Choose by exact host before opening a socket. Different origins can share a pinned IP. */
+    fun forHost(host: String): WebProxyRoute {
+        val key = host.lowercase(Locale.ROOT)
+        val address = pins[key] ?: throw UnknownHostException("No proxy route for this host")
+        return overrides[key] ?: WebProxyRoute(endpoint, mapOf(key to address), socks)
+    }
+
     val protocol get() = if (socks) "SOCKS5" else "HTTP CONNECT"
 
     fun resolve(host: String): List<InetAddress> = listOf(pins[host.lowercase(Locale.ROOT)]
@@ -21,7 +30,7 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
 
     fun probe(port: Int = 443) {
         val origin = pins.values.first()
-        PinnedTorrentSocketFactory(setOf(origin), port, this).createSocket().use {
+        PinnedTorrentSocketFactory(setOf(origin), port, forHost(pins.keys.first())).createSocket().use {
             it.connect(InetSocketAddress(origin, port), 5000)
         }
     }
@@ -92,25 +101,35 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
             }.toByteArray())
         }
 
-        fun parse(value: String): WebProxyRoute {
+        private fun endpoint(value: String): InetSocketAddress {
+            val address = value.removePrefix("socks5://")
+            val proxy = ip(address.substringBefore(':'))
+            require(!proxy.isAnyLocalAddress && !proxy.isMulticastAddress)
+            val port = address.substringAfter(':').toInt()
+            require(port in 1..65535)
+            return InetSocketAddress(proxy, port)
+        }
+
+        fun parse(value: String, hostRoutes: Boolean = false): WebProxyRoute {
             require(value.length in 1..8192)
             val lines = value.trim().lines()
             require(lines.size in 2..65)
             val socks = lines.first().startsWith("socks5://")
-            val endpoint = lines.first().removePrefix("socks5://")
-            val proxy = ip(endpoint.substringBefore(':'))
-            require(!proxy.isAnyLocalAddress && !proxy.isMulticastAddress)
-            val port = endpoint.substringAfter(':').toInt()
-            require(port in 1..65535)
+            val proxy = endpoint(lines.first())
+            val overrides = mutableMapOf<String, WebProxyRoute>()
             val pins = mutableMapOf<String, InetAddress>()
             for (line in lines.drop(1)) {
                 val host = line.substringBefore('=').trim().lowercase(Locale.ROOT)
                 require(host.length in 1..253 && host.matches(Regex("[a-z0-9.-]+")) && host !in pins)
-                val address = ip(line.substringAfter('=').trim())
+                val fields = line.substringAfter('=').trim().split(" via ")
+                require(fields.size == 1 || (hostRoutes && fields.size == 2))
+                val address = ip(fields.first())
                 require(TorrentLinkAddressPolicy.allowed(address))
                 pins[host] = address
+                if (fields.size == 2) overrides[host] = WebProxyRoute(endpoint(fields.last()),
+                    mapOf(host to address), fields.last().startsWith("socks5://"))
             }
-            return WebProxyRoute(InetSocketAddress(proxy, port), pins, socks)
+            return WebProxyRoute(proxy, pins, socks, overrides)
         }
     }
 }
@@ -143,6 +162,9 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     OPENLIBRARY("Open Library metadata", MEDIA),
     MUSICBRAINZ("MusicBrainz and Cover Art Archive metadata", MEDIA);
 
+    val supportsHostRoutes: Boolean get() = this == DISCOVERY || this == INTAKE || parent?.supportsHostRoutes == true
+    fun parse(value: String) = WebProxyRoute.parse(value, supportsHostRoutes)
+
     @Volatile private var generation = 0L
     @Volatile private var failed = false
 
@@ -159,7 +181,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
 
     @Synchronized fun save(expected: String, value: String): Boolean = try {
         require(expected == raw())
-        if (value.isNotEmpty()) WebProxyRoute.parse(value)
+        if (value.isNotEmpty()) parse(value)
         val file = AtomicFile(File(requireNotNull(directory), "web-route-$name"))
         generation++
         failed = true
@@ -185,7 +207,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
             check(current())
             // No override means the pre-upgrade route still owns this traffic. Never let a
             // malformed override or a changed parent fall back to a direct connection.
-            val route = if (raw.isEmpty()) inherited?.route() else WebProxyRoute.parse(raw)
+            val route = if (raw.isEmpty()) inherited?.route() else traffic.parse(raw)
             check(current())
             route
         } catch (_: Exception) { throw UnknownHostException("Web routing unavailable") }

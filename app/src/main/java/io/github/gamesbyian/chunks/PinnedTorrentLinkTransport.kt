@@ -222,7 +222,7 @@ internal class PinnedTorrentLinkTransport(
                     throw UnknownHostException("Unexpected source host")
                 pins.toList()
             })
-            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute) { address ->
+            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host)) { address ->
                 requireCurrent()
                 beforeConnect(address)
                 requireCurrent()
