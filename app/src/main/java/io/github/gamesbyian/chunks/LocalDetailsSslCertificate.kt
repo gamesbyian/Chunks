@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalSslOutcome
 import io.github.gamesbyian.chunks.engine.LocalSslStatus
@@ -90,9 +89,7 @@ private fun SslCertificatePanel(
             Text(if (file == null) "Choose a PKCS #12 certificate file" else "Choose a different certificate file")
         }
         if (file != null) {
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("File password") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+            SecurePasswordInput(value = password, onValueChange = { password = it }, label = "File password", modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = {
                 val chosen = file ?: return@OutlinedButton
                 val secret = password.toCharArray()

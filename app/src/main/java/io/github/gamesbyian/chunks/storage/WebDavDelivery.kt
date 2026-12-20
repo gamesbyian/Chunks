@@ -114,6 +114,19 @@ internal class WebDavDelivery(
 
     fun readback(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                  progress: (Long) -> Unit = {}, current: () -> Boolean): Readback {
+        return checkBody(review, objectName, size, expected, etag, progress, current, null)
+    }
+
+    fun retrieve(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
+                 current: () -> Boolean): ByteArray? {
+        require(size in 1..MAX_DAV_UPLOAD_BYTES.toLong())
+        val bytes = ByteArray(size.toInt())
+        val result = checkBody(review, objectName, size, expected, etag, {}, current, bytes)
+        return bytes.takeIf { result == Readback.MATCH && current() }
+    }
+
+    private fun checkBody(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
+                          progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?): Readback {
         require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
@@ -142,6 +155,7 @@ internal class WebDavDelivery(
                     if (!current()) return Readback.UNKNOWN
                     val count = stream.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
                     if (count <= 0) return Readback.UNKNOWN
+                    capture?.let { buffer.copyInto(it, (size - remaining).toInt(), 0, count) }
                     digest.update(buffer, 0, count)
                     remaining -= count
                     progress(size - remaining)

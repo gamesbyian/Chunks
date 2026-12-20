@@ -703,7 +703,7 @@ private fun LocalDetailsFiles(
     // Same read-only file tools as the device screen's Files section.
     val shownFiles = files ?: return
     val savePath = savePathOf(infoHash, engine) ?: return
-    LocalFilesOnDiskCheck(infoHash, savePath, shownFiles)
+    LocalFilesOnDiskCheck(infoHash, savePath, shownFiles, fileCopyOwner)
     io.github.gamesbyian.chunks.media.ui.PlexNameCheck(
         infoHash, remember(shownFiles) { shownFiles.map { it.path } }, copyOwner = fileCopyOwner
     )

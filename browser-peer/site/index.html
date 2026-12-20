@@ -140,10 +140,10 @@
     </section>
     <fieldset id="finishLocal" hidden>
       <legend>Finish without reconnecting</legend>
-      <p>Try another copy or prefix starting at byte zero. It must contain every missing piece.
-        Only the fully verified file can be saved. An incomplete copy leaves your disconnected progress unchanged.</p>
-      <label>Additional copy for offline completion
-        <input id="lastCopy" type="file" />
+      <p>Choose one to four copies or prefixes starting at byte zero. Each missing piece must match in at least one copy. These files stay offline.
+        Only the fully verified file can be saved. If any gaps remain, your disconnected progress stays unchanged.</p>
+      <label>Additional copies for offline completion
+        <input id="lastCopy" type="file" multiple />
       </label>
       <button id="completeLocal">Check remaining pieces offline</button>
     </fieldset>

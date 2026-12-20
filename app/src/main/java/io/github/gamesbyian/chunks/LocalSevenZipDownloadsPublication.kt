@@ -58,6 +58,7 @@ internal object LocalSevenZipDownloadsPublication {
                     }
                 ) { manifest, verified ->
                     if (manifest.members.singleOrNull() != approved || !current() || !input.intact()) return@withVerifiedOutput null
+                    if (!LocalArchiveSpace.fits(approved.size)) return@withVerifiedOutput null
                     outcome = try {
                         Outcome.Published(OwnedMediaStoreDocumentPublication.publishVerified(
                             context, name, mime, verified, approved.size, approved.sha256,
@@ -172,7 +173,8 @@ internal object LocalSevenZipDownloadsPublication {
                 }
                 continue
             }
-            if (cancelled()) return AllOutcome(saved, previously, Outcome.Refused, member.path)
+            if (cancelled() || !LocalArchiveSpace.fits(member.size))
+                return AllOutcome(saved, previously, Outcome.Refused, member.path)
             val name = requestedName(member.path)
             val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(name)
                 ?: return AllOutcome(saved, previously, Outcome.Refused, member.path)

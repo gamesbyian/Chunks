@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -194,8 +193,8 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                     enabled = !active, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 OutlinedTextField(username, { if (it.length <= 256) username = it }, label = { Text("WebUI username") },
                     enabled = !active, singleLine = true)
-                OutlinedTextField(password, { if (it.length <= 512) password = it }, label = { Text("WebUI password") },
-                    enabled = !active, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebUI password",
+                    enabled = !active)
             }
             if (active) Text("Checking the BiglyBT queue…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -205,9 +204,9 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                 val row = selected
                 val move = planned
                 if (row == null) {
-                    QueueBlockers(remember(current) { roster.rows.map { it.blockers() } }) { page = it }
+                    QueueBlockers(remember(current) { roster.rows.map { it.blockers() } }, roster::positionLabel) { page = it }
                     QueueFinder(remember(current) { roster.rows.map { it.reportName() + " " + it.hash } },
-                        "Find by name or hash") { page = it }
+                        "Find by name or hash", roster::positionLabel) { page = it }
                     val displayedPage = page
                     val first = displayedPage * 8
                     val displayed = roster.rows.drop(first).take(8)

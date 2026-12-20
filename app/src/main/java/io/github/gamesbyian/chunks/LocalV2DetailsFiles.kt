@@ -143,7 +143,7 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
             inventory.files.singleOrNull { it.index == index }?.let { wanted(listOf(it), want) }
         })
     androidx.compose.runtime.key(revision, row.nativeReviewToken) {
-        LocalFilesOnDiskCheck(digest, row.savePath, inventory.files) { _, shown ->
+        LocalFilesOnDiskCheck(digest, row.savePath, inventory.files, owner) { _, shown ->
             engine.checkV2Disk(expected, shown) { LocalEngineHolder.current() === engine }
         }
         io.github.gamesbyian.chunks.media.ui.PlexNameCheck(digest,

@@ -22,6 +22,23 @@ class DownloadsPublicationHistoryTest {
         org.junit.Assert.assertTrue(distinct.contains("2 of 3"))
     }
 
+    @Test fun reviewRanksExactReceiptsAndExcludesSharedAndStaleFiles() {
+        fun copy(id: String, size: Long?) = DownloadsCleanup.Candidate(id, "same name",
+            io.github.gamesbyian.chunks.model.CleanupPhysicalObject("primary", id,
+                io.github.gamesbyian.chunks.model.CleanupObjectKind.INDEPENDENT_LIBRARY_COPY,
+                size, true, true, false, 0, emptySet()))
+        val first = copy("a", 1024)
+        val other = copy("b", 4096)
+        val shared = copy("c", 8192)
+        val stale = copy("d", 8192)
+        val plan = DownloadsCleanup.plan(5, listOf(copy("e", null), first, other,
+            shared.copy(file = shared.file.copy(torrentReferences = setOf("torrent"))),
+            stale.copy(file = stale.file.copy(inventoryFresh = false))))
+        assertEquals(listOf("b", "a", "e"), plan.choices.map { it.operation })
+        assertEquals(emptyList<String>(), DownloadsCleanup.plan(2, listOf(first, other.copy(file = first.file))).choices)
+        assertEquals(emptyList<String>(), DownloadsCleanup.plan(2, listOf(first, other.copy(operation = "a"))).choices)
+    }
+
     @Test fun checkedReportKeepsExactRecordedFactsSeparateFromAnUnconfirmedCurrentFile() {
         val operation = "a1".repeat(16)
         val digest = "7c".repeat(32)

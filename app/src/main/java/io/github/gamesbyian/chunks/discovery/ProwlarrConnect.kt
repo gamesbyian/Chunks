@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,7 +32,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.SOURCE_AUTHORITY_CHANGED
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
@@ -458,8 +458,7 @@ internal fun ProwlarrConnectSection(
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
         OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
-        OutlinedTextField(key, { key = it.take(200); discardReview() }, label = { Text("Prowlarr API key") }, singleLine = true, enabled = !busy,
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
+        SecurePasswordInput(key, { key = it.take(200); discardReview() }, label = "Prowlarr API key", enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
         Button(onClick = {
             val submittedBase = base
             val submittedKey = key

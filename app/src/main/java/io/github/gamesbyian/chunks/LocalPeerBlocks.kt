@@ -222,8 +222,12 @@ internal fun LocalDetailsPeers(
             if (current.isNotEmpty()) {
                 val totals = current.groupingBy { it.socket.label }.eachCount().toSortedMap()
                 val ipv6 = current.count { ':' in it.address }
+                Text("Peer protocol flags at last refresh. Message Stream Encryption (MSE) is obfuscation. " +
+                    "These flags do not verify peer identity or tracker TLS.", style = MaterialTheme.typography.bodySmall)
+                val protection = current.groupingBy { it.protection.label }.eachCount().toSortedMap()
                 val summary = listOf(totals.entries.joinToString(" · ") { "${it.key} ${it.value}" },
-                    "IPv4 ${current.size - ipv6} · IPv6 $ipv6")
+                    "IPv4 ${current.size - ipv6} · IPv6 $ipv6",
+                    protection.entries.joinToString(" · ") { "${it.key} ${it.value}" })
                 CopyableClientSettingValues(infoHash to request, summary, "Copy connection counts") {
                     peers === current && !reading && !busy
                 }
@@ -246,6 +250,7 @@ internal fun LocalDetailsPeers(
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row"))
                 Text(peer.socket.label + if (':' in peer.address) " · IPv6" else " · IPv4",
                     style = MaterialTheme.typography.bodySmall)
+                Text(peer.protection.label, style = MaterialTheme.typography.bodySmall)
                 if (peer.address !in blocks) OutlinedButton(onClick = { confirm = peer.address; message = null }, enabled = !busy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.block")) {
                     Text("Block ${peer.address}…")

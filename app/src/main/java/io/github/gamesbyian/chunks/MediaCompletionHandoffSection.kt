@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.media.CompletionHandoff
@@ -194,10 +193,8 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                 OutlinedTextField(address, { if (it.length <= 2048) address = it }, label = { Text("${action.title} HTTPS address") },
                     singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                OutlinedTextField(key, { if (it.length <= 128) key = it },
-                    label = { Text(if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key") },
-                    singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                SecurePasswordInput(key, { if (it.length <= 128) key = it },
+                    label = if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key", enabled = !busy)
                 Text("Client", style = MaterialTheme.typography.titleSmall)
                 clients.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)

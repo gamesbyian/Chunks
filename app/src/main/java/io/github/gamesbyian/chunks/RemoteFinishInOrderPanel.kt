@@ -165,10 +165,10 @@ internal fun ServerFinishInOrderPanel(
     val coroutines = rememberCoroutineScope()
     val store = remember(scope) { FinishInOrderStore(context, scope) }
     var record by remember(hash, scope) { mutableStateOf<FinishInOrderRecord?>(null) }
-    var reviewing by remember(hash) { mutableStateOf(false) }
-    var working by remember(hash) { mutableStateOf(false) }
-    var message by remember(hash) { mutableStateOf<String?>(null) }
-    val names = remember(asLocal) { asLocal.associate { it.index to it.path.substringAfterLast('/') } }
+    var reviewing by remember(hash, scope) { mutableStateOf(false) }
+    var working by remember(hash, scope) { mutableStateOf(false) }
+    var message by remember(hash, scope) { mutableStateOf<String?>(null) }
+    val names = remember(asLocal) { asLocal.associate { it.index to it.path } }
     LaunchedEffect(hash, scope, asLocal) {
         record = withContext(Dispatchers.IO) { store.get(hash) }
     }
@@ -242,10 +242,27 @@ internal fun ServerFinishInOrderPanel(
             // chosen anyway is simply skipped by the next verified step.
             val order = current.policy.order.map { it.index }
             val activePosition = order.indexOfFirst(isActive).coerceAtLeast(0)
-            val upNext = order.drop(activePosition + 1).take(4)
+            val upNext = order.drop(activePosition + 1)
             if (current.pending.isEmpty() && current.suspendedReason == null && upNext.isNotEmpty()) {
                 Text("Up next", style = MaterialTheme.typography.labelLarge)
-                upNext.forEach { index ->
+                var query by remember(scope, hash, upNext) { mutableStateOf("") }
+                var page by remember(scope, hash, upNext, names, query) { mutableStateOf(0) }
+                val matches = if (query.isBlank()) upNext else upNext.filter {
+                    names[it]?.contains(query.trim(), ignoreCase = true) == true
+                }
+                if (upNext.size > 4) {
+                    androidx.compose.material3.OutlinedTextField(value = query, onValueChange = { query = it },
+                        label = { Text("Find a later file by path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(if (matches.isEmpty()) "No matching files" else
+                        "Showing ${page * 4 + 1}–${minOf(matches.size, page * 4 + 4)} of ${matches.size}")
+                    if (matches.size > 4) Row(Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { page-- }, enabled = page > 0,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
+                        OutlinedButton(onClick = { page++ }, enabled = page * 4 + 4 < matches.size,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
+                    }
+                }
+                matches.drop(page * 4).take(4).forEach { index ->
                     val name = names[index] ?: "file ${index + 1}"
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -253,7 +270,7 @@ internal fun ServerFinishInOrderPanel(
                             act {
                                 val saved = FinishInOrderController.exclusive {
                                     withContext(Dispatchers.IO) {
-                                        val next = store.get(hash)?.finishNext(index)
+                                        val next = store.get(hash)?.takeIf { it == current }?.finishNext(index)
                                         next != null && mutationCurrent() && store.save(hash, next)
                                     }
                                 }

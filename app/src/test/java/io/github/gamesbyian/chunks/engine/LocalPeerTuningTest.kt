@@ -68,6 +68,18 @@ class LocalPeerTuningTest {
         }
     }
 
+    @Test fun everyHandshakeModeReadsBackAcrossRealSessions() {
+        DesktopLibtorrent.ensureLoaded()
+        for (mode in LocalHandshake.entries) {
+            val transports = LocalPeerTransports(handshake = mode)
+            assertEquals(mode, transports.constrained(true).handshake)
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", transports = transports)).use {
+                it.start()
+                assertEquals(transports, it.transportStatus()?.effective)
+            }
+        }
+    }
+
     @Test fun nativeSettingsAtBothBoundsLeaveTransportPermissionsAlone() {
         DesktopLibtorrent.ensureLoaded()
         val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)

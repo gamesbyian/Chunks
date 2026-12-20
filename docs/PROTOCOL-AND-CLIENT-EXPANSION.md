@@ -81,6 +81,24 @@ A complete hybrid destination piece must match the SHA-1 digest of its declared 
 
 An offline write requires the same verified effective roster used by Local recovery and Remove, exclusive target backing across Places and jobs, and a stopped native handle under the existing mutation fence. Stage bounded complete destination pieces with source descriptors pinned to the reviewed files. Revalidate the two exact jobs, backing identities, target reservations and free space before any commit. Recheck through libtorrent and confirm completed destination bytes independently. Keep both writer exclusion and staged recovery state across uncertainty. Prove the native cache and disk-writer handoff separately before permitting an active target. [Local recovery](TRANSFER-FILE-RECOVERY.md) · [Cross-seed and payload copy](CROSS-SEED-AND-PAYLOAD-COPY.md)
 
+### Running destinations under review
+
+[PR #3661](https://github.com/gamesbyian/Chunks/pull/3661) keeps its Details
+action disabled pending independent review. The tested path uses one
+public, single-file running destination already placed in Upload only by
+the user. One pinned donor must cover every missing piece. Only the native
+writer submits pieces. Each submission requires a current registration,
+unchanged peer download counters, an empty block queue and the exact
+remaining piece map. Pause and cancel apply between submissions.
+
+The [installed API 35 run](https://github.com/gamesbyian/Chunks/actions/runs/50608967663)
+at `7647fdfb7` passed 26 cases. Independent peers downloaded the completed
+v1 and pure-v2 payloads. Killing the process after the first hybrid
+checkpoint left a 16,384-byte gap. A new process verified the partial
+map, preserved the original intent and assigned no recovery credit.
+A complete file without the terminal receipt also receives no credit.
+This evidence excludes simultaneous peer downloads and broader layouts.
+
 ### O181 BiglyBT merge scope
 
 The engine can merge files. The bundled RPC surface does not expose a reviewed pair operation. The [global merger](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/global/impl/GlobalManagerFileMerger.java#L372-L420) scans the daemon inventory when **Merge Same Size Files** is enabled. Changing that preference can involve unrelated jobs. Its [merged byte counter](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/global/impl/GlobalManagerFileMerger.java#L2323-L2346) increases before the block write and cannot prove verified recovery.
@@ -144,7 +162,7 @@ Complete the currently adopted Android specification as one goal. E1–E4 have f
 
 ### O191 Conditional remote clients
 
-- **Vuze.** The [vendor plugin](https://plugins.vuze.com/details/xmwebui) requires Vuze 5.7.5.0 or later. Its [0.6.5 source archive](https://plugins.vuze.com/plugins/xmwebui_0.6.5.zip) has SHA-256 `a7aed9d88682a26bc8f5461c38555f8f402de71b539fad353737e6e35d058f54`. The bundled `rpc-spec.txt` and GPL-2.0-only `XMWebUIPlugin.java` show a Transmission-style session challenge at `/transmission/rpc`. The plugin reports `rpc-version=15`, `az-rpc-version=5` and `az-version`. These markers distinguish it from the pinned BiglyBT plugin. Do not route it through an existing account based on the URL. [SourceForge release metadata](https://sourceforge.net/projects/azureus/best_release.json) points to a 2017 Vuze 5.7.6.0 Windows installer. A maintained headless engine, reproducible authorized installation and authenticated identity proof remain unresolved. Retain as conditional given the overlap with BiglyBT and [#660](https://github.com/gamesbyian/Chunks/issues/660).
+- **Vuze.** The [vendor plugin](https://plugins.vuze.com/details/xmwebui) requires Vuze 5.7.5.0 or later. Its [0.6.5 source archive](https://plugins.vuze.com/plugins/xmwebui_0.6.5.zip) has SHA-256 `a7aed9d88682a26bc8f5461c38555f8f402de71b539fad353737e6e35d058f54`. The bundled `rpc-spec.txt` and GPL-2.0-only `XMWebUIPlugin.java` show a Transmission-style session challenge at `/transmission/rpc`. The plugin reports `rpc-version=15`, `az-rpc-version=5` and `az-version`. These markers distinguish it from the pinned BiglyBT plugin. Do not route it through an existing account based on the URL. The [Linux 5.7.6.0 release](https://sourceforge.net/projects/azureus/files/vuze/Vuze_5760/) reports SHA-256 `1c5995ed8a25bac4bf1cea012b583af92af04c15579ab686689bca13e6cad36c` for `Vuze_5760_linux.tar.bz2`. The [isolated headless trial](../experiments/biglybt-app-inventory/vuze_inventory.py) verifies that archive, the engine JAR and Web Remote package, using the same pinned offline JDK container as the BiglyBT trials. The first initialization reset a pre-start password preference. Configure the disposable account after startup inside the isolated network and require both anonymous and wrong-password refusals before fixture setup. Successful authentication identified Vuze 5.7.6.0, plugin 0.6.5, RPC 15 and Azureus RPC 5. All three synthetic stopped v1 jobs matched by numeric selection and hash, including file selection and completed bytes. The plugin returned piece size and count but omitted the requested bitmap. This establishes a reproducible read fixture. Maintenance, redistribution terms, installed identity and safe lifecycle behavior remain unqualified. Keep Vuze conditional under [#660](https://github.com/gamesbyian/Chunks/issues/660).
 - **µTorrent Web.** The [Remote setup instructions](https://www.utorrent.com/remote/) cover Classic. The [Web product page](https://www.utorrent.com/web/) did not establish an external Android RPC or authentication contract. [Vendor terms](https://www.utorrent.com/legal/terms-of-use/) restrict software use to personal, non-commercial purposes. Defer hosted execution until a supported API, usage rights and an authorized Windows fixture are available.
 - **KTorrent.** In the [26.04.0 upstream archive](https://deb.debian.org/debian/pool/main/k/ktorrent/ktorrent_26.04.0.orig.tar.xz) (SHA-256 `505affd4db76b22b0b1fa127d9eb97a373b510aa55adcf0125936b17b1810a08`), `libktcore/dbus/dbus.cpp` registers `/core` on the local desktop session bus. The build list in `plugins/CMakeLists.txt` contains no WebUI plugin. A Linux fixture alone would exercise a local interface. Require evidence of a maintained authenticated remote interface before implementing an adapter. Repository issue search found only [#2669](https://github.com/gamesbyian/Chunks/issues/2669) naming KTorrent.
 

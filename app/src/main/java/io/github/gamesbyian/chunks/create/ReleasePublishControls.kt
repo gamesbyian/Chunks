@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,7 +21,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
 import io.github.gamesbyian.chunks.create.PublicReleasePublisher.Action
@@ -61,9 +61,8 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
             "The token goes only to api.github.com for this action and is not saved."
         else "Optional: change this release with a Gitea token with write:repository and read:user scopes. " +
             "The token goes only to the repository host for this action and is not saved.")
-    OutlinedTextField(token, { token = it.trim() }, singleLine = true, enabled = enabled && !working,
-        label = { Text("Access token") }, visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+    SecurePasswordInput(token, { token = it.trim() }, enabled = enabled && !working,
+        label = "Access token",
         modifier = Modifier.fillMaxWidth())
     val label = when (action) {
         Action.PUBLISH -> "Publish this release…"

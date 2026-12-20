@@ -33,11 +33,12 @@ internal fun LocalFilesOnDiskCheck(
     transferKey: String,
     savePath: String,
     files: List<LocalTransferFile>,
+    copyOwner: DetailCopyOwner? = null,
     check: (File, List<LocalTransferFile>) -> LocalFileDiskCheck.Report? = ::checkLocalAllocation
 ) {
     // A result describes one folder and one file mapping; progress refreshes keep it,
     // but a different save folder or file layout clears it rather than showing a stale check.
-    val layout = remember(files) { files.map { Triple(it.index, it.path, it.sizeBytes) } }
+    val layout = remember(files) { files.map { it.copy(doneBytes = 0) } }
     var report by remember(transferKey, savePath, layout) { mutableStateOf<LocalFileDiskCheck.Report?>(null) }
     var running by remember(transferKey, savePath, layout) { mutableStateOf(false) }
     var unavailable by remember(transferKey, savePath, layout) { mutableStateOf(false) }
@@ -73,12 +74,17 @@ internal fun LocalFilesOnDiskCheck(
         ) { Text(if (running) "Checking files on disk…" else "Check files on disk (read-only)") }
         if (unavailable) Text("Could not confirm the folder and file list. Refresh Transfers and check again.",
             Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        report?.let { result -> DiskCheckResults(result) }
+        report?.let { result ->
+            val owner = copyOwner?.let { access ->
+                DetailCopyOwner(access.generation to result) { report === result && !running && access.current() }
+            }
+            DiskCheckResults(result, owner)
+        }
     }
 }
 
 @Composable
-private fun DiskCheckResults(result: LocalFileDiskCheck.Report) {
+private fun DiskCheckResults(result: LocalFileDiskCheck.Report, owner: DetailCopyOwner?) {
     val problems = remember(result) { result.problems }
     val candidates = remember(result) { result.recheckCandidates }
     var reviewing by remember(result) { mutableStateOf(false) }
@@ -111,10 +117,32 @@ private fun DiskCheckResults(result: LocalFileDiskCheck.Report) {
             OutlinedButton({ start -= MAX_LISTED }, touch, enabled = start > 0) { Text(if (reviewing) "Previous files" else "Previous problems") }
             OutlinedButton({ start += MAX_LISTED }, touch, enabled = end < entries.size) { Text(if (reviewing) "Next files" else "Next problems") }
         }
-        for (index in start until end) {
-            val entry = entries[index]
-            val sizes = entry.observedBytes?.let { " · $it bytes on disk · ${entry.file.sizeBytes} expected · ${entry.file.doneBytes} engine progress" }.orEmpty()
-            Text("• ${entry.file.path} · ${entry.status.label}$sizes", style = MaterialTheme.typography.bodySmall)
+        val lines = entries.subList(start, end).map { entry ->
+            val observed = entry.observedBytes?.let { "$it bytes on disk" } ?: "Size on disk unknown"
+            "• ${entry.file.path} · ${entry.status.label} · $observed · ${entry.file.sizeBytes} expected · ${entry.file.doneBytes} engine progress"
+        }
+        val page = start
+        val mode = reviewing
+        val pageOwner = owner?.let { access ->
+            DetailCopyOwner(Triple(access.generation, page, mode)) {
+                start == page && reviewing == mode && access.current()
+            }
+        }
+        SelectableDetailText(pageOwner, lines) {
+            Column { lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) } }
+        }
+        if (pageOwner != null) {
+            val text = buildList {
+                add(result.summary())
+                result.allocation?.let { add("${it.unique} distinct files · ${it.logical} logical bytes · ${it.allocated} allocated bytes") }
+                    ?: add("Allocation unavailable")
+                if (lines.isNotEmpty()) {
+                    val label = if (mode) "Files ahead of progress" else "Files needing attention"
+                    add("$label · ${page + 1}–$end of ${entries.size}")
+                    addAll(lines)
+                }
+            }.joinToString("\n")
+            CopyDetailValue(pageOwner, "Copy disk check and displayed files", text)
         }
     }
 }

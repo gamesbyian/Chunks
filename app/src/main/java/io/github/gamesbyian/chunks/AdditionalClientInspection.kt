@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import io.github.gamesbyian.chunks.rpc.lifecycleState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -28,7 +29,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -307,10 +307,9 @@ internal fun AdditionalClientInspectionDialog(
                         username, { if (it.length <= 256) { username = it; clearReview() } },
                         label = { Text("WebUI username") }, enabled = !busy, singleLine = true
                     )
-                    OutlinedTextField(secret, { if (it.length <= 512) { secret = it; clearReview() } },
-                        label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
-                        enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                    SecurePasswordInput(secret, { if (it.length <= 512) { secret = it; clearReview() } },
+                        label = if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password",
+                        enabled = !busy)
                 }
                 if (busy) Text(if (result == null) "Reading authenticated inventory…" else "Reading the selected job…",
                     modifier = Modifier.semantics {
@@ -617,6 +616,8 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
+    if (job.catalogIdentity != null && job.lifecycleState in setOf(io.github.gamesbyian.chunks.rpc.ClientRunState.DOWNLOADING,
+            io.github.gamesbyian.chunks.rpc.ClientRunState.SEEDING)) BiglyPeerActivity(reports, job, ownerCurrent)
     io.github.gamesbyian.chunks.snapshots.BiglyPublicSnapshot(reports, job, aliasScope, ownerCurrent)
     RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent) {
         val hash = job.catalogIdentity?.v1

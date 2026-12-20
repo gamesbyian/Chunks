@@ -83,6 +83,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         Text(if (!packaged) "This build does not include the Local RAR worker."
             else "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
             style = MaterialTheme.typography.bodySmall)
+        if (visible && !reviewing) RevokeArchiveApprovals(settings, reviewVisible)
         if (failed) Text("Could not confirm the archive settings.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (reviewing) {
@@ -103,6 +104,33 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
                 Text("Review archive timing settings")
             }
         }
+    }
+}
+
+@Composable
+private fun RevokeArchiveApprovals(settings: LocalArchiveAutomaticSettings, visible: () -> Boolean) {
+    var confirm by remember { mutableStateOf(false) }
+    var revoked by remember { mutableStateOf(false) }
+    BackHandler(confirm) { confirm = false }
+    if (confirm) {
+        Text("Clear automatic extraction approvals for all Local transfers in this process, including hidden transfers. " +
+            "This leaves timing settings and existing outputs in place. Work already publishing may finish.")
+        OutlinedButton(onClick = {
+            if (visible() && confirm) {
+                settings.revokeAll()
+                confirm = false
+                revoked = true
+            }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear all Local extraction approvals") }
+        OutlinedButton(onClick = { confirm = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Keep approvals")
+        }
+    } else {
+        OutlinedButton(onClick = { confirm = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Review clearing automatic extraction approvals")
+        }
+        if (revoked) Text("Previous approvals cleared. Approve transfers again in Details to allow automatic extraction.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -139,11 +167,12 @@ internal fun LocalArchiveTransferActions(
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
     var available by remember { mutableStateOf(false) }
-    var approved by remember { mutableStateOf(false) }
+    val epoch = settings.revocation
+    var approved by remember(epoch, review) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(settings, review) {
+    LaunchedEffect(settings, review, epoch) {
         withContext(Dispatchers.IO) {
             LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath, review.nativeToken, review.full)
         }.let { (capability, approval) -> available = capability; approved = approval }
@@ -215,13 +244,10 @@ internal fun LocalArchiveTransferActions(
         }
         task.invokeOnCompletion { secret?.fill(0) }
     }
-    androidx.compose.material3.OutlinedTextField(
-        value = password, onValueChange = { password = it }, singleLine = true, enabled = !busy,
-        label = { Text(if (encrypted) "Archive password required" else "Archive password if needed") },
+    SecurePasswordInput(
+        value = password, onValueChange = { password = it }, enabled = !busy,
+        label = if (encrypted) "Archive password required" else "Archive password if needed",
         isError = password.isNotEmpty() && !valid,
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD))
     Text("Use 1–64 printable ASCII characters. Chunks clears the field after each attempt. Enter it again to save a file.")
     Text("Review up to 32 files before saving. Chunks needs free space for about twice the extracted size: a private checked copy and the saved file. Large archives can take several minutes. Original volumes stay available for seeding.",
@@ -234,6 +260,11 @@ internal fun LocalArchiveTransferActions(
     } else {
         Text("Save one file or all supported files to Downloads/Chunks Exports. Chunks checks the entire archive again, drops folders and adds a unique suffix.")
         val supported = choices.filter { OwnedMediaStoreDocumentPublication.zipMemberMime(it.requestedName) != null }
+        if (supported.isNotEmpty()) {
+            Text("For all supported files")
+            ArchiveSpaceReview(candidate.volumes.sumOf { it.file.sizeBytes }, choices.sumOf { it.member.size },
+                supported.sumOf { it.member.size })
+        }
         if (supported.size >= 2) {
             val label = if (supported.size == choices.size) "Extract all ${choices.size} files"
                 else "Extract all supported files · ${supported.size} of ${choices.size}"
@@ -293,7 +324,7 @@ internal fun LocalArchiveTransferActions(
                 val saved = runInterruptible(Dispatchers.IO) {
                     val current = engine()?.status(review.infoHash)
                     (!next || (current?.nativeReviewToken == review.nativeToken && current.savePath == review.savePath && current.verifiedV2Identity == review.full)) &&
-                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next, review.full)
+                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next, review.full, epoch)
                 }
                 if (saved) approved = next
                 else message = "Could not confirm the extraction approval."

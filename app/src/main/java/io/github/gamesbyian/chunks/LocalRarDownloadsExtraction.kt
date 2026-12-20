@@ -152,6 +152,7 @@ internal object LocalRarDownloadsExtraction {
                     // a name that would need substitution (such as a comma) has no type and is refused.
                     val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(name)
                     if (mime == null) return@withVerifiedOutput null
+                    if (!LocalArchiveSpace.fits(member.size)) return@withVerifiedOutput null
                     val source = if (selected == null) bytes else selected.open(bytes, ::stopped)
                         ?: return@withVerifiedOutput null
                     // Keep the genuine publication outcome even if closing an already
@@ -224,6 +225,8 @@ internal object LocalRarDownloadsExtraction {
                 else unverified++
                 continue
             }
+            if (!LocalArchiveSpace.fits(member.size))
+                return if (saved + previously + unverified == 0) Outcome.Refused else Outcome.NeedsAttention(group)
             val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(choice.requestedName)
                 ?: return Outcome.NeedsAttention(group)
             try {

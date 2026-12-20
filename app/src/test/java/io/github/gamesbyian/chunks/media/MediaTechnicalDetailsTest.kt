@@ -3,6 +3,10 @@ package io.github.gamesbyian.chunks.media
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.test.performScrollTo
+import io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -78,17 +82,37 @@ class MediaTechnicalDetailsTest {
             val head = ByteArray(16); assertEquals(16, data.readAt(0, head, 0, 16)) // reads through the bounded source
             times += atUs; if (times.size == 1) black else scene
         }
-        rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp)) {
+        rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState()).background(ChunksColors.Background).padding(12.dp)) {
             MediaTechnicalDetails("Show.S01E01.mkv", { opens++; ByteArrayMediaByteSource(mkv) }, previewGrabber = grabber)
         } } } }
         rule.onNodeWithText("Inspect media").performClick()
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Generate preview").assertExists() }.isSuccess }
         assertTrue("No frame is decoded before the request", times.isEmpty())
-        rule.onNodeWithText("Generate preview").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Generate preview").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Frame at", substring = true).assertExists() }.isSuccess }
         assertEquals("The black first frame is skipped", 2, times.size)
         rule.onNodeWithText("does not prove the file is complete", substring = true).assertExists()
         assertEquals(2, opens)
+    }
+
+    @Test fun selectedTimeMakesOneBoundedRequestAndDropsARevokedResult() {
+        val times = mutableListOf<Long>()
+        val source = ByteArrayMediaByteSource(mkv)
+        val black = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        val grabber = VideoPreviewFrame.FrameGrabber { data, atUs ->
+            times += atUs
+            assertEquals(8, data.readAt(data.size - 8, ByteArray(8), 0, 8))
+            black
+        }
+        val result = requireNotNull(VideoPreviewFrame.generate(source, 60_000, { true }, grabber, 59_999))
+        assertEquals(59_999L, result.atMs)
+        assertEquals(8L, result.bytesRead)
+        for (time in listOf(-1L, 60_000L, Long.MAX_VALUE))
+            assertEquals(null, VideoPreviewFrame.generate(source, 60_000, { true }, grabber, time))
+        assertEquals(listOf(59_999_000L), times)
+        var live = true
+        val revoked = VideoPreviewFrame.FrameGrabber { _, _ -> live = false; black }
+        assertEquals(null, VideoPreviewFrame.generate(source, 60_000, { live }, revoked, 0))
     }
 
     @Test fun previewRespectsItsReadBudgetAndRevocation() {

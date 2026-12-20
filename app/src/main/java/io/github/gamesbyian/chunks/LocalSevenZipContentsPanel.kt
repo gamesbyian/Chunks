@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
@@ -50,6 +49,10 @@ internal fun LocalSevenZipContentsPanel(
         OutlinedButton(onClick = { if (owner.current()) open = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
     } else {
+        if (allToSave != null || memberToSave != null) {
+            val bytes = memberToSave?.size ?: allToSave.orEmpty().sumOf { it.size }
+            ArchiveSpaceReview(candidate.files.sumOf { it.sizeBytes }, bytes, bytes)
+        }
         if (allToSave != null) {
             Text("Save all ${allToSave.size} verified files (${allToSave.sumOf { it.size }} bytes) as new files in " +
                 "Downloads / Chunks Exports, one at a time? Each is decoded and checked again before it is saved. " +
@@ -65,14 +68,10 @@ internal fun LocalSevenZipContentsPanel(
             }
         }
         if (attempt == null) {
-            OutlinedTextField(
+            SecurePasswordInput(
                 value = password,
                 onValueChange = { if (it.length <= LocalSevenZipWorkerService.MAX_PASSWORD) password = it },
-                label = { Text(if (memberToSave == null && allToSave == null) "Archive password (optional)" else "Re-enter archive password if required") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                visualTransformation = PasswordVisualTransformation()
-            )
+                label = if (memberToSave == null && allToSave == null) "Archive password (optional)" else "Re-enter archive password if required")
             OutlinedButton(onClick = {
                 if (!open || attempt != null || !owner.current() || memberToSave !== currentReviewedMember())
                     return@OutlinedButton

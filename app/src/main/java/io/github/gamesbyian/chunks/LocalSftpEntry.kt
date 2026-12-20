@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -76,7 +75,8 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var finalSeen by remember(selected) { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
-    fun current() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    val route = remember { WebTraffic.SFTP.lease() }
+    fun current() = route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
@@ -103,7 +103,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 OutlinedTextField(user, { user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
                 OutlinedTextField(pin, { pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
                 OutlinedButton(enabled = !busy, onClick = {
-                    val place = runCatching { SftpDelivery(address, user, pin) }.getOrNull()
+                    val place = runCatching { sftpDestination(address, user, pin, route) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
                     else {
                         busy = true
@@ -129,6 +129,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 }) { Text("Choose completed file") }
             } else if (!finished && review == null) {
                 Text("Choose one completed file up to 8 MiB. The local copy stays in place.")
+                DeliverySelection(members.orEmpty().map { it.source }, !busy) {
+                    current() && !busy && selected == null && choices === members && engine() === members?.firstOrNull()?.source?.engine
+                }
                 members.orEmpty().forEach { item ->
                     OutlinedButton(onClick = { selected = item }) { Text(item.source.memberPath) }
                 }
@@ -139,6 +142,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 Text("Chunks cannot confirm it created the partial file for this selection. No password is needed. Check the destination separately or choose another folder. Chunks will leave these files untouched.")
             } else if (!finished && review != null) {
                 Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${record?.name ?: review.name}")
+                DeliverySelection(listOf(review.source), !busy) {
+                    current() && !busy && selected === review && checking === record && engine() === review.source.engine
+                }
                 if (record != null) Text("Compare the complete destination file with the receipt and freshly verified Local bytes. No uploads or changes.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
                 if (record == null && review.prior != null) {
@@ -148,9 +154,8 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                         Text("Only the final file can be checked. No more partial files will be created.")
                     else Text("Check the final copy or verify the longest saved prefix and reuse it in a new file. Requires OpenSSH copy-data and room for a full copy.")
                 }
-                OutlinedTextField(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy, singleLine = true,
-                    label = { Text("SFTP password for this delivery") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                SecurePasswordInput(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy,
+                    label = "SFTP password for this delivery")
                 if (record == null && review.prior != null) {
                     OutlinedButton(enabled = !busy && password.length in 1..512, onClick = {
                         if (!busy && !finished) {
@@ -269,3 +274,12 @@ private fun SftpHistory(rows: List<LocalWebDavReceiptJournal.Pending>,
     if (end < rows.size) OutlinedButton(onClick = { start = end }) { Text("More copies") }
     OutlinedButton(onClick = back) { Text("Back to delivery") }
 }
+
+internal fun sftpDestination(address: String, user: String, pin: String, lease: WebTraffic.Lease) =
+    SftpDelivery(address, user, pin) { host, port, current ->
+        val proxy = lease.route() ?: return@SftpDelivery null
+        val ip = proxy.resolve(host).single()
+        SftpDelivery.Tunnel(ip, PinnedTorrentSocketFactory(setOf(ip), port, proxy) {
+            if (!lease.current() || !current.asBoolean) throw java.io.IOException("Route changed")
+        })
+    }
