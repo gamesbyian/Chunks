@@ -325,7 +325,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                                     history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
                             }) { _, active ->
                             val receipts = LocalWebDavReceiptJournal(context)
-                            fun saved() = active() && record in receipts.verified(source.scope, destination.place.scope) && active()
+                            fun saved() = active() && LocalWebDavDelivery.matches(source) &&
+                                record in receipts.verified(source.scope, destination.place.scope) && active()
                             if (!saved()) null else destination.owner.retrieve(destination, record.name, record.size,
                                 record.digest, record.etag, active)?.takeIf { saved() }
                         }

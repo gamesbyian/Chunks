@@ -133,7 +133,8 @@ internal object SftpRetrieval {
 
     fun inspect(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
                 password: String, current: () -> Boolean): ByteArray? {
-        fun saved() = current() && record in LocalSftpDelivery.history(context, review) && current()
+        fun saved() = current() && LocalWebDavDelivery.matches(review.source) &&
+            record in LocalSftpDelivery.history(context, review) && current()
         if (!saved()) return null
         val owner = LocalSftpDelivery.owner(record) ?: return null
         val local = LocalWebDavDelivery.read(review.source, current) ?: return null
