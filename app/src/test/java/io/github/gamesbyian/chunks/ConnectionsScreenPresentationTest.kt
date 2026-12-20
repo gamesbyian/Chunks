@@ -53,6 +53,8 @@ class ConnectionsScreenPresentationTest {
         remote: RTorrentRemote? = null,
         openClientSettings: NativeClientSettingsTarget? = null,
         connectedProtocolId: String? = null,
+        savedProtocols: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
+        onView: (RememberedRemoteProtocolProfiles.Profile, BiglyAccount.Panel) -> Unit = { _, _ -> },
         connectedTransient: CombinedReadOnlyProtocolProfile? = null,
         onClientSettingsOpened: () -> Unit = {}
     ) {
@@ -81,6 +83,8 @@ class ConnectionsScreenPresentationTest {
                     onEndpoint = {}, onUsername = {},
                     onPassword = {}, onConnect = {},
                     openClientSettings = openClientSettings,
+                    readOnlySavedProfiles = savedProtocols,
+                    onViewReadOnlyProfile = onView,
                     readOnlyConnectedProfileId = connectedProtocolId,
                     connectedTransientProtocolProfile = connectedTransient,
                     onClientSettingsOpened = onClientSettingsOpened
@@ -324,6 +328,23 @@ class ConnectionsScreenPresentationTest {
         rule.onNodeWithText("View available inventory (read only)").assertExists()
         rule.onNodeWithText("Close client settings").assertDoesNotExist()
         assertEquals(0, opened)
+    }
+
+    @Test fun biglySettingsAndOrderRequireExplicitReviewOfTheRequestedAccount() {
+        val profiles = listOf("one", "two").map { user ->
+            val credentials = RemoteCredentials("https://example.test/transmission/rpc", user, "example-only")
+            val account = BiglyAccount(credentials, "Studio")
+            RememberedRemoteProtocolProfiles.Profile(account.id, RemoteBackendKind.BIGLYBT, "Studio", credentials, null, 123L)
+        }
+        val requested = profiles.last()
+        val opened = mutableListOf<Pair<String, BiglyAccount.Panel>>()
+        render(savedProtocols = profiles, openClientSettings = NativeClientSettingsTarget.Saved(requested.id),
+            onView = { profile, panel -> opened += profile.id to panel })
+        rule.waitForIdle()
+        assertEquals(0, opened.size)
+        rule.onNodeWithText("Review BiglyBT settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review BiglyBT queue order").performScrollTo().performClick()
+        assertEquals(listOf(requested.id to BiglyAccount.Panel.LIMITS, requested.id to BiglyAccount.Panel.ORDER), opened)
     }
 
     @Test fun anUnknownSavedProfileRequestLeavesTheRosterUnchanged() {
