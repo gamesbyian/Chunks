@@ -129,8 +129,10 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             listOfNotNull(ids.tmdb?.let { MediaCreatorRef.of("wikidata:tmdb-director:$it", names[q]) },
                 ids.tvmaze?.let { MediaCreatorRef.of("wikidata:tvmaze-director:$it", names[q]) })
         }
-        val composerRefs = namedComposers.mapNotNull { q ->
-            people?.get(q)?.artist?.let { MediaCreatorRef.of("wikidata:composer:$it", names[q]) }
+        val composerRefs = namedComposers.flatMap { q ->
+            val ids = people?.get(q)
+            listOfNotNull(ids?.artist?.let { MediaCreatorRef.of("wikidata:composer:$it", names[q]) },
+                ids?.tmdb?.let { MediaCreatorRef.of("wikidata:tmdb-composer:$it", names[q]) })
         }
         val performerRefs = namedPerformers.mapNotNull { q ->
             people?.get(q)?.artist?.let { MediaCreatorRef.of("wikidata:performer:$it", names[q]) }
