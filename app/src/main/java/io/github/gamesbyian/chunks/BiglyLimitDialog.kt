@@ -122,7 +122,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
     var selected by remember(before, draft) {
         mutableStateOf(proposed?.let { candidate -> before.reported.singleOrNull { it.key == candidate.key } })
     }
-    var text by remember(before, draft) { mutableStateOf(proposed?.value?.toString().orEmpty()) }
+    var text by remember(before, draft) { mutableStateOf(proposed?.let { selected?.input(it.value) }.orEmpty()) }
     var review by remember(before, draft) { mutableStateOf(proposed != null) }
     val field = selected
     if (field == null) {
@@ -131,7 +131,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
             Text("All edits require a stopped, identified queue. Slot changes also require positive limits with downloads within the total.")
         }
         before.reported.filter { !before.available(it).isEmpty() }.forEach {
-            OutlinedButton(onClick = { selected = it; text = before[it].toString() },
+            OutlinedButton(onClick = { selected = it; text = it.input(before[it]); review = false },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${it.label}") }
         }
         return
@@ -149,18 +149,30 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
         return
     }
     val range = before.available(field)
-    val count = text.toLongOrNull()?.takeIf { it in range && it != before[field] }
+    val count = field.parse(text)?.takeIf { it in range && it != before[field] }
     if (review && count != null) {
         Text("${field.label} · ${field.display(before[field])} → ${field.display(count)}")
-        if (field == BiglyLimit.RATE) {
+        if (field == BiglyLimit.RATIO) {
+            Text("This changes BiglyBT’s client-wide seeding rule. Zero disables the stop ratio. " +
+                "BiglyBT decides when to stop seeding. The change may persist and does not start any jobs.")
+        } else if (field == BiglyLimit.RATE) {
             Text("This changes the client-wide download cap. BiglyBT may persist it. No Start or upload change will be requested.")
         } else Text("All ${before.queue.rows.size} jobs are stopped. This changes future admission for the entire client. " +
             "More active transfers can use more bandwidth. BiglyBT may persist the change.")
         Button(onClick = { apply(field, count) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply BiglyBT limit") }
     } else {
-        OutlinedTextField(value = text, onValueChange = { if (it.length <= range.last.toString().length && it.all { c -> c in '0'..'9' }) text = it },
-            singleLine = true, label = { Text(if (field == BiglyLimit.RATE) "Download KiB/s" else "BiglyBT slots") })
-        if (field == BiglyLimit.RATE) Text("Enter 1 to ${range.last} KiB/s or 0 for unlimited.")
+        val ratio = field == BiglyLimit.RATIO
+        OutlinedTextField(value = text, onValueChange = { raw ->
+            val typed = if (ratio) raw.replace(',', '.') else raw
+            if (typed.length <= (if (ratio) 7 else range.last.toString().length) &&
+                typed.all { it in '0'..'9' || (ratio && it == '.') }) text = typed
+        }, singleLine = true, label = { Text(when {
+            ratio -> field.label
+            field == BiglyLimit.RATE -> "Download KiB/s"
+            else -> "BiglyBT slots"
+        }) })
+        if (ratio) Text("Enter 0 to 1000 with up to two decimals. Zero disables the stop ratio.")
+        else if (field == BiglyLimit.RATE) Text("Enter 1 to ${range.last} KiB/s or 0 for unlimited.")
         else Text("Choose ${range.first} to ${range.last}. Downloads cannot exceed overall activity.")
         Button(onClick = { review = true }, enabled = count != null,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT limit") }
