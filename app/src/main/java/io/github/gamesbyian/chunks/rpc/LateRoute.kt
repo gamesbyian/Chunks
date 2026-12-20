@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** One foreground grant. No automatic source removal and no persisted dispatch authority. */
 internal class LateRoute(
     val hash: String, val registration: LocalJobRegistration, val target: String, val directory: String,
-    val policy: SmartRoutingPolicyStore.Read.Ready, ruleId: String? = null, val current: () -> Boolean
+    val policy: SmartRoutingPolicyStore.Read.Ready, ruleId: String? = null,
+    val prepareLookup: suspend () -> Boolean, val current: () -> Boolean
 ) {
     private val claimed = AtomicBoolean()
     val rule = requireNotNull(eligible(policy, target).singleOrNull { ruleId == null || it.id == ruleId })

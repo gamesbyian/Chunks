@@ -75,7 +75,12 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                     val expires = SystemClock.elapsedRealtime() + 120_000
                     val registration = LocalJobRegistration(status.nativeReviewToken, status.savePath)
                     if (choices[selected] != rule) return@launch
-                    draft = LateRoute(hash, registration, target.id, directory, snapshot, rule.id) {
+                    draft = LateRoute(hash, registration, target.id, directory, snapshot, rule.id, prepareLookup = {
+                        withContext(Dispatchers.IO) {
+                            owner() && visibility == TransferPrivacyRuntime.visibilityRevision &&
+                                io.github.gamesbyian.chunks.media.ChunksMedia.get(app).controller.prepareLateCopy(hash, target.id)
+                        }
+                    }) {
                         owner() && visibility == TransferPrivacyRuntime.visibilityRevision &&
                             SystemClock.elapsedRealtime() < expires && LocalEngineHolder.current() === engine &&
                             store.read() == snapshot
@@ -115,6 +120,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at ${maxOf(90, rule.minimumConfidence)}% classification confidence or higher. " +
         "Only a stopped, public, single-file v1 job up to 64 MiB qualifies. The client receives the file name, " +
         "size and piece hashes without trackers. It may check existing files. No Start or payload copy. " +
+        "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
         "The Local job stays until you separately confirm removal. Keep this view open. Review expires in two minutes.")
     if (!armed) OutlinedButton(onClick = {
         if (loading || !enabled || draft !== proposed || !proposed.current() || pending != true)

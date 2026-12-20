@@ -294,6 +294,18 @@ class TransferMediaController(
         // opt-out before any engine admission can expose the job to discovery.
         allowAutomaticLookup || setAutomaticLookupEnabled(MediaTransferKey.of(key), false)
 
+    /** Called only for a verified public v1 definition after proving the target absent.
+     * An opt-out may survive an uncertain Add. Never propagate a positive lookup grant. */
+    internal fun prepareLateCopy(hash: String, destination: String): Boolean {
+        val source = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash))
+        val target = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+            io.github.gamesbyian.chunks.model.EnvironmentId(destination), hash))
+        if (source == target || !hash.matches(Regex("[a-f0-9]{40}"))) return false
+        if (!automationStore.isExcluded(source)) return true
+        return setAutomaticLookupEnabled(target, false) && automationStore.isExcluded(target)
+    }
+
     /** Call off main; persistence is separate from assignment/cache cleanup and manual corrections. */
     fun setAutomaticLookupEnabled(key: MediaTransferKey, enabled: Boolean): Boolean = try {
         synchronized(assignmentLock) { automationStore.setExcluded(key, !enabled) }
