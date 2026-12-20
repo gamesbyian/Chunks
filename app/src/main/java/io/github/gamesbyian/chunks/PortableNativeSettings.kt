@@ -126,7 +126,10 @@ internal object PortableNativeSettings {
                     Field(if (key == "queueing") "Queueing" else queueFieldName(field), { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
                 else Field(queueFieldName(field), { it in -1L..Int.MAX_VALUE.toLong() },
                     { if (it == -1L) "Unlimited" else "$it slots" })
-            }
+            } + if (client == Client.TRANSMISSION_QUEUE) mapOf(
+                "saved_downloads" to Field("Saved slots while downloads are unlimited", { it in 1..Int.MAX_VALUE.toLong() }, Long::toString),
+                "saved_seeds" to Field("Saved slots while seeds are unlimited", { it in 1..Int.MAX_VALUE.toLong() }, Long::toString)
+            ) else emptyMap()
         Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH,
         Client.DELUGE_BANDWIDTH -> bandwidthFields
     }
@@ -209,6 +212,8 @@ internal object PortableNativeSettings {
                 values[key] = value
             }
         }
+        if (client == Client.TRANSMISSION_QUEUE && listOf("downloads", "seeds").any {
+                "saved_$it" in values && values[it] != -1L }) return null
         return values.takeIf { export(client, it) == canonical }
     }
 

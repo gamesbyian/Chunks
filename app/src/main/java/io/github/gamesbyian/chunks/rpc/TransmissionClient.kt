@@ -367,6 +367,11 @@ internal class TransmissionClient(
         }
         val args = JSONObject()
         when (target) {
+            is QueueTarget.StoredSlots -> {
+                if (ClientQueueEditor.representable(reviewed, field, target) != null)
+                    throw ClientRefusedException("Review the disabled queue and its saved count")
+                args.put("$prefix-size", target.count)
+            }
             QueueTarget.Unlimited -> args.put("$prefix-enabled", false)
             is QueueTarget.Slots -> {
                 args.put("$prefix-size", target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }

@@ -8,6 +8,8 @@ internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING, EX
 /** The requested state of ONE queue limit. */
 internal sealed interface QueueTarget {
     data object Unlimited : QueueTarget
+    /** Change only the native count behind an already disabled Transmission queue. */
+    data class StoredSlots(val count: Long) : QueueTarget
     data class Minutes(val count: Long) : QueueTarget
     data class Slots(val count: Long) : QueueTarget
     /** Master queueing or the separate slow-transfer exemption. */
@@ -62,7 +64,18 @@ internal class ClientQueueEditor(
                 else -> limitOf(queue, field) != null
             }
 
+        fun storedSlots(queue: NativeQueue, field: QueueField): Long? {
+            if (queue.total != null || queue.queueing != null || queue.localActivity != null ||
+                (field != QueueField.DOWNLOADS && field != QueueField.SEEDS)) return null
+            return limitOf(queue, field)?.takeIf { !it.limited && it.slots in 1..Int.MAX_VALUE.toLong() }?.slots
+        }
+
         fun representable(reviewed: NativeQueue, field: QueueField, target: QueueTarget): String? {
+            if (target is QueueTarget.StoredSlots) return when {
+                storedSlots(reviewed, field) == null -> "Review an unlimited queue with a saved count"
+                target.count !in 1L..MAX_SLOTS -> "Choose between 1 and $MAX_SLOTS slots"
+                else -> null
+            }
             if (field == QueueField.STALLED_MINUTES) return when {
                 !present(reviewed, field) -> "No reported stalled interval and exemption switch"
                 target !is QueueTarget.Minutes || target.count !in 1L..Int.MAX_VALUE.toLong() -> "Enter positive whole minutes"
@@ -97,6 +110,7 @@ internal class ClientQueueEditor(
             if (field.isSwitch) return target is QueueTarget.Switch && target.on == switchOf(observed, field)
             val limit = limitOf(observed, field) ?: return false
             return when (target) {
+                is QueueTarget.StoredSlots -> storedSlots(observed, field) == target.count
                 QueueTarget.Unlimited -> !limit.limited
                 is QueueTarget.Slots -> limit.limited && limit.slots == target.count
                 is QueueTarget.Minutes, is QueueTarget.Switch -> false

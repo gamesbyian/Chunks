@@ -30,6 +30,11 @@ internal data class TransmissionQueueActivity private constructor(private val ro
         val current = ClientQueueEditor.limitOf(reviewed, field) ?: return null
         val before = if (current.limited) current.slots else Long.MAX_VALUE
         val after = when (target) {
+            is QueueTarget.StoredSlots -> {
+                val saved = ClientQueueEditor.storedSlots(reviewed, field) ?: return null
+                return listOf("Saved $mode slots · $saved → ${target.count}",
+                    "The queue stays unlimited. No slots are added or removed now.")
+            }
             QueueTarget.Unlimited -> Long.MAX_VALUE
             is QueueTarget.Slots -> target.count
             is QueueTarget.Minutes, is QueueTarget.Switch -> return null
