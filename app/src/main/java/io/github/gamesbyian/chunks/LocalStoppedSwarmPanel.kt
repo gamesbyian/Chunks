@@ -316,7 +316,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 val target = approved.b.job
                 val folder = LocalStoppedReconstruction.destination(storage, operation)
                 if (approved.donors.size > 1) {
-                    Text("Recover ${approved.evidence.compatible} bytes from these stopped files")
+                    Text("Recover ${approved.evidence.compatible} bytes from these verified files")
+                    if (approved.a.job.seeding) Text("The source will continue seeding during recovery.")
                     for (donor in approved.donors) {
                         val job = donor.sample.job
                         Text("${donor.sample.file.path} · ${job.key.storedIdentity()}\n${job.place}")
@@ -603,7 +604,6 @@ private fun SourceByteChecks(
     }
     report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     val usefulGroup = report != null && selected == null && verified.size > 1 &&
-        verified.keys.none { it.seeding } &&
         verified.values.all { it.additional > 0 } &&
         LocalStoppedSwarmReview.distinctFiles(verified.keys) &&
         verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT
@@ -622,7 +622,7 @@ private fun SourceByteChecks(
         }, touch) { Text("Check sources together with destination") }
     }
     if (canCombine) {
-        Text("Choose up to $limit source files from one or more stopped transfers to check together. Each missing destination piece counts once.")
+        Text("Choose up to $limit files from stopped transfers or one running seed to check together. Each missing destination piece counts once.")
         val suggested = matches.filter { it.suggestedGain > 0 }
         if (suggested.isNotEmpty()) {
             val sources = suggested.map { it.source }
