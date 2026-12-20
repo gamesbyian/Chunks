@@ -35,7 +35,12 @@ internal class BiglyAccount(
     val saved: RememberedRemoteProtocolProfiles.Profile? = null,
     val initialPanel: Panel = Panel.INVENTORY
 ) {
-    enum class Panel { INVENTORY, LIMITS, ORDER }
+    sealed interface Panel {
+        object INVENTORY : Panel
+        object LIMITS : Panel
+        object ORDER : Panel
+        class Compare(val report: Map<String, Long>) : Panel
+    }
 
     val id = RemoteBackendIdentity.of(RemoteBackendKind.BIGLYBT, credentials.endpoint, credentials.username).value
     init {
@@ -96,7 +101,8 @@ internal fun BiglyAccountScreen(
             // Only enter the requested panel after this account's inventory was authenticated.
             var panel by remember(account) { mutableStateOf(account.initialPanel) }
             if (panel == BiglyAccount.Panel.ORDER) BiglyBtQueueReviewDialog(account) { panel = BiglyAccount.Panel.INVENTORY }
-            else if (panel == BiglyAccount.Panel.LIMITS) BiglyLimitDialog(account, notice) { panel = BiglyAccount.Panel.INVENTORY }
+            else if (panel == BiglyAccount.Panel.LIMITS || panel is BiglyAccount.Panel.Compare)
+                BiglyLimitDialog(account, notice, (panel as? BiglyAccount.Panel.Compare)?.report) { panel = BiglyAccount.Panel.INVENTORY }
             else AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
                 openLimits = { panel = BiglyAccount.Panel.LIMITS }, openOrder = { panel = BiglyAccount.Panel.ORDER },
                 openTransfers = { allowAdd ->

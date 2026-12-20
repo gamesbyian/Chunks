@@ -22,8 +22,9 @@ internal fun deliveryManifest(rows: List<Pending>): String? {
 internal fun matchedFolderReceipts(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>): List<Pending>? {
     if (plan.size !in 1..32 || results.size != plan.size || results.any { !it.matched }) return null
     if (plan.distinctBy { it.member.scope }.size != plan.size) return null
-    val rows = plan.map { row ->
+    val rows = plan.mapIndexed { index, row ->
         val saved = row.receipt ?: return null
+        if (results[index].recovered?.let { it != saved } == true) return null
         if (row.reason != null || saved.source != row.member.scope || saved.size != row.member.size) return null
         saved
     }

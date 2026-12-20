@@ -64,11 +64,15 @@ class DelugePieceStatesTest {
         assertFalse(shared.calls.any { it.startsWith("core.") })
     }
 
-    @Test fun olderBuildRequiresPausedAndExactVersion(): Unit = runBlocking {
+    @Test fun olderBuildSupportsLiveAndPausedWithExactVersion(): Unit = runBlocking {
         val version = "2.1.2.dev0"
         val valid = client(Wire(version = version, paused = true)).readPieceMap(hash, version)
         assertEquals(listOf(1, 0, 0, 0, 1), valid?.ranges?.map { it.downloaded })
-        assertNull(client(Wire(version = version)).readPieceMap(hash, version))
+        val active = requireNotNull(client(Wire(version = version)).readPieceMap(hash, version))
+        assertEquals(listOf(0, 1, 0, 0, 0), active.ranges.map { it.inProgress })
+        assertEquals(listOf(0, 0, 1, 1, 0), active.ranges.map { it.availableNotDownloaded })
+        assertNull(client(Wire(version = version, registrationChanged = true)).readPieceMap(hash, version))
+        assertNull(client(Wire(version = version, hybrid = true)).readPieceMap(hash, version))
         assertNull(client(Wire(paused = true)).readPieceMap(hash, version))
     }
 

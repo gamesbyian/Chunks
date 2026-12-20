@@ -72,6 +72,7 @@ private fun relationLabel(first: MediaRelationEvidence, targetEnvironmentName: S
         MediaRelationKind.SAME_COMPOSER -> first.name?.let { "Same composer · $it" } ?: "Same composer"
         MediaRelationKind.COMPOSER_AND_ARTIST -> first.name?.let { "Composer and artist · $it" } ?: "Composer and artist"
         MediaRelationKind.SAME_ARTIST -> first.name?.let { "Same artist: $it" } ?: "Same artist"
+        MediaRelationKind.SHARED_DIRECTOR -> first.name?.let { "Same director · $it" } ?: "Same director"
         MediaRelationKind.SHARED_ACTOR -> first.name?.let { "Featuring $it" } ?: "Shared cast"
         MediaRelationKind.SHARED_TOPIC -> first.name?.let { "Also about $it" } ?: "Related topic"
     }
