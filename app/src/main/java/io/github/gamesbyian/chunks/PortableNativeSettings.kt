@@ -97,6 +97,11 @@ internal object PortableNativeSettings {
             if (client == Client.QBITTORRENT_SEEDING) put(PortableSeedingLimits.TIME, minutes("Seeding time limit"))
         }
         Client.TRANSMISSION_TRANSFER, Client.DELUGE_TRANSFER -> buildMap {
+            val deluge = client == Client.DELUGE_TRANSFER
+            fun count(label: String) = Field(label, { it in 1..65_535L || deluge && it == -1L },
+                { if (it == -1L) "Unlimited" else it.toString() })
+            put("peers", count("Transfer peer limit"))
+            if (deluge) put("upload-slots", count("Transfer upload slots"))
             val step = if (client == Client.TRANSMISSION_TRANSFER) 1000L else 1024L
             val valid: (Long) -> Boolean = { it in 0L..Int.MAX_VALUE.toLong() && it % step == 0L }
             for (direction in listOf("download", "upload")) {

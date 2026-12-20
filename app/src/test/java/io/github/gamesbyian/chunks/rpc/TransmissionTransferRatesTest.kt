@@ -11,7 +11,7 @@ class TransmissionTransferRatesTest {
         val hash = "b".repeat(40)
         val writes = mutableListOf<JSONObject>()
         val row = JSONObject("""{"hashString":"$hash","magnetLink":"magnet:?xt=urn:btih:$hash","totalSize":1,
-            "status":0,"id":5,"downloadDir":"/data","addedDate":50,"downloadLimit":100,"uploadLimit":100,
+            "peer-limit":50,"status":0,"id":5,"downloadDir":"/data","addedDate":50,"downloadLimit":100,"uploadLimit":100,
             "downloadLimited":false,"uploadLimited":false,"honorsSessionLimits":true}""")
         val client = TransmissionClient(RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"),
             TransmissionReadOnlyRpc.Wire { request ->
@@ -48,6 +48,16 @@ class TransmissionTransferRatesTest {
             assertFalse(writes[1].getBoolean("uploadLimited"))
             assertEquals(100, writes[2].getInt("uploadLimit"))
             assertFalse(row.getBoolean("uploadLimited"))
+            val old = client.stoppedRates(hash)
+            assertTrue(change("peers", -1) is ClientOperationOutcome.Refused)
+            assertTrue(change("peers", 0) is ClientOperationOutcome.Refused)
+            assertTrue(change("upload-slots", 17) is ClientOperationOutcome.Refused)
+            assertTrue(change("peers", 17) is ClientOperationOutcome.Verified)
+            assertTrue(client.changeStoppedRate(old, "download", 24000) is ClientOperationOutcome.Refused)
+            assertEquals(4, writes.size)
+            assertEquals("""{"peer-limit":17}""", writes.last().toString())
+            row.put("peer-limit", "17")
+            assertTrue(change("peers", 50) is ClientOperationOutcome.Refused)
         }
     }
 }

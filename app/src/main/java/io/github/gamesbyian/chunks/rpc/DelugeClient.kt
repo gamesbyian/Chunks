@@ -393,7 +393,7 @@ internal class DelugeClientCore(
         val generation = admissionGeneration
         suspend fun read(): StoppedTransferRates {
             val fields = listOf("hash", "state", "total_size", "time_added", "save_path",
-                "max_download_speed", "max_upload_speed")
+                "max_download_speed", "max_upload_speed", "max_connections", "max_upload_slots")
             val row = readFileRow(exact, fields, searchBounded = true)
             require(row.opt("hash") == exact && row.opt("state") == "Paused")
             val values = listOf("download", "upload").associateWith { direction ->
@@ -403,7 +403,12 @@ internal class DelugeClientCore(
                 rate.bytesPerSecond
             }
             return StoppedTransferRates(generation, exact, requireNotNull(row.exactFileInteger("time_added")),
-                row.opt("save_path") as String, requireNotNull(row.exactFileInteger("total_size")), values)
+                row.opt("save_path") as String, requireNotNull(row.exactFileInteger("total_size")), values,
+                counts = buildMap {
+                    fun count(key: String) = row.exactFileInteger(key)?.takeIf { it == -1L || it in 1..ClientNetworkEditor.MAX_PEERS }
+                    count("max_connections")?.let { put("peers", it) }
+                    count("max_upload_slots")?.let { put("upload-slots", it) }
+                })
         }
         val before = read()
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as String
@@ -415,9 +420,13 @@ internal class DelugeClientCore(
 
     suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
         before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
-            val rate = if (target == 0L) -1.0 else (target / 1024).toDouble()
+            val option = when (field) {
+                "peers" -> JSONObject().put("max_connections", target)
+                "upload-slots" -> JSONObject().put("max_upload_slots", target)
+                else -> JSONObject().put("max_${field}_speed", if (target == 0L) -1.0 else (target / 1024).toDouble())
+            }
             call("core.set_torrent_options", JSONArray().put(JSONArray().put(before.hash))
-                .put(JSONObject().put("max_${field}_speed", rate)), mutating = true, reauthenticate = false) {
+                .put(option), mutating = true, reauthenticate = false) {
                 require(admissionGeneration === before.generation)
                 dispatch()
             }
