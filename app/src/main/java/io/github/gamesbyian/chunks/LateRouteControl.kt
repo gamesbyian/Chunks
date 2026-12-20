@@ -35,6 +35,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
     if (choices.isEmpty()) return
     var selected by remember(choices) { mutableIntStateOf(0) }
     val rule = choices[selected]
+    var folder by remember(hash, reviewed, target.id, rule) { mutableStateOf(false) }
     val proposed = draft
     if (problem) Text("Automatic copy stopped. Check the rule, Local job and destination again.")
     if (proposed == null) {
@@ -54,6 +55,9 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                 }
             }
         }
+        if (pending == true) androidx.compose.material3.FilterChip(
+            selected = folder, onClick = { folder = !folder }, enabled = enabled && !loading,
+            label = { Text(if (folder) "Folder only · 2–32 files" else "Choose a folder instead of one file") })
         if (pending == true) OutlinedButton(onClick = {
             if (loading || !enabled || !owner() || draft != null || choices[selected] != rule) return@OutlinedButton
             loading = true
@@ -75,7 +79,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                     val expires = SystemClock.elapsedRealtime() + 120_000
                     val registration = LocalJobRegistration(status.nativeReviewToken, status.savePath)
                     if (choices[selected] != rule) return@launch
-                    draft = LateRoute(hash, registration, target.id, directory, snapshot, rule.id, prepareLookup = {
+                    draft = LateRoute(hash, registration, target.id, directory, snapshot, rule.id, folder = folder, prepareLookup = {
                         withContext(Dispatchers.IO) {
                             owner() && visibility == TransferPrivacyRuntime.visibilityRevision &&
                                 io.github.gamesbyian.chunks.media.ChunksMedia.get(app).controller.prepareLateCopy(hash, target.id)
@@ -118,8 +122,10 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
     }
     Text("When metadata arrives, copy this job once to ${target.label} in ${proposed.directory} if the " +
         "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at ${maxOf(90, rule.minimumConfidence)}% classification confidence or higher. " +
-        "Only a stopped, public, single-file v1 job up to 64 MiB qualifies. The client receives the file name, " +
-        "size and piece hashes without trackers. It may check existing files. No Start or payload copy. " +
+        (if (proposed.folder) "Only a flat folder of 2–32 wanted files qualifies. Every file must match that category. " +
+            "The client receives the folder name, all file names and sizes, and piece hashes. Priorities are not copied. "
+        else "Only a single file qualifies. The client receives its name, size and piece hashes. ") +
+        "Only stopped public v1 jobs up to 64 MiB. Trackers are omitted. The client may check existing files. No Start or payload copy. " +
         "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
         "The Local job stays until you separately confirm removal. Keep this view open. Review expires in two minutes.")
     if (!armed) OutlinedButton(onClick = {

@@ -307,11 +307,12 @@ internal class LocalTorrentClient(
         return row
     }
 
-    internal suspend fun stoppedRouteOwner(hash: String, registration: LocalJobRegistration): Boolean = withContext(io) {
+    internal suspend fun stoppedRouteOwner(hash: String, registration: LocalJobRegistration, wanted: Long? = null): Boolean = withContext(io) {
         val running = engine() ?: return@withContext false
         val row = running.exactStatus(hash) ?: return@withContext false
         row.metadataKnown && row.stopped && !row.stopsAfterCheck && row.error == null &&
             !row.identityUnresolved && row.verifiedV2Identity == null && row.infoHash == hash &&
+            (wanted == null || row.wantedBytes == wanted) &&
             torrentOf(row).localRegistration == registration && running.registrationCurrent(row) && engine() === running
     }
 

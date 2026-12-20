@@ -262,6 +262,30 @@ object TorrentMetainfoReader {
         } ?: true
     }
 
+    /** Same literal, info-only v1 layout as scheduled folders, with canonical keys and bounded names. */
+    internal fun routingFolder(bytes: ByteArray): TorrentMetainfoPreview {
+        require(bytes.size in 1..100_000)
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val root = reader.readRoot()
+        require(root.keys == setOf("info"))
+        checkScheduledV1Folder(bytes)
+        val plan = v1Preview(root, root["info"] as Map<*, *>, reader.identity(v1 = true, v2 = false))
+        require(plan.files.size in 2..32 && plan.sizeBytes in 1L..67_108_864L &&
+            plan.pieceLength in 16_384L..16_777_216L && (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
+        val portable = Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,99}")
+        val reserved = Regex("con|prn|aux|nul|com[0-9]|lpt[0-9]", RegexOption.IGNORE_CASE)
+        fun safe(name: String) = portable.matches(name) && !name.endsWith('.') && !name.endsWith(' ') &&
+            !reserved.matches(name.substringBefore('.').trimEnd())
+        require(safe(plan.name))
+        val names = HashSet<String>()
+        for (file in plan.files) {
+            val leaf = file.path.removePrefix(plan.name + "/")
+            require(leaf != file.path && safe(leaf) && file.sizeBytes > 0 && !file.padding &&
+                names.add(leaf.lowercase()))
+        }
+        return plan
+    }
+
     /** Only the canonical dictionary understood by the browser peer. No other client directives. */
     internal fun browserDefinition(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.size in 1..100_000)

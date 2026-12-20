@@ -97,10 +97,10 @@ internal class ClientJobTransfer(
                     !stillAuthorized() -> changed
                     late != null && (!late.current() ||
                         (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
-                            ?.stoppedRouteOwner(exact, late.registration) != true) -> changed
+                            ?.stoppedRouteOwner(exact, late.registration, present.totalBytes.takeIf { late.folder }) != true) -> changed
                     late != null && !late.prepareLookup() -> "Could not preserve the automatic lookup exclusion"
                     late != null && (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
-                        ?.stoppedRouteOwner(exact, late.registration) != true -> changed
+                        ?.stoppedRouteOwner(exact, late.registration, present.totalBytes.takeIf { late.folder }) != true -> changed
                     late == null && owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
                     !stillAuthorized() || late?.current?.invoke() == false -> changed
                     else -> null
