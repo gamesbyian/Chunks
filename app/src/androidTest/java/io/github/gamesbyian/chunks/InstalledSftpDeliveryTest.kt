@@ -145,6 +145,26 @@ class InstalledSftpDeliveryTest {
                 assertEquals(before, journal.verified(source.scope, place).single())
                 assertArrayEquals(originals.getValue(source.name), folder.resolve(source.name).readBytes())
             }
+            val member = members.first()
+            val confirmed = pending.first()
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { false })
+            assertNull(WebDavRetrieval.copy(context, member, destination, pending.last()) { true })
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed.copy(digest = "0".repeat(64))) { true })
+            assertEquals(5, verbs.size)
+            val downloaded = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
+            try {
+                assertFalse(downloaded.recovered)
+                assertArrayEquals(originals.getValue(member.name),
+                    requireNotNull(context.contentResolver.openInputStream(downloaded.uri)).use { it.readBytes() })
+                val later = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
+                assertTrue(later.recovered)
+                assertEquals(downloaded.uri, later.uri)
+                assertEquals(listOf("PROPFIND", "PUT", "PUT", "GET", "GET", "GET"), verbs)
+            } finally {
+                assertEquals(1, context.contentResolver.delete(downloaded.uri, null, null))
+            }
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
+            assertEquals(6, verbs.size)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()
