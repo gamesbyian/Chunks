@@ -108,8 +108,10 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
         // P175 explicitly credits a performer. Cast membership alone implies no music credit.
         val performers = if (film || candidate.kind.isTv) items("P175").take(4) else emptyList()
+        val composers = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME)
+            items("P86").take(3) else emptyList()
         // Subjects first: the labels request (12 ids) and the stored credits are both bounded; cast comes last.
-        val ids = (subjects + writers + listOfNotNull(series) + performers + cast).distinct()
+        val ids = (subjects + writers + listOfNotNull(series) + performers + composers + cast).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
@@ -118,7 +120,11 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         val bridgedWriters = writers.take(2).filter { it in names }
         val bridgedCast = cast.take(4).filter { it in names }
         val namedPerformers = performers.filter { it in names }
-        val people = peopleIds(bridgedWriters + bridgedCast + namedPerformers, http)
+        val namedComposers = composers.filter { it in names }
+        val people = peopleIds(bridgedWriters + bridgedCast + namedPerformers + namedComposers, http)
+        val composerRefs = namedComposers.mapNotNull { q ->
+            people?.get(q)?.artist?.let { MediaCreatorRef.of("wikidata:composer:$it", names[q]) }
+        }
         val performerRefs = namedPerformers.mapNotNull { q ->
             people?.get(q)?.artist?.let { MediaCreatorRef.of("wikidata:performer:$it", names[q]) }
         }
@@ -137,7 +143,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
             writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
-            performerRefs + cast.mapNotNull { ref("cast", it) } + castBridges
+            performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges
         val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(
