@@ -237,6 +237,12 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
         ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes, it.collection, it.webhook) }
 
+    @Synchronized fun selectionFor(review: ActiveReview): LocalCompletionTemplates.Selection? {
+        if (reviewRule(review.id) != review) return null
+        val (key, watch) = watches.entries.singleOrNull { it.value.id == review.id } ?: return null
+        return LocalCompletionTemplates.Selection(key, watch.wantedBytes, watch.files)
+    }
+
     /** Keep the exact native session and file selection. Retire callbacks and evidence for the old revision. */
     @Synchronized fun revise(expected: ActiveReview, draft: Rule): Boolean {
         val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
