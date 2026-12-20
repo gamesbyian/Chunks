@@ -69,7 +69,7 @@ internal fun SmartRoutingSettingsScreen(
     var read by remember { mutableStateOf<SmartRoutingPolicyStore.Read?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var draftKind by remember { mutableStateOf<SmartRoutingPreview.Kind?>(null) }
-    var draftConfidence by remember { mutableStateOf(60) }
+    var draftConfidence by remember { mutableStateOf("60") }
     var draftTarget by remember { mutableStateOf<String?>(null) }
     var conditions by remember { mutableStateOf<List<RoutingCondition>>(emptyList()) }
     var extraCondition by remember { mutableStateOf<SmartRoutingConditionInput?>(null) }
@@ -84,7 +84,7 @@ internal fun SmartRoutingSettingsScreen(
     fun resetDraft() {
         editingRuleId = null
         draftKind = null
-        draftConfidence = 60
+        draftConfidence = "60"
         draftTarget = null
         conditions = emptyList()
         extraCondition = null
@@ -169,6 +169,8 @@ internal fun SmartRoutingSettingsScreen(
                             Text("${index + 1}. " + (rule.kind?.let(SmartRoutingAddSuggestion::kindLabel) ?: "Matching conditions") + " → " +
                                 (labels[rule.targetEnvironmentId] ?: "A client that is no longer set up"),
                                 style = MaterialTheme.typography.titleSmall)
+                            if (rule.kind != null) Text("Minimum classification confidence · ${rule.minimumConfidence}%",
+                                style = MaterialTheme.typography.bodySmall)
                             rule.conditions.forEach { condition ->
                                 SmartRoutingConditionInput.from(condition)?.let { (type, value) ->
                                     Text("${type.label} · $value", style = MaterialTheme.typography.bodySmall)
@@ -179,7 +181,7 @@ internal fun SmartRoutingSettingsScreen(
                                 OutlinedButton(onClick = {
                                     editingRuleId = rule.id
                                     draftKind = rule.kind
-                                    draftConfidence = rule.minimumConfidence
+                                    draftConfidence = rule.minimumConfidence.toString()
                                     conditions = rule.conditions
                                     extraCondition = null
                                     extraValue = ""
@@ -231,7 +233,7 @@ internal fun SmartRoutingSettingsScreen(
                 }
                 // Test/explain: pure and offline, it never adds, moves or saves anything.
                 Text("Try a name", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(value = tryText, onValueChange = { tryText = it.take(20_000) },
+                OutlinedTextField(value = tryText, onValueChange = { tryText = it.take(20_001) },
                     label = { Text("Torrent name, then file names (one per line)") },
                     minLines = 2, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.try"))
                 if (conditions.any { it is RoutingCondition.DisplayName } ||
@@ -269,7 +271,7 @@ internal fun SmartRoutingSettingsScreen(
                     resetDraft()
                     draftKind = template.kind
                     conditions = template.conditions
-                    draftConfidence = template.minimumConfidence
+                    draftConfidence = template.minimumConfidence.toString()
                     notice = null
                 }
                 Text("Content", style = MaterialTheme.typography.labelLarge)
@@ -314,7 +316,17 @@ internal fun SmartRoutingSettingsScreen(
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Add condition") }
                     }
                 }
-                if (draftConfidence != 60) Text("Minimum classification confidence: $draftConfidence%")
+                val threshold = draftConfidence.toIntOrNull()?.takeIf { it in 0..100 }
+                if (draftKind != null) {
+                    OutlinedTextField(draftConfidence, { value ->
+                        if (value.length <= 3 && value.all { it in '0'..'9' }) draftConfidence = value
+                    }, enabled = !saving, singleLine = true, isError = threshold == null,
+                        label = { Text("Minimum classification confidence (%)") },
+                        supportingText = { Text("Enter 0 to 100. The content type must still match.") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.confidence"))
+                }
                 Text("Send to", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     targets.forEach { target ->
@@ -327,8 +339,8 @@ internal fun SmartRoutingSettingsScreen(
                     "rule-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
                 }
                 val draftRules = remember(policy, editingRuleId, newId, draftKind, draftTarget, conditions, extraValue, draftConfidence) {
-                    draftTarget?.takeIf { extraValue.isBlank() }?.let { target ->
-                        SmartRoutingRuleEdit.draft(policy.rules, editingRuleId, newId, draftKind, target, conditions, draftConfidence)
+                    draftTarget?.takeIf { extraValue.isBlank() && (draftKind == null || threshold != null) }?.let { target ->
+                        SmartRoutingRuleEdit.draft(policy.rules, editingRuleId, newId, draftKind, target, conditions, threshold)
                     }
                 }
                 if (draftRules != null && tryText.isNotBlank()) {

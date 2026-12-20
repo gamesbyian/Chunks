@@ -10,6 +10,42 @@ class ClientSeedingLimitEditorTest {
         NativeSeedingLimits.Ratio(false, BigDecimal("-1")), NativeSeedingLimits.Minutes(false, -1),
         NativeSeedingLimits.Minutes(true, 30), action)
 
+    @Test fun storedTransmissionLimitsWriteOnlyValuesAndRequireBothSwitchesUnchanged() = kotlinx.coroutines.runBlocking {
+        val state = org.json.JSONObject("""{"seedRatioLimit":2,"seedRatioLimited":false,
+            "idle-seeding-limit":30,"idle-seeding-limit-enabled":false}""")
+        val writes = mutableListOf<String>()
+        val client = TransmissionClient(RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"),
+            TransmissionReadOnlyRpc.Wire { request ->
+                val body = org.json.JSONObject(request.body.decodeToString())
+                when (body.getString("method")) {
+                    "session-get" -> Unit
+                    "session-set" -> {
+                        val args = body.getJSONObject("arguments")
+                        val key = args.keys().asSequence().single()
+                        writes.add(key)
+                        state.put(key, args.get(key))
+                    }
+                    else -> error("Unexpected call")
+                }
+                TransmissionReadOnlyRpc.Response(200, emptyMap(), """{"result":"success","arguments":$state}""")
+            })
+        val editor = ClientSeedingLimitEditor(client, 1, 0)
+        val before = requireNotNull(client.nativeSeedingLimits())
+        val ratio = SeedingLimitTarget.Ratio(BigDecimal("1.25"), keepOff = true)
+        val idle = SeedingLimitTarget.Minutes(47, keepOff = true)
+        assertTrue(editor.apply(before, SeedingLimitField.RATIO, ratio) is SettingEditOutcome.Verified)
+        assertTrue(editor.apply(before, SeedingLimitField.IDLE_TIME, idle) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(editor.apply(requireNotNull(client.nativeSeedingLimits()), SeedingLimitField.IDLE_TIME, idle)
+            is SettingEditOutcome.Verified)
+        assertFalse(state.getBoolean("seedRatioLimited"))
+        assertFalse(state.getBoolean("idle-seeding-limit-enabled"))
+        state.put("idle-seeding-limit-enabled", true)
+        val active = requireNotNull(client.nativeSeedingLimits())
+        assertFalse(ClientSeedingLimitEditor.satisfies(active, SeedingLimitField.IDLE_TIME, idle))
+        assertTrue(editor.apply(active, SeedingLimitField.IDLE_TIME, idle) is SettingEditOutcome.Refused)
+        assertEquals(listOf("seedRatioLimit", "idle-seeding-limit"), writes)
+    }
+
     @Test fun expiredQbittorrentSessionCannotRepeatTheWriteAfterCheckingTheAction() = kotlinx.coroutines.runBlocking {
         var logins = 0
         var writes = 0

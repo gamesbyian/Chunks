@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import androidx.compose.ui.test.performSemanticsAction
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -505,7 +506,12 @@ class TransferRowArtworkTest {
         rule.onNodeWithText("Fill, centre").performScrollTo().assertIsSelected()
         rule.onNodeWithText("Fill, top").performScrollTo().performClick()
         rule.onNodeWithText("Whole image").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Tile position, Top to bottom").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(37f) }
+        rule.onNodeWithText("Top to bottom · 37%").assertExists()
         assertEquals(listOf(-1, null), chosen)
+        rule.onNodeWithText("Use preview position").performScrollTo().performClick()
+        assertEquals(TileFocus.encode(37), chosen.last())
         rule.onNodeWithTag("tile").performScrollTo().assertIsDisplayed()
     }
 

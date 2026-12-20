@@ -39,8 +39,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import io.github.gamesbyian.chunks.media.TileFocus
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -88,9 +90,9 @@ fun TransferMediaArtwork(state: TransferMediaUiState, size: Dp, modifier: Modifi
         if (bitmap != null && crop != null) {
             val image = remember(bitmap) { bitmap.asImageBitmap() }
             val side = minOf(width, height)
-            val bias = crop.toFloat()
+            val bias = TileFocus.percent(crop) / 50f - 1f
             Image(image, contentDescription = null, contentScale = ContentScale.Crop,
-                alignment = if (bitmap.width > bitmap.height) BiasAlignment(bias, 0f) else BiasAlignment(0f, bias),
+                alignment = if (bitmap.width > bitmap.height) BiasAbsoluteAlignment(bias, 0f) else BiasAbsoluteAlignment(0f, bias),
                 modifier = Modifier.size(side).clip(shape).border(1.dp, ChunksColors.Outline.copy(alpha = 0.6f), shape))
         } else if (bitmap != null) {
             val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -417,7 +419,7 @@ fun MediaIdentifyPanel(
     onRemoveBanner: (() -> Unit)? = null,
     /** Reverts the last explicit change on this transfer; null when nothing can be undone. */
     onUndo: (() -> Unit)? = null,
-    /** List tile fit (null) or square fill keeping start/centre/end (-1/0/1); null hides the choice. */
+    /** List tile fit (null) or square fill at a TileFocus position; null hides the choice. */
     onSquareCrop: ((Int?) -> Unit)? = null,
     /** Transfers the latest Apply to related can still restore, and the action; 0 hides it. */
     appliedUndoCount: Int = 0,
@@ -672,6 +674,27 @@ private fun SquareCropChooser(state: TransferMediaUiState, wide: Boolean, onChoo
             androidx.compose.material3.FilterChip(selected = current == value, onClick = { if (current != value) onChoose(value) }, label = { Text(label) },
                 modifier = Modifier.heightIn(min = 48.dp))
         }
+    }
+    val art = state.artwork ?: return
+    if (art.width != art.height) CustomTileFocus(state, wide, onChoose)
+}
+
+@Composable
+private fun CustomTileFocus(state: TransferMediaUiState, wide: Boolean, onChoose: (Int?) -> Unit) {
+    val assignment = state.assignment ?: return
+    val current = assignment.squareCrop
+    var position by remember(state.key, state.artwork, current) { mutableStateOf(current?.let(TileFocus::percent) ?: 50) }
+    val choice = TileFocus.encode(position)
+    val axis = if (wide) "Left to right" else "Top to bottom"
+    TransferMediaArtwork(state.copy(assignment = assignment.copy(squareCrop = choice)), 112.dp,
+        description = "Square tile preview")
+    Text("$axis · $position%", color = ChunksColors.Text)
+    androidx.compose.material3.Slider(value = position.toFloat(), onValueChange = { position = it.roundToInt() },
+        valueRange = 0f..100f, steps = 99, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+            contentDescription = "Tile position, $axis"
+        })
+    OutlinedButton(onClick = { onChoose(choice) }, enabled = current != choice, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Use preview position")
     }
 }
 

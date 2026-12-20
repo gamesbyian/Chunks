@@ -106,9 +106,10 @@ class RemoteFilesOnThisDeviceTest {
 
     @Test fun mappedMediaRequiresFullProofAndExplicitFreshReadBeforeInspectingTracks() {
         val bytes = javaClass.classLoader!!.getResource("media-fixtures/embedded/tracks.mkv")!!.readBytes()
+        val sidecar = "<b>Notes</b>\u202E".toByteArray()
         val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",
             listOf(TorrentMetainfoBuilder.Entry(listOf("tracks.mkv"), bytes.size.toLong()) { bytes.inputStream() },
-                TorrentMetainfoBuilder.Entry(listOf("other.txt"), 1L) { byteArrayOf(1).inputStream() }),
+                TorrentMetainfoBuilder.Entry(listOf("other.txt"), sidecar.size.toLong()) { sidecar.inputStream() }),
             pieceLength = 16 * 1024))
         val client = Client(ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes,
             0, 0, "/downloads/tv"), fx.torrent)
@@ -116,7 +117,7 @@ class RemoteFilesOnThisDeviceTest {
         val file = File(folder, "tv/Show/tracks.mkv")
         file.parentFile!!.mkdirs()
         file.writeBytes(bytes)
-        File(folder, "tv/Show/other.txt").writeBytes(byteArrayOf(1))
+        File(folder, "tv/Show/other.txt").writeBytes(sidecar)
         val tree = FileMappedTree(folder)
         val store = RemotePathRuleStore(context)
         assertTrue(store.add("studio", RemotePathRule("/downloads", picked.toString(),
@@ -149,11 +150,19 @@ class RemoteFilesOnThisDeviceTest {
         rule.onNodeWithText("Inspect media").assertDoesNotExist()
         assertEquals(4, tree.opened.size)
         click("Close")
+        click("Review text · Show/other.txt")
+        assertEquals(4, tree.opened.size)
+        click("Read and compare file")
+        waitFor("<b>Notes</b>�")
+        waitFor("Copy text preview")
+        rule.onNodeWithText("Inspect media").assertDoesNotExist()
+        assertEquals("other.txt", tree.opened.last())
+        click("Close")
         click(review)
         assertTrue(store.remove("studio", "/downloads"))
         click("Read and compare file")
         waitFor("Could not confirm this file. Check every piece again before inspecting it.")
-        assertEquals(4, tree.opened.size)
+        assertEquals(5, tree.opened.size)
     }
 
     @Test fun laterPagesAndSearchOpenOnlyTheOriginalProviderNode() {

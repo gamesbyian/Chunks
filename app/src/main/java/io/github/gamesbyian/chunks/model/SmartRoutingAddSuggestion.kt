@@ -68,7 +68,7 @@ internal object SmartRoutingAddSuggestion {
         val evidence = SmartRoutingPreview.Evidence(title,
             fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) },
             trackerHosts?.mapNotNull(::canonicalHost)?.toSet(), sizeBytes?.takeIf { it >= 0 },
-            completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 },
+            completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 || it.any(Char::isISOControl) },
             displayName = displayName?.let { runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() })
         val byId = candidates.groupBy { it.environmentId }
         val destinations = candidates.map {
@@ -169,13 +169,17 @@ internal object SmartRoutingAddSuggestion {
      */
     fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>,
         trackerHosts: List<String>? = null, sizeBytes: Long? = null, displayName: String? = null): String? {
+        if (text.length > 20_000) return "Sample too long. Use at most 20,000 characters."
         val lines = text.lineSequence().map { it.trim().filterNot(Char::isISOControl) }
-            .filter { it.isNotEmpty() }.take(2000).map { it.take(4096) }.toList()
+            .filter { it.isNotEmpty() }.take(2002).map { it.take(4097) }.toList()
         if (lines.isEmpty()) return null
         val title = lines.first().take(2048)
         val files = if (lines.size > 1) lines.drop(1) else emptyList()
-        val found = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(title, files))
+        val complete = files.size <= 2000 && files.none { it.length > 4096 }
+        val found = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(title,
+            if (complete) files else emptyList(), completeFileList = complete))
         val recognised = when {
+            !complete -> "Incomplete file list. Content type and file conditions are unavailable"
             found.ambiguous -> "Mixed or unclear content"
             found.kind == null -> "Unrecognised content"
             else -> "Recognised as " + kindLabel(found.kind).lowercase() + " (" + found.confidence + "% sure)"

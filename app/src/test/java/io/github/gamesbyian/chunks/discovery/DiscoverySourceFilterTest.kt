@@ -9,6 +9,31 @@ class DiscoverySourceFilterTest {
     private val v2 = "xt=urn:btmh:1220" + "b".repeat(64)
     private val item = FeedEntry("key", "Title", null, null, null, null, null, null)
 
+    @Test fun compareOnlySurvivingProviderRowsAndKeepTheWinningListingIntact() {
+        fun listing(id: String, seeds: Int?, peers: Int?, size: Long?) : DiscoverListing {
+            val entry = item.copy(magnet = "magnet:?$v1", infoHash = hash, seeders = seeds, peers = peers, sizeBytes = size)
+            val state = FeedRefreshState.Updated(null, listOf(entry), 0, false)
+            return DiscoverListing(entry, id, "example.org", state, false, null, id, subscriptionId = id)
+        }
+        val first = listing("one", 2, 10, 800L)
+        val second = listing("two", 90, null, 900L)
+        val unknown = listing("one", null, 20, null)
+        val rows = listOf(DiscoverRow("group", listOf(first, second, unknown)))
+        fun filtered(group: ListingGroupFilter, sort: DiscoverSort, id: String? = null) =
+            DiscoveryResults.filterRows(rows, DiscoveryFilter.parse(""), 0, sort, providerId = id, group = group) { false }
+        val multi = ListingGroupFilter.MULTIPLE
+        val sizes = ListingGroupFilter.SIZE_DISAGREEMENT
+        assertSame(second, filtered(multi, DiscoverSort.BEST_SEEDS).first.single().preferred)
+        assertSame(unknown, filtered(sizes, DiscoverSort.BEST_PEERS).first.single().preferred)
+        assertSame(first, rows.single().preferred)
+        for (group in listOf(multi, sizes)) {
+            val (visible, hidden) = filtered(group, DiscoverSort.BEST_PEERS, "one")
+            assertTrue(visible.isEmpty())
+            assertEquals(3, hidden.size)
+            assertEquals("from another subscription", hidden.single { it.first == second }.second)
+        }
+    }
+
     @Test fun sourceUsesAllMagnetTopicsAndRefusesConflictingClaims() {
         fun kinds(entry: FeedEntry) = DiscoverySourceFilter.entries.filter {
             it != DiscoverySourceFilter.ALL && it.accepts(entry)

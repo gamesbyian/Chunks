@@ -51,6 +51,24 @@ class PortableNativeSettingsTest {
             text.replace("rtorrent-disk", "qbittorrent-disk")))
     }
 
+    @Test fun dormantValuesNeedExplicitOffAndCannotOverrideRemovalOrReenable() {
+        val tr = PortableNativeSettings.Client.TRANSMISSION_SEEDING
+        val live = NativeSeedingLimits(NativeSeedingLimits.Ratio(false, BigDecimal("2")), null,
+            NativeSeedingLimits.Minutes(false, 30), SeedLimitAction.STOP, storesDisabledLimits = true)
+        val saved = PortableSeedingLimits.capture(live)
+        assertEquals(mapOf("ratio-hundredths" to -1L, "stored-ratio-hundredths" to 200L,
+            "idle-minutes" to -1L, "stored-idle-minutes" to 30L), saved)
+        val text = PortableNativeSettings.export(tr, saved)
+        assertEquals(saved, PortableNativeSettings.parse(tr, text))
+        assertNull(PortableNativeSettings.parse(tr, text.replace("idle-minutes=-1", "idle-minutes=1")))
+        assertNull(PortableNativeSettings.parse(tr, text.replace("ratio-hundredths=-1", "ratio-hundredths=100")))
+        assertNull(PortableSeedingLimits.review(live.copy(action = SeedLimitAction.REMOVE_JOB),
+            "stored-ratio-hundredths", 125))
+        assertNull(PortableSeedingLimits.review(live.copy(storesDisabledLimits = false), "stored-idle-minutes", 40))
+        assertEquals(SeedingLimitTarget.Minutes(40, keepOff = true),
+            PortableSeedingLimits.review(live, "stored-idle-minutes", 40)?.second)
+    }
+
     @Test fun seedingThresholdsNeverCarryRemovalActionsOrRoundedRatios() {
         val limits = NativeSeedingLimits(NativeSeedingLimits.Ratio(true, BigDecimal("1.750")),
             NativeSeedingLimits.Minutes(false, 999), NativeSeedingLimits.Minutes(true, 25), SeedLimitAction.STOP)

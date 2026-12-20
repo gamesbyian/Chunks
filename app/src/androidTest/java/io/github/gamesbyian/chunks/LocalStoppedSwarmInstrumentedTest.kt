@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.StoppedPieceComparison
 import java.io.File
 import java.nio.file.Files
@@ -254,6 +255,9 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun runningHybridStopsBeforeReconstructionAndSeedsAfterRestart() =
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true)
 
+    @Test fun activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true, fullSource = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false) {
@@ -306,18 +310,18 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(LocalCommandOutcome.VERIFIED, rechecked.outcome)
                     if (file == a && fullSource) {
                         assertNull(LocalStoppedSwarmReview.job(requireNotNull(rechecked.status)))
-                        return requireNotNull(LocalStoppedSwarmReview.source(engine, row.infoHash))
+                        return requireNotNull(LocalStoppedSwarmReview.source(engine, expected?.v2 ?: row.infoHash))
                     }
                     return requireNotNull(LocalStoppedSwarmReview.job(requireNotNull(rechecked.status)))
                 }
                 assertTrue(fence.beginMutation())
-                val source = register(a, left)
+                var source = register(a, left)
                 val target = register(b, right)
                 // Assert the independent native and on-disk preconditions before requesting a review.
                 fun verifyStopped(job: LocalStoppedSwarmReview.Job, pieces: List<Boolean>) {
                     val locator = job.key.identity.legacyLocator()
                     val observed = requireNotNull(engine.status(locator))
-                    if (job.complete) assertEquals(job, LocalStoppedSwarmReview.source(engine, locator))
+                    if (job.complete) assertEquals(job, LocalStoppedSwarmReview.source(engine, job.key.identity.v2 ?: locator))
                     else assertEquals(job, LocalStoppedSwarmReview.job(observed))
                     assertEquals(job.key.identity, engine.readVerifiedInfohashes(locator)?.identity)
                     assertTrue(engine.independentStoppedBacking(observed))
@@ -339,6 +343,20 @@ class LocalStoppedSwarmInstrumentedTest {
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
                         target.key.environment, requireNotNull(started.status))
                     assertEquals(true, running.started)
+                    if (fullSource) {
+                        val seedKey = source.key.identity.legacyLocator()
+                        assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(seedKey).outcome)
+                        val end = System.nanoTime() + 30_000_000_000L
+                        while (engine.status(seedKey)?.state != LocalTransferState.SEEDING) {
+                            check(System.nanoTime() < end)
+                            Thread.sleep(40)
+                        }
+                        val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                            sourceHash = source.key.storedIdentity(), includeUnmatched = true) { true }).single()
+                        source = hint.source
+                        assertTrue(source.seeding)
+                        assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source, hint) { true })
+                    }
                     val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
                         verify = listOf(source)) { true }).single()
                     assertEquals(32_768, checked.bytes)
@@ -349,7 +367,14 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, source, checked) { true })
                     assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source, checked) { true })
                     readBackPair(engine, source, target)
-                    verifyStopped(source, sourcePieces)
+                    if (source.seeding) {
+                        val stopped = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                            target.key.environment, requireNotNull(engine.status(locator)))
+                        val pair = requireNotNull(LocalStoppedSwarmReview.comparisonPair(engine, stopped,
+                            source.key.storedIdentity(), source))
+                        assertEquals(source, pair.first.single())
+                        assertEquals(target, pair.second)
+                    } else verifyStopped(source, sourcePieces)
                     verifyStopped(target, listOf(false, true))
                     assertArrayEquals(first, a.readBytes())
                     assertArrayEquals(last, b.readBytes())
@@ -372,7 +397,8 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(if (partial) 32_768 else 0, review.remaining)
                 if (identity != null) {
                     val full = requireNotNull(identity.v2)
-                    assertEquals(source, LocalStoppedSwarmReview.source(engine, full))
+                    if (source.seeding) assertNull(LocalStoppedSwarmReview.source(engine, full))
+                    else assertEquals(source, LocalStoppedSwarmReview.source(engine, full))
                     assertNull(LocalStoppedSwarmReview.source(engine, full.take(40)))
                     assertNull(LocalStoppedSwarmReview.source(engine, full.dropLast(1) + if (full.last() == 'f') "e" else "f"))
                 }
@@ -410,6 +436,15 @@ class LocalStoppedSwarmInstrumentedTest {
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
                 assertEquals(result.message, if (noTargetPieces) 65_536L else 32_768L, result.recovered)
                 assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
+                if (source.seeding) {
+                    val seedKey = source.key.identity.legacyLocator()
+                    val live = requireNotNull(engine.status(seedKey))
+                    assertTrue(source.matches(live))
+                    assertFalse(live.stopped)
+                    assertEquals(0L, live.payloadDownloadedBytes)
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(seedKey).outcome)
+                    assertTrue(engine.saveResumeDataFor(seedKey))
+                }
                 assertTrue(engine.list().all { it.stopped })
                 target.key.identity.legacyLocator()
             }

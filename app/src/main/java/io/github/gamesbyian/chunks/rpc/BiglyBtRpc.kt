@@ -54,7 +54,9 @@ internal class BiglyBtRpc(
         val forced: Boolean? = null,
         val ruleHosts: List<String>? = null,
         val sequential: Boolean? = null,
-        val bothRateLimitsOff: Boolean = false
+        val bothRateLimitsOff: Boolean = false,
+        /** Group-relative rank only. Never a global order, Add or removal witness. */
+        val splitPosition: Int? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -181,17 +183,22 @@ internal class BiglyBtRpc(
             )
         }
         val completeQueue = jobs.mapNotNull(Job::queuePosition).sorted() == (1..jobs.size).toList()
-        return Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
+        if (completeQueue) return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs)
+        val split = catalog && hasSeparateBiglyQueues(jobs)
+        return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs.map {
+            it.copy(queuePosition = null, splitPosition = if (split) it.queuePosition else null)
+        })
     }
 
-    private suspend fun limits(session: Session): BiglyBtLimits {
+    private suspend fun limits(session: Session, splitStart: Snapshot? = null): BiglyBtLimits {
         val fields = BiglyLimit.entries.map { it.key } + listOf("download-queue-enabled",
             "speed-limit-down-enabled", "speed-limit-up", "speed-limit-up-enabled",
             "peer-limit-global", "peer-limit-per-torrent") + BiglyBtLimits.detailKeys
         val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
-            return BiglyBtLimits.from(queueBinding, instance, readQueue(session, tag + 1), values)
+            val queue = BiglyBtQueueRoster.forQueues(queueRows(session, tag + 1), splitStart)
+            return BiglyBtLimits.from(queueBinding, instance, queue, values)
         }
         val first = observe(12L)
         if (first != observe(14L)) throw IOException("The BiglyBT queue or limits changed")
@@ -248,9 +255,8 @@ internal class BiglyBtRpc(
             if (session.instance != review.instance || readQueue(session, QUEUE_TAG) != reviewed)
                 return@withContext ClientOperationOutcome.Refused(hash, "The BiglyBT queue changed. Review it again.")
             val selected = queueRows(session, QUEUE_SELECTED_TAG, row.id)
-            val expectedPosition = reviewed.rows.indexOf(row) + 1
-            if (selected.length() != 1 || BiglyBtQueueRoster.readRow(selected.getJSONObject(0), reviewed.rows.size) !=
-                (expectedPosition to row) || readQueue(session, QUEUE_PREWRITE_TAG) != reviewed)
+            if (selected.length() != 1 || !reviewed.selectedMatches(selected.getJSONObject(0), row) ||
+                readQueue(session, QUEUE_PREWRITE_TAG) != reviewed)
                 return@withContext ClientOperationOutcome.Refused(hash, "The selected BiglyBT registration changed.")
             val request = JSONObject().put("method", move.method).put("tag", QUEUE_WRITE_TAG)
                 .put("arguments", JSONObject().put("ids", JSONArray().put(row.id))).toString().toByteArray(Charsets.UTF_8)
@@ -269,12 +275,14 @@ internal class BiglyBtRpc(
     }
 
     private suspend fun readQueue(session: Session, tag: Long): BiglyBtQueueRoster =
-        BiglyBtQueueRoster.read(queueRows(session, tag))
+        BiglyBtQueueRoster.forQueues(queueRows(session, tag), null)
 
-    private suspend fun queueRows(session: Session, tag: Long, id: Long? = null): JSONArray =
-        arguments(exchange(accessor("torrent-get", BiglyBtQueueRoster.fields, tag, id),
+    private suspend fun queueRows(session: Session, tag: Long, id: Long? = null): JSONArray {
+        val fields = BiglyBtQueueRoster.fields + listOf("totalSize", "sizeWhenDone", "leftUntilDone")
+        return arguments(exchange(accessor("torrent-get", fields, tag, id),
             session.authorization, session.csrf), tag).optJSONArray("torrents")
             ?: throw IOException("Could not read the complete BiglyBT queue")
+    }
 
     /** Ephemeral row authority. No path, credentials or mutable command client leave this reader. */
     private class AddedJob(val hash: String, val id: Long, val plan: BiglyBtAddPlan, val prior: List<Job>) {
@@ -494,12 +502,17 @@ internal class BiglyBtRpc(
             fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
             if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
-            if (!snapshot.permitsLifecycle(row) || row.lifecycleState.started != !start) refuse()
+            if (!snapshot.permitsRunControl(row)) refuse()
+            if (row.readySeed) {
+                if (start) refuse()
+            } else if (row.lifecycleState.started != !start) refuse()
             val session = try {
                 val fresh = authenticate()
-                if (start && limits(fresh).available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
+                if (start && limits(fresh, snapshot.takeIf { row.splitPosition != null })
+                        .available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
                 val now = requireNotNull(confirm(fresh, row))
-                if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.selectedBytes) refuse()
+                if (now.lifecycleState != row.lifecycleState ||
+                    (now.selectedCompletedBytes == now.selectedBytes) != row.wholeSeed) refuse()
                 fresh
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { refuse() }

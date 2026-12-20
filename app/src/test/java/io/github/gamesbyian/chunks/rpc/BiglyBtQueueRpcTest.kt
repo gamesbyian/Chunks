@@ -261,6 +261,123 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun mixedMovesUseNativeRankAndStayInsideTheSelectedQueue() = runBlocking {
+        val fixture = Fixture().apply { splitSeed = 'B' }
+        val rpc = fixture.client()
+        val review = rpc.reviewQueue()
+        val queue = review.roster
+        assertEquals(listOf(65L, 67L, 66L), queue.rows.map { it.id })
+        assertEquals("Seed 1", queue.positionLabel(3))
+        withContext(ClientOperationWriteBoundary {}) {
+            assertTrue(rpc.moveInStoppedQueue(review, queue.rows.last(), BiglyBtQueueMove.FRONT)
+                is ClientOperationOutcome.Refused)
+            assertTrue(rpc.moveInStoppedQueue(review, queue.rows[1], BiglyBtQueueMove.FRONT)
+                is ClientOperationOutcome.Verified)
+            assertEquals(listOf(67L, 65L, 66L), rpc.reviewQueue().roster.rows.map { it.id })
+            assertEquals(listOf("queue-move-top" to 67L), fixture.writes)
+        }
+    }
+
+    @Test fun separateQueueSettingsPinBothGroupsAndDoNotAuthorizeGlobalMoves() = runBlocking {
+        val fixture = Fixture().apply { splitSeed = 'B' }
+        val rpc = fixture.client()
+        val first = rpc.limits()
+        assertEquals(1, first.queue.seedCount)
+        assertEquals(2, first.queue.targetPosition(1, BiglyBtQueueMove.BACK))
+        assertTrue(first.queue.targetPosition(2, BiglyBtQueueMove.LATER) == null)
+        assertTrue(first.queue.targetPosition(3, BiglyBtQueueMove.FRONT) == null)
+        val editor = rpc.limitEditor { true }
+        fixture.splitSeed = 'A'
+        assertTrue(editor.apply(first, BiglyLimit.TOTAL, 6) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(fixture.writes.isEmpty())
+        fixture.splitSeed = 'B'
+        assertTrue(editor.apply(first, BiglyLimit.TOTAL, 6) is SettingEditOutcome.Verified)
+        assertEquals(listOf("active-queue-size" to 6L), fixture.writes)
+        fixture.alterSibling = { it.put("queuePosition", 2) }
+        assertTrue(runCatching { rpc.limits() }.isFailure)
+        fixture.alterSibling = {}
+        fixture.wanted[1] = false
+        assertTrue(runCatching { rpc.limits() }.isFailure)
+    }
+
+    @Test fun mixedRanksOnlyAuthorizeLifecycleWithinExactGroups() = runBlocking {
+        val hash = "a".repeat(40)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            for (seed in listOf('A', 'B')) {
+                val fixture = Fixture().apply { splitSeed = seed; startedStatus = if (seed == 'A') 6 else 4 }
+                val rpc = fixture.client()
+                for (start in listOf(true, false)) {
+                    val snapshot = rpc.transfers()
+                    assertEquals(listOf(1, 1, 2), snapshot.jobs.map { it.splitPosition })
+                    assertTrue(snapshot.jobs.all { it.queuePosition == null })
+                    val job = snapshot.jobs.first()
+                    val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
+                    assertEquals(setOf(ClientCapability.START_STOP), client.session().capabilities)
+                    assertTrue(ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
+                        is ClientOperationOutcome.Verified)
+                }
+                assertEquals(listOf("torrent-start" to 65L, "torrent-stop" to 65L), fixture.writes)
+                assertEquals(1, rpc.reviewQueue().roster.seedCount)
+                val before = rpc.transfers()
+                val client = BiglyBtLifecycleClient(rpc.Reports(before), before.jobs.first())
+                fixture.alterSibling = { it.put("queuePosition", 2) }
+                val invalid = rpc.transfers()
+                assertFalse(invalid.permitsRunControl(invalid.jobs.first()))
+                assertTrue(ClientOperations(client).setStarted(hash, true) is ClientOperationOutcome.Refused)
+                fixture.alterSibling = {}
+                fixture.wanted[1] = false
+                val partial = rpc.transfers()
+                assertFalse(partial.permitsRunControl(partial.jobs.first()))
+                assertEquals(2, fixture.writes.size)
+            }
+        }
+    }
+
+    @Test fun wholeSeedsNeedExactSeedStateWithoutGrantingRemovalOrSequential() = runBlocking {
+        val hash = "a".repeat(40)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            for (status in listOf(6, 4, 5)) {
+                val fixture = Fixture().apply { seeds = true; startedStatus = status }
+                val rpc = fixture.client()
+                val snapshot = rpc.transfers()
+                val job = snapshot.jobs.first()
+                val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
+                assertTrue(snapshot.permitsRunControl(job))
+                assertFalse(snapshot.permitsRemoval(job))
+                assertFalse(ClientCapability.REMOVE in client.session().capabilities)
+                assertTrue(client.sequential(hash) == null)
+                for (invalid in listOf(job.copy(forced = true), job.copy(selectedBytes = 50, selectedCompletedBytes = 50),
+                        job.copy(queuePosition = null), job.copy(reportedStatus = 6, nativeState = 40))) {
+                    assertFalse(snapshot.copy(jobs = listOf(invalid)).permitsRunControl(invalid))
+                }
+                val mixed = snapshot.copy(jobs = listOf(job, snapshot.jobs.last().copy(selectedCompletedBytes = 0)))
+                assertFalse(mixed.permitsRunControl(job))
+                val result = ClientOperations(client, readbackAttempts = 1).setStarted(hash, true)
+                if (status == 6) assertTrue(result is ClientOperationOutcome.Verified)
+                else assertTrue(result is ClientOperationOutcome.Pending)
+                assertEquals(listOf("torrent-start" to 65L), fixture.writes)
+                val active = rpc.transfers()
+                val next = BiglyBtLifecycleClient(rpc.Reports(active), active.jobs.first())
+                if (status == 6 || status == 5) {
+                    val stop = if (status == 5) {
+                        assertTrue(next.waitingSeed)
+                        assertTrue(ClientOperations(next).setStarted(hash, true) is ClientOperationOutcome.Refused)
+                        ClientOperations(next).stopWaiting(hash)
+                    } else ClientOperations(next).setStarted(hash, false)
+                    assertTrue(stop is ClientOperationOutcome.Verified)
+                    assertEquals("torrent-stop" to 65L, fixture.writes.last())
+                }
+            }
+            val fixture = Fixture().apply { seeds = true }
+            val rpc = fixture.client()
+            val snapshot = rpc.transfers()
+            val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+            fixture.seeds = false
+            assertTrue(ClientOperations(client).setStarted(hash, true) is ClientOperationOutcome.Refused)
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun lifecycleRequiresAnExactIdleRosterAndOnlyTheSelectedJobCanChange() = runBlocking {
         val fixture = Fixture()
         val rpc = fixture.client()
@@ -548,6 +665,9 @@ class BiglyBtQueueRpcTest {
         var autoStart: Any = true
         var suffix = false
         var started = false
+        var splitSeed: Char? = null
+        var seeds = false
+        var startedStatus = 4
         var downCap: Any? = 0
         var upCap: Any? = 0
         var sequential: Any? = false
@@ -614,7 +734,8 @@ class BiglyBtQueueRpcTest {
                                 .put("wanted", JSONArray(wanted)).put("priorities", JSONArray(bands))
                         }
                         rows.firstOrNull { it.getLong("id") == 66L }?.let(alterSibling)
-                        if (started) rows.first().put("status", 4).put("status.biglybt", 50)
+                        if (started) rows.first().put("status", startedStatus)
+                            .put("status.biglybt", when (startedStatus) { 6 -> 60; 5 -> 40; else -> 50 })
                         if (changedDuringSelectedRead && ids != null) rows.single().put("addedDate", 2)
                         if (changeBystander && writes.isNotEmpty()) rows.single {
                             it.getLong("id") == 'B'.code.toLong()
@@ -683,7 +804,11 @@ class BiglyBtQueueRpcTest {
             })
 
         fun row(letter: Char, position: Int) = JSONObject().apply {
-            put("queuePosition", position)
+            put("queuePosition", when {
+                splitSeed == null -> position
+                letter == splitSeed -> 1
+                else -> order.filterNot { it == splitSeed }.indexOf(letter) + 1
+            })
             put("hashString", letter.toString().repeat(40))
             put("id", letter.code)
             put("name", "Synthetic $letter")
@@ -703,7 +828,7 @@ class BiglyBtQueueRpcTest {
             val selected = if (letter == 'A') 50L * wanted.count { it } else 100L
             put("totalSize", 100)
             put("sizeWhenDone", selected)
-            put("leftUntilDone", selected)
+            put("leftUntilDone", if (seeds || letter == splitSeed) 0L else selected)
             put("downloadedEver", 0)
             put("uploadedEver", 0)
         }

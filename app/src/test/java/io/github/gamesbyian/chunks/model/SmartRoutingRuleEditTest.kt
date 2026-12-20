@@ -13,6 +13,21 @@ class SmartRoutingRuleEditTest {
         minimumConfidence = 65, targetEnvironmentId = "local"
     )
 
+    @Test fun thresholdEditsUseTheSameDecisionForPreviewAndAddWithoutChangingPriority() {
+        val before = listOf(original, sibling)
+        fun draft(value: Int) = SmartRoutingRuleEdit.draft(before, original.id, "ignored", original.kind,
+            original.targetEnvironmentId, emptyList(), value)
+        assertNull(draft(-1))
+        assertNull(draft(101))
+        for (value in listOf(0, 96, 97, 100)) {
+            val rules = requireNotNull(draft(value))
+            assertEquals(listOf(original.copy(minimumConfidence = value), sibling), rules)
+            val policy = SmartRoutingPolicyStore.Policy(enabled = true, rules = rules)
+            val result = SmartRoutingAddSuggestion.explain(policy, "Show.S01E01.mkv", listOf("local" to "Phone"))
+            assertEquals(value <= 96, requireNotNull(result).contains("suggests Phone"))
+        }
+    }
+
     @Test fun previewUsesFinalPriorityWithoutChangingTheSavedRules() {
         val before = listOf(original, sibling)
         val next = requireNotNull(SmartRoutingRuleEdit.draft(before, null, "new", SmartRoutingPreview.Kind.BOOK, "local", emptyList()))

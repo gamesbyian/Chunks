@@ -241,18 +241,20 @@ internal class TransmissionClient(
     /** Ratio and idle limits, each with its own switch; Transmission stops a transfer at a limit. */
     override suspend fun nativeSeedingLimits(): NativeSeedingLimits? {
         val fields = JSONArray(listOf("seedRatioLimit", "seedRatioLimited", "idle-seeding-limit", "idle-seeding-limit-enabled"))
-        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false, exactDecimals = true)
         val ratio = exactWireDecimal(args.opt("seedRatioLimit"))?.takeIf { it.signum() >= 0 } ?: return null
         val idle = exactWireInteger(args.opt("idle-seeding-limit"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
         return NativeSeedingLimits(
             NativeSeedingLimits.Ratio(args.opt("seedRatioLimited") as? Boolean ?: return null, ratio),
             null,
             NativeSeedingLimits.Minutes(args.opt("idle-seeding-limit-enabled") as? Boolean ?: return null, idle),
-            SeedLimitAction.STOP)
+            SeedLimitAction.STOP, storesDisabledLimits = true)
     }
 
     /** One `session-set` of only the changed keys; turning a limit off keeps its saved value. */
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        if (target.keepOff && ClientSeedingLimitEditor.representable(reviewed, field, target) != null)
+            throw ClientRefusedException("Review this inactive seeding limit again")
         val args = JSONObject()
         when (field) {
             SeedingLimitField.RATIO -> {
@@ -261,7 +263,7 @@ internal class TransmissionClient(
                     SeedingLimitTarget.Off -> args.put("seedRatioLimited", false)
                     is SeedingLimitTarget.Ratio -> {
                         args.put("seedRatioLimit", target.value.toDouble())
-                        if (!current.enabled) args.put("seedRatioLimited", true)
+                        if (!current.enabled && !target.keepOff) args.put("seedRatioLimited", true)
                     }
                     else -> throw ClientRefusedException("Choose a ratio")
                 }
@@ -272,14 +274,14 @@ internal class TransmissionClient(
                     SeedingLimitTarget.Off -> args.put("idle-seeding-limit-enabled", false)
                     is SeedingLimitTarget.Minutes -> {
                         args.put("idle-seeding-limit", target.minutes)
-                        if (!current.enabled) args.put("idle-seeding-limit-enabled", true)
+                        if (!current.enabled && !target.keepOff) args.put("idle-seeding-limit-enabled", true)
                     }
                     else -> throw ClientRefusedException("Choose minutes")
                 }
             }
             SeedingLimitField.SEEDING_TIME -> throw ClientRefusedException("Transmission has no total seeding-time limit")
         }
-        call("session-set", args, mutating = true)
+        call("session-set", args, mutating = true, allowNegotiation = !target.keepOff)
     }
 
     /** Download and seed queues: each has its own switch and keeps its size while off. */

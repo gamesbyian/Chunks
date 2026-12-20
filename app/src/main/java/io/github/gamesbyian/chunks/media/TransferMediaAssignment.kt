@@ -61,7 +61,7 @@ data class TransferMediaAssignment(
     val userBannerUrl: String? = null,
     /**
      * List tile presentation chosen by the user: null fits the whole image (default); -1, 0 or 1
-     * fills the square tile, keeping the start (top/left), centre or end (bottom/right) in view.
+     * fills at the start, centre or end. Other positions use TileFocus.encode.
      */
     val squareCrop: Int? = null,
     val lastStatus: MediaLookupStatus? = null,
@@ -144,7 +144,7 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
                         credit = u["c"]?.string?.takeIf { provider != LOCAL_PROVIDER && it.length <= 200 }) }.getOrNull() },
                 userPosterUrl = j["up"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
                 userBannerUrl = j["ub"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
-                squareCrop = j["sc"]?.int?.takeIf { it in -1..1 },
+                squareCrop = j["sc"]?.int?.takeIf(TileFocus::valid),
                 stateBeforeImage = j["sbi"]?.string?.let { runCatching { MediaAssignmentState.valueOf(it) }.getOrNull() },
                 lastStatus = j["ls"]?.string?.let { runCatching { MediaLookupStatus.valueOf(it) }.getOrNull() },
                 lastMessage = j["lm"]?.string,
@@ -162,4 +162,19 @@ class InMemoryTransferMediaAssignmentStore : TransferMediaAssignmentStore {
     @Synchronized override fun remove(key: MediaTransferKey) { map.remove(key) }
     @Synchronized override fun clear() = map.clear()
     @Synchronized override fun all() = map.values.toList()
+}
+
+/** Retain the three original wire values. Tag custom offsets so older readers fall back to fit. */
+internal object TileFocus {
+    private const val CUSTOM = 100
+    fun encode(percent: Int): Int {
+        require(percent in 0..100)
+        return if (percent % 50 == 0) percent / 50 - 1 else CUSTOM + percent
+    }
+    fun valid(value: Int) = value in -1..1 || (value in 101..199 && value != 150)
+    fun percent(value: Int): Int = when {
+        value in -1..1 -> (value + 1) * 50
+        valid(value) -> value - CUSTOM
+        else -> 50
+    }
 }

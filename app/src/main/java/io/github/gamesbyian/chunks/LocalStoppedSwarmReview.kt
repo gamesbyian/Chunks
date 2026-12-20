@@ -138,7 +138,7 @@ internal object LocalStoppedSwarmReview {
                        includeUnmatched: Boolean = false, running: Boolean = false): List<Suggestion>? {
         val limit = StoppedPieceComparison.SEARCH_LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
-            job == candidate(now, job.complete, limit)
+            job == candidate(now, job.complete, limit, allowSeed = job.seeding)
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun valid() = current() && fence.isCurrent(revision) && !fence.blocksMutations()
@@ -184,6 +184,7 @@ internal object LocalStoppedSwarmReview {
             if (!sameSource(job, inventory.status) || inventory.files.any { !it.wanted } ||
                 inventory.files.sumOf { it.sizeBytes } != job.size) return null
             val single = inventory.files.size == 1
+            if (job.seeding && !single) return null
             val plans = if (single) mapOf(inventory.files.single() to
                 (StoppedPieceComparison.searchMetadata(bytes, job.key.identity) ?: return null))
                 else memberPlans(engine, bytes, job, inventory.files, metadataOnly) ?: return null
@@ -249,7 +250,7 @@ internal object LocalStoppedSwarmReview {
                     it.key == key || it.readSize !in 1L..StoppedPieceComparison.LIMIT.toLong()
                 }) return null
             val samples = verify.map {
-                if (!valid()) return null
+                if (!valid() || it.seeding && (!flushSeed(engine, it) || !valid())) return null
                 sample(engine, it) ?: return null
             }
             if (samples.distinctBy { it.physical.dev to it.physical.inode }.size != samples.size) return null
@@ -279,7 +280,7 @@ internal object LocalStoppedSwarmReview {
                 }
         } else {
             // Resolve across the full roster before bounding work. Never fall back to scanning other jobs.
-            val only = sourceAtLimit(engine, sourceHash, limit) ?: return null
+            val only = sourceAtLimit(engine, sourceHash, limit, allowSeed = member == null) ?: return null
             if (only.key == key) return null
             listOf(only)
         }
@@ -338,7 +339,7 @@ internal object LocalStoppedSwarmReview {
             observation.key.environment != EnvironmentSnapshots.LOCAL) return null
         // Only the explicit full-topic comparison may select a running seed.
         val donor = sourceAtLimit(engine, digest, StoppedPieceComparison.SEARCH_LIMIT,
-            allowSeed = expected == null) ?: return null
+            allowSeed = expected == null || expected.seeding) ?: return null
         if (expected != null && donor != expected.copy(member = null)) return null
         val target = engine.status(observation.key.identity.legacyLocator())?.let(::job) ?: return null
         if (target.key == donor.key || target.key != observation.key ||
@@ -402,6 +403,11 @@ internal object LocalStoppedSwarmReview {
         return engine.declaredRelinkRoster(owner, listOf(file))?.singleOrNull()?.path == plan.name
     }
 
+    private fun flushSeed(engine: LocalTorrentEngine, source: Job): Boolean {
+        val locator = source.key.identity.legacyLocator()
+        return engine.status(locator)?.let(source::matches) == true && engine.flushCompletedForLibraryRead(locator)
+    }
+
     private fun sample(engine: LocalTorrentEngine, expected: Job, destination: Boolean = false): Sample? {
         val key = expected.key
         val hash = key.identity.legacyLocator()
@@ -458,29 +464,31 @@ internal object LocalStoppedSwarmReview {
     }
 
     fun rebuildLayers(engine: LocalTorrentEngine, target: LocalTransferStatus, selected: List<Sample>,
-                      current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
-        return withLayerCopies(engine, target, selected, current) { copies, _ ->
+                      documents: List<ByteArray> = emptyList(), current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
+        return withLayerCopies(engine, target, selected, documents, current) { copies, _ ->
             io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
         }
     }
 
     /** Explicit Add review only. No selected source identifiers or network endpoints cross into the lookup. */
     fun draftLayers(engine: LocalTorrentEngine, request: io.github.gamesbyian.chunks.engine.LocalPeerDefinition,
-                    cache: File, selected: List<Sample>, current: () -> Boolean): ByteArray? =
-        withLayerCopies(engine, null, selected, current) { copies, cancelled ->
+                    cache: File, selected: List<Sample>, documents: List<ByteArray> = emptyList(), current: () -> Boolean): ByteArray? =
+        withLayerCopies(engine, null, selected, documents, current) { copies, cancelled ->
             engine.reviewPeerDefinition(request, cache, layerSource = copies) { !cancelled() }
         }
 
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
-        selected: List<Sample>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
+        selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
         if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
-            selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
+            documents.size > StoppedPieceComparison.MAX_MEMBERS - selected.size) return null
+        val sizes = selected.map { it.job.readSize.toInt() } + documents.map { it.size }
+        if (selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
-            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(selected.map { it.job.readSize.toInt() }) ||
-            target != null && engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
+            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(sizes) ||
+            target != null && engine.stoppedLayerInput(target, sizes) == null) return null
         val copies = selected.map { source ->
             if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
             val bytes = LocalPinnedPayloadRead.captureForReview(
@@ -489,7 +497,7 @@ internal object LocalStoppedSwarmReview {
             bytes
         }
         if (cancelled()) return null
-        val review = verify(copies, ::cancelled) ?: return null
+        val review = verify(copies + documents, ::cancelled) ?: return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
         return review.takeUnless { cancelled() }
     }
@@ -551,11 +559,7 @@ internal object LocalStoppedSwarmReview {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
         if (target.complete || target.member != null || source.key == target.key || cancelled()) return null
         return try {
-            if (source.seeding) {
-                val locator = source.key.identity.legacyLocator()
-                if (engine.status(locator)?.let(source::matches) != true ||
-                    !engine.flushCompletedForLibraryRead(locator) || cancelled()) return null
-            }
+            if (source.seeding && (!flushSeed(engine, source) || cancelled())) return null
             val a = sample(engine, source) ?: return null
             val b = sample(engine, target, destination = true) ?: return null
             if (a.physical.dev == b.physical.dev && a.physical.inode == b.physical.inode) return null

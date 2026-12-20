@@ -1399,10 +1399,10 @@ class TransferMediaController(
         }
     }
 
-    /** List tile only: fit the whole image (null) or fill the square keeping start/centre/end (-1/0/1). No file or network change. */
+    /** List tile only: fit the whole image (null) or fill the square at a chosen position. No file or network change. */
     fun setSquareCrop(key: MediaTransferKey, crop: Int?) {
         val f = flow(key) ?: return
-        if (crop != null && crop !in -1..1) return
+        if (crop != null && !TileFocus.valid(crop)) return
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)?.takeIf { it.squareCrop != crop } ?: return@launch
             beginUndo(key, prev)

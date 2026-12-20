@@ -12,7 +12,7 @@ internal class BiglyBtLifecycleClient(
 
     override suspend fun session() = ClientSessionInfo(kind, reports.snapshot.engineVersion, null,
         buildSet {
-            if (reports.snapshot.permitsLifecycle(target)) {
+            if (reports.snapshot.permitsRunControl(target)) {
                 add(ClientCapability.START_STOP)
                 if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
             }
@@ -22,7 +22,10 @@ internal class BiglyBtLifecycleClient(
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (this.hash != hash) unsupported()
         val row = reports.refreshOrAbsent(target) ?: return null
-        return ClientTorrent(hash, row.name, row.lifecycleState, row.totalBytes,
+        // A recheck can discover missing pieces. Never confirm a seed Start from a download.
+        val observed = if (target.wholeSeed && (!row.wholeSeed || row.lifecycleState == ClientRunState.DOWNLOADING))
+            ClientRunState.UNKNOWN else row.lifecycleState
+        return ClientTorrent(hash, row.name, observed, row.totalBytes,
             row.selectedCompletedBytes.takeIf { row.selectedBytes == row.totalBytes },
             row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory)
     }
@@ -32,6 +35,8 @@ internal class BiglyBtLifecycleClient(
             currentCoroutineContext()[RemoteWriteOwnerFence] == null) unsupported()
         reports.change(target, started)
     }
+
+    val waitingSeed get() = target.readySeed
 
     fun rateLimitsBlockSelection(hash: String) = this.hash == hash &&
         target.lifecycleState == ClientRunState.STOPPED && !target.bothRateLimitsOff
@@ -73,6 +78,7 @@ internal val BiglyBtRpc.Job.lifecycleState: ClientRunState get() = when {
     reportedStatus == 4 && nativeState == 50 -> ClientRunState.DOWNLOADING
     reportedStatus == 6 && nativeState == 60 -> ClientRunState.SEEDING
     reportedStatus == 2 && nativeState == 30 -> ClientRunState.CHECKING
+    readySeed -> ClientRunState.QUEUED
     reportedStatus in setOf(3, 5) && nativeState == 75 -> ClientRunState.QUEUED
     else -> ClientRunState.UNKNOWN
 }
@@ -89,12 +95,37 @@ internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boole
     target.bothRateLimitsOff && settledRoster(target) && target.lifecycleState == ClientRunState.STOPPED &&
         target.selectedBytes?.let { it in 0..(target.totalBytes ?: -1) } == true
 
-private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job) =
+internal val BiglyBtRpc.Job.wholeSeed: Boolean get() =
+    totalBytes != null && totalBytes > 0 && selectedBytes == totalBytes && selectedCompletedBytes == totalBytes
+
+internal val BiglyBtRpc.Job.readySeed: Boolean get() =
+    wholeSeed && hasError == false && reportedStatus == 5 && nativeState == 40
+
+/** XMWebUI numbers downloads and seeds separately. Only full selections have an unambiguous group. */
+internal fun hasSeparateBiglyQueues(jobs: List<BiglyBtRpc.Job>): Boolean {
+    if (jobs.any { it.totalBytes == null || it.totalBytes <= 0L || it.selectedBytes != it.totalBytes ||
+            it.selectedCompletedBytes == null }) return false
+    val groups = jobs.groupBy { it.wholeSeed }
+    return groups.size == 2 && groups.values.all { rows ->
+        rows.mapNotNull { it.queuePosition }.sorted() == (1..rows.size).toList()
+    }
+}
+
+internal fun BiglyBtRpc.Snapshot.permitsRunControl(target: BiglyBtRpc.Job): Boolean {
+    if (target.splitPosition != null) {
+        val running = if (target.wholeSeed) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
+        return settledRoster(target, running, split = true)
+    }
+    return permitsLifecycle(target) || (jobs.all { it.wholeSeed } && settledRoster(target, ClientRunState.SEEDING))
+}
+
+private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job,
+    running: ClientRunState = ClientRunState.DOWNLOADING, split: Boolean = false) =
     instance != null && jobs.any { it === target } && jobs.all { job ->
         job.forced == false && job.catalogIdentity?.v1 != null && job.registeredAt != null &&
-            job.queuePosition != null && job.reportedDirectory != null &&
+            (if (split) job.splitPosition else job.queuePosition) != null && job.reportedDirectory != null &&
             (job.lifecycleState == ClientRunState.STOPPED ||
-                (job === target && job.lifecycleState == ClientRunState.DOWNLOADING))
+                (job === target && (job.lifecycleState == running || running == ClientRunState.SEEDING && job.readySeed)))
     }
 
 internal fun BiglyBtRpc.Snapshot.permitsRemoval(target: BiglyBtRpc.Job) =
