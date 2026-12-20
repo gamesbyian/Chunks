@@ -176,7 +176,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (work == null) MetadataSourceSearch(observation, engine, choose = {
                 reviewPair(it.key.storedIdentity(), it)
             }, current = ::current)
-            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 8 MiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one nonempty file. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one nonempty file. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
@@ -428,7 +428,7 @@ private fun MetadataSourceSearch(
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Search up to 32 stopped Local sources for matching piece hashes. For a multi-file download, choose one incomplete file with independent piece boundaries. Public jobs only, up to 1 GiB, 8,192 pieces and 32 files with all files wanted. This search reads no payload and changes no files.")
     Text("Public BEP 38 links can put a source in the search first. A shared collection or similar torrent link alone cannot establish a piece match.")
-    Text("Enter a full hash or paste a magnet to check one source anywhere in the list. A complete seed with up to 32 wanted files and 8 MiB total can stay active for a single-file destination. Only the hashes are kept.")
+    Text("Enter a full hash or paste a magnet to check one source anywhere in the list. A complete seed can stay active for a single-file destination. An incomplete running source needs its own Stop. Only files up to 8 MiB can be read for comparison. Only the hashes are kept.")
     OutlinedTextField(value = source, onValueChange = {
         val parsed = LocalStoppedSwarmReview.sourceInput(it)
         invalid = parsed == null

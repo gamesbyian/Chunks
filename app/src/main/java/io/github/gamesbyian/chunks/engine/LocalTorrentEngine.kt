@@ -3190,7 +3190,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return row.matchesRegistration(live) && !row.stopped && !live.stopped &&
             live.state == LocalTransferState.SEEDING && live.error == null &&
             !live.automaticallyManaged && !live.waitingForSlot && !live.stopsAfterCheck &&
-            live.wantedBytes in 1L..StoppedPieceComparison.LIMIT.toLong() &&
+            live.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
             live.doneBytes == live.wantedBytes && live.progressPpm == 1_000_000 &&
             // A running seed can contribute one complete independently verifiable
             // member. Keep every sibling in the collision and hard-link survey.
@@ -8076,14 +8076,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** A Stop before the first piece can prove a zero map, never reconstruction success. */
     internal fun checkpointStoppedSwarm(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean {
         val key = reviewed.infoHash
-        if (pieces.isEmpty() || pieces.size > StoppedPieceComparison.LIMIT / 16_384 ||
+        if (pieces.isEmpty() || pieces.size > StoppedPieceComparison.SEARCH_PIECES ||
             pieces.none { it } && reviewed.doneBytes != 0L) return false
+        val owner = reviewed.verifiedV2Identity ?: TorrentIdentity(key, null)
         fun matches(): Boolean {
             val row = status(key) ?: return false
             return reviewed.matchesRegistration(row) && row.stopped && row.error == null && !row.automaticallyManaged &&
                 !row.waitingForSlot && row.savePath == reviewed.savePath && row.doneBytes == reviewed.doneBytes &&
                 row.wantedBytes == reviewed.wantedBytes && row.state == reviewed.state &&
-                pieces.indices.all { hasVerifiedPiece(key, it) == pieces[it] } && registrationStillStopped(reviewed)
+                swarmSearchPieces(owner, reviewed.nativeReviewToken, reviewed.savePath) == pieces &&
+                registrationStillStopped(reviewed)
         }
         val handle = synchronized(this) {
             if (!registrationCurrent(reviewed) || !matches()) return false
@@ -8097,7 +8099,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (handles[key] !== handle || !registrationCurrent(reviewed)) return false
             val saved = readStoredResume(key) ?: return false
             val info = saved.torrentInfo?.takeIf { it.isValid } ?: return false
-            val owner = reviewed.verifiedV2Identity ?: TorrentIdentity(key, null)
             val have = saved.swig().get_have_pieces()
             LocalResumeIdentity.read(info) == owner && LocalResumeIdentity.read(saved.infoHashes) == owner &&
                 File(saved.savePath) == File(reviewed.savePath) &&
