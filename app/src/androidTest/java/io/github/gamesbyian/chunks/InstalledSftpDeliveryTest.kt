@@ -310,6 +310,16 @@ class InstalledSftpDeliveryTest {
             assertEquals(2, LocalSftpDelivery.sync(context, afterStop, password, true, {}) { true })
             assertEquals(2, LocalSftpDelivery.sync(context, plan(), password, true, {}) { true })
             val complete = plan()
+            val (batchDav, wire) = installedDav(context, false, mirror = true, batch = true)
+            fun forward(rows: List<LocalSftpDelivery.Member> = complete, allowed: Boolean = true) =
+                SftpRetrieval.relayFolder(context, rows, password, batchDav) { allowed }
+            assertThrows(IllegalArgumentException::class.java) { forward(complete.reversed()) }
+            assertThrows(IllegalArgumentException::class.java) { forward(afterStop) }
+            assertThrows(IllegalArgumentException::class.java) { forward(allowed = false) }
+            assertEquals(listOf("PROPFIND"), wire)
+            assertTrue(forward().startsWith("2 of 2"))
+            assertTrue(forward().startsWith("2 of 2"))
+            assertEquals(listOf("PROPFIND", "PUT", "GET", "PUT", "GET", "GET", "GET"), wire)
             val siblingSource = complete.single { it.review.source.name == "One.bin" }
             val sibling = SftpDelivery("sftp://127.0.0.1:42224/sibling", "fixture", pin)
             val receipt = requireNotNull(siblingSource.verified)
@@ -623,6 +633,17 @@ class InstalledSftpDeliveryTest {
             assertTrue(reverseCopy())
             assertFalse(reverseCopy())
             assertEquals(listOf("PROPFIND", "PUT", "GET", "GET"), requests)
+            assertNull(SftpRetrieval.inspect(context, refreshed, verified.copy(digest = "f".repeat(64)), password) { true })
+            assertNull(SftpRetrieval.inspect(context, refreshed, verified, password) { false })
+            val overSsh = requireNotNull(verifiedMediaSnapshot(verified, { true }) {
+                SftpRetrieval.inspect(context, refreshed, verified, password) { true }
+            })
+            assertArrayEquals(bytes, overSsh.read(0, bytes.size))
+            val overDav = requireNotNull(verifiedMediaSnapshot(davRecord, { true }) {
+                mirror.owner.retrieve(mirror, davRecord.name, davRecord.size, davRecord.digest, davRecord.etag) { true }
+            })
+            assertArrayEquals(bytes, overDav.read(0, bytes.size))
+            assertEquals(listOf("PROPFIND", "PUT", "GET", "GET", "GET"), requests)
             val reverseReview = LocalSftpDelivery.review(context, refreshed.source, reverse)
             assertEquals(davRecord.digest, LocalSftpDelivery.history(context, reverseReview).single().digest)
             assertArrayEquals(bytes, file.readBytes())

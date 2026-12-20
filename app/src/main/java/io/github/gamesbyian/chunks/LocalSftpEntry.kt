@@ -174,7 +174,9 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                             } finally { finished = true; busy = false }
                         }
                     }
-                }, back = { if (!busy) batch = null })
+                }, back = { if (!busy) batch = null }, current = {
+                    current() && !busy && !finished && batch === rows && engine() === rows.first().review.source.engine
+                })
             } else if (!finished && review == null) {
                 if (members != null && members.size > 1) OutlinedButton(enabled = !busy, onClick = {
                     if (!busy && current()) {
@@ -316,6 +318,12 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     sibling?.let { grant ->
                         SftpDialog(transfer, engine, revision, grant) { sibling = null }
                     }
+                    DeliveryMediaReview(review.source, record, "$user · $address\n$pin", WebTraffic.SFTP, ready,
+                        current = { !busy && !finished && current() && selected === review && checking === record &&
+                            engine() === review.source.engine },
+                        consume = { password.also { password = "" } }) { secret, active ->
+                        SftpRetrieval.inspect(context, review, record, secret, active)
+                    }
                     CopyToDav(review.source, "$user · $address\n$pin", record,
                         "Copy or resume SFTP file to WebDAV…", !busy, {
                             current() && selected === review && checking === record && engine() === review.source.engine
@@ -394,7 +402,7 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
 
 @Composable
 private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
-                               approve: (String, Boolean) -> Unit, back: () -> Unit) {
+                               approve: (String, Boolean) -> Unit, back: () -> Unit, current: () -> Boolean) {
     var secret by remember(rows) { mutableStateOf("") }
     var dedicated by remember(rows) { mutableStateOf(false) }
     Text(target)
@@ -419,6 +427,14 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
         OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
             if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true)
         }) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
+        val files = rows.map { it.review.source to requireNotNull(it.verified) }
+        Text("For WebDAV, sign in separately. Chunks uses this SFTP password for each missing file. Existing destination files are checked against the saved SFTP receipts.")
+        CopyToDav(files.first().first, target, files.first().second,
+            "Copy or resume ${rows.size} SFTP files to WebDAV…", !busy, { dedicated && current() },
+            canOpen = dedicated && secret.length in 1..512,
+            takePassword = { secret.also { secret = "" } }, batch = files) { context, to, password, active ->
+            SftpRetrieval.relayFolder(context, rows, password, to, active)
+        }
     }
     OutlinedButton(enabled = !busy, onClick = back) { Text("Back to individual files") }
 }

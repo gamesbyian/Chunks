@@ -12,8 +12,10 @@ if __name__ == "__main__":
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     mirror = root.with_name(root.name + "-mirror")
     mirror.mkdir(mode=0o700, exist_ok=True)
+    batch = root.with_name(root.name + "-batch")
+    batch.mkdir(mode=0o700, exist_ok=True)
     app = WsgiDAVApp({
-        "provider_mapping": {"/collection": str(root), "/mirror": str(mirror)},
+        "provider_mapping": {"/collection": str(root), "/mirror": str(mirror), "/batch": str(batch)},
         "http_authenticator": {
             "domain_controller": "wsgidav.dc.simple_dc.SimpleDomainController",
             "accept_basic": True,

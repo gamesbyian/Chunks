@@ -319,6 +319,17 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Retrieve ${record.name} to Downloads…")
                         }
+                        DeliveryMediaReview(source, record, "${destination.place.collection} · ${destination.place.principal}",
+                            WebTraffic.DELIVERY, enabled && !busy, current = {
+                                !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                    history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
+                            }) { _, active ->
+                            val receipts = LocalWebDavReceiptJournal(context)
+                            fun saved() = active() && LocalWebDavDelivery.matches(source) &&
+                                record in receipts.verified(source.scope, destination.place.scope) && active()
+                            if (!saved()) null else destination.owner.retrieve(destination, record.name, record.size,
+                                record.digest, record.etag, active)?.takeIf { saved() }
+                        }
                         WebDavPlaceCopy(source, destination, record, enabled && !busy) {
                             !busy && startCurrent() && review?.first === source && review?.second === destination &&
                                 history === records && records.drop(page * 5).take(5) == displayed &&

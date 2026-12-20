@@ -123,13 +123,22 @@ assert all(obj.is_file() and not obj.is_symlink() for obj in batch)
 assert [obj.read_bytes() for obj in batch] == [first.read_bytes(), second.read_bytes()]
 assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'local-payload').read_bytes()
 requests = (root/'dav-requests').read_text().splitlines()
+batch = sorted((root/'dav-batch').iterdir(), key=lambda path: path.stat().st_size)
+assert len(batch) == 2 and all(p.is_file() and not p.is_symlink() for p in batch)
+assert [p.read_bytes() for p in batch] == [first.read_bytes(), second.read_bytes()]
+wire = requests[-7:]
+a, b = (batch if wire[1] == f'PUT /batch/{batch[0].name} *' else batch[::-1])
+assert wire == ['PROPFIND /batch/ -', f'PUT /batch/{a.name} *', f'GET /batch/{a.name} -',
+                f'PUT /batch/{b.name} *', f'GET /batch/{b.name} -', f'GET /batch/{a.name} -', f'GET /batch/{b.name} -'], wire
+print("SFTP folder relayed to WebDAV with exact bytes and no repeated writes")
+requests = requests[:-7]
 assert requests[:4] == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
                     'PROPFIND /collection/ -', f'GET /collection/{dav.name} -'], requests
 small, large, relayed = sorted((root/'dav-mirror').iterdir(), key=lambda path: path.stat().st_size)
-assert requests[4:8] == ['PROPFIND /mirror/ -', f'PUT /mirror/{relayed.name} *', f'GET /mirror/{relayed.name} -', f'GET /mirror/{relayed.name} -'], requests
+assert requests[4:9] == ['PROPFIND /mirror/ -', f'PUT /mirror/{relayed.name} *', f'GET /mirror/{relayed.name} -', f'GET /mirror/{relayed.name} -', f'GET /mirror/{relayed.name} -'], requests
 assert relayed.is_file() and not relayed.is_symlink() and relayed.read_bytes() == dav.read_bytes()
 print('Interrupted SFTP retrieval relayed all hybrid bytes to WebDAV with a single conditional create')
-requests = requests[:4] + requests[8:]
+requests = requests[:4] + requests[9:]
 assert len(requests) == 23 and requests[14].startswith(requests[9][:-1] + "bytes="), requests
 assert 0 < int(requests[14].split("bytes=")[1].removesuffix("-")) <= 8192, requests
 requests = requests[:14] + requests[15:]
