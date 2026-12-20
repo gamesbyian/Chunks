@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +69,7 @@ internal fun FinishInOrderReview(
     var order by remember(initialOrder) { mutableStateOf(initialOrder) }
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
     var page by remember(initialOrder) { mutableStateOf(0) }
+    var moving by remember(initialOrder) { mutableStateOf<Int?>(null) }
     val pages = (order.size + REVIEW_ROWS - 1) / REVIEW_ROWS
 
     Text(when (source) {
@@ -97,8 +99,14 @@ internal fun FinishInOrderReview(
     }
     if (pages > 1) Text("Order page ${page + 1} of $pages (${order.size} files)",
         style = MaterialTheme.typography.bodySmall)
-    order.withIndex().drop(page * REVIEW_ROWS).take(REVIEW_ROWS).forEach { (position, index) ->
-        val name = byIndex[index]?.path?.substringAfterLast('/') ?: "File $index"
+    if (order != initialOrder) OutlinedButton(onClick = {
+        order = initialOrder
+        page = 0
+        moving = null
+    }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset file order") }
+    order.drop(page * REVIEW_ROWS).take(REVIEW_ROWS).forEachIndexed { offset, index ->
+        val position = page * REVIEW_ROWS + offset
+        val name = byIndex[index]?.path ?: "File $index"
         Text("${position + 1}. $name", style = MaterialTheme.typography.bodyMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
@@ -111,12 +119,33 @@ internal fun FinishInOrderReview(
             }, enabled = !busy && position < order.lastIndex,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .semantics { contentDescription = "Move $name later" }) { Text("Later") }
+            OutlinedButton(onClick = { moving = if (moving == index) null else index },
+                enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Choose position for $name" }) {
+                Text(if (moving == index) "Close" else "Move to…")
+            }
+        }
+        if (moving == index) {
+            var rank by remember(index) { mutableStateOf("") }
+            val requested = rank.toIntOrNull()?.takeIf { it in 1..order.size }
+            OutlinedTextField(value = rank, onValueChange = { value ->
+                if (value.length <= 9 && value.all { it in '0'..'9' }) rank = value
+            }, label = { Text("Position (1–${order.size})") }, singleLine = true,
+                enabled = !busy, isError = rank.isNotEmpty() && requested == null,
+                modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = {
+                val target = (requested ?: return@OutlinedButton) - 1
+                order = order.toMutableList().apply { add(target, removeAt(position)) }
+                page = target / REVIEW_ROWS
+                moving = null
+            }, enabled = !busy && requested != null && requested != position + 1,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Move in draft") }
         }
     }
     if (pages > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { page-- }, enabled = page > 0,
+        OutlinedButton(onClick = { moving = null; page-- }, enabled = page > 0,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
-        OutlinedButton(onClick = { page++ }, enabled = page < pages - 1,
+        OutlinedButton(onClick = { moving = null; page++ }, enabled = page < pages - 1,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
