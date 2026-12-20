@@ -293,7 +293,8 @@ private fun MatchLinks(m: MediaCandidate) {
 
 /** What the user chose for this transfer's look, in words ("detail poster, banner and tile crop"); null when nothing. */
 internal fun chosenImageNames(a: io.github.gamesbyian.chunks.media.TransferMediaAssignment?): String? {
-    val parts = listOfNotNull("detail poster".takeIf { a?.userPosterUrl != null }, "banner".takeIf { a?.userBannerUrl != null },
+    val parts = listOfNotNull(a?.userPosterUrl?.let { if (a.posterFocus != null) "cropped detail poster" else "detail poster" },
+        a?.userBannerUrl?.let { if (a.bannerFocus != null) "cropped banner" else "banner" },
         "tile crop".takeIf { a?.squareCrop != null })
     return when (parts.size) { 0 -> null; 1 -> parts[0]; else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last() }
 }
@@ -302,7 +303,8 @@ internal fun chosenImageNames(a: io.github.gamesbyian.chunks.media.TransferMedia
 internal fun ruleImageNames(r: io.github.gamesbyian.chunks.media.MediaAssignmentRule): String? = chosenImageNames(
     io.github.gamesbyian.chunks.media.TransferMediaAssignment(io.github.gamesbyian.chunks.media.MediaTransferKey("rule|" + r.id),
         io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER,
-        userPosterUrl = r.posterUrl, userBannerUrl = r.bannerUrl, squareCrop = r.squareCrop))
+        userPosterUrl = r.posterUrl, userBannerUrl = r.bannerUrl, squareCrop = r.squareCrop,
+        posterFocus = r.posterFocus, bannerFocus = r.bannerFocus))
 
 /** Provider-stated facts about a confirmed match, as short labelled lines (no inference from names). */
 internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
@@ -781,6 +783,7 @@ fun SavedMediaRulesList(rules: List<io.github.gamesbyian.chunks.media.MediaAssig
 @Composable
 private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Chosen poster and banner crops follow only the same eligible image.", style = MaterialTheme.typography.bodySmall)
         Text(if (season == null) "New transfers with this name can use your choice too."
             else "New transfers of this show can use your choice too, for this season or the whole show.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)

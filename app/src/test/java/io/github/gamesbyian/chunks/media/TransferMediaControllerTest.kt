@@ -816,14 +816,19 @@ class TransferMediaControllerTest {
             creatorRefs = listOf(MediaCreatorRef("tvmaze:person:73284", "Peter David"), MediaCreatorRef("tvmaze:director:99001", "Example Director"),
                 MediaCreatorRef("tmdb:composer:57", "Episode Composer")))
         c.choose(k(1), show); c.choosePoster(k(1), alt)
+        c.setDetailFocus(c.confirmedAssignments().getValue(k(1)), ArtworkRole.POSTER, TileFocus.encode(42))
         c.applyChoiceTo(k(1), listOf(k(2)))
         assertNull(e2.value.assignment!!.userPosterUrl) // not without the explicit option
         assertTrue(e2.value.match!!.creatorRefs.isEmpty()) // an episode's writers stay with that episode
         c.applyChoiceTo(k(1), listOf(k(3)), includeImages = true)
         assertEquals(alt.url, e3.value.assignment!!.userPosterUrl)
+        assertNull(e2.value.assignment!!.posterFocus)
+        assertEquals(TileFocus.encode(42), e3.value.assignment!!.posterFocus)
         c.choosePoster(k(1), s1)
+        c.setDetailFocus(c.confirmedAssignments().getValue(k(1)), ArtworkRole.POSTER, TileFocus.encode(16))
         c.applyChoiceTo(k(1), listOf(k(4)), includeImages = true)
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, s2.value.state)
+        assertNull(s2.value.assignment!!.posterFocus)
         assertNull(s2.value.assignment!!.userPosterUrl) // a season-1 poster never lands on season 2
     }
 
@@ -1561,16 +1566,19 @@ class TransferMediaControllerTest {
         val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
             "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null), artwork = listOf(wide))
         c.choose(key, film); c.chooseBanner(key, wide); c.setSquareCrop(key, 1)
+        c.setDetailFocus(c.confirmedAssignments().getValue(key), ArtworkRole.BANNER, TileFocus.encode(71))
         c.saveRuleFrom(key)
         val rule = c.rules().single()
         assertEquals(wide.url, rule.bannerUrl); assertEquals(1, rule.squareCrop)
-        assertEquals("banner and tile crop", io.github.gamesbyian.chunks.media.ui.ruleImageNames(rule))
+        assertEquals("cropped banner and tile crop", io.github.gamesbyian.chunks.media.ui.ruleImageNames(rule))
+        assertEquals(TileFocus.encode(71), rule.bannerFocus)
         // Persists exactly, and lands on a future arrival.
         val file = File(dir, "rules-roundtrip.json")
         FileMediaRuleStore(file).put(rule)
         assertEquals(rule, FileMediaRuleStore(file).all().single())
         val next = c.observe(MediaTransferKey("local|" + "9".repeat(40)), "Blade.Runner.1982.2160p.mkv")
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, next.value.state)
+        assertEquals(TileFocus.encode(71), next.value.assignment!!.bannerFocus)
         assertEquals(wide.url, next.value.assignment!!.userBannerUrl); assertEquals(1, next.value.assignment!!.squareCrop)
     }
 

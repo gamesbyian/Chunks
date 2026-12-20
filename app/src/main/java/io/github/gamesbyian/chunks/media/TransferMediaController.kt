@@ -1024,7 +1024,9 @@ class TransferMediaController(
                 val banner = bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
                 banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
                 val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied from a related transfer",
-                    userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = squareCrop, updatedAtMs = clock())
+                    userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = squareCrop, updatedAtMs = clock(),
+                    posterFocus = sourceAssignment.posterFocus?.takeIf { poster != null },
+                    bannerFocus = sourceAssignment.bannerFocus?.takeIf { banner != null })
                 beginUndo(t, prev)
                 batch.add(f to a)
             }
@@ -1066,7 +1068,9 @@ class TransferMediaController(
         val banner = rule.bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
         banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
         val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied by your rule",
-            userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = rule.squareCrop, updatedAtMs = clock())
+            userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = rule.squareCrop, updatedAtMs = clock(),
+            posterFocus = rule.posterFocus?.takeIf { poster != null },
+            bannerFocus = rule.bannerFocus?.takeIf { banner != null })
         val allowed = { authorized() && !automationStore.isExcluded(key) }
         return if (replaceIfUnchanged(key, expected, a, allowed)) a else store.get(key)
     }
@@ -1096,7 +1100,8 @@ class TransferMediaController(
             val poster = a.userPosterUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.POSTER && it.url == u } }
             val banner = a.userBannerUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.BANNER && it.url == u } }
             val id = "$family|$title|${ruleYear ?: ""}" + (season?.let { "|s$it" } ?: "")
-            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster, banner, a.squareCrop))
+            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster, banner, a.squareCrop,
+                a.posterFocus?.takeIf { poster != null }, a.bannerFocus?.takeIf { banner != null }))
         }
     }
 

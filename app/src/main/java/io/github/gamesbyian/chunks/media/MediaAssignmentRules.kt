@@ -21,7 +21,9 @@ data class MediaAssignmentRule(
     /** The user's chosen detail banner, applied only while it remains a valid banner for the target. */
     val bannerUrl: String? = null,
     /** The user's square tile crop (TileFocus), carried as chosen. */
-    val squareCrop: Int? = null
+    val squareCrop: Int? = null,
+    val posterFocus: Int? = null,
+    val bannerFocus: Int? = null
 ) {
     fun matches(r: MediaRecognition): Boolean {
         if (r.kind == MediaKind.ADULT || r.kind == MediaKind.UNKNOWN) return false
@@ -70,7 +72,8 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
                 val c = MediaCodec.candidate(j["c"]) ?: return@forEach
                 val r = MediaAssignmentRule(j["id"]!!.string!!, j["t"]!!.string!!, j["f"]!!.string!!, j["y"]?.int, c, j["at"]?.long ?: 0,
                     j["s"]?.int?.takeIf { it in 0..9999 }, j["p"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
-                    j["b"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 }, j["sc"]?.int?.takeIf(TileFocus::valid))
+                    j["b"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 }, j["sc"]?.int?.takeIf(TileFocus::valid),
+                    j["pf"]?.int?.takeIf(TileFocus::valid), j["bf"]?.int?.takeIf(TileFocus::valid))
                 rules[r.id] = r
             }
         }
@@ -82,5 +85,6 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
     private fun save() = MediaFiles.atomicWrite(file, Json.obj("v" to Json.num(1), "rules" to Json.arr(rules.values.map { r ->
         Json.obj("id" to Json.Str(r.id), "t" to Json.Str(r.normalizedTitle), "f" to Json.Str(r.family), "y" to Json.num(r.year),
             "c" to MediaCodec.candidate(r.candidate), "at" to Json.num(r.createdAtMs), "s" to Json.num(r.season),
-            "p" to Json.str(r.posterUrl), "b" to Json.str(r.bannerUrl), "sc" to Json.num(r.squareCrop)) })).encode())
+            "p" to Json.str(r.posterUrl), "b" to Json.str(r.bannerUrl), "sc" to Json.num(r.squareCrop),
+            "pf" to Json.num(r.posterFocus), "bf" to Json.num(r.bannerFocus)) })).encode())
 }
