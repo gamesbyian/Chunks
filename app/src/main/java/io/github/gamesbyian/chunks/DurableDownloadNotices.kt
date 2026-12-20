@@ -20,9 +20,11 @@ internal object DurableDownloadNotices {
     }
     data class Entry(val id: UUID, val target: String, val selection: String,
                      val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
-                     val collection: String? = null, val ratioPercent: Int? = null) {
+                     val collection: String? = null, val ratioPercent: Int? = null, val uploadedMiB: Int? = null) {
+        init { require(uploadedMiB == null || (!rule.onError && uploadedMiB > 0)) }
         init { require(ratioPercent == null || (!rule.onError && ratioPercent in 1..10000)) }
         fun reached(status: LocalTransferStatus): Boolean {
+            if (uploadedMiB != null && status.payloadUploadedBytes < uploadedMiB * 1048576L) return false
             val minimum = ratioPercent ?: return true
             val down = status.payloadDownloadedBytes
             val up = status.payloadUploadedBytes
@@ -35,7 +37,7 @@ internal object DurableDownloadNotices {
 
     val revision = MutableStateFlow(0L)
     private const val LIMIT = 32
-    private const val FORMAT = 4
+    private const val FORMAT = 5
     private val digest = Regex("[0-9a-f]{64}")
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "download-notices.bin"))
     private fun target(key: LocalCompletionWatches.Key, id: UUID) =
@@ -58,7 +60,8 @@ internal object DurableDownloadNotices {
                         0 -> null
                         1 -> input.readUTF()
                         else -> error("Unknown collection field")
-                    }, if (format < 4) null else input.readInt().takeUnless { it == 0 })
+                    }, if (format < 4) null else input.readInt().takeUnless { it == 0 },
+                    if (format < 5) null else input.readInt().takeUnless { it == 0 })
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
         }
     } catch (_: Exception) { null }
@@ -82,6 +85,7 @@ internal object DurableDownloadNotices {
                     out.writeBoolean(item.collection != null)
                     item.collection?.let(out::writeUTF)
                     out.writeInt(item.ratioPercent ?: 0)
+                    out.writeInt(item.uploadedMiB ?: 0)
                 }
                 out.flush()
                 stream.fd.sync()
@@ -105,11 +109,13 @@ internal object DurableDownloadNotices {
     }
 
     @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
-                             observation: LocalCompletionObservation, collection: String? = null, ratioPercent: Int? = null, current: () -> Boolean): Boolean {
+                             observation: LocalCompletionObservation, collection: String? = null, ratioPercent: Int? = null,
+                             uploadedMiB: Int? = null, current: () -> Boolean): Boolean {
         val rows = read(context) ?: return false
         val status = observation.status
         val key = LocalCompletionWatches.key(status)
         val selected = LocalCompletionTemplates.Selection(key, status.wantedBytes, observation.selectedFiles)
+        if (uploadedMiB != null && (uploadedMiB <= 0 || template.rule.onError)) return false
         if (ratioPercent != null && (ratioPercent !in 1..10000 || template.rule.onError)) return false
         if (rows.size >= LIMIT || template.selection == null ||
             !LocalCompletionWatches.canWatch(status) || observation.selectedFiles.isEmpty() ||
@@ -118,7 +124,7 @@ internal object DurableDownloadNotices {
             !current() || !member(context, status, collection) || !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
-            State.WAITING, System.currentTimeMillis(), collection, ratioPercent))
+            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB))
     }
 
     @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
