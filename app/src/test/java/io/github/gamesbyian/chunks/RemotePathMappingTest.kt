@@ -91,6 +91,23 @@ class RemotePathMappingTest {
         assertEquals("the middle piece spans both files", setOf("one.flac", "two.flac"), tree.opened.toSet())
     }
 
+    @Test fun fullCheckReadsEachDocumentOnceAndFindsDamageOutsideTheSample() = runBlocking {
+        val (fx, files) = fixture()
+        val device = temp.newFolder("checked")
+        write(device, "Album", files)
+        val tree = FileMappedTree(device)
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        suspend fun checkAll() = RemotePathMapper.check("/downloads", tree, row, fx.torrent, allPieces = true)
+        assertEquals(5, (checkAll() as MappingCheck.Verified).pieces)
+        assertEquals(listOf("one.flac", "two.flac"), tree.opened)
+        // Piece 2 crosses the file boundary. The sample covers only 0, 1, 3 and 4.
+        val changed = files.getValue("two.flac").clone()
+        changed[0] = (changed[0].toInt() xor 1).toByte()
+        File(device, "Album/two.flac").writeBytes(changed)
+        assertTrue(RemotePathMapper.check("/downloads", tree, row, fx.torrent) is MappingCheck.Verified)
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, (checkAll() as MappingCheck.Refused).reason)
+    }
+
     @Test fun theSameNamesWithOtherBytesAreNeverTheSameFolder() = runBlocking {
         val (fx, files) = fixture()
         val decoy = temp.newFolder("decoy")
