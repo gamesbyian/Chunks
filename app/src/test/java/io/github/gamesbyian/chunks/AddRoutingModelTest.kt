@@ -66,11 +66,20 @@ class AddRoutingModelTest {
         assertFalse(list[3].acceptsAdd)
     }
 
+    @Test fun unknownLocalPlaceAndTrackerSecretsDoNotBecomeRoutingAuthority() {
+        val local = AddRouting.candidates(null, null, false, false, emptyList(), emptyMap(), true, false).single()
+        assertFalse(local.placeKnown)
+        val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40) +
+            "&tr=https%3A%2F%2FTracker.Example%2Fsecret%3Fkey%3Dprivate&tr=https://user@wrong.example&tr=%ZZ"
+        assertEquals(listOf("tracker.example"),
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerHosts(magnet))
+    }
+
     @Test fun localIsAlwaysACandidateAndOnlyWritableProtocolClientsJoin() {
         val sessions = mapOf("t1" to ClientSessionInfo(TorrentClientKind.TRANSMISSION, "4", "/dl",
             setOf(ClientCapability.ADD_MAGNET)))
         val list = AddRouting.candidates(null, null, false, false,
-            listOf(profile("t1"), profile("ro", writable = false)), sessions, magnetSource = true, startNow = true)
+            listOf(profile("t1"), profile("ro", writable = false)), sessions, magnetSource = true, startNow = true, localPlaceKnown = true)
         assertEquals(listOf(local, "t1"), list.map { it.environmentId })
         assertTrue(list[0].live && list[0].acceptsAdd && list[0].placeKnown)
         assertTrue(list[1].live && list[1].acceptsAdd && list[1].placeKnown)
