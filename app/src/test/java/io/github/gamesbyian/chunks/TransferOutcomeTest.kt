@@ -44,6 +44,35 @@ class TransferOutcomeTest {
     private fun read(ppm: Int?, current: Boolean = true, pending: Boolean? = false, checking: Boolean? = false,
         error: Boolean = false) = OutcomeObservation(current, ppm, pending, checking, error, OutcomeEvidenceSource.LOCAL_ENGINE)
 
+    @Test fun earlierGoalIsOptInAndCarriesNoCompletionOrNextStep() {
+        val store = TransferOutcomeStore(context)
+        val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val pair = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "f".repeat(64))
+        val owner = io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes(pair, "generation")
+        val original = TransferOutcome.start(1).withGoal("Inspect subtitles", 2).markGoalDone(true, 3)
+            .observe(read(1_000_000), 4).withNextStep("Watch", read(1_000_000), 5)
+        val target = TransferOutcome.start(6)
+        store.save(local, hash, null, original)
+        assertNull(store.earlierGoal(owner))
+        store.save(local, pair.encode(), null, target)
+        val selection = requireNotNull(store.earlierGoal(owner))
+        assertFalse(store.copyEarlierGoal(selection, owner) { false })
+        assertFalse(store.copyEarlierGoal(selection, owner.copy(nativeRegistration = "other")) { true })
+        val revised = original.withGoal("Different", 7)
+        store.save(local, hash, original, revised)
+        assertFalse(store.copyEarlierGoal(selection, owner) { true })
+        store.save(local, hash, revised, original)
+        assertTrue(store.copyEarlierGoal(requireNotNull(store.earlierGoal(owner)), owner) { true })
+        val saved = requireNotNull(TransferOutcomeStore(context).read(local, pair.encode()).outcome)
+        assertEquals(original.ownGoal, saved.ownGoal)
+        assertNull(saved.ownGoalMarkedAtMillis)
+        assertNull(saved.dataVerified)
+        assertNull(saved.checkpoint)
+        assertEquals(original, store.read(local, hash).outcome)
+        assertNull(store.earlierGoal(owner))
+        assertFalse(store.copyEarlierGoal(selection, owner) { true })
+    }
+
     @Test fun onlyACurrentSettledCompleteReadVerifiesData() {
         assertTrue(read(1_000_000).verifiesData)
         assertFalse("last known is not current", read(1_000_000, current = false).verifiesData)
