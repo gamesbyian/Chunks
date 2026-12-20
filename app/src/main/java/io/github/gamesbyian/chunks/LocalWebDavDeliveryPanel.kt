@@ -66,7 +66,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     val scope = rememberCoroutineScope()
     var address by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var password by remember(address, username) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<Pair<LocalWebDavDelivery.Source, WebDavDelivery.ReviewedPlace>?>(null) }
     var choices by remember {
@@ -207,9 +207,9 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 }
             } else if (review == null) {
                 Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file up to 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
-                OutlinedTextField(address, { address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
+                OutlinedTextField(address, { password = ""; address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(username, { username = it.take(128); status = null }, enabled = !busy, singleLine = true,
+                OutlinedTextField(username, { password = ""; username = it.take(128); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("WebDAV username") }, modifier = Modifier.fillMaxWidth())
                 SecurePasswordInput(password, { password = it.take(512); status = null }, enabled = !busy,
                     label = "WebDAV password",

@@ -65,6 +65,10 @@ internal class WebDavDelivery(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
 ) {
+    constructor(traffic: WebTraffic) : this(defaultTorrentLinkResolver(traffic), defaultTorrentLinkTransport(traffic)) {
+        require(traffic == WebTraffic.DAV_RELAY || traffic == WebTraffic.DAV_ATOM || traffic == WebTraffic.DAV_QUOTA)
+    }
+
     class ReviewedPlace internal constructor(internal val place: WebDavPlace, internal val owner: WebDavDelivery)
 
     fun inspect(place: WebDavPlace, current: () -> Boolean): ReviewedPlace {
