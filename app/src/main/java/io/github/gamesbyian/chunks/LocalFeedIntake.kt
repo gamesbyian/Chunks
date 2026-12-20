@@ -129,8 +129,8 @@ internal class LocalFeedTarget(
                                 else synchronized(engine) {
                                     // The native Add methods and Stop All inventory take this same monitor.
                                     // A queued write must recheck authority after waiting for it.
-                                    if (minimized && (engine.list().none { !it.stopped } || !eligible() ||
-                                            LocalEngineHolder.current() !== engine)) {
+                                    if ((minimized && engine.list().none { !it.stopped }) || !eligible() ||
+                                            LocalEngineHolder.current() !== engine) {
                                         LocalAddResult.Refused("Local intake stopped")
                                     } else if (document != null) {
                                         val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
