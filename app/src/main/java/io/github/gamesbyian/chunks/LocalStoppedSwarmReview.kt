@@ -32,7 +32,7 @@ internal object LocalStoppedSwarmReview {
         val complete = allowComplete && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
             row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
         if (!row.stopped && (!allowSeed || !complete || row.state != LocalTransferState.SEEDING ||
-                row.wantedBytes > StoppedPieceComparison.LIMIT)) return null
+                row.wantedBytes > StoppedPieceComparison.SEARCH_LIMIT)) return null
         if (row.identityUnresolved || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             (!complete && row.state != LocalTransferState.DOWNLOADING) || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..limit.toLong() || !File(row.savePath).isAbsolute ||
@@ -441,11 +441,14 @@ internal object LocalStoppedSwarmReview {
         if (!file.wanted || file.priority <= 0 ||
             file.sizeBytes != expected.readSize || file.sizeBytes != plan.size.toLong()) return null
         val root = File(expected.place)
-        if (LocalFileDiskCheck.check(root, listOf(file)).count(LocalFileDiskCheck.Status.PRESENT) != 1) return null
+        val disk = LocalFileDiskCheck.check(root, listOf(file)).results.singleOrNull() ?: return null
+        if (disk.status != LocalFileDiskCheck.Status.PRESENT && disk.status != LocalFileDiskCheck.Status.PARTIAL) return null
         val stat = Os.lstat(File(root, file.path).absolutePath)
         val physical = LocalPinnedReadIdentity.from(stat)
-        if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != expected.readSize) return null
+        if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != disk.observedBytes ||
+            physical.size !in 1L..expected.readSize || physical.size < file.doneBytes) return null
         val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
+        if (plan.missingBytes(have)?.toLong() != file.sizeBytes - file.doneBytes) return null
         // A stopped complete donor must have every native piece. Conversely, a
         // complete member must not be reported as partial by the file inventory.
         val completeMap = have.all { it }
@@ -630,7 +633,7 @@ internal object LocalStoppedSwarmReview {
             fun read(sample: Sample, base: Long) = LocalPinnedPayloadRead.captureForReview(
                 sample.root, sample.backing, sample.physical, cancelled) { progress(base + it) }
             val sourceBytes = read(a, 0)
-            val targetBytes = read(b, source.readSize * 2)
+            val targetBytes = read(b, a.physical.size * 2)
             val evidence = b.plan.compare(a.plan, sourceBytes, a.have, targetBytes, b.have, cancelled) ?: return null
             if (cancelled() || !a.unchanged(sample(engine, source)) || !b.unchanged(sample(engine, target, destination = true)) ||
                 cancelled()) null else accept(Review(evidence, a, b, digest(sourceBytes), digest(targetBytes)),

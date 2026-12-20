@@ -100,7 +100,7 @@ internal object LocalStoppedReconstruction {
         fun verified(): Boolean {
             if (!current() || !sample.unchanged(original(engine, record, token, place))) return false
             val bytes = LocalPinnedPayloadRead.captureForReview(sample.root, sample.backing, sample.physical, cancelled) {}
-            return digest(bytes) == record.originalDigest && sample.plan.verifiedMap(bytes, sample.have, cancelled) &&
+            return digest(bytes) == record.originalDigest && sample.plan.verifiedOriginalMap(bytes, sample.have, cancelled) &&
                 sample.unchanged(original(engine, record, token, place)) && current()
         }
         return verified() && engine.checkpointStoppedSwarm(row, sample.have) && verified()

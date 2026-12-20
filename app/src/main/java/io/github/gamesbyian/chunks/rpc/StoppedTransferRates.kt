@@ -11,7 +11,7 @@ internal data class StoppedTransferRates(
     val counts: Map<String, Long> = emptyMap(),
     private val sequentialFlag: Boolean? = null, val bandwidthPriority: Long? = null,
     private val normalFiles: Int? = null, private val edgeFlag: Boolean? = null,
-    val transmissionVersion: String? = null
+    val settingsVersion: String? = null
 ) {
     // Deluge rebuilds piece priorities from the file list on disable. Restrict both
     // directions to complete normal-priority selections with sequential mode off.

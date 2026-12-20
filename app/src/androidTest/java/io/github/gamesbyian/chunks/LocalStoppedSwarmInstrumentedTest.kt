@@ -158,7 +158,14 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun runningHybridUsesRenamedMemberWhileSiblingIsMissing() =
         memberDonor(true, live = true, mapped = true)
 
-    private fun memberDonor(hybrid: Boolean, complete: Boolean = false, v1: Boolean = false, shared: Boolean = false, live: Boolean = false, mapped: Boolean = false) {
+    @Test fun runningLargeV1CheckpointsEveryPieceBeforeMemberRecovery() =
+        memberDonor(false, v1 = true, live = true, large = true)
+
+    @Test fun liveLargeHybridSharesOnlySelectedMember() =
+        memberDonor(true, complete = true, live = true, large = true)
+
+    private fun memberDonor(hybrid: Boolean, complete: Boolean = false, v1: Boolean = false, shared: Boolean = false, live: Boolean = false,
+                            mapped: Boolean = false, large: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "member").toFile().canonicalFile
         try {
@@ -166,7 +173,8 @@ class LocalStoppedSwarmInstrumentedTest {
             val right = File(root, "right").apply { check(mkdir()) }
             val set = File(left, "set").apply { check(mkdir()) }
             val bytes = kotlin.random.Random(344).nextBytes(65_536)
-            val unrelated = if (v1 && !shared) kotlin.random.Random(42).nextBytes(16_384) else "unrelated".toByteArray()
+            val unrelated = if (large) kotlin.random.Random(42).nextBytes(513 * 16_384)
+                else if (v1 && !shared) kotlin.random.Random(42).nextBytes(16_384) else "unrelated".toByteArray()
             val sibling = File(set, "a.bin").apply { writeBytes(unrelated) }
             val original = File(set, "b.bin").apply { writeBytes(bytes) }
             val source = if (mapped) File(set, "renamed.bin") else original
@@ -196,6 +204,10 @@ class LocalStoppedSwarmInstrumentedTest {
                     val read = engine.recheckRegistration(row)
                     assertEquals(LocalCommandOutcome.VERIFIED, read.outcome)
                     val current = requireNotNull(read.status)
+                    if (large && current.infoHash == identity.legacyLocator()) {
+                        assertNull(LocalStoppedSwarmReview.job(current))
+                        return requireNotNull(LocalStoppedSwarmReview.source(engine, identity.v2 ?: current.infoHash))
+                    }
                     if (complete && current.verifiedV2Identity == identity) {
                         assertNull(LocalStoppedSwarmReview.job(current))
                         return requireNotNull(LocalStoppedSwarmReview.source(engine, requireNotNull(identity.v2)))
@@ -234,6 +246,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     if (!complete) {
                         val offer = requireNotNull(LocalSwarmSourceStop.review(engine, running, a.key.storedIdentity()) { true })
                         assertEquals(listOf(memberPath), offer.memberPaths)
+                        if (large) assertEquals(517, offer.source.have.size)
                         assertEquals(32_768, offer.possible)
                         assertTrue(fence.beginMutation())
                         assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(
@@ -273,7 +286,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     return
                 }
                 val selected = options.single { it.member?.path == memberPath }
-                assertEquals(!mapped, options.any { it.member?.path == "set/a.bin" })
+                assertEquals(!mapped && !large, options.any { it.member?.path == "set/a.bin" })
                 if (complete && !live) {
                     assertNull(LocalStoppedSwarmReview.review(engine, b, selected, { true }, fence) {})
                     source.writeBytes(bytes.copyOf().apply { this[lastIndex]++ })
@@ -286,7 +299,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 val wrong = selected.copy(member = file.copy(index = 0))
                 assertNull(LocalStoppedSwarmReview.review(engine, wrong, b, { true }, fence) {})
                 val review = requireNotNull(LocalStoppedSwarmReview.review(engine, selected, b, { true }, fence) {})
-                assertEquals(1, review.a.plan.firstNativePiece)
+                assertEquals(if (large) 513 else 1, review.a.plan.firstNativePiece)
                 assertEquals(listOf(true, true, complete || mapped, complete || mapped), review.a.have)
                 assertTrue(review.completeTarget)
                 assertTrue(fence.beginMutation())
@@ -344,10 +357,19 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer() =
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true, fullSource = true)
 
+    @Test fun shortV2SourceStopsBeforeColdHybridRecovery() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true,
+            active = true, startPartial = true, shortDonor = true)
+
+    @Test fun shortHybridTargetRequiresFullReplacementProof() =
+        reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
+            fullSource = true, noTargetPieces = true, shortTarget = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
-                            startPartial: Boolean = false) {
+                            startPartial: Boolean = false, shortDonor: Boolean = false,
+                            shortTarget: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -370,11 +392,12 @@ class LocalStoppedSwarmInstrumentedTest {
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
             assertTrue(original.delete())
             val first = donor.copyOf().apply { if (!fullSource) fill(0, 32_768, size) }
+                .let { if (shortDonor) it.copyOf(32_845) else it }
             val last = bytes.copyOf().apply {
                 fill(0, 0, 32_768)
                 if (partial) fill(7, 32_768, 65_536)
                 if (noTargetPieces) fill(17)
-            }
+            }.let { if (shortTarget) it.copyOf(17_321) else it }
             val expectedBytes = bytes.copyOf().apply { if (partial) fill(0, 32_768, 65_536) }
             val sourcePieces = List(donor.size / 16_384) { fullSource || it < 2 }
             val a = File(root, "a/data.bin").apply { check(parentFile!!.mkdir()); writeBytes(first) }
@@ -488,8 +511,18 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
                 var inspected = 0L
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
-                assertEquals(2L * (donor.size + bytes.size), inspected)
-                val review = requireNotNull(sampled)
+                assertEquals(2L * (first.size + last.size), inspected)
+                var review = requireNotNull(sampled)
+                if (shortDonor || shortTarget) {
+                    val short = if (shortDonor) a else b
+                    val length = short.length()
+                    short.appendBytes(byteArrayOf(1))
+                    assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
+                    assertFalse(folder.exists())
+                    assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
+                    java.io.RandomAccessFile(short, "rw").use { it.setLength(length) }
+                    review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) {})
+                }
                 if (reordered) {
                     assertEquals(if (noTargetPieces) mapOf(0 to 32_768, 1 to 0) else mapOf(0 to 32_768),
                         review.evidence.shiftedOffsets)

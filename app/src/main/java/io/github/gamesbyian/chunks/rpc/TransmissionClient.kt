@@ -422,7 +422,7 @@ internal class TransmissionClient(
 
     /** Read only. The native ID corroborates the exact hash across both stopped reports. */
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
-        if (sessionVersion != TransmissionPieceStates.VERSION) return null
+        if (sessionVersion !in pieceMapVersions) return null
         return try {
             val exact = ClientHashes.requireHash(hash)
             suspend fun read() = TransmissionPieceStates.read(readFileRow(exact, TransmissionPieceStates.fields,
@@ -710,9 +710,9 @@ internal class TransmissionClient(
             bandwidthPriority = row.exactFileInteger("bandwidthPriority")?.takeIf { it in -1L..1L },
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
                 ?.let { mapOf("peers" to it) }.orEmpty(),
-            transmissionVersion = version,
+            settingsVersion = version,
             sequentialFlag = (row.opt("sequential_download") as? Boolean)?.takeIf {
-                version == NON_REMOVAL_ADMISSION_VERSION &&
+                version in sequentialVersions &&
                 (row.exactFileInteger("pieceCount") ?: 0L) > 1L &&
                     (row.exactFileInteger("leftUntilDone") ?: 0L) in 1..number("totalSize") &&
                     row.exactFileInteger("sequential_download_from_piece") == 0L
@@ -905,8 +905,12 @@ internal class TransmissionClient(
     companion object {
         const val NON_REMOVAL_ADMISSION_VERSION = "4.1.5 (004527f8d1)"
         private const val BETA_VERSION = "4.1.0-beta.2 (ac5c9e082d)"
-        val stoppedRateVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, BETA_VERSION)
-        val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", BETA_VERSION, "4.1.1 (56442e2929)")
+        private const val VERSION_405 = TransmissionPieceStates.VERSION
+        private const val VERSION_411 = "4.1.1 (56442e2929)"
+        private val sequentialVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, VERSION_411)
+        val pieceMapVersions = setOf(VERSION_405, BETA_VERSION, VERSION_411, NON_REMOVAL_ADMISSION_VERSION)
+        val stoppedRateVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, BETA_VERSION, VERSION_405, VERSION_411)
+        val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, VERSION_405, BETA_VERSION, VERSION_411)
         private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         private val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",

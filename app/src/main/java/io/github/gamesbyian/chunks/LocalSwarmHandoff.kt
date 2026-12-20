@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -39,9 +40,10 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
         ?: return refused
     if (plan.name != file.path || plan.size.toLong() != file.sizeBytes) return refused
     if (roster.status.doneBytes == 0L) {
-        val disk = io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
-        if (disk.check(java.io.File(roster.status.savePath), listOf(file)).count(
-                io.github.gamesbyian.chunks.engine.LocalFileDiskCheck.Status.PRESENT) != 1) return refused
+        val disk = LocalFileDiskCheck.check(java.io.File(roster.status.savePath), listOf(file))
+            .results.singleOrNull() ?: return refused
+        if ((disk.observedBytes ?: 0L) <= 0L ||
+            disk.status != LocalFileDiskCheck.Status.PRESENT && disk.status != LocalFileDiskCheck.Status.PARTIAL) return refused
     }
     val paused = pauseIfMatching(roster.status) {
         eligible(it) && current() && proof.current(this, it, source) && current()

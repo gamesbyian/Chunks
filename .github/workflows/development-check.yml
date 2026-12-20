@@ -99,7 +99,12 @@ jobs:
             tasks+=(:app:testDebugUnitTest)
             while IFS= read -r filter; do tasks+=(--tests "$filter"); done < "$RUNNER_TEMP/chunks-focused-tests.txt"
           fi
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon "${tasks[@]}"
+          runner=()
+          if grep -Fxq 'io.github.gamesbyian.chunks.create.GiteaReleaseInteropTest' "$RUNNER_TEMP/chunks-focused-tests.txt"; then
+            runner=(python3 tools/run_gitea_release_fixture.py)
+            tasks+=(--tests io.github.gamesbyian.chunks.create.PublicReleasePublisherTest.liveGiteaPublishReviseWithdraw --rerun)
+          fi
+          "${runner[@]}" bash tools/retry_gradle_maven_central_429.sh --no-daemon "${tasks[@]}"
           python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
           python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
       - name: Require actual execution for focused testing

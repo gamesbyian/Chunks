@@ -54,6 +54,8 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
       partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer \
       liveHybridSeedDonatesOneMemberWithoutStoppingItsSiblings livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings \
       runningHybridMemberRequiresTwoSeparateStops runningHybridUsesRenamedMemberWhileSiblingIsMissing runningAlignedV1MemberRequiresTwoSeparateStops \
+      runningLargeV1CheckpointsEveryPieceBeforeMemberRecovery liveLargeHybridSharesOnlySelectedMember \
+      shortV2SourceStopsBeforeColdHybridRecovery shortHybridTargetRequiresFullReplacementProof \
       bothPartialDownloadsStopSeparatelyAndColdHybridServesAllBytes; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#$method"
     raw="$RUNNER_TEMP/chunks-$method-status.txt"
