@@ -30,6 +30,10 @@ sealed interface RoutingCondition {
     data class Extension(val value: String) : RoutingCondition {
         init { require(value.removePrefix(".").matches(Regex("[a-zA-Z0-9]{1,16}"))) }
     }
+    data class EveryExtension(val value: String) : RoutingCondition {
+        init { require(value.removePrefix(".").matches(Regex("[a-zA-Z0-9]{1,16}"))) }
+    }
+    data class FileCount(val value: Int) : RoutingCondition { init { require(value in 1..2000) } }
     data class DisplayName(val value: String) : RoutingCondition {
         init { require(io.github.gamesbyian.chunks.model.TransferDisplayNames.validateAlias(value) == value) }
     }
@@ -139,6 +143,12 @@ object SmartRoutingEvaluator {
             when (condition) {
                 is RoutingCondition.Extension -> evidence.files?.let { files ->
                     Match(files.any { leaf(it.path).substringAfterLast('.', "").equals(condition.value.removePrefix("."), true) }, MediaConfidence.HIGH)
+                } ?: Match(null, missing = RoutingEvidenceField.FILES)
+                is RoutingCondition.EveryExtension -> evidence.files?.takeIf { it.isNotEmpty() }?.let { files ->
+                    Match(files.all { leaf(it.path).substringAfterLast('.', "").equals(condition.value.removePrefix("."), true) }, MediaConfidence.HIGH)
+                } ?: Match(null, missing = RoutingEvidenceField.FILES)
+                is RoutingCondition.FileCount -> evidence.files?.takeIf { it.isNotEmpty() }?.let { files ->
+                    Match(files.size == condition.value, MediaConfidence.HIGH)
                 } ?: Match(null, missing = RoutingEvidenceField.FILES)
                 is RoutingCondition.Folder -> evidence.files?.let { files ->
                     Match(files.any { file -> file.path.split('/', '\\').dropLast(1).any { it.equals(condition.value, true) } }, MediaConfidence.HIGH)

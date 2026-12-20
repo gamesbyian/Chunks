@@ -5,12 +5,15 @@ import io.github.gamesbyian.chunks.routing.RoutingCondition
 /** Values entered as rule settings. Observed torrent names, paths and tracker URLs are never saved. */
 internal enum class SmartRoutingConditionInput(val label: String) {
     DISPLAY_NAME("Exact Add display name"), NAME_CONTAINS("Name contains"), FILE_EXTENSION("File extension"), FOLDER("Folder name"),
-    TRACKER_HOST("Tracker hostname"), MIN_SIZE("Minimum size in bytes"), MAX_SIZE("Maximum size in bytes");
+    TRACKER_HOST("Tracker hostname"), MIN_SIZE("Minimum size in bytes"), MAX_SIZE("Maximum size in bytes"),
+    EVERY_EXTENSION("Every file has extension"), FILE_COUNT("Exact file count excluding padding (1–2000)");
 
     fun parse(input: String): RoutingCondition? {
         val value = input.trim().takeIf { it.isNotEmpty() && it.length <= 256 && it.none(Char::isISOControl) } ?: return null
         return try {
             when (this) {
+                EVERY_EXTENSION -> RoutingCondition.EveryExtension(value)
+                FILE_COUNT -> value.toIntOrNull()?.let { RoutingCondition.FileCount(it) }
                 DISPLAY_NAME -> RoutingCondition.DisplayName(value)
                 NAME_CONTAINS -> RoutingCondition.NameContains(value)
                 FILE_EXTENSION -> RoutingCondition.Extension(value)
@@ -26,6 +29,8 @@ internal enum class SmartRoutingConditionInput(val label: String) {
 
     companion object {
         fun from(condition: RoutingCondition): Pair<SmartRoutingConditionInput, String>? = when (condition) {
+            is RoutingCondition.EveryExtension -> EVERY_EXTENSION to condition.value
+            is RoutingCondition.FileCount -> FILE_COUNT to condition.value.toString()
             is RoutingCondition.DisplayName -> DISPLAY_NAME to condition.value
             is RoutingCondition.NameContains -> NAME_CONTAINS to condition.value
             is RoutingCondition.Extension -> FILE_EXTENSION to condition.value
