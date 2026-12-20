@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
 import io.github.gamesbyian.chunks.SecurePasswordInput
+import io.github.gamesbyian.chunks.WebTraffic
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +32,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
         Text("Deliver Atom snapshot to WebDAV")
     }
     if (!open) return
+    val route = remember { WebTraffic.DAV_ATOM.lease() }
     val app = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -60,12 +62,12 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
         scope.launch {
             try {
                 val job = currentCoroutineContext()
-                fun active() = job.isActive && open && authorized() && store.current(snapshot) &&
+                fun active() = job.isActive && route.current() && open && authorized() && store.current(snapshot) &&
                     lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     TransferPrivacyPolicyStore.revision == revision
                 if (plan == null) {
                     review = withContext(Dispatchers.IO) {
-                        val inspected = WebDavDelivery().inspect(requireNotNull(place), ::active)
+                        val inspected = WebDavDelivery(WebTraffic.DAV_ATOM).inspect(requireNotNull(place), ::active)
                         AtomDelivery.review(store, snapshot, selected, inspected)
                     }
                     message = if (review == null) "Reload and review the saved entries again." else null
@@ -117,7 +119,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                             TransferPrivacyPolicyStore.revision == revision
                     }
                 } else if (plan == null) {
-                    Text("Choose a folder you control. Checking sends your sign-in to this HTTPS address. Credentials stay in this dialog.")
+                    Text("Choose a folder you control. Checking sends your sign-in to this HTTPS address using the WebDAV Atom route. Credentials stay in this dialog.")
                     OutlinedTextField(address, { address = it }, enabled = !busy, singleLine = true,
                         label = { Text("HTTPS folder ending in /") })
                     OutlinedTextField(account, { account = it }, enabled = !busy, singleLine = true,

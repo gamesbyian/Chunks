@@ -50,6 +50,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     }
     if (!open) return
     val scope = rememberCoroutineScope()
+    val route = remember { WebTraffic.DAV_RELAY.lease() }
     val fence = remember { LocalMutationFence.revision.snapshot() }
     val allowed by rememberUpdatedState(enabled)
     var busy by remember { mutableStateOf(false) }
@@ -59,7 +60,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     var secret by remember { mutableStateOf("") }
     var destination by remember { mutableStateOf<WebDavDelivery.ReviewedPlace?>(null) }
     var message by remember { mutableStateOf("") }
-    fun active() = open && allowed && current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+    fun active() = open && allowed && route.current() && current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         visibility == TransferPrivacyRuntime.visibilityRevision && LocalMutationFence.revision.isCurrent(fence)
     var requirements by remember(initialRequirements) { mutableStateOf(initialRequirements) }
     val checked = destination
@@ -78,7 +79,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                 if (checked == null) {
                     val target = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        WebDavDelivery().inspect(place) { job.isActive && active() }
+                        WebDavDelivery(WebTraffic.DAV_RELAY).inspect(place) { job.isActive && active() }
                     }
                     if (active()) {
                         destination = target
@@ -112,7 +113,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                     for ((file, saved) in batch) Text("${file.memberPath} · ${saved.name} · ${saved.size} bytes\nSHA-256 ${saved.digest}")
                 } else Text("From $origin\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
                 if (checked == null) {
-                    Text("Checking sends this separate sign-in to the destination. No file is copied until you confirm.")
+                    Text("Checking sends this separate sign-in to the destination using the WebDAV remote copy destination route. No file is copied until you confirm.")
                     OutlinedTextField(address, { if (it.length <= 1400) address = it }, label = { Text("Destination HTTPS folder") },
                         singleLine = true, enabled = !busy)
                     OutlinedTextField(username, { if (it.length <= 128) username = it }, label = { Text("Destination username") },

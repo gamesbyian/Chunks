@@ -67,7 +67,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
     var kind by remember { mutableStateOf(MonitStatus.Check.Process) }
     var service by remember { mutableStateOf("") }
     val provider = if (monit) "Monit" else "WebDAV"
-    val traffic = if (monit) WebTraffic.MONIT else WebTraffic.DELIVERY
+    val traffic = if (monit) WebTraffic.MONIT else WebTraffic.DAV_QUOTA
     val route = remember(traffic) { traffic.lease() }
     var routeRead by remember(route) { mutableStateOf(false) }
     var routeSummary by remember(route) { mutableStateOf<String?>(null) }
@@ -150,7 +150,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                                     if (monitor) MonitStatus().read(endpoint, process, user, secret, check, valid)
                                     else {
                                         val place = requireNotNull(WebDavPlace.review(endpoint, user, secret))
-                                        val quota = WebDavDelivery().quota(place, valid)
+                                        val quota = WebDavDelivery(WebTraffic.DAV_QUOTA).quota(place, valid)
                                         "Provider report for ${place.collection}\nUsed: ${quota.used?.let { "$it bytes" } ?: "unknown"}" +
                                             "\nAvailable: ${quota.available?.let { "$it bytes" } ?: "unknown"}"
                                     }
