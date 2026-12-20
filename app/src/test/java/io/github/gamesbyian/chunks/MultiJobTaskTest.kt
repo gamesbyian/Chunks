@@ -15,6 +15,27 @@ class MultiJobTaskTest {
     }
     private val task = MultiJobTask("Check both copies", "Inspect files", jobs)
 
+    @Test fun pauseFreezesTrackingAcrossReopenAndArchiveUntilSeparateResume() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val store = MultiJobStore(root)
+        val step = ManualMilestone(jobs.first().key, "Inspect", true)
+        val original = task.add(step).record(step, ManualProgress.ACTIVE, 30)
+        store.save(emptyList(), listOf(original))
+        val paused = original.copy(paused = true)
+        store.save(listOf(original), listOf(paused))
+        assertEquals(paused, MultiJobStore(root).read().single())
+        assertThrows(IllegalArgumentException::class.java) { paused.unlink(paused.jobs.first()) }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(paused), listOf(original.copy(next = "Skip review")))
+        }
+        val archived = paused.copy(archived = true)
+        store.save(listOf(paused), listOf(archived))
+        assertTrue(store.read().single().paused)
+        store.save(listOf(archived), listOf(paused))
+        store.save(listOf(paused), listOf(original))
+        assertEquals(original, MultiJobStore(root).read().single())
+    }
+
     @Test fun orderingRetainsExactReceiptsAndReturnsToTheSameJobAcrossAccounts() {
         val point = TaskCheckpoint(0, 1000, TaskCheckpoint.Phase.STOPPED, 100, null)
         val firstJob = jobs.first().copy(verifiedAt = 5, requireData = true)

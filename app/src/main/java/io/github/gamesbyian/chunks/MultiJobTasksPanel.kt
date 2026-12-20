@@ -104,10 +104,11 @@ private fun TaskReadout(
     replace: (MultiJobTask?) -> Unit
 ) {
     var details by remember { mutableStateOf(false) }
-    var remove by remember { mutableStateOf(false) }
+    var remove by remember(task) { mutableStateOf(false) }
     OutlinedButton(onClick = { details = !details }) { Text(task.title) }
     Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs previously verified • " +
         if (task.marked) "Marked done by you" else task.next)
+    if (task.paused) Text("Task tracking paused")
     if (!details) return
     key(task) { TaskReceiptReview(task, store, current) }
     task.createdAt?.let { Text("Created · ${Date(it)}") }
@@ -115,7 +116,19 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled, onClick = { replace(task.copy(archived = !task.archived)) }) {
         Text(if (task.archived) "Restore task" else "Archive task without changing jobs")
     }
+    if (remove) {
+        Text("Forget this task and its receipts? Jobs and files stay where they are.")
+        OutlinedButton(enabled = enabled, onClick = { replace(null) }) { Text("Forget task only") }
+        TextButton(onClick = { remove = false }) { Text("Cancel") }
+    } else TextButton(onClick = { remove = true }) { Text("Forget task…") }
     if (task.archived) return
+    OutlinedButton({ replace(task.copy(paused = !task.paused)) }, enabled = enabled) {
+        Text(if (task.paused) "Resume task tracking" else "Pause task tracking")
+    }
+    if (task.paused) {
+        Text("Progress comparisons and edits are paused. Resuming keeps your saved position. Transfers continue independently.")
+        return
+    }
     if (proposed != null) {
         val additions = proposed.jobs.drop(task.jobs.size)
         var linking by remember(task, additions.map { it.key }) { mutableStateOf(false) }
@@ -229,11 +242,7 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }) {
         Text(if (task.marked) "Reopen task" else "Mark goal done myself")
     }
-    if (remove) {
-        Text("Forget this task and its receipts? Jobs and files stay where they are.")
-        OutlinedButton(enabled = enabled, onClick = { replace(null) }) { Text("Forget task only") }
-        TextButton(onClick = { remove = false }) { Text("Cancel") }
-    } else TextButton(onClick = { remove = true }) { Text("Forget task…") }
+
 }
 
 @Composable
