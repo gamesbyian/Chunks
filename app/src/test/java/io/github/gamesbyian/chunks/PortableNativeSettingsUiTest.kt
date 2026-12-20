@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import io.github.gamesbyian.chunks.snapshots.SnapshotSelection
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import org.junit.Assert.*
@@ -27,6 +29,30 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun sameNameSnapshotSelectionsStayExactAcrossPagesAndSearch() {
+        val rows = ('1'..'9').map { letter ->
+            SnapshotManifestV1.Item(letter.toString().repeat(40), "Pack", SnapshotManifestV1.Recovery.INVENTORY)
+        }
+        val selected = mutableStateOf(emptyMap<String, String>())
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SnapshotSelection(rows, selected.value, true) { selected.value = it }
+            }
+        } }
+        val first = rows.first().infoHashV1
+        val last = rows.last().infoHashV1
+        rule.onNodeWithText("Pack · $first").performScrollTo().performClick()
+        rule.onNodeWithText("Next").performScrollTo().performClick()
+        rule.onNodeWithText("Pack · $last").performScrollTo().performClick()
+        assertEquals(setOf(first, last), selected.value.keys)
+        rule.onNodeWithText("Find a transfer by name or v1 hash").performScrollTo().performTextReplacement("1111")
+        rule.onNodeWithText("Pack · $last").assertDoesNotExist()
+        rule.onNodeWithText("Pack · $first").performScrollTo().performClick()
+        assertEquals(setOf(last), selected.value.keys)
+        rule.onNodeWithText("Clear snapshot selection").performScrollTo().performClick()
+        assertTrue(selected.value.isEmpty())
+    }
 
     @Test fun selectedStartListsEveryChoiceAndWaitsForConfirmation() {
         var starts = 0

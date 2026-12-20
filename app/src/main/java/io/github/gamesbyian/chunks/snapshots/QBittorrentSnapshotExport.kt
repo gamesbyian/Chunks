@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * O209: a whole-client qBittorrent snapshot. Names and v1 hashes by default; original .torrent definitions only
+ * O209: a whole-client or selected qBittorrent snapshot. Names and v1 hashes by default; original .torrent definitions only
  * with separate consent, each verified against its v1 hash and name. Read-only: no client write, folder or payload.
  */
 @Composable
@@ -43,8 +43,49 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
     var busy by remember(client) { mutableStateOf(false) }
     var progress by remember(client) { mutableStateOf("") }
     var prepared by remember(client) { mutableStateOf<Prepared?>(null) }
+    var candidates by remember(client) { mutableStateOf<List<SnapshotManifestV1.Item>?>(null) }
+    var chosen by remember(client) { mutableStateOf<Map<String, String>>(emptyMap()) }
     val stale = "The qBittorrent connection changed. Open Client settings again before preparing a snapshot."
     Text("Transfer snapshot for $label: names and v1 hashes from a fresh qBittorrent read. Folders, settings and payloads are not included. Hybrid and v2 jobs are left out.")
+    val list = candidates
+    if (list == null) {
+        OutlinedButton(enabled = !busy, onClick = {
+            if (busy || !current()) return@OutlinedButton
+            busy = true
+            candidates = emptyList()
+            originals = false
+            progress = "Reading available transfers…"
+            scope.launch {
+                try {
+                    val items = withContext(Dispatchers.IO) {
+                        SnapshotInventoryCaptureV1.qBittorrent(client.torrents(), Instant.now()).manifest.items
+                    }
+                    if (!current()) progress = stale
+                    else {
+                        candidates = items
+                        progress = if (items.isEmpty()) "No eligible v1 transfers." else ""
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    progress = "Could not read a consistent list of up to ${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS} transfers."
+                } finally { busy = false }
+            }
+        }) { Text("Choose transfers for snapshot") }
+    } else {
+        if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy) {
+            if (!busy) {
+                chosen = it
+                originals = false
+            }
+        }
+        OutlinedButton(enabled = !busy, onClick = {
+            candidates = null
+            chosen = emptyMap()
+            originals = false
+            progress = ""
+        }) { Text("Return to whole-client snapshot") }
+    }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(originals, enabled = !busy, role = Role.Checkbox) {
         originals = it
         prepared = null
@@ -54,14 +95,18 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
     }
     OutlinedButton(onClick = {
         if (busy || !current()) return@OutlinedButton
+        val subset = if (candidates == null) null else chosen
+        if (subset != null && subset.isEmpty()) return@OutlinedButton
         val withOriginals = originals
+        fun stillChosen() = current() && originals == withOriginals &&
+            candidates === list && (subset == null || chosen == subset)
         busy = true
         prepared = null
         progress = "Reading qBittorrent transfers…"
         scope.launch {
             try {
                 val rows = withContext(Dispatchers.IO) { client.torrents() }
-                if (!current()) {
+                if (!stillChosen()) {
                     progress = stale
                     return@launch
                 }
@@ -70,20 +115,25 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                         "${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS}. Larger client snapshots are not available yet."
                     return@launch
                 }
-                val capture = SnapshotInventoryCaptureV1.qBittorrent(rows, Instant.now())
+                val fresh = SnapshotInventoryCaptureV1.qBittorrent(rows, Instant.now())
+                val capture = if (subset == null) fresh else SnapshotInventoryCaptureV1.selectedQBittorrent(fresh, subset)
+                if (capture == null) {
+                    progress = "A selected transfer changed or disappeared. Read the list and choose transfers again."
+                    return@launch
+                }
                 val result = if (!withOriginals) null else SnapshotRemoteMetainfoCaptureV1.collect(capture,
                     readOriginal = { v1 -> withContext(Dispatchers.IO) { client.metainfo(v1) } },
-                    stillCurrent = { current() && originals == withOriginals },
+                    stillCurrent = ::stillChosen,
                     onProgress = { done, total -> progress = "Checking definitions $done of $total…" })
                 val bytes = result?.archive ?: withContext(Dispatchers.Default) { capture.toArchive() }
                 val verified = withContext(Dispatchers.Default) { SnapshotManifestV1.decode(bytes) }
                 check(verified.manifest.source == SnapshotManifestV1.Source.QBITTORRENT)
-                if (!current()) {
+                if (!stillChosen()) {
                     progress = stale
                     return@launch
                 }
-                prepared = Prepared(bytes, capture.sourceCount, capture.inventoriedCount, capture.omitted.size,
-                    result?.recovered ?: 0, (result?.unavailable ?: 0) + (result?.sizeLimited ?: 0), withOriginals)
+                prepared = Prepared(bytes, capture.sourceCount, capture.inventoriedCount, capture.sourceCount - capture.inventoriedCount,
+                    result?.recovered ?: 0, (result?.unavailable ?: 0) + (result?.sizeLimited ?: 0), withOriginals, subset)
                 progress = ""
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -94,8 +144,12 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                 busy = false
             }
         }
-    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (busy) "Preparing snapshot…" else "Prepare qBittorrent snapshot")
+    }, enabled = !busy && (list == null || chosen.isNotEmpty()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(when {
+            busy -> "Preparing snapshot…"
+            list != null -> "Prepare snapshot of ${chosen.size} selected transfers"
+            else -> "Prepare qBittorrent snapshot"
+        })
     }
     if (progress.isNotEmpty()) Text(progress, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val ready = prepared ?: return
@@ -104,6 +158,10 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Observed ${ready.observed} · recorded ${ready.recorded} · left out ${ready.omitted} · ${ready.bytes.size} bytes")
+                ready.selected?.let { selected ->
+                    Text("Selected transfers")
+                    selected.forEach { (hash, name) -> Text("$name · $hash") }
+                }
                 if (ready.withOriginals)
                     Text("Verified original definitions: ${ready.recovered}. Inventory only: ${ready.recorded - ready.recovered}" +
                         " (including ${ready.unavailable} renamed, unavailable or too large).")
@@ -138,4 +196,34 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
 }
 
 private class Prepared(val bytes: ByteArray, val observed: Int, val recorded: Int, val omitted: Int, val recovered: Int,
-                       val unavailable: Int, val withOriginals: Boolean)
+                       val unavailable: Int, val withOriginals: Boolean, val selected: Map<String, String>?)
+
+@Composable
+internal fun SnapshotSelection(items: List<SnapshotManifestV1.Item>, chosen: Map<String, String>,
+    enabled: Boolean, change: (Map<String, String>) -> Unit
+) {
+    var query by remember(items) { mutableStateOf("") }
+    val matches = remember(items, query) {
+        items.filter { it.originalName.contains(query.trim(), true) || it.infoHashV1.contains(query.trim(), true) }
+    }
+    var page by remember(items, query) { mutableIntStateOf(0) }
+    androidx.compose.material3.OutlinedTextField(query, { query = it.take(256) }, enabled = enabled,
+        label = { Text("Find a transfer by name or v1 hash") }, singleLine = true)
+    Text("${chosen.size} selected across all pages · ${matches.size} matching. Only selected transfers enter the snapshot.")
+    val shown = matches.drop(page * 8).take(8)
+    for (item in shown) key(item.infoHashV1) {
+        val hash = item.infoHashV1
+        val checked = hash in chosen
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Checkbox) {
+            change(if (it) chosen + (hash to item.originalName) else chosen - hash)
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked, onCheckedChange = null)
+            Text("${item.originalName} · $hash")
+        }
+    }
+    if (matches.size > 8) Row {
+        TextButton(onClick = { page-- }, enabled = enabled && page > 0) { Text("Previous") }
+        TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size) { Text("Next") }
+    }
+    if (chosen.isNotEmpty()) TextButton(onClick = { change(emptyMap()) }, enabled = enabled) { Text("Clear snapshot selection") }
+}
