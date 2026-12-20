@@ -98,7 +98,19 @@ internal class LocalLibraryCopySource(
                         ?: return null
                     else return null
             }
-            return LocalLibraryCopySource(root, selected, proof, wanted.size == scanned.size)
+            // files() is a display-oriented read and may default a missing priority to wanted.
+            // Plex pairing needs every sibling accounted for, even ones omitted in the dialog.
+            val complete = downloads && wanted.size == scanned.size && scanned.size in 2..8 &&
+                engine.readFilePriorities(transfer.infoHash, 8)?.let { exact ->
+                    exact.size == scanned.size && exact.indices.all { index ->
+                        val row = exact[index]
+                        val registration = row.registration
+                        registration != null && registration.token == transfer.nativeReviewToken &&
+                            registration.place == transfer.savePath && row.wanted && row.priority in 1..7 &&
+                            row == scanned[index].copy(doneBytes = 0L)
+                    }
+                } == true && engine.registrationCurrent(transfer)
+            return LocalLibraryCopySource(root, selected, proof, complete)
         }
     }
 }
