@@ -51,6 +51,7 @@ internal fun MultiJobTasksPanel(
         }
     }
     Text("Keep a private goal on this device. Select up to 500 jobs below. Opening a job takes you to Details for review.")
+    Text("Saving or linking jobs records when each client listed them and any verified data reported. A listing alone cannot confirm downloaded files.")
     val jobs = if (selected.isEmpty()) emptyList() else visible.mapNotNull { item ->
         val k = item.privateRecordKey?.takeIf { it in selected } ?: return@mapNotNull null
         val job = TaskJob(k, owners[k.environment] ?: return@mapNotNull null)
@@ -106,7 +107,7 @@ private fun TaskReadout(
     var details by remember { mutableStateOf(false) }
     var remove by remember(task) { mutableStateOf(false) }
     OutlinedButton(onClick = { details = !details }) { Text(task.title) }
-    Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs previously verified • " +
+    Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs with data receipts • " +
         if (task.marked) "Marked done by you" else task.next)
     if (task.paused) Text("Task tracking paused")
     if (!details) return
@@ -166,8 +167,8 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
         onClick = { replace(task.copy(next = next, marked = false)) }) { Text("Update next step and reopen") }
     Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
-    if (!task.ready) Text("Record required data receipts and finish required manual steps before marking the goal done.")
-    Text("Changing a data requirement reopens the goal. A saved receipt counts even if the job later changes.")
+    if (!task.ready) Text("Record required listing and data receipts and finish required manual steps before marking the goal done.")
+    Text("Changing a listing or data requirement reopens the goal. A saved receipt counts even if the job later changes.")
     val remaining = remember(task) { task.remainingIndices() }
     var outstanding by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf((task.decisionIndex ?: task.checkpoint?.job ?: 0) / 10) }
@@ -218,12 +219,16 @@ private fun TaskReadout(
                 }
                 if (unlinking) {
                     Text("${labels[job.key.environment].orEmpty()} · ${job.key.storedIdentity()}")
-                    Text("Forget job ${index + 1} and its saved receipt, milestones, decision, history and position in this task? " +
+                    Text("Forget job ${index + 1} and its saved receipts, milestones, decision, history and position in this task? " +
                         "The transfer, files, task text and other jobs stay unchanged. The goal will reopen. This account must still be unlocked to see the task.")
                     OutlinedButton({ replace(task.unlink(job)) }, enabled = enabled) { Text("Unlink only from this task") }
                 }
             }
         }
+        FilterChip(job.requireListing, { replace(task.listingRequirement(job, !job.requireListing)) },
+            { Text("Require a saved listing for job ${index + 1}") }, enabled = enabled)
+        job.listedAt?.let { Text("Client listed this job on ${Date(it)}. Its files and current presence are separate checks.") }
+            ?: Text("No listing receipt recorded.")
         FilterChip(job.requireData, { replace(task.dataRequirement(job, !job.requireData)) },
             { Text("Require a saved data receipt for job ${index + 1}") }, enabled = enabled)
         job.verifiedAt?.let { Text("Engine reported data verified on ${Date(it)}") }
@@ -246,7 +251,7 @@ private fun TaskReadout(
     }
     val updated = task.jobs.map { it.refresh(sources) }
     OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }) {
-        Text("Record newly verified jobs across all pages")
+        Text("Record new listings and data receipts across all pages")
     }
     OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }) {
         Text(if (task.marked) "Reopen task" else "Mark goal done myself")
