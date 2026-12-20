@@ -2044,7 +2044,7 @@ internal fun CombinedTransfersScreen(
                 update(query.copy(rowPresentation = presentation))
             }
             CombinedNamedViewControls(query, scopeAvailable = ::namedViewAvailable, onUse = ::update)
-            PortableTransferDisplayControls(query, onApply = ::update)
+            PortableTransferDisplayControls(query, labels, ::namedViewAvailable, onApply = ::update)
             TransferShortcutControls(
                 resolve = { key ->
                     if (key.environment !in aliasScopes ||
