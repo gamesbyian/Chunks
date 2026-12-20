@@ -172,6 +172,12 @@
       >Save verified bytes as .bin</a
     >
     <a hidden id="saveDefinition" download="chunks-received.torrent">Save matching .torrent for offline verification</a>
+    <section id="receiptPanel" hidden>
+      <h2>Browser connection receipt</h2>
+      <p>Keep this on your device or compare it through a trusted channel. It contains torrent and file hashes,
+        verified byte counts and the check time. It does not identify the sender or prove another person received a file.</p>
+      <a id="saveReceipt" download="chunks-connection.json">Save connection receipt</a>
+    </section>
     <button id="stop" hidden>Stop and clear</button>
     <footer>
       Powered by <a href="webtorrent.LICENSE.txt">WebTorrent</a>,
