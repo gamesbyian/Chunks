@@ -55,6 +55,25 @@ class SlowDownloadDiagnosisTest {
     private fun run(vararg details: io.github.gamesbyian.chunks.model.UnifiedTransferDetail) =
         SlowDownloadDiagnosis.diagnose(details.last(), details.mapNotNull { SlowDownloadDiagnosis.sample(it) })
 
+    @Test fun receivedPayloadCanGrowBeforeCompletionButCannotCrossRegistrationsOrResets() {
+        val local = UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, key.infoHash)
+        fun read(at: Long, token: String, down: Long?) = UnifiedTransferDetails.resolve(local, listOf(
+            EnvironmentTransferSnapshot(local.environment, EnvironmentAvailability.LIVE, true, at, listOf(
+                requireNotNull(detail(at).observation).copy(key = local, localRegistration = token,
+                    localPayloadTraffic = down?.let { io.github.gamesbyian.chunks.model.LocalPayloadTraffic(token, it, 0) })
+            ))), null, at + 10)
+        val first = requireNotNull(SlowDownloadDiagnosis.sample(read(1000, "one", 100)))
+        fun result(down: Long?) = read(12000, "one", down).let { last ->
+            SlowDownloadDiagnosis.diagnose(last, listOf(first, requireNotNull(SlowDownloadDiagnosis.sample(last))),
+                SlowDownloadDiagnosis.FreeSpace.NotReported).single { it.stage == Stage.RECEIVED }
+        }
+        assertTrue(result(123).text.contains("23 payload bytes"))
+        assertEquals(Evidence.UNKNOWN, result(12).evidence)
+        assertEquals(Evidence.UNKNOWN, result(null).evidence)
+        val replacement = requireNotNull(SlowDownloadDiagnosis.sample(read(12000, "new", 200)))
+        assertEquals(listOf(replacement), SlowDownloadDiagnosis.watch(listOf(first), replacement))
+    }
+
     @Test fun noPeersAndNoSeedsIsAnInferredCauseWithTestedFacts() {
         val findings = run(detail(0, swarm = facts(0, 0, trackerSeeds = 0, known = 0)),
             detail(12_000, swarm = facts(0, 0, trackerSeeds = 0, known = 0)))

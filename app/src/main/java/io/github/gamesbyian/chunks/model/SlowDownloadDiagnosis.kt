@@ -27,6 +27,7 @@ object SlowDownloadDiagnosis {
         PEERS("Connected peers"),
         TRACKERS("Trackers"),
         AVAILABILITY("Piece availability"),
+        RECEIVED("Received payload"),
         BYTES("Completed bytes"),
         STORAGE("Free space")
     }
@@ -48,7 +49,8 @@ object SlowDownloadDiagnosis {
     /** One watched read: when the client observed it, and its completed bytes and reported rate. */
     data class Sample(
         val atEpochMillis: Long, val completedBytes: Long?, val downloadBytesPerSecond: Long?,
-        val estimated: Boolean = false, val sizeBytes: Long? = null, val addedAt: Long? = null
+        val estimated: Boolean = false, val sizeBytes: Long? = null, val addedAt: Long? = null,
+        val registration: String? = null, val received: Long? = null, val place: String? = null
     )
 
     /** Prefer the client's byte counter; some observation sources report only progress and size. */
@@ -70,7 +72,12 @@ object SlowDownloadDiagnosis {
         val done = completedBytes(observation)
         return Sample(at, done, observation.downloadBytesPerSecond,
             estimated = done != null && observation.completedPayloadBytes == null,
-            sizeBytes = observation.sizeBytes, addedAt = observation.addedAtEpochMillis)
+            sizeBytes = observation.sizeBytes, addedAt = observation.addedAtEpochMillis,
+            registration = observation.localRegistration, place = observation.reportedSaveFolder,
+            received = observation.localPayloadTraffic?.takeIf {
+                !observation.localIdentityUnresolved && it.nativeGeneration.isNotBlank() &&
+                    it.nativeGeneration == observation.localRegistration && it.downloaded >= 0
+            }?.downloaded)
     }
 
     /** A long gap cannot supply evidence for the missing part of the window. */
@@ -85,7 +92,8 @@ object SlowDownloadDiagnosis {
         }
     }
 
-    private fun Sample.samePayload(other: Sample) = sizeBytes == other.sizeBytes && addedAt == other.addedAt
+    private fun Sample.samePayload(other: Sample) = sizeBytes == other.sizeBytes && addedAt == other.addedAt &&
+        registration == other.registration && place == other.place
 
     fun watchDetail(samples: List<Sample>, detail: UnifiedTransferDetail): List<Sample> {
         val continuity = detail.readContinuity
@@ -228,6 +236,21 @@ object SlowDownloadDiagnosis {
         // Stage: completed-byte growth across the watched reads.
         val counts = samples.mapNotNull { it.completedBytes }
         val span = (samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000
+        if (observation.key.environment == EnvironmentSnapshots.LOCAL) {
+            val received = samples.mapNotNull { it.received }
+            findings += when {
+                received.size < MIN_READS || received.size != samples.size ||
+                    samples.any { it.registration == null || it.registration != observation.localRegistration ||
+                        !samples.first().samePayload(it) } ->
+                    Finding(Stage.RECEIVED, Evidence.UNKNOWN, "No continuous payload counter for this registration.")
+                received.zipWithNext().any { (before, after) -> after < before } ->
+                    Finding(Stage.RECEIVED, Evidence.UNKNOWN, "The payload counter reset during this check.")
+                received.last() > received.first() ->
+                    Finding(Stage.RECEIVED, Evidence.TESTED,
+                        "Received ${received.last() - received.first()} payload bytes in ${span}s. A piece can still be incomplete.")
+                else -> Finding(Stage.RECEIVED, Evidence.TESTED, "No new payload bytes in ${span}s.")
+            }
+        }
         findings += when {
             counts.size < 2 || counts.size != samples.size -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "Completed bytes are not reported, so growth could not be measured.")
