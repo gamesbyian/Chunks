@@ -528,7 +528,7 @@ private fun MetadataSourceSearch(
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
         matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read the selected source file to check."
-        else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both selected files at most 8 MiB."
+        else -> "Possible matches at the time of this check. No pieces have been copied. To recover one file of a stopped group, every sibling must be complete and the selected files must cover every missing piece."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     matches?.firstOrNull()?.let { Text(sourceCoverage(it.coverage, false)) }
     if (observation.started == true && matches?.any { it.bytes > 0 } == true) {
@@ -607,6 +607,13 @@ private fun SourceByteChecks(
         verified.values.all { it.additional > 0 } &&
         LocalStoppedSwarmReview.distinctFiles(verified.keys) &&
         verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT
+    if (target != null && observation.started == false && report != null && selected == null &&
+        verified.isNotEmpty() && verified.values.all { it.additional > 0 && it.coverage.matched == it.coverage.missing } &&
+        target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT.toLong()) {
+        key(verified, target) {
+            StoppedMemberRecoveryPanel(engine, observation, target, verified.keys.toList(), current)
+        }
+    }
     val fullGroup = usefulGroup && verified.values.all { it.coverage.matched == it.coverage.missing }
     if (stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
         val checked = verified.values.toList()
@@ -710,4 +717,53 @@ private fun RunningSourceStop(engine: io.github.gamesbyian.chunks.engine.LocalTo
             LocalSwarmSourceStop.stop(engine, observation, review) { allowed() }.message
         }) offer = null
     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop source for byte check") }
+}
+
+@Composable
+private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    row: UnifiedTransferObservation, member: LocalTransferFile, sources: List<LocalStoppedSwarmReview.Job>,
+    current: () -> Boolean) {
+    val token = row.localRegistration ?: return
+    val receipt = mergeReceipt(row.key, token)
+    val scope = rememberCoroutineScope()
+    val allowed by rememberUpdatedState(current)
+    val touch = Modifier.heightIn(min = 48.dp)
+    var review by remember { mutableStateOf<LocalMemberRecovery.Plan?>(null) }
+    var task by remember { mutableStateOf<Job?>(null) }
+    var message by remember { mutableStateOf("") }
+    val ready = task == null && LocalDetailsRuns.running[receipt] != true
+    Text("Check ${member.path} for complete recovery in its private download folder. The original must still exist.")
+    OutlinedButton({
+        if (allowed() && ready) {
+            review = null
+            message = "Checking selected sources and destination…"
+            task = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val operation = currentCoroutineContext()
+                        try { LocalMemberRecovery.check(engine, row, member, sources) { operation.isActive && allowed() } }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { null }
+                    }
+                    if (allowed()) review = result
+                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh." else ""
+                } finally { task = null }
+            }
+            task?.start()
+        }
+    }, touch, enabled = ready) { Text("Check complete file recovery") }
+    if (task != null) OutlinedButton({ task?.cancel(); message = "Check cancelled." }, touch) { Text("Cancel recovery check") }
+    if (message.isNotEmpty()) Text(message)
+    val approved = review ?: return
+    Text("Recover ${approved.review.evidence.compatible} missing bytes for ${row.key.storedIdentity()}.")
+    for (source in sources) Text("From ${source.key.storedIdentity()} · ${source.member?.path ?: source.name} in ${source.place}")
+    Text("Create an independent ${member.sizeBytes}-byte copy at ${approved.copy}. Keep the original, use the new file for this transfer and recheck the entire stopped transfer. An interrupted copy may remain in this folder.")
+    OutlinedButton({
+        if (ready && allowed() && review === approved) {
+            review = null
+            LocalDetailsRuns.run(row.key.infoHash, receipt) {
+                LocalMemberRecovery.run(engine, approved) { !allowed() }.message
+            }
+        }
+    }, touch, enabled = ready) { Text("Create copy and reattach this file") }
 }

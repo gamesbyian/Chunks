@@ -118,6 +118,14 @@ internal object LocalStoppedSwarmReview {
         return members.keys.toList().takeIf { it.isNotEmpty() && current() && engine.registrationCurrent(row) }
     }
 
+    fun memberTarget(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
+                     file: LocalTransferFile): Job? {
+        val row = engine.status(expected.key.identity.legacyLocator()) ?: return null
+        if (!row.stopped || !file.belongsTo(expected) || !expected.matchesLocalLifecycle(row) ||
+            engine.fileRenamePlaceProblem(row.savePath) != null) return null
+        return candidate(row, false, StoppedPieceComparison.SEARCH_LIMIT)?.copy(member = file)
+    }
+
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
                           member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null, includeUnmatched: Boolean = false,
@@ -468,7 +476,15 @@ internal object LocalStoppedSwarmReview {
         } else {
             if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != expected.size)
                 return null
-            memberPlans(engine, definition, expected, inventory.files)?.get(member)
+            if (destination) {
+                // Only an independently bounded, incomplete member with a fully
+                // verified sibling roster may enter the separate layout commit.
+                if (inventory.files.any { it != member && it.doneBytes != it.sizeBytes } ||
+                    engine.declaredRelinkRoster(member.registration ?: return null, inventory.files) != inventory.files)
+                    return null
+                StoppedPieceComparison.donors(definition, key.identity, inventory.files,
+                    metadataOnly = true, destination = true)?.get(member)
+            } else memberPlans(engine, definition, expected, inventory.files)?.get(member)
         } ?: return null
         // Only the donor may use a confirmed mapping. Staged destinations retain their declared path.
         if (member == null && file.path != plan.name &&
@@ -718,7 +734,7 @@ internal object LocalStoppedSwarmReview {
         progress: (Long) -> Unit, accept: (Review, List<ByteArray>, ByteArray) -> T?
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        if (target.complete || target.member != null || sources.size !in 1..MAX_BYTE_CHECKS ||
+        if (target.complete || target.readSize !in 1L..StoppedPieceComparison.LIMIT.toLong() || sources.size !in 1..MAX_BYTE_CHECKS ||
             !distinctFiles(sources) || sources.any { it.key == target.key } ||
             sources.sumOf { it.readSize } > StoppedPieceComparison.LIMIT || cancelled()) return null
         return try {
