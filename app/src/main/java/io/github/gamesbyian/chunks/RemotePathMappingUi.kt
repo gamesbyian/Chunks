@@ -338,10 +338,11 @@ internal fun RemoteFilesOnThisDevice(
             val canReview = binding != null && copyOwner != null
             if (binding != null && selected != null && copyOwner != null && selected in found) {
                 val (rule, directory) = binding
-                MappedMediaReview(selected, copyOwner, { reviewing = null }) { allowed ->
-                    RemotePathMapper.inspectionSnapshot(rule, directory, treeFactory(context, rule.treeUri), selected) {
-                        allowed() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-                    }
+                MappedMediaReview(selected, copyOwner, { reviewing = null }) { ranges, allowed ->
+                    fun access() = allowed() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                    val tree = treeFactory(context, rule.treeUri)
+                    if (ranges) RemotePathMapper.inspectionRanges(rule, directory, tree, selected, ::access)
+                    else RemotePathMapper.inspectionSnapshot(rule, directory, tree, selected, ::access)
                 }
             }
             val openScope = rememberCoroutineScope()
