@@ -325,8 +325,8 @@ internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
     names("tmdb:composer:").takeIf { it.isNotEmpty() }?.let {
         add((if (episodeOnly) "Episode score by " else "Original score by ") + it.take(3).joinToString(", "))
     }
-    names("wikidata:composer:", "wikidata:tmdb-composer:").takeIf { it.isNotEmpty() }?.let { add("Composed by " + it.take(3).joinToString(", ")) }
-    names("wikidata:performer:").takeIf { it.isNotEmpty() }?.let { add("Performed by: " + it.take(4).joinToString(", ")) }
+    names("wikidata:score-credit:", "wikidata:composer:", "wikidata:tmdb-composer:").takeIf { it.isNotEmpty() }?.let { add("Composed by " + it.take(3).joinToString(", ")) }
+    names("wikidata:performance-credit:", "wikidata:performer:").takeIf { it.isNotEmpty() }?.let { add("Performed by: " + it.take(4).joinToString(", ")) }
     names("tmdb:cast:", "tvmaze:cast:", "wikidata:cast:").takeIf { it.isNotEmpty() }?.let { add("Starring: " + it.take(4).joinToString(", ")) }
     m.genres.takeIf { it.isNotEmpty() }?.let { add("Genres: " + it.take(4).joinToString(", ")) }
 }

@@ -573,7 +573,7 @@ class MediaEnrichmentServiceTest {
         val performance = lookupCredits(claims.replace(""""P161":""",
             """"P175":[${item("Q171905")},${item("Q229")},${item("Q300")}],"P161":"""))
         assertEquals(listOf("wikidata:performer:$artist"), performance.creatorRefs.map { it.id }.filter { it.startsWith("wikidata:performer:") })
-        assertTrue("Performed by: Jamie Foxx" in io.github.gamesbyian.chunks.media.ui.matchFactLines(performance))
+        assertTrue("Performed by: Jamie Foxx, Kerry Washington, James L. White" in io.github.gamesbyian.chunks.media.ui.matchFactLines(performance))
         val album = MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", second), MediaKind.MUSIC_ALBUM, "Album", 2005,
             attribution = MediaAttribution("MusicBrainz", "CC0", null), creatorRefs = listOf(MediaCreatorRef("musicbrainz:artist:$artist", "Jamie Foxx")))
         val crossMedia = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
@@ -586,7 +586,7 @@ class MediaEnrichmentServiceTest {
             """"P86":[${item("Q171905")},${item("Q229")},${item("Q300")}],"P161":"""))
         assertEquals(listOf("wikidata:composer:$artist"), score.creatorRefs.map { it.id }.filter { it.startsWith("wikidata:composer:") })
         assertTrue(score.creatorRefs.none { it.id.startsWith("wikidata:performer:") })
-        assertTrue("Composed by Jamie Foxx" in io.github.gamesbyian.chunks.media.ui.matchFactLines(score))
+        assertTrue("Composed by Jamie Foxx, Kerry Washington, James L. White" in io.github.gamesbyian.chunks.media.ui.matchFactLines(score))
         fun related(other: MediaCandidate): List<String> {
             val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
                 key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, score),
@@ -603,6 +603,14 @@ class MediaEnrichmentServiceTest {
         val game = score.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q999"), kind = MediaKind.GAME,
             crossReferences = emptyList(), creatorRefs = score.creatorRefs.filter { it.id.startsWith("wikidata:composer:") })
         assertEquals(List(2) { "Same composer · Jamie Foxx" }, related(game))
+
+        val localCredit = score.creatorRefs.single { it.id == "wikidata:score-credit:Q229" }
+        assertEquals(List(2) { "Same composer · Kerry Washington" }, related(game.copy(creatorRefs = listOf(localCredit))))
+        assertTrue(related(game.copy(creatorRefs = listOf(localCredit.copy(id = "wikidata:score-credit:Q123")))).isEmpty())
+        val liveCredit = performance.creatorRefs.single { it.id == "wikidata:performance-credit:Q229" }
+        assertEquals(List(2) { "Composer and artist · Kerry Washington" },
+            related(game.copy(kind = MediaKind.MOVIE, creatorRefs = listOf(liveCredit))))
+        assertTrue(related(soundtrack.copy(creatorRefs = listOf(localCredit))).isEmpty())
 
         // A throttled query service is left alone until Retry-After passes; writers use the small fallback meanwhile.
         val clock = FakeClock()
