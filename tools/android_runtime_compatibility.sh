@@ -211,7 +211,7 @@ if [[ "$scope" == sftp-delivery ]]; then
            'InstalledSftpDeliveryTest#interruptAfterTheLocalCreateReceipt'
            'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource')
     bash tools/interop/installed_sftp.sh start "$scratch"
-    trap 'docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
+    trap 'docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; docker volume rm "$(cat "$scratch/quota-volume")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
     timeout 20s adb reverse tcp:42224 tcp:42224
     timeout 15s adb shell -T "run-as $pkg sh -c 'umask 077; cat > sftp-fixture'" < "$scratch/login"
 fi
@@ -303,6 +303,7 @@ for name in "${cases[@]}"; do
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
     if [[ "$name" == 'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource' ]]; then
+        bash tools/interop/installed_sftp.sh release-quota "$scratch"
         # Fault injection, outside the counted JUnit cases. Require an actual process death.
         timeout 90s adb shell am instrument --user 0 -w -r -e chunksKillAtCreate authorized \
             -e class "$pkg.InstalledSftpDeliveryTest#dieWithExclusiveHandleBeforeAcknowledgingCreate" \
