@@ -29,7 +29,8 @@ class UniversalConnectionProtocolPickerTest {
     private fun render(
         enabled: Boolean = true,
         initial: RemoteBackendKind = RemoteBackendKind.RTORRENT,
-        reconnect: SavedAddProfileReconnect? = null
+        reconnect: SavedAddProfileReconnect? = null,
+        daemonIds: List<String> = emptyList()
     ): StateRestorationTester {
         selectedKind = initial
         remoteAttempts = 0
@@ -37,11 +38,11 @@ class UniversalConnectionProtocolPickerTest {
         val restoration = StateRestorationTester(rule)
         restoration.setContent {
             var kind by remember { mutableStateOf(initial) }
-            var endpoint by remember { mutableStateOf("") }
+            var endpoint by remember { mutableStateOf(if (daemonIds.isEmpty()) "" else "https://example.invalid/json") }
             var daemon by remember { mutableStateOf("") }
             ChunksTheme {
                 ConnectionScreen(
-                    endpoint = endpoint, username = "", password = "",
+                    endpoint = endpoint, username = "", password = if (daemonIds.isEmpty()) "" else "fixture",
                     error = null, loading = false,
                     rememberLogin = true, savedLoginPresent = false,
                     savedProfiles = emptyList(), credentialNotice = null,
@@ -57,11 +58,31 @@ class UniversalConnectionProtocolPickerTest {
                     onChosenBackend = { kind = it; selectedKind = it },
                     delugeDaemonHostId = daemon,
                     onDelugeDaemonHostId = { daemon = it },
-                    onConnectReadOnlyBackend = { remoteAttempts++ }
+                    onConnectReadOnlyBackend = { offer ->
+                        remoteAttempts++
+                        if (daemonIds.isNotEmpty() && daemon.isBlank()) offer(daemonIds)
+                    }
                 )
             }
         }
         return restoration
+    }
+
+    @Test fun choosingARegisteredDaemonOnlyPrefillsTheFormUntilExplicitConnect() {
+        render(initial = RemoteBackendKind.DELUGE, daemonIds = listOf("daemon-one", "daemon-two"))
+        rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).performClick()
+        val connect = hasTestTag(ChunksSemantics.CONNECTION_CONNECT)
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(connect)
+        rule.onNode(connect).performClick()
+        rule.onNodeWithText("daemon-two").performClick()
+        rule.onNodeWithText("Choose a Deluge daemon").assertDoesNotExist()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Deluge daemon ID (optional)"))
+        rule.onNodeWithText("daemon-two").assertExists()
+        assertEquals(1, remoteAttempts)
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(connect)
+        rule.onNode(connect).performClick()
+        assertEquals(2, remoteAttempts)
+        assertEquals(0, rTorrentAttempts)
     }
 
     @Test fun savedAddLoginStaysVisibleAndReturningToRosterAbandonsItWithoutConnecting() {

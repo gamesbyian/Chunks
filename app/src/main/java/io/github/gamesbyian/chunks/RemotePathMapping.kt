@@ -104,7 +104,8 @@ internal sealed interface MappingCheck {
 
     /** One file of the transfer, where it was found on this device. */
     data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null,
-                     val ranges: MappedMediaRanges? = null) {
+                     val ranges: MappedMediaRanges? = null,
+                     val pieceRanges: ((MappedTree, () -> Boolean) -> MediaByteSource)? = null) {
         fun textEligible() = payloadSha256 != null && !node.folder &&
             (node.size ?: 0L) in 1L..LocalFileInspection.MAX_PREVIEW_BYTES.toLong() &&
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in
@@ -292,7 +293,7 @@ internal object RemotePathMapper {
             val offset = piece.toLong() * preview.pieceLength
             val length = minOf(preview.pieceLength, preview.sizeBytes - offset)
             sha.reset()
-            try { readRange(tree, layout, nodes, offset, length, sha, streamBudget) }
+            try { readRange(tree, layout, nodes, offset, length, sha, streamBudget) { operation.ensureActive() } }
             catch (_: ReadLimit) { return refuse(MappingCheck.Reason.READ_LIMIT) }
             catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
             catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
@@ -300,6 +301,34 @@ internal object RemotePathMapper {
                 return refuse(MappingCheck.Reason.HASH_DIFFERS)
         }
         operation.ensureActive()
+        // Large members cannot use the full-file check. A sample alone never authorizes
+        // preview bytes. Re-read and verify each requested v1 piece including shared edges.
+        if (preview.pieceLength in 16384L..SNAPSHOT_BYTES.toLong()) {
+            var position = 0L
+            var member = 0
+            for (entry in layout) {
+                val origin = position
+                position += entry.sizeBytes
+                if (entry.padding) continue
+                val file = found[member]
+                if (entry.sizeBytes > MAX_SAMPLE_BYTES &&
+                    entry.path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE) {
+                    val width = preview.pieceLength.toInt()
+                    val total = preview.sizeBytes
+                    found[member] = file.copy(pieceRanges = { provider, allowed ->
+                        VerifiedMediaReader(entry.sizeBytes, origin, total, width, allowed) { index, startByte, size, check ->
+                            val block = ByteArray(size)
+                            val digest = MessageDigest.getInstance("SHA-1")
+                            readRange(provider, layout, nodes, startByte, size.toLong(), digest, null, block, check)
+                            if (!digest.digest().contentEquals(digests.copyOfRange(index * 20, (index + 1) * 20)))
+                                throw IOException("Mapped piece changed")
+                            block
+                        }
+                    })
+                }
+                member++
+            }
+        }
         return MappingCheck.Verified(chosen.size, found)
     }
 
@@ -370,12 +399,11 @@ internal object RemotePathMapper {
         }
     }
 
-    private suspend fun readRange(
+    private fun readRange(
         tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
         nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest,
-        streamBudget: StreamBudget
+        streamBudget: StreamBudget?, capture: ByteArray? = null, check: () -> Unit
     ) {
-        val operation = currentCoroutineContext()
         var fileStart = 0L
         val buffer = ByteArray(64 * 1024)
         for ((index, file) in layout.withIndex()) {
@@ -383,6 +411,7 @@ internal object RemotePathMapper {
             val from = maxOf(offset, fileStart)
             val to = minOf(offset + length, fileEnd)
             if (from < to) {
+                check()
                 val node = nodes[index]
                 if (node == null) {
                     var left = to - from
@@ -393,7 +422,7 @@ internal object RemotePathMapper {
                     var skip = 0L
                     val stream = try { tree.open(node, fileOffset, to - from) }
                     catch (unseekable: MappedTree.NonSeekable) {
-                        if (fileOffset == 0L) throw unseekable
+                        if (fileOffset == 0L || streamBudget == null) throw unseekable
                         streamBudget.admitSkip(fileOffset)
                         skip = fileOffset
                         tree.open(node, 0, to - fileStart)
@@ -401,13 +430,14 @@ internal object RemotePathMapper {
                     stream.use { input ->
                         var left = to - from
                         while (skip > 0 || left > 0) {
-                            operation.ensureActive()
-                            val requested = if (skip > 0) skip else left
-                            val n = input.read(buffer, 0, minOf(requested, buffer.size.toLong()).toInt())
-                            if (n <= 0) throw IOException("short or stalled file")
+                            check()
+                            val requested = minOf(if (skip > 0) skip else left, buffer.size.toLong()).toInt()
+                            val n = input.read(buffer, 0, requested)
+                            if (n !in 1..requested) throw IOException("short or stalled file")
                             if (skip > 0) skip -= n
                             else {
                                 sha.update(buffer, 0, n)
+                                if (capture != null) buffer.copyInto(capture, (to - offset - left).toInt(), 0, n)
                                 left -= n
                             }
                         }
@@ -471,8 +501,9 @@ internal object RemotePathMapper {
 
     suspend fun inspectionRanges(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
                                  current: () -> Boolean): MediaByteSource? {
-        if (!file.mediaEligible() || file.ranges == null || !sameNode(rule, directory, tree, file, current)) return null
-        return file.ranges.open(tree, file.node, current)
+        if (!sameNode(rule, directory, tree, file, current)) return null
+        if (file.pieceRanges != null) return file.pieceRanges.invoke(tree, current)
+        return if (file.mediaEligible()) file.ranges?.open(tree, file.node, current) else null
     }
 
     /** Only the declared payload range of a fully checked member. Never use a sampled file as evidence. */

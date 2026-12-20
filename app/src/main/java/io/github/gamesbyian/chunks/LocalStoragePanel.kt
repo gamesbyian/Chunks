@@ -138,6 +138,7 @@ internal fun LocalStoragePanel(
                 chosen = selected
                 refresh++
             }
+            if (active != null) LocalVolumeLimit(active.root, refresh)
         }
     }
 }

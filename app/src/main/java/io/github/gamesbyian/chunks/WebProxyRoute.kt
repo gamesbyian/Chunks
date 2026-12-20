@@ -1,0 +1,141 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.util.AtomicFile
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.UnknownHostException
+import java.util.Locale
+
+/** Only numeric CONNECT. Neither the system resolver nor a proxy DNS answer may substitute the origin. */
+internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress,
+                                                 private val pins: Map<String, InetAddress>) {
+    fun resolve(host: String): List<InetAddress> = listOf(pins[host.lowercase(Locale.ROOT)]
+        ?: throw UnknownHostException("No proxy route for this host"))
+
+    fun probe() {
+        val origin = pins.values.first()
+        PinnedTorrentSocketFactory(setOf(origin), 443, this).createSocket().use {
+            it.connect(InetSocketAddress(origin, 443), 5000)
+        }
+    }
+
+    fun establish(socket: Socket, origin: InetSocketAddress, timeout: Int) {
+        val destination = "${origin.address.hostAddress}:${origin.port}"
+        val previous = socket.soTimeout
+        socket.soTimeout = if (timeout in 1..15000) timeout else 15000
+        val deadline = System.nanoTime() + socket.soTimeout * 1_000_000L
+        socket.getOutputStream().write("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        val input = socket.getInputStream()
+        val header = StringBuilder()
+        repeat(4096) {
+            if (System.nanoTime() > deadline) throw IOException("Proxy timed out")
+            val byte = input.read()
+            if (byte < 0) throw IOException("Incomplete proxy response")
+            header.append(byte.toChar())
+            if (header.endsWith("\r\n\r\n")) {
+                val status = header.toString().substringBefore("\r\n")
+                if (!status.matches(Regex("HTTP/1[.][01] 200( [ -~]*)?"))) throw IOException("Proxy refused tunnel")
+                socket.soTimeout = previous
+                return
+            }
+        }
+        throw IOException("Proxy response too large")
+    }
+
+    companion object {
+        private fun ip(value: String): InetAddress {
+            val octets = value.split('.')
+            require(octets.size == 4)
+            return InetAddress.getByAddress(octets.map {
+                val n = it.toInt()
+                require(n in 0..255 && n.toString() == it)
+                n.toByte()
+            }.toByteArray())
+        }
+
+        fun parse(value: String): WebProxyRoute {
+            require(value.length in 1..8192)
+            val lines = value.trim().lines()
+            require(lines.size in 2..65)
+            val proxy = ip(lines.first().substringBefore(':'))
+            require(!proxy.isAnyLocalAddress && !proxy.isMulticastAddress)
+            val port = lines.first().substringAfter(':').toInt()
+            require(port in 1..65535)
+            val pins = mutableMapOf<String, InetAddress>()
+            for (line in lines.drop(1)) {
+                val host = line.substringBefore('=').trim().lowercase(Locale.ROOT)
+                require(host.length in 1..253 && host.matches(Regex("[a-z0-9.-]+")) && host !in pins)
+                val address = ip(line.substringAfter('=').trim())
+                require(TorrentLinkAddressPolicy.allowed(address))
+                pins[host] = address
+            }
+            return WebProxyRoute(InetSocketAddress(proxy, port), pins)
+        }
+    }
+}
+
+internal enum class WebTraffic(val label: String) {
+    LINKS("Added links and .torrent retrieval"), DISCOVERY("Feeds, indexers and Prowlarr"),
+    MEDIA("Artwork and title lookup"), MANAGERS("Media managers and Plex"),
+    DELIVERY("WebDAV, publication and completion webhooks");
+
+    @Volatile private var generation = 0L
+    @Volatile private var failed = false
+
+    @Synchronized fun raw(): String {
+        val parent = directory ?: return ""
+        val file = AtomicFile(File(parent, "web-route-$name"))
+        if (java.nio.file.Files.notExists(file.baseFile.toPath()) &&
+            java.nio.file.Files.notExists(File(file.baseFile.path + ".bak").toPath())) return ""
+        val value = file.openRead().bufferedReader().use { it.readText() }
+        if (value == "DEFAULT") return ""
+        require(value.isNotBlank())
+        return value
+    }
+
+    @Synchronized fun save(expected: String, value: String): Boolean = try {
+        require(expected == raw())
+        if (value.isNotEmpty()) WebProxyRoute.parse(value)
+        val file = AtomicFile(File(requireNotNull(directory), "web-route-$name"))
+        generation++
+        failed = true
+        val stream = file.startWrite()
+        try {
+            stream.write(value.ifEmpty { "DEFAULT" }.toByteArray())
+            stream.fd.sync()
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+        failed = raw() != value
+        !failed
+    } catch (_: Exception) { false }
+
+    fun lease() = Lease(this, generation)
+
+    class Lease(private val traffic: WebTraffic, private val revision: Long) {
+        fun current() = !traffic.failed && revision == traffic.generation
+        fun route(): WebProxyRoute? = try {
+            val raw = traffic.raw()
+            check(current())
+            raw.takeIf(String::isNotEmpty)?.let(WebProxyRoute::parse)
+        } catch (_: Exception) { throw UnknownHostException("Web routing unavailable") }
+
+        fun resolver(direct: (String) -> List<InetAddress>): (String) -> List<InetAddress> = { host ->
+            route()?.resolve(host) ?: direct(host)
+        }
+    }
+
+    companion object {
+        @Volatile private var directory: File? = null
+        fun initialize(context: Context) { directory = context.noBackupFilesDir }
+    }
+}
+
+internal fun managerHttp() = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
+    defaultTorrentLinkResolver(WebTraffic.MANAGERS), defaultTorrentLinkTransport(WebTraffic.MANAGERS))

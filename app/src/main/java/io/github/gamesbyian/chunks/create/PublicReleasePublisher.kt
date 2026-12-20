@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.create
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
@@ -18,8 +19,8 @@ import org.json.JSONObject
  * followed by an anonymous readback. A lost reply is reported as uncertain and is never replayed.
  */
 internal class PublicReleasePublisher(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(),
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY),
     private val listing: PublicReleaseListing = PublicReleaseListing(resolve, transport)
 ) {
     enum class Action { PUBLISH, REVISE, WITHDRAW }
