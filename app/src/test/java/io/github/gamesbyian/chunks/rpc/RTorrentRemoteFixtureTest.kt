@@ -57,6 +57,7 @@ class RTorrentRemoteFixtureTest {
         val downloadSetter = "<methodName>throttle.max_downloads.set</methodName>"
         val seed = java.util.concurrent.atomic.AtomicLong(-1)
         val minimum = java.util.concurrent.atomic.AtomicLong(100)
+        val seedMinimum = java.util.concurrent.atomic.AtomicLong(-1)
         val seedSetter = "<methodName>throttle.max_peers.seed.set</methodName>"
         Fixture { request, auth ->
             when {
@@ -64,6 +65,14 @@ class RTorrentRemoteFixtureTest {
                 "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
                 "<methodName>throttle.min_peers.normal.set</methodName>" in request -> {
                     minimum.set(if ("<i8>17</i8>" in request) 17L else 100L)
+                    Reply(200, result("<int>0</int>"))
+                }
+                "<methodName>throttle.min_peers.seed.set</methodName>" in request -> {
+                    seedMinimum.set(when {
+                        "<i8>37</i8>" in request -> 37L
+                        "<i8>-1</i8>" in request -> -1L
+                        else -> error("Unexpected seed minimum")
+                    })
                     Reply(200, result("<int>0</int>"))
                 }
                 seedSetter in request -> {
@@ -85,7 +94,7 @@ class RTorrentRemoteFixtureTest {
                 "system.multicall" in request && "throttle.max_uploads" in request && "throttle.max_downloads" in request -> {
                     val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
                         "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>",
-                        "<int>${seed.get()}</int>", "<int>-1</int>", "<int>${minimum.get()}</int>").joinToString("") {
+                        "<int>${seed.get()}</int>", "<int>${seedMinimum.get()}</int>", "<int>${minimum.get()}</int>").joinToString("") {
                         "<value><array><data><value>$it</value></data></array></value>"
                     }
                     Reply(200, result("<array><data>$rows</data></array>"))
@@ -134,6 +143,15 @@ class RTorrentRemoteFixtureTest {
             assertTrue(editor.apply(live, min, NetworkTarget.Count(19)) is SettingEditOutcome.ChangedSinceReview)
             assertTrue(editor.apply(reduced, min, NetworkTarget.Count(100)) is SettingEditOutcome.Verified)
             assertEquals(live, client.nativeNetwork())
+            val seedMin = NetworkField.SEED_MINIMUM
+            assertTrue(editor.apply(live, seedMin, NetworkTarget.Count(201)) is SettingEditOutcome.Refused)
+            assertTrue(editor.apply(live, seedMin, NetworkTarget.Count(37)) is SettingEditOutcome.Verified)
+            val explicit = requireNotNull(client.nativeNetwork())
+            assertEquals(live.copy(seedInheritsMinimum = false, seedPeerMinimum = 37L), explicit)
+            assertTrue(editor.apply(live, seedMin, NetworkTarget.Count(40)) is SettingEditOutcome.ChangedSinceReview)
+            assertTrue(editor.apply(explicit, seedMin, NetworkTarget.Inherit) is SettingEditOutcome.Verified)
+            assertEquals(live, client.nativeNetwork())
+            assertEquals(2, fixture.methods.count { "throttle.min_peers.seed.set" in it })
             assertEquals(2, fixture.methods.count { seedSetter in it })
             assertEquals(1, fixture.methods.count { setter in it })
         }

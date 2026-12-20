@@ -484,7 +484,7 @@ internal class QBittorrentClient(
             NetworkField.PEX -> "pex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
-            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
+            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connec"
             NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_uploads"

@@ -25,6 +25,27 @@ class PortableNetworkSettingsTest {
             PortableNetworkSettings.capture(Client.RTORRENT_NETWORK, fixed))
     }
 
+    @Test fun seedMinimumPreservesInheritanceEvenWhenTheCountsMatch() {
+        val live = fixed.copy(transferDefaults = true, seedPeerLimit = 80, seedPeerMinimum = 50,
+            normalMinimum = NativeNetwork.Limit(true, 50), seedInheritsMinimum = true)
+        val client = Client.RTORRENT_NETWORK
+        val key = "seed_minimum"
+        val field = NetworkField.SEED_MINIMUM
+        fun saved(network: NativeNetwork): Long? {
+            val text = PortableNativeSettings.export(client, PortableNetworkSettings.capture(client, network))
+            return PortableNativeSettings.parse(client, text)?.get(key)
+        }
+        val explicit = live.copy(seedInheritsMinimum = false)
+        assertEquals(-1L, saved(live))
+        assertEquals(50L, saved(explicit))
+        assertEquals(field to NetworkTarget.Count(50), PortableNetworkSettings.review(live, key, 50))
+        assertEquals(field to NetworkTarget.Inherit, PortableNetworkSettings.review(explicit, key, -1))
+        assertNull(PortableNetworkSettings.review(live, key, 81))
+        assertNull(PortableNetworkSettings.review(live, key, 0))
+        assertNull(PortableNetworkSettings.review(explicit.copy(normalMinimum = NativeNetwork.Limit(true, 90)), key, -1))
+        assertNull(PortableNetworkSettings.review(fixed, key, 37))
+    }
+
     @Test fun normalMinimumMustFitBothApplicablePeerLimits() {
         val live = fixed.copy(transferDefaults = true, seedPeerLimit = 80, seedPeerMinimum = 50,
             normalMinimum = NativeNetwork.Limit(true, 50), seedInheritsMinimum = true)
