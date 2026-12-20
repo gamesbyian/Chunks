@@ -455,8 +455,7 @@ private fun DurableNoticeList(context: android.content.Context) {
                 TextButton({ clipboard.copy(summary) }) { Text("Copy observation") }
             }
         }
-        entry.uploadedMiB?.let { Text("At least $it MiB uploaded over the completed job’s lifetime required") }
-        entry.ratioPercent?.let { Text("Completed with upload ratio of at least $it% required") }
+        entry.uploadSummary()?.let { Text(it) }
         entry.collection?.let { Text("Also requires exact Local Collection · $it") }
         if (entry.rule.offerHandoff && entry.state == DurableDownloadNotices.State.POSTED) {
             Text("Check History for a delivery review. It expires on restart or when history is cleared. Clearing this result leaves History unchanged.")
