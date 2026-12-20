@@ -13,6 +13,7 @@ import java.util.UUID
 /** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    private const val MULTIPLE_FORMAT = 0x43540104
     private const val SCOPED_FORMAT = 0x43540103
     private const val EVENT_FORMAT = 0x43540102
     private const val FORMAT = 0x43540101
@@ -51,6 +52,18 @@ internal object LocalCompletionTemplates {
         return replace(context, expected, expected + Template(UUID.randomUUID(), rule))
     }
 
+    fun bound(rows: List<Template>, rule: Rule, selection: Selection) = rows.any {
+        it.selection != null && it.rule == rule && it.accepts(selection)
+    }
+
+    @Synchronized
+    fun saveSelection(context: Context, expected: List<Template>, draft: Rule, selection: Selection): List<Template>? {
+        val rule = draft.copy(name = Rule.SUGGESTED_NAME)
+        if (expected.size >= LIMIT || bound(expected, rule, selection)) return null
+        val id = UUID.randomUUID()
+        return replace(context, expected, expected + Template(id, rule, selection.fingerprint(id)))
+    }
+
     @Synchronized
     fun edit(context: Context, expected: List<Template>, original: Template, draft: Rule): List<Template>? {
         val rule = draft.copy(name = Rule.SUGGESTED_NAME)
@@ -61,6 +74,8 @@ internal object LocalCompletionTemplates {
     @Synchronized
     fun restrict(context: Context, expected: List<Template>, row: Template, selection: Selection?): List<Template>? {
         if (row !in expected || (row.selection == null) == (selection == null)) return null
+        if (selection == null && expected.any { it.selection == null && it.rule == row.rule }) return null
+        if (selection != null && bound(expected, row.rule, selection)) return null
         val changed = row.copy(selection = selection?.fingerprint(row.id))
         return replace(context, expected, expected.map { if (it == row) changed else it })
     }
@@ -78,7 +93,12 @@ internal object LocalCompletionTemplates {
             val out = DataOutputStream(stream)
             val scoped = next.any { it.selection != null }
             val withEvent = scoped || next.any { it.rule.onError }
-            out.writeInt(if (scoped) SCOPED_FORMAT else if (withEvent) EVENT_FORMAT else FORMAT)
+            out.writeInt(when {
+                next.distinctBy { it.rule }.size != next.size -> MULTIPLE_FORMAT
+                scoped -> SCOPED_FORMAT
+                withEvent -> EVENT_FORMAT
+                else -> FORMAT
+            })
             out.writeByte(next.size)
             for ((id, rule, selection) in next) {
                 out.writeLong(id.mostSignificantBits)
@@ -128,7 +148,7 @@ internal object LocalCompletionTemplates {
         }
         return DataInputStream(stream).use { input ->
             val version = input.readInt()
-            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT)
+            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT || version == MULTIPLE_FORMAT)
             val count = input.readUnsignedByte()
             require(count <= LIMIT)
             fun flag() = input.readUnsignedByte().also { require(it <= 1) } == 1
@@ -142,12 +162,13 @@ internal object LocalCompletionTemplates {
                 }
                 val rule = Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
                     input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag())
-                val selection = if (version == SCOPED_FORMAT && flag())
+                val selection = if ((version == SCOPED_FORMAT || version == MULTIPLE_FORMAT) && flag())
                     ByteArray(64).also { input.readFully(it) }.toString(Charsets.US_ASCII) else null
                 Template(id, rule, selection)
             }
             require(input.read() == -1 && rows.distinctBy { it.id }.size == count &&
-                rows.distinctBy { it.rule }.size == count)
+                (if (version == MULTIPLE_FORMAT) rows.distinctBy { it.rule to it.selection }.size == count
+                else rows.distinctBy { it.rule }.size == count))
             rows
         }
     }

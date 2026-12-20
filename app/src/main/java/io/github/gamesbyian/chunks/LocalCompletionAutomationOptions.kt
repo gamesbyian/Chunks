@@ -307,8 +307,10 @@ private fun ActiveCompletionRuleDetails(
                 if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = {
                     if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply settings to other active rules…") }
-                if (reviewed.collection == null && reviewed.webhook == null) Text("Reuse the event, conditions and delivery preference. The name and download stay out of the template.")
-                if (reviewed.collection == null && reviewed.webhook == null) LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
+                if (reviewed.collection == null && reviewed.webhook == null) Text("Reuse the event, conditions and delivery preference. The name stays private. You can save a device-only fingerprint to match these files later.")
+                if (reviewed.collection == null && reviewed.webhook == null) LocalCompletionTemplatePicker(
+                    draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME),
+                    selection = remember(reviewed) { LocalCompletionNotices.watches.selectionFor(reviewed) })
             }
         },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
