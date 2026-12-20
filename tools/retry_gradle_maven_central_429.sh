@@ -44,6 +44,14 @@ afd922c4b79db9b38d6eba6bd3e3e8ff2c4b01d5baf43c1178455cbfacaecc1e  sandbox-4.17.j
 PINS
 }
 
+stage_reflector() {
+    stage_fixture org.robolectric utils-reflector 4.17 pom module jar <<'PINS' || :
+f80de68e0f8538b6204576af42eeea9e6806426dcf313558d7df16d4cabc4f41  utils-reflector-4.17.jar
+8d9cb2d63759e697ec36493eb01b2c5e7641c967f4326ac29ade9c8bc1b84041  utils-reflector-4.17.module
+6c20b18a810c42d98e4496f2425664b22388cba5583e0f44b5abe726e8ff4bfd  utils-reflector-4.17.pom
+PINS
+}
+
 stage_resources() {
     stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
 17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
@@ -66,6 +74,10 @@ for delay in 30 90 180 ""; do
   if [[ ! -e "$work/sandbox.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/sandbox/4\.17/sandbox-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     stage_sandbox
+  fi
+  if [[ ! -e "$work/utils-reflector.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/utils-reflector/4\.17/utils-reflector-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_reflector
   fi
   if [[ ! -e "$work/resources.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/resources/4\.17/resources-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
@@ -138,6 +150,9 @@ PINS
     fi
     if [[ $family_ok == true && ! -e "$work/resources.gradle" ]]; then
       stage_resources
+    fi
+    if [[ $family_ok == true && ! -e "$work/utils-reflector.gradle" ]]; then
+      stage_reflector
     fi
   fi
   if [[ ! -e "$work/kotlinx-coroutines-bom.gradle" ]] &&
