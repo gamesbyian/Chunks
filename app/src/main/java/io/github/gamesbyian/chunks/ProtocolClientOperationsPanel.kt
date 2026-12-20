@@ -461,26 +461,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         val linked = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection
         val aria = operations.client as? Aria2LifecycleClient
-        val limits = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
-        if (!moveOnly && enabled && limits != null && limits.supportsLimits(hash)) {
-            key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
-                Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent) { before, field, target ->
-                    val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
-                        ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT
-                    run("Transfer limit · ${field.label} · ${field.display(target)}", kind) {
-                        limits.changeLimit(hash, before, field, target)
-                    }
-                }
-            }
-        }
-        val bigly = operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
-        if (!moveOnly && enabled && bigly != null) {
-            BiglySequentialPanel(bigly, hash, sourceGeneration) { desired ->
-                run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
-                    bigly.changeSequential(hash, desired)
-                }
-            }
-        }
+        if (!moveOnly && enabled) TransferPolicyControls(operations.client, pieceMapVersion, hash,
+            clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, ::run)
         val reviewAria = aria?.needsQueueReview == true
         var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
         if (current && aria != null) pauseResults.forEach { Text(it) }
@@ -1092,4 +1074,34 @@ private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBt
         Button(onClick = { reviewing = false; apply(!current) }) { Text(action) }
         OutlinedButton(onClick = { reviewing = false }) { Text("Cancel") }
     } else OutlinedButton(onClick = { reviewing = true }) { Text(action + "…") }
+}
+
+@Composable
+private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.TorrentClient, version: String?,
+    hash: String, clientLabel: String, sourceClientId: String, sourceGeneration: String, isOwnerCurrent: () -> Boolean,
+    run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
+) {
+    if (client is QBittorrentClient && version in setOf("v5.1.0", "v5.3.1")) {
+        V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
+    }
+    val limits = client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
+    if (limits != null && limits.supportsLimits(hash)) {
+        key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+            Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent) { before, field, target ->
+                val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
+                    ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT
+                run("Transfer limit · ${field.label} · ${field.display(target)}", kind) {
+                    limits.changeLimit(hash, before, field, target)
+                }
+            }
+        }
+    }
+    val bigly = client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+    if (bigly != null) {
+        BiglySequentialPanel(bigly, hash, sourceGeneration) { desired ->
+            run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
+                bigly.changeSequential(hash, desired)
+            }
+        }
+    }
 }

@@ -278,12 +278,42 @@ private fun ReportedCapControl(
     direction: QBittorrentClient.CapDirection, enabled: Boolean, document: QBittorrentClient.RunDocument?, ownerCurrent: () -> Boolean,
     submit: (suspend () -> ClientOperationOutcome) -> Unit
 ) {
+    key(profile, registration, document) {
+        val source = if (document == null) "the private export" else "the matching document and file list"
+        TransferCapControl(profile.label, direction, enabled, source, ownerCurrent, load = {
+            val client = profile.operations?.invoke()?.client as? QBittorrentClient
+            client?.takeIf { it.ownsProfile(profile.id) }?.reviewReportedCap(registration, direction, document)
+        }, submit = submit)
+    }
+}
+
+@Composable
+internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel: String, profileId: String,
+    generation: String, ownerCurrent: () -> Boolean,
+    submit: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
+) {
+    if (!client.ownsProfile(profileId)) return
+    key(client, hash, profileId, generation) {
+        for (direction in QBittorrentClient.CapDirection.entries) {
+            TransferCapControl(clientLabel, direction, true, "the full v1 hash and current registration",
+                ownerCurrent, load = { client.reviewV1Cap(hash, direction) }) { change ->
+                submit("Transfer ${direction.label} limit", ProtocolOperationKind.TRANSFER_LIMIT, change)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransferCapControl(clientLabel: String, direction: QBittorrentClient.CapDirection,
+    enabled: Boolean, source: String, ownerCurrent: () -> Boolean,
+    load: suspend () -> QBittorrentClient.CapReview?, submit: (suspend () -> ClientOperationOutcome) -> Unit
+) {
     val scope = rememberCoroutineScope()
-    val latest = remember(document, profile, registration) { ownerCurrent }
+    val latest by rememberUpdatedState(ownerCurrent)
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credentials = RemoteCredentialLock.capture()
-    var review by remember(profile, registration, direction, document, enabled, policy, lifecycle, credentials) {
+    var review by remember(direction, enabled, policy, lifecycle, credentials) {
         mutableStateOf<QBittorrentClient.CapReview?>(null)
     }
     var reading by remember { mutableStateOf(false) }
@@ -293,17 +323,14 @@ private fun ReportedCapControl(
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     val shown = review
     if (shown == null) {
-        val source = if (document == null) "the private export" else "the matching document and file list"
-        Text("Review this transfer’s ${direction.label} limit on ${profile.label}. Chunks uses $source to verify the transfer before checking the limit.")
+        Text("Review this transfer’s ${direction.label} limit on ${clientLabel}. Chunks uses $source to verify the transfer before checking the limit.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!current() || reading) return@OutlinedButton
-            val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
-            if (!client.ownsProfile(profile.id)) return@OutlinedButton
             reading = true
             failed = false
             scope.launch {
                 try {
-                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedCap(registration, direction, document) }
+                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { load() }
                     if (current()) {
                         review = loaded
                         failed = loaded == null
@@ -314,7 +341,7 @@ private fun ReportedCapControl(
         if (failed) Text("Could not verify this ${direction.label} limit. Check the transfer in qBittorrent.")
         return
     }
-    ReportedCapForm(profile.label, direction, shown, enabled,
+    ReportedCapForm(clientLabel, direction, shown, enabled,
         current = { current() && review === shown }, close = { review = null }) { target ->
         if (review === shown && current()) {
             review = null
@@ -335,7 +362,9 @@ internal fun ReportedCapForm(
     var input by remember(shown) { mutableStateOf("") }
     val limit = input.toLongOrNull()?.takeIf { it in 1..2_097_151L }?.times(1024L)
     val value = if (shown.current == 0L) "Unlimited" else "${shown.current} B/s"
-    Text("Current ${direction.label} limit · $value. This affects only this transfer on $clientLabel. Chunks checks its private definition before and after applying the change.")
+    Text("Current ${direction.label} limit · $value. This affects only this transfer on $clientLabel. Chunks checks its registration before and after applying the change.")
+    if (direction == QBittorrentClient.CapDirection.UPLOAD)
+        Text("An active Smart Seeding rule may reapply its upload limit.")
     var draft by remember(shown) { mutableStateOf<NativeSettingsDraft?>(null) }
     val saved = draft
     if (saved != null) {

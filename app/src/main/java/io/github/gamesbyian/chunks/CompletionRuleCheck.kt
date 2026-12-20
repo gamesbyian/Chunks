@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 internal fun completionRuleCheck(rules: List<LocalCompletionWatches.ActiveReview>,
                                  sample: DeviceTransferConditions): String = rules.joinToString("\n\n") { review ->
-    val checks = review.rule.checks(sample)
+    val checks = review.rule.checks(sample, review.selectedBytes)
     val result = when (review.rule.evaluate(checks)) {
         true -> "would pass"
         false -> "would be blocked"
@@ -70,14 +70,14 @@ internal fun CompletionRuleCheck(active: List<LocalCompletionWatches.Entry>) {
 }
 
 @Composable
-internal fun CompareCompletionDraft(active: LocalCompletionWatches.Rule, draft: LocalCompletionWatches.Rule) {
+internal fun CompareCompletionDraft(active: LocalCompletionWatches.Rule, draft: LocalCompletionWatches.Rule, selectedBytes: Long?) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
-    var report by remember(active, draft, policy, foreground) { mutableStateOf<String?>(null) }
+    var report by remember(active, draft, selectedBytes, policy, foreground) { mutableStateOf<String?>(null) }
     fun current() = lifecycle.currentState == Lifecycle.State.RESUMED &&
         policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalCompletionNotices.activityVisible(context)
@@ -90,7 +90,7 @@ internal fun CompareCompletionDraft(active: LocalCompletionWatches.Rule, draft: 
                     val sample = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) }
                     if (current()) {
                         fun describe(rule: LocalCompletionWatches.Rule) =
-                            rule.conditionReport(rule.checks(sample)).joinToString("\n")
+                            rule.conditionReport(rule.checks(sample, selectedBytes)).joinToString("\n")
                         report = "Active rule\n" + describe(active) + "\n\nProposed changes\n" + describe(draft)
                     }
                 } finally { reading = false }

@@ -139,8 +139,13 @@ internal object LocalWebDavDelivery {
         class Refused(val message: String) : Outcome
     }
 
+    sealed interface Progress {
+        data class Submitted(val bytes: Long) : Progress
+        data class ReadBack(val bytes: Long) : Progress
+    }
+
     fun send(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-             includeName: Boolean, current: () -> Boolean): Outcome {
+             includeName: Boolean, current: () -> Boolean, progress: (Progress) -> Unit = {}): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val prior = try { journal.findPending(source.scope, place.place.scope) } catch (_: Exception) {
             return Outcome.Refused("Saved delivery receipts could not be read.")
@@ -163,11 +168,14 @@ internal object LocalWebDavDelivery {
                     it.append(LocalWebDavReceiptJournal.NOT_SENT)
                     return Outcome.Refused("Delivery permission changed before submission.")
                 }
-                val tag = delivery.create(place, name, captured.captured, ::ownSource)
+                progress(Progress.Submitted(0))
+                val tag = delivery.create(place, name, captured.captured, { n -> progress(Progress.Submitted(n)) }, ::ownSource)
                 if (tag == null) Outcome.Held(name)
                 else {
                     it.append(JSONObject().put("etag", tag).toString())
-                    if (delivery.verify(place, name, source.size, captured.sha256, tag, current)) {
+                    progress(Progress.ReadBack(0))
+                    if (delivery.verify(place, name, source.size, captured.sha256, tag,
+                            { n -> progress(Progress.ReadBack(n)) }, current)) {
                         it.append(LocalWebDavReceiptJournal.CONFIRMED)
                         Outcome.Verified(name)
                     } else Outcome.Held(name)
@@ -182,7 +190,7 @@ internal object LocalWebDavDelivery {
             val journal = LocalWebDavReceiptJournal(context)
             val prior = journal.findPending(source.scope, place.place.scope)
                 ?: return Outcome.Refused("There is no pending receipt for this transfer and destination.")
-            if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current)) return Outcome.Held(prior.name)
+            if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current = current)) return Outcome.Held(prior.name)
             if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name)
             Outcome.Verified(prior.name)
         } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
@@ -203,7 +211,7 @@ internal object LocalWebDavDelivery {
                 captured.sha256
             } else null
             val results = journal.compare(source.scope, place.place.scope, records, ::active) { record ->
-                delivery.readback(place, record.name, record.size, record.digest, record.etag, current)
+                delivery.readback(place, record.name, record.size, record.digest, record.etag, current = current)
             } ?: return failure
             if (local != null) Outcome.Comparison(records.zip(results).joinToString("\n") { (record, result) ->
                 comparisonLine(record, result, local, documentDigest)

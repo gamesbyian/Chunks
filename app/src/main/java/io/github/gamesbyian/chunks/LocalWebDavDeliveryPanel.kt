@@ -84,6 +84,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
 
     var includeName by remember(review) { mutableStateOf(review?.first?.canIncludeName == true) }
 
+    var progress by remember { mutableStateOf<LocalWebDavDelivery.Progress?>(null) }
     fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false,
             document: android.net.Uri? = null) {
         val (source, destination) = review ?: return
@@ -108,7 +109,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             "Could not read a document of the expected size. No WebDAV copy was requested.")
                         else LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, compareLocal, ::active, digest)
                     }
-                    else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, sendName, ::active)
+                    else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, sendName, ::active) { progress = it }
                     else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
                 }
                 if (earlier != null && (!startCurrent() || !LocalMutationFence.revision.isCurrent(revision) ||
@@ -125,7 +126,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     is LocalWebDavDelivery.Outcome.Held -> "Delivery needs readback · ${result.name}"
                     is LocalWebDavDelivery.Outcome.Refused -> result.message
                 }
-            } finally { busy = false }
+            } finally { progress = null; busy = false }
         }
     }
 
@@ -263,6 +264,14 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous copies") }
                     if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("More copies") }
+                }
+            }
+            val total = review?.first?.size
+            if (busy && total != null) {
+                when (val step = progress) {
+                    is LocalWebDavDelivery.Progress.Submitted -> Text("Submitted for upload · ${step.bytes} of $total bytes. Awaiting confirmation.")
+                    is LocalWebDavDelivery.Progress.ReadBack -> Text("Read back for verification · ${step.bytes} of $total bytes. Checking SHA-256.")
+                    null -> Unit
                 }
             }
             status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

@@ -68,7 +68,7 @@ internal fun interface TorrentLinkTransport {
                              authorization: String, current: () -> Boolean): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
     fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                        bytes: ByteArray, current: () -> Boolean): TorrentLinkHop =
+                        bytes: ByteArray, progress: (Long) -> Unit = {}, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 }
 
@@ -135,7 +135,7 @@ internal class PinnedTorrentLinkTransport(
         }
 
     override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                                 bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                                 bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
         if (bytes.size !in 1..MAX_DAV_UPLOAD_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
         val body = object : RequestBody() {
             private val copy = bytes.copyOf()
@@ -143,8 +143,14 @@ internal class PinnedTorrentLinkTransport(
             override fun contentLength() = copy.size.toLong()
             override fun isOneShot() = true
             override fun writeTo(sink: BufferedSink) {
-                if (!current()) throw IOException("Delivery review expired")
-                sink.write(copy)
+                var written = 0
+                while (written < copy.size) {
+                    if (!current()) throw IOException("Delivery review expired")
+                    val count = minOf(copy.size - written, 256 * 1024)
+                    sink.write(copy, written, count)
+                    written += count
+                    progress(written.toLong())
+                }
             }
         }
         return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*"),

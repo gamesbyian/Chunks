@@ -453,6 +453,29 @@ class LocalCompletionAutomationTest {
         assertTrue(watches.centre.value.isEmpty())
     }
 
+    @Test fun selectedSizeUsesExactWantedBytesAfterVerification() {
+        val rule = LocalCompletionWatches.Rule("Size", minimumSelectedMiB = 2048)
+        val limit = 2147483648L
+        val unknown = DeviceTransferConditions(null, null, null, null)
+        val none = rule.copy(match = LocalCompletionWatches.Rule.Match.NONE)
+        assertFalse(none.permits { unknown })
+        assertTrue(none.permits(limit - 1) { unknown })
+        assertFalse(none.permits(limit) { unknown })
+        val any = rule.copy(match = LocalCompletionWatches.Rule.Match.ANY, requireWifi = true)
+        assertTrue(any.permits(limit) { unknown })
+        assertFalse(any.permits(limit - 1) { unknown })
+        for (bytes in listOf(limit - 1, limit)) {
+            val watches = LocalCompletionWatches()
+            val job = row("sized").copy(wantedBytes = bytes)
+            assertTrue(watches.watch(job, listOf(0), rule))
+            val complete = job.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = bytes)
+            var sent = 0
+            watches.observe(listOf(complete), { LocalCompletionObservation(complete, listOf(0), true) },
+                readConditions = { unknown }) { sent += it; true }
+            assertEquals(if (bytes == limit) 1 else 0, sent)
+        }
+    }
+
     @Test fun allSelectedConditionsAreCheckedAfterVerificationAndAClosedRuleNeverReplays() {
         val watches = LocalCompletionWatches()
         val selected = listOf(0)

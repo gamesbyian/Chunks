@@ -13,6 +13,7 @@ import java.util.UUID
 /** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    private const val SIZE_FORMAT = 0x43540105
     private const val MULTIPLE_FORMAT = 0x43540104
     private const val SCOPED_FORMAT = 0x43540103
     private const val EVENT_FORMAT = 0x43540102
@@ -27,7 +28,7 @@ internal object LocalCompletionTemplates {
     }
 
     // Session tokens change after engine restart. This hint is only for the new manual preview.
-    class Selection(key: LocalCompletionWatches.Key, bytes: Long, indices: List<Int>) {
+    class Selection(key: LocalCompletionWatches.Key, val bytes: Long, indices: List<Int>) {
         private val evidence = buildString {
             append("local-selection-v1:").append(key.topics?.encode() ?: key.hash)
             append(':').append(key.place.length).append(':').append(key.place)
@@ -91,9 +92,11 @@ internal object LocalCompletionTemplates {
         var finished = false
         try {
             val out = DataOutputStream(stream)
-            val scoped = next.any { it.selection != null }
+            val sized = next.any { it.rule.minimumSelectedMiB != null }
+            val scoped = sized || next.any { it.selection != null }
             val withEvent = scoped || next.any { it.rule.onError }
             out.writeInt(when {
+                sized -> SIZE_FORMAT
                 next.distinctBy { it.rule }.size != next.size -> MULTIPLE_FORMAT
                 scoped -> SCOPED_FORMAT
                 withEvent -> EVENT_FORMAT
@@ -114,6 +117,7 @@ internal object LocalCompletionTemplates {
                 out.writeByte(rule.minimumBatteryPercent ?: 0)
                 out.writeBoolean(rule.offerHandoff)
                 if (withEvent) out.writeBoolean(rule.onError)
+                if (sized) out.writeInt(rule.minimumSelectedMiB ?: 0)
                 if (scoped) {
                     out.writeBoolean(selection != null)
                     if (selection != null) out.write(selection.toByteArray(Charsets.US_ASCII))
@@ -148,7 +152,7 @@ internal object LocalCompletionTemplates {
         }
         return DataInputStream(stream).use { input ->
             val version = input.readInt()
-            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT || version == MULTIPLE_FORMAT)
+            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || version == SIZE_FORMAT)
             val count = input.readUnsignedByte()
             require(count <= LIMIT)
             fun flag() = input.readUnsignedByte().also { require(it <= 1) } == 1
@@ -161,13 +165,14 @@ internal object LocalCompletionTemplates {
                     else -> throw IOException("Unknown condition group")
                 }
                 val rule = Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
-                    input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag())
-                val selection = if ((version == SCOPED_FORMAT || version == MULTIPLE_FORMAT) && flag())
+                    input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag(),
+                    minimumSelectedMiB = if (version == SIZE_FORMAT) input.readInt().takeUnless { it == 0 } else null)
+                val selection = if ((version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || version == SIZE_FORMAT) && flag())
                     ByteArray(64).also { input.readFully(it) }.toString(Charsets.US_ASCII) else null
                 Template(id, rule, selection)
             }
             require(input.read() == -1 && rows.distinctBy { it.id }.size == count &&
-                (if (version == MULTIPLE_FORMAT) rows.distinctBy { it.rule to it.selection }.size == count
+                (if (version == MULTIPLE_FORMAT || version == SIZE_FORMAT) rows.distinctBy { it.rule to it.selection }.size == count
                 else rows.distinctBy { it.rule }.size == count))
             rows
         }

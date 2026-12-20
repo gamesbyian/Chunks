@@ -303,6 +303,12 @@ for name in "${cases[@]}"; do
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
     if [[ "$name" == 'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource' ]]; then
+        # Fault injection, outside the counted JUnit cases. Require an actual process death.
+        timeout 90s adb shell am instrument --user 0 -w -r -e chunksKillAtCreate authorized \
+            -e class "$pkg.InstalledSftpDeliveryTest#dieWithExclusiveHandleBeforeAcknowledgingCreate" \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/create-death.txt" 2>&1
+        grep -Fq "Process crashed" "$scratch/create-death.txt"
+        echo "SFTP process died during exclusive create, checking the journal after restart"
         # Keep the app-private journal and re-authorize with a new engine after restart.
         timeout 15s adb shell am force-stop --user 0 "$pkg"
     fi
