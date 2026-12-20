@@ -51,12 +51,12 @@ internal fun MultiJobTasksPanel(
         }
     }
     Text("Keep a private goal on this device. Select up to 500 jobs below. Opening a job takes you to Details for review.")
+    val jobs = if (selected.isEmpty()) emptyList() else visible.mapNotNull { item ->
+        val k = item.privateRecordKey?.takeIf { it in selected } ?: return@mapNotNull null
+        val job = TaskJob(k, owners[k.environment] ?: return@mapNotNull null)
+        job.takeIf { it.live(sources) != null }?.refresh(sources)
+    }
     if (selected.isNotEmpty()) key(selected, before.size) {
-        val jobs = visible.mapNotNull { item ->
-            val k = item.privateRecordKey?.takeIf { it in selected } ?: return@mapNotNull null
-            val job = TaskJob(k, owners[k.environment] ?: return@mapNotNull null)
-            job.takeIf { it.live(sources) != null }?.refresh(sources)
-        }
         if (jobs.size != selected.size || jobs.size > 500) Text("Select only visible jobs with current, complete inventories.")
         else if (before.size >= 100) Text("Task limit reached. Remove a saved task to make room.")
         else {
@@ -80,7 +80,8 @@ internal fun MultiJobTasksPanel(
     }
     allowed.filter { it.archived == archived }.forEach { task ->
         key(task.id) {
-            TaskReadout(task, sources, labels, !busy, store, { current() && !busy && records === before }, { if (current()) open(it) }) { replacement ->
+            val proposed = if (jobs.isNotEmpty() && jobs.size == selected.size) task.attach(jobs, owners) else null
+            TaskReadout(task, proposed, sources, labels, !busy, store, { current() && !busy && records === before }, { if (current()) open(it) }) { replacement ->
                 save(before.mapNotNull { if (it.id == task.id) replacement?.copy(updatedAt = System.currentTimeMillis()) else it })
             }
         }
@@ -97,7 +98,7 @@ private fun TaskField(label: String, text: String, change: (String) -> Unit) {
 
 @Composable
 private fun TaskReadout(
-    task: MultiJobTask, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>,
+    task: MultiJobTask, proposed: MultiJobTask?, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>,
     labels: Map<EnvironmentId, String>, enabled: Boolean, store: MultiJobStore, current: () -> Boolean,
     open: (UnifiedTransferKey) -> Unit,
     replace: (MultiJobTask?) -> Unit
@@ -115,6 +116,20 @@ private fun TaskReadout(
         Text(if (task.archived) "Restore task" else "Archive task without changing jobs")
     }
     if (task.archived) return
+    if (proposed != null) {
+        val additions = proposed.jobs.drop(task.jobs.size)
+        var linking by remember(task, additions.map { it.key }) { mutableStateOf(false) }
+        OutlinedButton({ linking = !linking }, enabled = enabled) {
+            Text(if (linking) "Cancel linking" else "Review ${additions.size} new jobs for this task")
+        }
+        if (linking) {
+            Text("Only these jobs will be linked. Existing receipts and steps stay with their original jobs. No files or transfers will move.")
+            additions.forEach { job ->
+                Text("${labels[job.key.environment].orEmpty()} · ${job.live(sources)?.displayName} · ${job.key.storedIdentity()}")
+            }
+            OutlinedButton({ replace(proposed) }, enabled = enabled) { Text("Link these jobs and reopen goal") }
+        }
+    }
     var title by remember(task.title) { mutableStateOf(task.title) }
     TaskField("Goal", title) { title = it }
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(title) && title != task.title,
@@ -144,7 +159,21 @@ private fun TaskReadout(
         val row = job.live(sources)
         Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
             (row?.displayName ?: "Unavailable here. Reconnect or show all environments."))
-        key(job.key) { JobMilestones(task, job, index, enabled, replace) }
+        key(job.key) {
+            JobMilestones(task, job, index, enabled, replace)
+            if (task.jobs.size > 1) {
+                var unlinking by remember(task) { mutableStateOf(false) }
+                TextButton({ unlinking = !unlinking }, enabled = enabled) {
+                    Text(if (unlinking) "Cancel unlink" else "Unlink job ${index + 1}…")
+                }
+                if (unlinking) {
+                    Text("${labels[job.key.environment].orEmpty()} · ${job.key.storedIdentity()}")
+                    Text("Forget job ${index + 1} and its saved receipt, milestones, history and position in this task? " +
+                        "The transfer, files, task text and other jobs stay unchanged. The goal will reopen.")
+                    OutlinedButton({ replace(task.unlink(job)) }, enabled = enabled) { Text("Unlink only from this task") }
+                }
+            }
+        }
         FilterChip(job.requireData, { replace(task.dataRequirement(job, !job.requireData)) },
             { Text("Require a saved data receipt for job ${index + 1}") }, enabled = enabled)
         job.verifiedAt?.let { Text("Engine reported data verified on ${Date(it)}") }
@@ -221,7 +250,7 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
 private fun TaskReceiptReview(task: MultiJobTask, store: MultiJobStore, current: () -> Boolean) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = !open }) {
-        Text(if (open) "Close receipt review" else "Review anonymous task receipts")
+        Text(if (open) "Close receipt review" else "Review redacted task receipts")
     }
     if (!open) return
     var token by remember { mutableStateOf<Any?>(null) }

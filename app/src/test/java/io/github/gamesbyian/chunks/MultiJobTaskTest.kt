@@ -15,6 +15,28 @@ class MultiJobTaskTest {
     }
     private val task = MultiJobTask("Check both copies", "Inspect files", jobs)
 
+    @Test fun extendAndUnlinkWithoutTransferringEvidenceAcrossAccounts() {
+        val owners = jobs.associate { it.key.environment to it.owner }
+        val original = task.copy(jobs = listOf(jobs.first().copy(verifiedAt = 10)), marked = true)
+        val both = requireNotNull(original.attach(jobs, owners))
+        assertFalse(both.marked)
+        assertEquals(10L, both.jobs.first().verifiedAt)
+        assertNull(both.jobs.last().verifiedAt)
+        assertNull(both.attach(jobs, owners))
+        assertNull(original.attach(jobs, owners - second))
+        assertNull(original.attach(jobs, owners + (first to jobs.last().owner)))
+        assertNull(original.copy(archived = true).attach(jobs, owners))
+        val point = TaskCheckpoint(1, 1000, TaskCheckpoint.Phase.STOPPED, 100, null)
+        val reviewed = both.copy(checkpoint = point)
+            .add(ManualMilestone(jobs.first().key, "Check first", true))
+            .add(ManualMilestone(jobs.last().key, "Check second", true))
+        val remaining = reviewed.unlink(reviewed.jobs.first())
+        assertEquals(point.copy(job = 0), remaining.checkpoint)
+        assertEquals(jobs.last().key, remaining.milestones.single().job)
+        assertNull(reviewed.unlink(reviewed.jobs.last()).checkpoint)
+        assertThrows(IllegalArgumentException::class.java) { remaining.unlink(remaining.jobs.single()) }
+    }
+
     @Test fun historicalEvidenceIsRequiredOnlyForChosenJobAndClipboardReviewExpires() {
         val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
         val store = MultiJobStore(root)

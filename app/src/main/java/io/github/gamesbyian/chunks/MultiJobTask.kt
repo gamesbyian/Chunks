@@ -81,6 +81,30 @@ internal data class MultiJobTask(
 
     val ready get() = milestones.all { !it.required || it.done } && jobs.all { !it.requireData || it.verifiedAt != null }
 
+    /** New links never replace an existing job or inherit its evidence, even with the same hash. */
+    fun attach(selected: List<TaskJob>, owners: Map<EnvironmentId, String>): MultiJobTask? {
+        if (archived || !visible(owners) || selected.any { owners[it.key.environment] != it.owner || it.requireData } ||
+            selected.distinctBy { it.key }.size != selected.size) return null
+        val keys = jobs.map { it.key }.toSet()
+        val additions = selected.filterNot { it.key in keys }
+        if (additions.isEmpty() || jobs.size + additions.size > 500) return null
+        return copy(jobs = jobs + additions, marked = false)
+    }
+
+    fun unlink(job: TaskJob): MultiJobTask {
+        require(!archived && job in jobs && jobs.size > 1)
+        val index = jobs.indexOf(job)
+        val position = checkpoint?.let {
+            when {
+                it.job == index -> null
+                it.job > index -> it.copy(job = it.job - 1)
+                else -> it
+            }
+        }
+        return copy(jobs = jobs - job, marked = false, checkpoint = position,
+            milestones = milestones.filterNot { it.job == job.key })
+    }
+
     fun dataRequirement(job: TaskJob, requireData: Boolean): MultiJobTask {
         require(!archived && job in jobs)
         return copy(jobs = jobs.map { if (job == it) it.copy(requireData = requireData) else it }, marked = false)
