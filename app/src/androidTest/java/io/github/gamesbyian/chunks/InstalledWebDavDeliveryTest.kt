@@ -61,7 +61,7 @@ class InstalledWebDavDeliveryTest {
             }
 
             override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
-                                         authorization: String, bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                                         authorization: String, bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
                 assertTrue(current())
                 assertEquals(collection, uri.resolve("."))
                 assertEquals(1, writeCount.incrementAndGet())

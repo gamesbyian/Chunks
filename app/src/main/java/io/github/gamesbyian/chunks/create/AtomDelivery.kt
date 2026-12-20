@@ -27,7 +27,7 @@ internal class AtomDelivery private constructor(
         if (sha256(bytes) != digest || !active()) return Result.STALE
         val dav = destination.owner
         fun checkRemote(tag: String?): Result =
-            if (dav.verify(destination, name, bytes.size.toLong(), digest, tag, ::active)) Result.MATCH
+            if (dav.verify(destination, name, bytes.size.toLong(), digest, tag, current = ::active)) Result.MATCH
             else Result.UNCONFIRMED
         if (!upload) return checkRemote(null)
         // Persist the claim before PUT. Concurrent or restored reviews can only inspect this object.
@@ -37,7 +37,7 @@ internal class AtomDelivery private constructor(
         journal.use {
             it.append(key)
             if (!active()) return Result.STALE
-            val tag = dav.create(destination, name, bytes, ::active) ?: return Result.UNCONFIRMED
+            val tag = dav.create(destination, name, bytes, current = ::active) ?: return Result.UNCONFIRMED
             val result = checkRemote(tag)
             if (result == Result.MATCH) it.append("verified")
             return result

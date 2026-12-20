@@ -56,7 +56,7 @@ class WebDavDeliveryTest {
             }
 
             override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                                         bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                                         bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
                 assertTrue(current())
                 assertEquals(place.objectUri("fixture-copy.bin"), uri)
                 assertEquals(place.authorization, authorization)
@@ -80,10 +80,15 @@ class WebDavDeliveryTest {
         val actual = delivery.create(review, "fixture-copy.bin", bytes) { current }
         assertEquals(etag, actual)
         assertEquals(listOf("inspect", "create"), seen)
-        fun verify() = delivery.verify(review, "fixture-copy.bin", bytes.size.toLong(), sha256(bytes), etag) { current }
+        val observed = mutableListOf<Long>()
+        fun verify() = delivery.verify(review, "fixture-copy.bin", bytes.size.toLong(), sha256(bytes), etag,
+            { observed += it }) { current }
         assertTrue(verify())
+        assertEquals(bytes.size.toLong(), observed.last())
+        observed.clear()
         responseBytes = bytes.copyOf().apply { this[0] = 0 }
         assertFalse(verify())
+        assertEquals(bytes.size.toLong(), observed.last())
         responseBytes = bytes
         responseTag = "\"changed-generation\""
         assertFalse(verify())
