@@ -35,6 +35,18 @@ class LocalCompletionTemplatesTest {
         for (invalid in listOf("0", "-1", "1.5", "2147483648", "null")) {
             assertNull(PortableCompletionTemplate.decode(json.replace("2048", invalid)))
         }
+        val bounded = sized.copy(maximumSelectedMiB = 4096)
+        val before = file.readBytes()
+        val extended = requireNotNull(store.saveSelection(context, both, bounded, files))
+        assertEquals(extended, store.read(context))
+        val portable = PortableCompletionTemplate.encode(bounded)
+        assertEquals(bounded, PortableCompletionTemplate.decode(portable))
+        assertNull(PortableCompletionTemplate.decode(portable.replace("4096", "2047")))
+        assertNull(PortableCompletionTemplate.decode(portable.replace("4096", "null")))
+        val upperOnly = bounded.copy(minimumSelectedMiB = null)
+        assertEquals(upperOnly, PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(upperOnly)))
+        assertEquals(both, store.remove(context, extended, extended.last()))
+        assertArrayEquals(before, file.readBytes())
         assertEquals(first, store.remove(context, both, both.last()))
         assertArrayEquals(original, file.readBytes())
     }
