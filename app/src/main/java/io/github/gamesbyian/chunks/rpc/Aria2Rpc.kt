@@ -1284,18 +1284,15 @@ internal class Aria2Rpc(
         val size = row.exactCounter("pieceLength").takeIf { it > 0 }
             ?: throw IOException("The aria2 nominal piece length is unavailable")
         val field = row.opt("bitfield")
-        if (field == null || field == "") return ReportedPieceLayout(count.toInt(), size, null, 0, emptyList())
+        if (field == null || field == "") return ReportedPieceLayout(count.toInt(), size, null)
         val hex = (field as? String)?.takeIf { it.length.toLong() == 2 * ((count + 7) / 8) && HEX.matches(it) }
             ?: throw IOException("Invalid aria2 piece field encoding")
         val tail = (count % 8).toInt()
         if (tail != 0 && (hex.takeLast(2).toInt(16) and ((1 shl (8 - tail)) - 1)) != 0)
             throw IOException("Invalid aria2 piece field padding")
-        val index = RemoteVerifiedChunkIndex(hex, count)
-        val shown = minOf(count.toInt(), 64)
-        val positions = (0 until shown).mapNotNull { piece ->
-            (piece + 1).takeIf { index.completedIn(piece.toLong(), piece + 1L) != 0L }
+        return ReportedPieceLayout.read(count.toInt(), size) { index ->
+            hex[index / 4].digitToInt(16) and (8 shr (index % 4)) != 0
         }
-        return ReportedPieceLayout(count.toInt(), size, index.completedIn(0, count).toInt(), shown, positions)
     }
 
     private fun verifyReviewedTorrent(reviewed: Torrent) {

@@ -151,6 +151,20 @@ class BiglyBtReadOnlyRpcTest {
         }
     }
 
+    @Test fun leastSignificantBitsCarryThroughTheShortFinalPage() = runBlocking {
+        val source = row("A".repeat(40), 10).replace("1024", "1181648")
+        val client = adapter(mutableListOf(), inventory = """{"torrents":[$source]}""",
+            selected = { pieceRoster(source, "///////////7AQ==", 73, 16384) })
+        val pieces = client.inspectPieces(client.inspect().jobs.single())
+        assertEquals(72, pieces.present)
+        assertEquals(1, pieces.nextGapPage(0))
+        assertEquals(listOf(67), pieces.positions(1, false))
+        assertEquals(listOf(65, 66, 68, 69, 70, 71, 72, 73), pieces.positions(1, true))
+        val max = ReportedPieceLayout.read(65536, 16384) { it != 65535 }
+        assertEquals(1023, max.nextGapPage(0))
+        assertEquals(listOf(65536), max.positions(max.lastPage, false))
+    }
+
     @Test fun pieceReviewReadsTheExactJobAndKeepsMissingPresenceDistinctFromZero() = runBlocking {
         val source = row("A".repeat(40), 10)
         val calls = mutableListOf<String>()
@@ -158,10 +172,10 @@ class BiglyBtReadOnlyRpcTest {
         val client = adapter(calls, inventory = inventory,
             selected = { tag -> pieceRoster(source, if (tag == 5) "AA==" else "BQ==") })
         val exact = client.inspectPieces(client.inspect().jobs.single())
-        assertEquals(ReportedPieceLayout(4, 256, 2, 4, listOf(1, 3)), exact)
+        assertEquals(ReportedPieceLayout(4, 256, "1010"), exact)
         assertEquals(3, calls.count { it == "torrent-get" })
         val stopped = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "") })
-        assertEquals(ReportedPieceLayout(4, 256, null, 0, emptyList()),
+        assertEquals(ReportedPieceLayout(4, 256, null),
             stopped.inspectPieces(stopped.inspect().jobs.single()))
         val empty = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "AA==") })
         assertEquals(0, empty.inspectPieces(empty.inspect().jobs.single()).present)
