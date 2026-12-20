@@ -111,6 +111,7 @@ internal object SmartRoutingPreview {
     private val episode = Regex("(?i)(?:^|[ ._\\-])s[0-9]{1,2}e[0-9]{1,3}(?:$|[ ._\\-])")
 
     fun classify(evidence: Evidence): Classification {
+        if (!evidence.completeFileList) return Classification(null, 0, listOf("incomplete-file-list"), true)
         val candidates = if (evidence.fileNames.isEmpty()) listOf(evidence.title)
             else evidence.fileNames
         val counts = linkedMapOf<Kind, Int>()
@@ -187,6 +188,7 @@ internal object SmartRoutingPreview {
         val missing = linkedSetOf<RoutingEvidenceField>()
         // Rule order is a person's explicit preference when priorities tie.
         val chosen = rules.sortedByDescending { it.priority }.firstOrNull { rule ->
+            if (rule.kind != null && !evidence.completeFileList) missing += RoutingEvidenceField.FILES
             val matchesKind = rule.kind == null || (rule.kind == category.kind && category.confidence >= rule.minimumConfidence)
             if (!matchesKind) return@firstOrNull false
             if (rule.conditions.isEmpty()) return@firstOrNull true
