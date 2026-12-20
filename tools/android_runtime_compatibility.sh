@@ -199,6 +199,7 @@ if [[ "$scope" == cross-seed-copy ]]; then
 fi
 if [[ "$scope" == sftp-delivery ]]; then
     cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'
+           'InstalledSftpDeliveryTest#interruptAfterTheLocalCreateReceipt'
            'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource')
     bash tools/interop/installed_sftp.sh start "$scratch"
     trap 'docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
@@ -291,6 +292,10 @@ for name in "${cases[@]}"; do
     # same cold application precondition used by the ordinary native shards.
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
+    fi
+    if [[ "$name" == 'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource' ]]; then
+        # Keep the app-private journal and re-authorize with a new engine after restart.
+        timeout 15s adb shell am force-stop --user 0 "$pkg"
     fi
     case_timeout=4m
     case_args=()
