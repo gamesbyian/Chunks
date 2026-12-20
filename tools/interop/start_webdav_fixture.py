@@ -23,4 +23,12 @@ if __name__ == "__main__":
         }}}},
         "verbose": 0,
     })
-    Server(("127.0.0.1", 20896), app).start()
+    witness = os.environ.get("CHUNKS_WEBDAV_WITNESS")
+
+    def record_request(environ, start_response):
+        if environ.get("HTTP_AUTHORIZATION"):
+            with open(witness, "a", encoding="ascii") as log:
+                print(environ["REQUEST_METHOD"], environ["PATH_INFO"], environ.get("HTTP_IF_NONE_MATCH", "-"), file=log)
+        return app(environ, start_response)
+
+    Server(("127.0.0.1", 20896), record_request if witness else app).start()

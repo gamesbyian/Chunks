@@ -214,8 +214,18 @@ if [[ "$scope" == sftp-delivery ]]; then
     cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'
            'InstalledSftpDeliveryTest#interruptAfterTheLocalCreateReceipt'
            'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource')
+    python3 -m pip install 'WsgiDAV==4.3.3' 'cheroot==10.0.1'
     bash tools/interop/installed_sftp.sh start "$scratch"
-    trap 'docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; docker volume rm "$(cat "$scratch/quota-volume")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
+    trap 'if [[ -n "${dav_pid:-}" ]]; then kill "$dav_pid" || true; fi; docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; docker volume rm "$(cat "$scratch/quota-volume")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
+    python3 -c 'import secrets; print(secrets.token_hex(24))' > "$scratch/dav-key"
+    CHUNKS_WEBDAV_LOCAL_ROOT="$scratch/dav" CHUNKS_WEBDAV_KEY="$(cat "$scratch/dav-key")" \
+        CHUNKS_WEBDAV_WITNESS="$scratch/dav-requests" python3 tools/interop/start_webdav_fixture.py > "$scratch/dav-log" 2>&1 &
+    dav_pid=$!
+    curl --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
+        --output /dev/null http://127.0.0.1:20896/collection/
+    kill -0 "$dav_pid"
+    timeout 20s adb reverse tcp:20896 tcp:20896
+    timeout 15s adb shell -T "run-as $pkg sh -c 'umask 077; cat > dav-fixture'" < "$scratch/dav-key"
     timeout 20s adb reverse tcp:42224 tcp:42224
     timeout 15s adb shell -T "run-as $pkg sh -c 'umask 077; cat > sftp-fixture'" < "$scratch/login"
 fi

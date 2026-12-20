@@ -1,0 +1,85 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.WebDavPlace
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** Only the last hop is replaced. A separate host process observes the real WebDAV object and request count. */
+internal fun checkHybridWebDav(context: Context, source: LocalWebDavDelivery.Source, restarting: Boolean) {
+    val key = File(context.dataDir, "dav-fixture").readText().trim()
+    val host = "dav.interop.example"
+    val place = requireNotNull(WebDavPlace.review("https://$host/collection/", "fixture", key))
+    val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+    val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).proxy(Proxy.NO_PROXY).callTimeout(10, TimeUnit.SECONDS).build()
+    val verbs = mutableListOf<String>()
+    val transport = object : TorrentLinkTransport {
+        private fun send(uri: URI, method: String, headers: Map<String, String>, bytes: ByteArray? = null): TorrentLinkHop {
+            check(uri.host == host && uri.scheme == "https" && uri.rawQuery == null)
+            check(if (method == "PROPFIND") uri.rawPath == "/collection/"
+                else uri.rawPath.matches(Regex("/collection/copy-[a-f0-9]{32}[.]bin")))
+            check(headers["Authorization"] == place.authorization)
+            val request = Request.Builder().url("http://127.0.0.1:20896" + uri.rawPath)
+            headers.forEach { (k, v) -> request.header(k, v) }
+            verbs += method
+            val response = http.newCall(request.method(method, bytes?.toRequestBody()).build()).execute()
+            if (method == "PUT") {
+                response.use { check(it.code == 201) }
+                throw IOException("Lost the committed fixture response")
+            }
+            return object : TorrentLinkHop {
+                override val status = response.code
+                override val contentLength = response.body.contentLength()
+                override fun header(name: String) = response.header(name)
+                override fun body() = response.body.byteStream()
+                override fun close() = response.close()
+            }
+        }
+
+        override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Unsigned request")
+        override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>) =
+            send(uri, "GET", headers)
+        override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                         authorization: String, current: () -> Boolean): TorrentLinkHop {
+            check(current() && addresses == listOf(pin))
+            return send(uri, "PROPFIND", mapOf("Authorization" to authorization, "Depth" to "0", "Content-Type" to "application/xml"),
+                """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>""".encodeToByteArray())
+        }
+        override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                     authorization: String, bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
+            check(current() && !restarting && addresses == listOf(pin))
+            return send(uri, "PUT", mapOf("Authorization" to authorization, "If-None-Match" to "*"), bytes)
+        }
+    }
+    val delivery = WebDavDelivery({ listOf(pin) }, transport)
+    val reviewed = delivery.inspect(place) { true }
+    val journal = LocalWebDavReceiptJournal(context)
+    val before = journal.findPending(source.scope, place.scope)
+    check((before != null) == restarting)
+    val outcome = LocalWebDavDelivery.send(context, source, delivery, reviewed, false, { true })
+    check(outcome is LocalWebDavDelivery.Outcome.Held)
+    if (!restarting) {
+        check(verbs == listOf("PROPFIND", "PUT"))
+        check(journal.findPending(source.scope, place.scope)?.name == outcome.name)
+        check(journal.verified(source.scope, place.scope).isEmpty())
+    } else {
+        check(verbs == listOf("PROPFIND") && outcome.name == requireNotNull(before).name)
+        check(LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed) { false } is LocalWebDavDelivery.Outcome.Refused)
+        check(verbs == listOf("PROPFIND"))
+        val verified = LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed) { true }
+        check(verified is LocalWebDavDelivery.Outcome.Verified && verified.name == outcome.name)
+        check(verbs == listOf("PROPFIND", "GET"))
+        check(journal.findPending(source.scope, place.scope) == null)
+        check(journal.verified(source.scope, place.scope).single().digest ==
+            requireNotNull(LocalWebDavDelivery.read(source) { true }).sha256)
+    }
+}
