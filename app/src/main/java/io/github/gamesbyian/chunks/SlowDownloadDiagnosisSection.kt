@@ -65,17 +65,18 @@ internal fun SlowDownloadDiagnosisSection(
     /** Reads free space where this transfer saves; run off the main thread once per check. Null: no storage stage. */
     readFreeSpace: (suspend () -> SlowDownloadDiagnosis.FreeSpace)? = null
 ) {
-    val readOwner = detail.readContinuity?.ownerGeneration
+    val readOwner = Triple(detail.readContinuity?.ownerGeneration, detail.observation?.localRegistration,
+        detail.observation?.reportedSaveFolder)
     var run by remember(detail.key, readOwner) { mutableStateOf<DiagnosisRun>(DiagnosisRun.Idle) }
     var nextToken by remember(detail.key, readOwner) { mutableStateOf(0) }
     var freeSpace by remember(detail.key, readOwner) { mutableStateOf<SlowDownloadDiagnosis.FreeSpace?>(null) }
-    var window by rememberSaveable(detail.key.environment.value, detail.key.infoHash) {
+    var window by rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {
         mutableStateOf(SlowDownloadDiagnosis.Window.TEN_SECONDS)
     }
     val watching = run as? DiagnosisRun.Watching
 
     // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O, no remote request).
-    if (readFreeSpace != null && nextToken > 0) LaunchedEffect(detail.key, nextToken) {
+    if (readFreeSpace != null && nextToken > 0) LaunchedEffect(detail.key, readOwner, nextToken) {
         freeSpace = null
         freeSpace = try {
             withContext(Dispatchers.IO) { readFreeSpace() }
@@ -87,7 +88,7 @@ internal fun SlowDownloadDiagnosisSection(
     }
 
     // Each newer current read is one watched sample; enough of them, over enough time, ends the watch.
-    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState, detail.readContinuity, watching?.token) {
+    LaunchedEffect(detail.key, readOwner, detail.observedAtEpochMillis, detail.readState, detail.readContinuity, watching?.token) {
         val current = run as? DiagnosisRun.Watching ?: return@LaunchedEffect
         val sample = SlowDownloadDiagnosis.sample(detail)
         val samples = SlowDownloadDiagnosis.watchDetail(current.samples, detail)
@@ -98,7 +99,7 @@ internal fun SlowDownloadDiagnosisSection(
             current.copy(samples = samples)
         }
     }
-    if (watching != null) LaunchedEffect(detail.key, watching.token) {
+    if (watching != null) LaunchedEffect(detail.key, readOwner, watching.token) {
         delay(SlowDownloadDiagnosis.TIMEOUT_MILLIS)
         val still = run as? DiagnosisRun.Watching
         if (still?.token == watching.token) run = DiagnosisRun.TimedOut(still.samples.size)
