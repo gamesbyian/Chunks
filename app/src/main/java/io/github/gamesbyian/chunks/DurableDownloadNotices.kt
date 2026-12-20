@@ -40,7 +40,10 @@ internal object DurableDownloadNotices {
     data class Entry(val id: UUID, val target: String, val selection: String,
                      val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
                      val collection: String? = null, val ratioPercent: Int? = null, val uploadedMiB: Int? = null,
-                     val fileCount: Int? = null, val trigger: Trigger? = null) {
+                     val fileCount: Int? = null, val trigger: Trigger? = null,
+                     val nickname: String? = null) {
+        val displayName get() = nickname ?: suggestion(rule.onError, fileCount)
+        init { require(nickname == null || validLabel(nickname)) }
         init {
             if (trigger != null) {
                 require(state != State.WAITING && state != State.PAUSED)
@@ -66,7 +69,16 @@ internal object DurableDownloadNotices {
 
     val revision = MutableStateFlow(0L)
     private const val LIMIT = 32
-    private const val FORMAT = 7
+    private const val FORMAT = 8
+    fun suggestion(error: Boolean, count: Int?) = when {
+        error -> "Local download error"
+        count != null -> "Local file milestone"
+        else -> "Local completion"
+    }
+    fun validLabel(value: String) = LocalCompletionWatches.Rule.validName(value) &&
+        value.trim() == value && value.none { Character.getType(it) in setOf(
+            Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+            Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt()) }
     private val digest = Regex("[0-9a-f]{64}")
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "download-notices.bin"))
     private fun target(key: LocalCompletionWatches.Key, id: UUID) =
@@ -97,7 +109,7 @@ internal object DurableDownloadNotices {
                         1 -> Trigger(Event.valueOf(input.readUTF()), input.readUTF(), input.readLong(),
                             input.readLong(), input.readInt(), input.readInt())
                         else -> error("Unknown observation")
-                    })
+                    }, if (format < 8) null else input.readUTF().ifEmpty { null })
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
         }
     } catch (_: Exception) { null }
@@ -108,8 +120,9 @@ internal object DurableDownloadNotices {
             val stream = storage.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                val evidence = rows.any { it.trigger != null }
-                out.writeInt(if (evidence) FORMAT else 6)
+                val named = rows.any { it.nickname != null }
+                val evidence = named || rows.any { it.trigger != null }
+                out.writeInt(if (named) FORMAT else if (evidence) 7 else 6)
                 out.writeInt(rows.size)
                 for (item in rows) {
                     out.writeLong(item.id.mostSignificantBits)
@@ -135,6 +148,7 @@ internal object DurableDownloadNotices {
                             out.writeInt(it.verified)
                         }
                     }
+                    if (named) out.writeUTF(item.nickname.orEmpty())
                 }
                 out.flush()
                 stream.fd.sync()
@@ -166,7 +180,9 @@ internal object DurableDownloadNotices {
 
     @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
                              observation: LocalCompletionObservation, collection: String? = null, ratioPercent: Int? = null,
-                             uploadedMiB: Int? = null, fileCount: Int? = null, current: () -> Boolean): Boolean {
+                             uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null,
+                             current: () -> Boolean): Boolean {
+        if (nickname != null && !validLabel(nickname)) return false
         val rows = read(context) ?: return false
         val status = observation.status
         val key = LocalCompletionWatches.key(status)
@@ -183,18 +199,19 @@ internal object DurableDownloadNotices {
             !current() || !member(context, status, collection) || !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
-            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount))
+            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount, nickname = nickname))
     }
 
     @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
-                             current: () -> Boolean): Boolean {
+                             nickname: String? = expected.nickname, current: () -> Boolean): Boolean {
+        if (nickname != null && !validLabel(nickname)) return false
         if (expected.state !in setOf(State.WAITING, State.PAUSED) || expected.rule.onError != rule.onError ||
-            (expected.fileCount != null && rule.offerHandoff) || expected.rule == rule || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
+            (expected.fileCount != null && rule.offerHandoff) || (expected.rule == rule && nickname == expected.nickname) || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
         val rows = read(context)?.toMutableList() ?: return false
         val index = rows.indexOf(expected)
         if (index < 0 || !current()) return false
         // Invalidate in-flight observation even if a later edit restores the original conditions.
-        rows[index] = expected.copy(rule = rule, at = maxOf(expected.at + 1, System.currentTimeMillis()))
+        rows[index] = expected.copy(rule = rule, nickname = nickname, at = maxOf(expected.at + 1, System.currentTimeMillis()))
         return save(context, rows)
     }
 

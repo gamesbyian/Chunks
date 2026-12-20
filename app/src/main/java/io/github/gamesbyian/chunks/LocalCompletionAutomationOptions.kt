@@ -437,6 +437,7 @@ private fun DurableNoticeList(context: android.content.Context) {
     entries.forEach { entry ->
         val waiting = entry.state == DurableDownloadNotices.State.WAITING
         val id = entry.id.toString().take(8)
+        Text(entry.displayName)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription(entry.fileCount))
         entry.trigger?.let { trigger ->
@@ -502,13 +503,16 @@ private fun EditDurableNotice(context: android.content.Context, entry: DurableDo
         title = { Text("Notice $id · ${entry.state.label}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                CompletionTemplateEditor(null, null, emptyList(), !busy, cancel = { open = false },
+                var name by remember(entry) { mutableStateOf(entry.displayName) }
+                NoticeNameField(name, !busy) { name = it }
+                CompletionTemplateEditor(null, null, emptyList(), !busy && DurableDownloadNotices.validLabel(name),
+                    renamed = name != entry.displayName, cancel = { open = false },
                     test = null, active = entry.rule, durable = true, fileCount = entry.fileCount, save = { draft ->
                         if (!busy && current()) {
                             busy = true
                             scope.launch {
                                 val changed = withContext(Dispatchers.IO) {
-                                    DurableDownloadNotices.revise(context, entry, draft) {
+                                    DurableDownloadNotices.revise(context, entry, draft, name) {
                                         LocalCompletionNotices.activityVisible(context) && current()
                                     }
                                 }

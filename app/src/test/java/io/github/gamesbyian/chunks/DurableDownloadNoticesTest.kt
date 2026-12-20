@@ -283,4 +283,21 @@ class DurableDownloadNoticesTest {
             { error("No delivery without a posted notice") }) { _, _ -> false }
         assertEquals(DurableDownloadNotices.State.BLOCKED, store.read(context)!!.single().state)
     }
+
+    @Test fun nameOnlyEditPreservesScopeAndPauseAndRejectsStaleEdits() {
+        enable()
+        val initial = store.read(context)!!.single()
+        assertEquals("Local completion", initial.displayName)
+        assertTrue(store.pause(context, initial))
+        val paused = store.read(context)!!.single()
+        for (bad in listOf("", " leading", "a".repeat(49), "a\u202eb", "x\ny"))
+            assertFalse(store.revise(context, paused, paused.rule, bad) { true })
+        assertFalse(store.revise(context, paused, paused.rule, "Weekly") { false })
+        assertTrue(store.revise(context, paused, paused.rule, "Weekly") { true })
+        assertFalse(store.revise(context, paused, paused.rule, "Stale") { true })
+        val renamed = store.read(context)!!.single()
+        assertEquals("Weekly", renamed.displayName)
+        assertEquals(paused.copy(nickname = "Weekly", at = renamed.at), renamed)
+        assertFalse(renamed.toString().contains("Weekly"))
+    }
 }

@@ -43,7 +43,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
-    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null, ratioPercent: Int? = null, uploadedMiB: Int? = null, fileCount: Int? = null) {
+    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null, ratioPercent: Int? = null, uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null) {
         if (busy || !active() || chosen != null && chosen !in matches) return
         if (resume != null && resume !in paused) return
         paused = emptyList()
@@ -87,7 +87,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     }
                     chosen != null && durable -> {
                         val saved = withContext(Dispatchers.IO) {
-                            DurableDownloadNotices.enable(context, chosen, observation, collection, ratioPercent, uploadedMiB, fileCount) {
+                            DurableDownloadNotices.enable(context, chosen, observation, collection, ratioPercent, uploadedMiB, fileCount, nickname) {
                                 active() && LocalCompletionNotices.allowed(context)
                             }
                         }
@@ -113,6 +113,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     }
     message?.let { Text(it) }
     paused.forEach { entry ->
+        Text(entry.displayName)
         Text(entry.rule.templateDescription(entry.fileCount))
         entry.uploadedMiB?.let { Text("Wait for verified completion and at least $it MiB uploaded") }
         entry.ratioPercent?.let { Text("Wait for completed transfer with upload ratio of at least $it%") }
@@ -143,6 +144,11 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     "The name stays on this device. Missing or unconfirmed membership at the event skips the notice.")
                 var files by remember { mutableStateOf("") }
                 val goal = files.toIntOrNull()?.takeIf { it in 1..10000 }
+                val suggestion = DurableDownloadNotices.suggestion(row.rule.onError, goal)
+                var nickname by remember(privacy, foreground) { mutableStateOf<String?>(null) }
+                val label = nickname ?: suggestion
+                val valid = DurableDownloadNotices.validLabel(label)
+                NoticeNameField(label, enabled && !busy) { nickname = it }
                 if (!row.rule.onError && !row.rule.offerHandoff) {
                     androidx.compose.material3.OutlinedTextField(files, { value ->
                         if (value.length <= 5 && value.all { it in '0'..'9' }) files = value
@@ -172,15 +178,23 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                         "Other conditions apply then. A paused seed may never reach the target. Seeding settings stay unchanged.")
                 }
                 if (files.isNotEmpty()) OutlinedButton({
-                    if (goal != null) recover(row, durable = true, collection = required, fileCount = goal)
-                }, button, enabled = enabled && !busy && goal != null && (name.isEmpty() || required == name)) {
+                    if (goal != null) recover(row, durable = true, collection = required, nickname = nickname, fileCount = goal)
+                }, button, enabled = enabled && !busy && valid && goal != null && (name.isEmpty() || required == name)) {
                     Text("Enable file count notice across restarts")
                 }
-                else OutlinedButton({ recover(row, durable = true, collection = required, ratioPercent = percent, uploadedMiB = minimum) }, button,
-                    enabled = enabled && !busy && (upload.isEmpty() || minimum != null) && (ratio.isEmpty() || percent != null) && (name.isEmpty() || required == name)) {
+                else OutlinedButton({ recover(row, durable = true, collection = required, nickname = nickname, ratioPercent = percent, uploadedMiB = minimum) }, button,
+                    enabled = enabled && !busy && valid && (upload.isEmpty() || minimum != null) && (ratio.isEmpty() || percent != null) && (name.isEmpty() || required == name)) {
                     Text("Enable notice ${index + 1} across restarts" + (required?.let { " · Only in $it" } ?: ""))
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun NoticeNameField(label: String, enabled: Boolean, change: (String) -> Unit) {
+    androidx.compose.material3.OutlinedTextField(label, change, singleLine = true,
+        enabled = enabled, isError = !DurableDownloadNotices.validLabel(label),
+        label = { Text("Notice name") })
+    Text("Use 1–48 characters without leading or trailing spaces. This name stays in Chunks on this device. Leave out secrets.")
 }
