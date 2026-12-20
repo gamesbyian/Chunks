@@ -12,7 +12,8 @@ data class LocalConnectedPeer(
     val downBytesPerSecond: Int,
     val upBytesPerSecond: Int,
     val outgoing: Boolean,
-    val socket: LocalPeerSocket = LocalPeerSocket.UNKNOWN
+    val socket: LocalPeerSocket = LocalPeerSocket.UNKNOWN,
+    val protection: LocalPeerProtection = LocalPeerProtection.UNKNOWN
 )
 
 /** Exact literal peer addresses only: never a hostname, a range or a wildcard. */

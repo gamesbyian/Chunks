@@ -23,6 +23,8 @@ public class NativePeerTransportsTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
     private final List<SessionManager> sessions = new ArrayList<>();
 
+    private settings_pack.enc_level negotiated;
+
     private TorrentHandle add(byte[] metainfo, File root, LocalPeerTransports transports) {
         SettingsPack config = new SettingsPack().listenInterfaces("127.0.0.1:0");
         config.setEnableDht(false);
@@ -31,6 +33,11 @@ public class NativePeerTransportsTest {
         config.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false);
         config.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
         config.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
+        if (negotiated != null) {
+            config.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), settings_pack.enc_policy.pe_forced.swigValue());
+            config.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), settings_pack.enc_policy.pe_forced.swigValue());
+            config.setInteger(settings_pack.int_types.allowed_enc_level.swigValue(), negotiated.swigValue());
+        }
         transports.applyTo(config);
         SessionManager session = new SessionManager(false);
         sessions.add(session);
@@ -70,6 +77,17 @@ public class NativePeerTransportsTest {
 
     @Test public void tcpOnly() throws Exception { exercise(true); }
     @Test public void utpOnly() throws Exception { exercise(false); }
+
+    @Test public void negotiatedStream() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
+        negotiated = settings_pack.enc_level.pe_rc4;
+        exercise(true);
+    }
+    @Test public void negotiatedHeaderOnly() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
+        negotiated = settings_pack.enc_level.pe_plaintext;
+        exercise(true);
+    }
 
     private void exercise(boolean tcp) throws Exception {
         DesktopLibtorrent.INSTANCE.ensureLoaded();
@@ -122,6 +140,13 @@ public class NativePeerTransportsTest {
             await("both endpoints report the selected protocol", () ->
                 receiver.peerInfo().stream().anyMatch(peer -> LocalPeerSocket.observe(peer) == expected)
                 && allow.peerInfo().stream().anyMatch(peer -> LocalPeerSocket.observe(peer) == expected));
+            if (negotiated != null) {
+                LocalPeerProtection expectedFlag = negotiated == settings_pack.enc_level.pe_rc4
+                    ? LocalPeerProtection.STREAM : LocalPeerProtection.HEADER;
+                await("both native endpoints report " + expectedFlag, () ->
+                    receiver.peerInfo().stream().anyMatch(peer -> LocalPeerProtection.observe(peer) == expectedFlag)
+                    && allow.peerInfo().stream().anyMatch(peer -> LocalPeerProtection.observe(peer) == expectedFlag));
+            }
             receiver.unsetFlags(TorrentFlags.UPLOAD_MODE);
             await("all pieces", () -> read(receiver).isSeeding());
             assertArrayEquals(bytes, Files.readAllBytes(new File(sink, "fixture.bin").toPath()));
