@@ -393,7 +393,7 @@ internal class Aria2Rpc(
             } catch (_: Exception) {
                 false
             }
-            if (!safe) throw ClientRefusedException("Verify that removal of unselected files is off for this aria2 transfer")
+            if (!safe) throw ClientRefusedException("Check removal of skipped files in Review transfer limits or in aria2 before continuing")
         }
 
         suspend fun select(

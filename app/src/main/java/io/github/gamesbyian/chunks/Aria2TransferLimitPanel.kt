@@ -92,11 +92,20 @@ internal fun Aria2TransferLimitForm(
             "Upload ${Aria2Limit.UPLOAD.display(before.overallUpload)}")
         Text("A transfer may use less than its limit. Shared caps still apply. Restarting aria2 may reset these settings.")
         if (field == null) {
-            before.available.forEach { choice ->
+            val cleanup = Aria2TransferLimit.REMOVE_SKIPPED
+            if (cleanup in before.available && before[cleanup] == 1L) {
+                Text("aria2 can delete skipped files on completion. Turn off removal before skipping files or starting.")
+                OutlinedButton(onClick = { editing = cleanup }, modifier = touch) { Text("Review keeping skipped files") }
+            }
+            before.available.filterNot { it == cleanup }.forEach { choice ->
                 OutlinedButton(onClick = { editing = choice }, modifier = touch) {
                     Text("${choice.label} · ${choice.display(before[choice])}")
                 }
             }
+        } else if (field == Aria2TransferLimit.REMOVE_SKIPPED) {
+            Text("Turn off removal for this paused transfer on $label? The daemon default stays unchanged. " +
+                "This does not start the transfer or recover deleted files.")
+            Button(onClick = { apply(field, 0L) }, modifier = touch) { Text("Keep skipped files") }
         } else {
             val target = field.parse(input)?.takeIf { it in field.range && it != before[field] }
             if (confirming && target != null) {

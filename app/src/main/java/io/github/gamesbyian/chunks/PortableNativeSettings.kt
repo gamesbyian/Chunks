@@ -115,7 +115,7 @@ internal object PortableNativeSettings {
             "upload" to Field("Transfer upload limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy)
         )
         Client.ARIA2 -> Aria2Limit.entries.associate { it.key to Field(it.label, it::acceptsReading, it::display) }
-        Client.ARIA2_TRANSFER -> Aria2TransferLimit.entries.associate { field ->
+        Client.ARIA2_TRANSFER -> Aria2TransferLimit.entries.filterNot { it == Aria2TransferLimit.REMOVE_SKIPPED }.associate { field ->
             field.key to Field(field.label, { it in field.range }, field::display)
         }
         Client.BIGLYBT -> BiglyLimit.entries.associate { field ->
@@ -179,6 +179,7 @@ internal object PortableNativeSettings {
     }
 
     fun reviewable(limits: Aria2TransferLimits, key: String, value: Long): Boolean {
+        if (key == Aria2TransferLimit.REMOVE_SKIPPED.key) return false
         val field = limits.available.singleOrNull { it.key == key } ?: return false
         return value in field.range && value != limits[field]
     }
@@ -197,7 +198,7 @@ internal object PortableNativeSettings {
         limits.available.associate { it.key to limits[it] }
 
     fun capture(limits: Aria2TransferLimits): Map<String, Long> =
-        limits.available.associate { it.key to limits[it] }
+        limits.available.filterNot { it == Aria2TransferLimit.REMOVE_SKIPPED }.associate { it.key to limits[it] }
 
     fun capture(limits: BiglyBtLimits): Map<String, Long> =
         limits.reported.associate { it.key to limits[it] } + listOfNotNull(

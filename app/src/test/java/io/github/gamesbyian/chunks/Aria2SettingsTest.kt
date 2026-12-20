@@ -93,6 +93,30 @@ class Aria2SettingsTest {
         assertTrue(sent.isEmpty())
     }
 
+    @Test fun keepSkippedFilesRequiresExplicitReviewAndNeverTravelsInReports() {
+        val row = io.github.gamesbyian.chunks.rpc.Aria2Rpc.Torrent(
+            "1".repeat(16), "a".repeat(40), "test", "/tmp",
+            io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED, false, 128L, 0, 0, 0, 0)
+        val options = JSONObject().put("max-download-limit", "4096").put("max-upload-limit", "0")
+            .put("bt-max-peers", "50").put("bt-remove-unselected-file", "true")
+        val global = JSONObject().put("max-overall-download-limit", "10000").put("max-overall-upload-limit", "20000")
+        val before = io.github.gamesbyian.chunks.rpc.Aria2TransferLimits.from(row, Any(), options, global)
+        var sentTransfer: Pair<io.github.gamesbyian.chunks.rpc.Aria2TransferLimit, Long>? = null
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Aria2TransferLimitForm(before, "Studio", {}, NativeSettingsDraft("bt-remove-unselected-file", 0L)) { field, target ->
+                    sentTransfer = field to target
+                }
+            }
+        } }
+        assertFalse(PortableNativeSettings.capture(before).containsKey("bt-remove-unselected-file"))
+        rule.onNodeWithText("Keep skipped files").assertDoesNotExist()
+        click("Review keeping skipped files")
+        assertNull(sentTransfer)
+        click("Keep skipped files")
+        assertEquals(io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.REMOVE_SKIPPED to 0L, sentTransfer)
+    }
+
     @Test fun portableTransferLimitsOpenExistingReviewWithoutChangingDaemonCaps() {
         val row = io.github.gamesbyian.chunks.rpc.Aria2Rpc.Torrent(
             "1".repeat(16), "a".repeat(40), "test", "/tmp",

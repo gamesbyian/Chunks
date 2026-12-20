@@ -20,15 +20,24 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
     SEED_TIME("Seed time", Aria2Limit.SEED_TIME),
     STOP_TIMEOUT("Download inactivity timeout", Aria2Limit.STOP_TIMEOUT),
     TRACKER_CONNECT("Tracker connection timeout", Aria2Limit.TRACKER_CONNECT),
-    TRACKER_TIMEOUT("Tracker timeout", Aria2Limit.TRACKER_TIMEOUT);
+    TRACKER_TIMEOUT("Tracker timeout", Aria2Limit.TRACKER_TIMEOUT),
+    // One-way, per-job only. An enabled reading (1) can never be a target.
+    REMOVE_SKIPPED("bt-remove-unselected-file", "Removal of skipped files", 0L);
 
     constructor(label: String, option: Aria2Limit) : this(option.key, label, option.range.last, option)
 
     val range get() = pausedOption?.range ?: 0L..maximum
-    fun wire(value: Long) = pausedOption?.wire(value) ?: value.toString()
+    fun wire(value: Long): String {
+        if (this == REMOVE_SKIPPED) {
+            require(value == 0L)
+            return "false"
+        }
+        return pausedOption?.wire(value) ?: value.toString()
+    }
     fun parse(text: String) = if (pausedOption != null) pausedOption.parse(text) else text.toLongOrNull()
 
     fun display(value: Long) = pausedOption?.display(value) ?: when {
+        this == REMOVE_SKIPPED -> if (value == 0L) "Off" else "On"
         this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
         this == PEERS -> "$value peers"
@@ -63,7 +72,14 @@ internal class Aria2TransferLimits private constructor(
             }
             val values = buildMap<Aria2TransferLimit, Long> {
                 for (field in Aria2TransferLimit.entries) {
-                    if (field.pausedOption != null) {
+                    if (field == Aria2TransferLimit.REMOVE_SKIPPED) {
+                        if (row.state == Aria2Rpc.State.PAUSED) {
+                            when (job.opt(field.key)) {
+                                "true" -> put(field, 1L)
+                                "false" -> put(field, 0L)
+                            }
+                        }
+                    } else if (field.pausedOption != null) {
                         // Reserved-only options must not be sent to running or advancing jobs.
                         if (row.state != Aria2Rpc.State.PAUSED) continue
                         val raw = job.opt(field.key) as? String ?: continue

@@ -249,6 +249,16 @@ invalidates review. Readback checks all indices, paths, sizes and wanted flags.
 Shared pieces can still download. There are no high or low levels or Finish in
 Order for this adapter. A process restart requires a fresh connection.
 
+aria2 can remove skipped files when a download finishes. Selective document
+Add sets `bt-remove-unselected-file` to `false` for the new GID. For an existing
+paused transfer, open **Review transfer limits**. If removal is on, choose
+**Review keeping skipped files**, then **Keep skipped files**. Chunks checks
+the same registration again, turns off removal only for that job and verifies
+the setting. The transfer stays paused. This choice is excluded from portable
+reports. Chunks cannot turn removal on or recover a file already deleted.
+Skip and Start require an explicit off reading. If unavailable, verify the
+job in aria2 and refresh before continuing.
+
 ### BiglyBT 4.2.0.0 and XMWebUI 1.3.3
 
 Open **Read inventory** on the authenticated account, then **Open BiglyBT
