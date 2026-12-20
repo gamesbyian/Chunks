@@ -16,6 +16,17 @@ import kotlinx.coroutines.*
 @Composable
 internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDelivery.ReviewedPlace,
                              receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean) {
+    val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val visibility = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
+    var relay by remember(source, from, receipt, revision, visibility, enabled) { mutableStateOf<LocalSftpDelivery.FromDav?>(null) }
+    OutlinedButton({
+        if (enabled && current()) relay = LocalSftpDelivery.FromDav(source, from, receipt) {
+            current() && visibility == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
+        }
+    }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy or resume ${receipt.name} to SFTP…") }
+    relay?.let { grant ->
+        if (enabled && current()) SftpDialog(source.transfer, { source.engine }, revision, grant) { relay = null }
+    }
     CopyToDav(source, "${from.place.collection} · ${from.place.principal}", receipt,
         "Copy or resume ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, _, active ->
         LocalWebDavDelivery.relay(context, source, from, receipt, checked, current = active).copyMessage()

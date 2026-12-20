@@ -61,6 +61,18 @@ public final class SftpDelivery {
         this.user = user;
     }
 
+    /** Preserve historical readback identity. New relays accept one spelling per host. */
+    public boolean relayDestination() {
+        if (host.endsWith(".") || !host.matches("[a-z0-9.-]+")) return false;
+        if (!host.matches("[0-9.]+")) return true;
+        String[] parts = host.split("[.]");
+        if (parts.length != 4) return false;
+        for (String part : parts) {
+            if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) return false;
+        }
+        return true;
+    }
+
     public String identity() {
         return "sftp\n" + host + "\n" + port + "\n" + user + "\n" + root + "\n" + pin;
     }

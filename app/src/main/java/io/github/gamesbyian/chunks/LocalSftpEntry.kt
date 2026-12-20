@@ -54,8 +54,10 @@ internal fun LocalSftpEntry(transfer: LocalTransferStatus, engine: () -> LocalTo
 }
 
 @Composable
-private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                       revision: Int, close: () -> Unit) {
+internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
+                       revision: Int, from: LocalSftpDelivery.FromDav? = null, dismiss: () -> Unit) {
+    val revoked = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val close: () -> Unit = { revoked.set(true); dismiss() }
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -66,6 +68,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var pin by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var choices by remember { mutableStateOf<List<LocalSftpDelivery.Review>?>(null) }
+    var batch by remember { mutableStateOf<List<LocalSftpDelivery.Member>?>(null) }
     var selected by remember { mutableStateOf<LocalSftpDelivery.Review?>(null) }
     var checking by remember { mutableStateOf<LocalWebDavReceiptJournal.Pending?>(null) }
     var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
@@ -76,7 +79,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var finished by remember { mutableStateOf(false) }
 
     val route = remember { WebTraffic.SFTP.lease() }
-    fun current() = route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    fun current() = !revoked.get() && (from == null || from.active()) && route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
@@ -88,23 +91,31 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose { revoked.set(true); lifecycle.removeObserver(observer) }
     }
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (from != null) {
+                Text("Copy from WebDAV · ${from.place.place.collection} · ${from.place.place.principal}")
+                Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
+                Text("Sending reads WebDAV again and checks the completed Local file. Interrupted reads may resume from private cache. Use the same host name, account, folder and fingerprint each time. Previous verified deliveries to that exact destination block another copy. Other aliases cannot be detected.")
+            }
             val review = selected
             val members = choices
+            val rows = batch
             val record = checking
             val earlier = history
             if (!finished && members == null) {
                 Text("Use a private OpenSSH folder (0700) reserved for Chunks. No other writer may change it. Obtain the host fingerprint from the administrator.")
-                OutlinedTextField(address, { address = it }, modifier = Modifier.testTag("sftp.address"), enabled = !busy, singleLine = true,
+                OutlinedTextField(address, { if (!busy && choices == null) address = it }, modifier = Modifier.testTag("sftp.address"), enabled = !busy, singleLine = true,
                     label = { Text("sftp://host:22/absolute/folder") })
-                OutlinedTextField(user, { user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
-                OutlinedTextField(pin, { pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
+                OutlinedTextField(user, { if (!busy && choices == null) user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
+                OutlinedTextField(pin, { if (!busy && choices == null) pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
                 OutlinedButton(enabled = !busy, onClick = {
+                    if (busy || choices != null || !current()) return@OutlinedButton
                     val place = runCatching { sftpDestination(address, user, pin, route) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
+                    else if (from != null && !place.relayDestination()) status = "Use a lowercase host without a trailing dot, or a full decimal IPv4 address."
                     else {
                         busy = true
                         status = "Checking completed files and local receipts…"
@@ -113,12 +124,14 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                 val reviews = withContext(Dispatchers.IO) {
                                     val owner = engine()
                                     if (owner == null || !current()) emptyList()
+                                    else if (from != null) listOf(LocalSftpDelivery.review(context, from.source, place))
                                     else LocalWebDavDelivery.reviewSources(owner, transfer).map {
                                         LocalSftpDelivery.review(context, it, place)
                                     }
                                 }
                                 if (current() && reviews.isNotEmpty()) {
                                     choices = reviews
+                                    if (from != null) selected = reviews.single()
                                     status = ""
                                 } else status = "No eligible files. Reopen after completion."
                             } catch (_: Exception) {
@@ -126,14 +139,54 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                             } finally { busy = false }
                         }
                     }
-                }) { Text("Choose completed file") }
+                }) { Text(if (from == null) "Choose completed file" else "Review SFTP destination") }
+            } else if (!finished && rows != null) {
+                SftpFolderApproval(rows, "$user · $address\n$pin", busy, approve = { secret ->
+                    if (!busy && !finished && current() && rows === batch) {
+                        busy = true
+                        status = "Checking folder…"
+                        scope.launch {
+                            try {
+                                val count = withContext(Dispatchers.IO) {
+                                    val job = currentCoroutineContext()
+                                    LocalSftpDelivery.sync(context, rows, secret, true, {}) {
+                                        job.isActive && current() && batch === rows && engine() === rows.first().review.source.engine
+                                    }
+                                }
+                                status = "$count of ${rows.size} copies verified." +
+                                    if (count < rows.size) " Reopen to check individual receipts before continuing." else ""
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                status = "Folder sync interrupted. Review individual receipts before continuing."
+                            } finally { finished = true; busy = false }
+                        }
+                    }
+                }, back = { if (!busy) batch = null })
             } else if (!finished && review == null) {
+                if (members != null && members.size > 1) OutlinedButton(enabled = !busy, onClick = {
+                    if (!busy && current()) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                val plan = withContext(Dispatchers.IO) { LocalSftpDelivery.folder(context, members) }
+                                if (current() && choices === members && selected == null) {
+                                    batch = plan
+                                    status = if (plan == null) "Use a lowercase host, check all files are eligible and resolve individual receipts first." else ""
+                                }
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) { status = "Could not inspect folder receipts." }
+                            finally { busy = false }
+                        }
+                    }
+                }) { Text("Review folder sync…") }
                 Text("Choose one completed file up to 8 MiB. The local copy stays in place.")
                 DeliverySelection(members.orEmpty().map { it.source }, !busy) {
                     current() && !busy && selected == null && choices === members && engine() === members?.firstOrNull()?.source?.engine
                 }
                 members.orEmpty().forEach { item ->
-                    OutlinedButton(onClick = { selected = item }) { Text(item.source.memberPath) }
+                    OutlinedButton(enabled = !busy, onClick = { if (!busy && batch == null) selected = item }) { Text(item.source.memberPath) }
                 }
             } else if (!finished && earlier != null) {
                 SftpHistory(earlier, choose = { checking = it; history = null }, back = { history = null })
@@ -204,7 +257,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                                         copy = SftpRetrieval.copy(context, review, record, credential, current = ::active)
                                         copy != null
                                     } else if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
-                                    else if (record == null) LocalSftpDelivery.send(context, review, credential, soleWriter, ::active)
+                                    else if (record == null) LocalSftpDelivery.deliver(context, review, credential, soleWriter, from, ::active)
                                     else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
                                 val saved = copy
@@ -260,7 +313,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                     }
                 }
             }
-            if (!finished && review != null && earlier == null && record == null) {
+            if (from == null && !finished && review != null && earlier == null && record == null) {
                 OutlinedButton(enabled = !busy, onClick = {
                     password = ""
                     status = ""
@@ -305,3 +358,27 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
             if (!lease.current() || !current.asBoolean) throw java.io.IOException("Route changed")
         })
     }
+
+@Composable
+private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
+                               approve: (String) -> Unit, back: () -> Unit) {
+    var secret by remember(rows) { mutableStateOf("") }
+    var dedicated by remember(rows) { mutableStateOf(false) }
+    Text(target)
+    Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
+    Text("One sign-in per member with this password. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
+    rows.forEach {
+        Text("${it.review.source.memberPath} · ${it.review.source.size} bytes\n" +
+            (if (it.verified == null) "Create " else "Recheck ") + it.name)
+    }
+    SecurePasswordInput(secret, { secret = it }, enabled = !busy, label = "SFTP password for this batch")
+    OutlinedCard(Modifier.toggleable(dedicated, enabled = !busy, role = Role.Checkbox) { dedicated = it }) {
+        Text((if (dedicated) "Confirmed" else "Tap to confirm") +
+            " · This account is dedicated to this installation. No other person, app or process can change this folder or its parents.",
+            Modifier.padding(12.dp))
+    }
+    OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
+        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" })
+    }) { Text("Sync these files once") }
+    OutlinedButton(enabled = !busy, onClick = back) { Text("Back to individual files") }
+}
