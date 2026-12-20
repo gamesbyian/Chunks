@@ -54,6 +54,14 @@ for delay in 30 90 180 ""; do
 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  json-20240303.jar
 PINS
   fi
+  if [[ ! -e "$work/differ-jvm.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_fixture com.dropbox.differ differ-jvm 0.3.0 pom module jar <<'PINS' || :
+d435ab1f4c5f25a51079c03bfa0052d9929471e3195719b0c3f449af7b4da246  differ-jvm-0.3.0.jar
+bc2caa24b8f55e0eb11369059a50e5991f4c1abf42f657dab9191c38f83f69d1  differ-jvm-0.3.0.module
+8a8169a6d154aa4f1a91c4448dee3f308bfa24b9f22055d355ab1cd323ce29ae  differ-jvm-0.3.0.pom
+PINS
+  fi
   # Gradle can surface just one blocked artifact per attempt. Stage this
   # pinned family together so sequential 429s cannot exhaust the retry budget.
   if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then

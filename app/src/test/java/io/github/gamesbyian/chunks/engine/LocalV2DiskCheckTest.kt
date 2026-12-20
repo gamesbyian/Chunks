@@ -1037,6 +1037,16 @@ class LocalV2DiskCheckTest {
         assertEquals(1, previous.seeds.size)
         assertEquals("second.example", previous.seeds.single().second)
         assertTrue(requireNotNull(first.exactStatus(id)).stopped)
+        fun verifyExport(device: LocalTorrentEngine, includeSeed: Boolean) {
+            val exported = requireNotNull(device.exportTorrentFile(row.infoHash))
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            assertEquals(id, reader.inspectV2(exported).identity)
+            assertArrayEquals(reader.trackerlessV2Copy(bytes, id), reader.trackerlessV2Copy(exported, id))
+            val text = String(exported, Charsets.ISO_8859_1)
+            assertEquals(includeSeed, text.contains(replacement))
+            assertTrue(!text.contains(url) && !text.contains("other.example"))
+        }
+        verifyExport(first, true)
         first.close()
         engines.remove(first)
         val second = engine(state)
@@ -1045,6 +1055,7 @@ class LocalV2DiskCheckTest {
         assertEquals(null, next.verifiedWebSeeds(shown))
         val current = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, fresh)
         val restored = requireNotNull(next.verifiedWebSeeds(current))
+        verifyExport(second, true)
         assertEquals(previous.seeds, restored.seeds)
         assertEquals(LocalWebSeedEditOutcome.CHANGED, next.removeWebSeed(row.infoHash,
             requireNotNull(previous.editWitness), previous.tokens.single()))
@@ -1052,6 +1063,7 @@ class LocalV2DiskCheckTest {
             requireNotNull(restored.editWitness), restored.tokens.single()))
         assertTrue(requireNotNull(next.verifiedWebSeeds(current)).seeds.isEmpty())
         assertTrue(requireNotNull(second.exactStatus(id)).stopped)
+        verifyExport(second, false)
         second.close()
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
