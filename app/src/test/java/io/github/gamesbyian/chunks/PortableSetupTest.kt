@@ -224,6 +224,45 @@ class PortableSetupTest {
         assertEquals(second, chosen)
     }
 
+    @Test fun ambiguousVersionOrLabelCannotBecomeARetainedTemplate() {
+        for (version in listOf("1.9", "\"1\"", "2,\"version\":1")) {
+            assertTrue(PortableSetup.parse("""{"format":"chunks-setup","version":$version,"profiles":[]}""") is Parsed.Refused)
+        }
+        val parsed = PortableSetup.parse("""{"format":"chunks-setup","version":1,"profiles":[
+            {"client":"deluge","label":{"password":"hidden"},"address":"https://box.example.com/json"}]}""")
+        assertEquals(Parsed.Ok(emptyList(), 1), parsed)
+    }
+
+    @Test fun reviewedListSurvivesLeavingThePanelAndRechecksSavedTemplates() {
+        val first = Entry(RemoteBackendKind.DELUGE, "First", "https://box.example.com/json")
+        val second = first.copy(label = "Second")
+        val tag = "chunks.connections.portable_setup"
+        val chosen = mutableListOf<Entry>()
+        var open by mutableStateOf(true)
+        val review = SetupImportReview()
+        rule.setContent {
+            ChunksTheme {
+                if (open) androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    PortableSetupPanel(chosen.toList(), true, review) { chosen += it; open = false }
+                }
+            }
+        }
+        rule.onNodeWithTag("$tag.import").performClick()
+        rule.onNodeWithTag("$tag.text").performTextInput(PortableSetup.export(listOf(first, second)))
+        rule.onNodeWithTag("$tag.review").performScrollTo().performClick()
+        rule.onNodeWithTag("$tag.keep").performScrollTo().performClick()
+        rule.onNodeWithText("Set up First…").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(first), chosen); open = true }
+        rule.onNodeWithTag("$tag.resume").performClick()
+        rule.onNodeWithText("Set up First…").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Set up Second…").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(first, second), chosen); open = true }
+        rule.onNodeWithTag("$tag.discard").performClick()
+        rule.onNodeWithTag("$tag.resume").assertDoesNotExist()
+        rule.runOnIdle { assertNull(review.templates) }
+    }
+
     @Test fun importingOnlyPrefillsTheConnectionFormAndNeverConnects() {
         var attempts = 0
         var kind = RemoteBackendKind.RTORRENT
