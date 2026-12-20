@@ -193,7 +193,7 @@ internal fun ConnectionScreen(
     onChosenBackend: (RemoteBackendKind) -> Unit = {},
     delugeDaemonHostId: String = "",
     onDelugeDaemonHostId: (String) -> Unit = {},
-    onConnectReadOnlyBackend: () -> Unit = {},
+    onConnectReadOnlyBackend: ((List<String>) -> Unit) -> Unit = {},
     readOnlyBackendError: String? = null,
     readOnlySavedProfiles: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
     connectedTransientProtocolProfile: CombinedReadOnlyProtocolProfile? = null,
@@ -218,11 +218,19 @@ internal fun ConnectionScreen(
     // only when exactly one is registered, and otherwise asks for the ID.
     val canSubmitConnection = endpoint.isNotBlank() && (isRTorrentForm || password.isNotEmpty()) &&
         (isRTorrentForm || chosenBackend != RemoteBackendKind.BIGLYBT || username.isNotBlank())
+    val daemonChoices = remember(chosenBackend, endpoint, password, delugeDaemonHostId,
+        io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision,
+        io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
+        mutableStateOf(emptyList<String>())
+    }
     val submitConnect: () -> Unit = {
         connectKeyboard?.hide()
         connectFocus.clearFocus()
         if (!loading && validName && connectedSessionName == null && canSubmitConnection) {
-            if (isRTorrentForm) onConnect(false) else onConnectReadOnlyBackend()
+            daemonChoices.value = emptyList()
+            if (isRTorrentForm) onConnect(false) else onConnectReadOnlyBackend { ids ->
+                if (needsDaemonId) daemonChoices.value = ids
+            }
         }
     }
     var pendingForget by remember { mutableStateOf<String?>(null) }
@@ -274,6 +282,14 @@ internal fun ConnectionScreen(
         pendingForget = null
     }
     androidx.activity.compose.BackHandler(!rosterVisible) { returnToRoster() }
+    if (showNewConnectionForm && needsDaemonId && !loading && daemonChoices.value.isNotEmpty()) {
+        DelugeDaemonChoice(daemonChoices.value, { daemonChoices.value = emptyList() }) { selected ->
+            if (selected in daemonChoices.value) {
+                daemonChoices.value = emptyList()
+                onDelugeDaemonHostId(selected)
+            }
+        }
+    }
     LaunchedEffect(connectedSessionName, readOnlyConnectedProfileId) {
         if (!loginRequested && (connectedSessionName != null || readOnlyConnectedProfileId != null)) {
             showNewConnectionForm = false

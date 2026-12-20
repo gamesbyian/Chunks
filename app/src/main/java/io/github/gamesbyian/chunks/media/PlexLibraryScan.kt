@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.discovery.PinnedServiceHttp
+import io.github.gamesbyian.chunks.managerHttp
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
 import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
@@ -18,7 +18,7 @@ import kotlinx.coroutines.runInterruptible
  * section's own folders. The request is sent at most once and never retried; a lost reply is uncertain. Plex reports
  * no result for the scan, so an accepted request is never shown as a finished scan or as media in the library.
  */
-internal class PlexLibraryScan(private val http: ServiceHttp = PinnedServiceHttp()) {
+internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp()) {
     data class Section(val key: Int, val title: String, val type: String, val folders: List<String>)
 
     sealed interface Sections {
