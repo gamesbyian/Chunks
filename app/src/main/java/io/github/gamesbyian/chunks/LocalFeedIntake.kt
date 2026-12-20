@@ -100,9 +100,7 @@ internal class LocalFeedTarget(
                 LocalUniversalAddAdapter.torrentIntent(reviewed, place, "", request.startNow, false)
             }
             magnet != null && magnet.infoHash == hash -> {
-                val fields = magnet.normalized.substringAfter('?').split('&')
-                if (fields.count { it == "xt=urn:btih:$hash" } != 1 ||
-                    fields.any { it != "xt=urn:btih:$hash" && !it.startsWith("dn=") }) {
+                if (!localFeedMagnetAllowed(magnet, hash)) {
                     return refused("Only a trackerless v1 magnet with an optional display name is supported")
                 }
                 LocalUniversalAddAdapter.magnetIntent(magnet, place, "", request.startNow, false)
@@ -230,4 +228,10 @@ internal object LocalIntakeContinuation {
             }
         }
     }
+}
+
+internal fun localFeedMagnetAllowed(magnet: MagnetDraftCheck.Valid, hash: String): Boolean {
+    val fields = magnet.normalized.substringAfter('?').split('&')
+    return magnet.infoHash == hash && fields.count { it == "xt=urn:btih:$hash" } == 1 &&
+        fields.all { it == "xt=urn:btih:$hash" || it.startsWith("dn=") }
 }

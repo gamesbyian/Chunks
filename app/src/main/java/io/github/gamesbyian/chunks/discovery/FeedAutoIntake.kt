@@ -11,6 +11,8 @@ import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import android.content.Context
+import io.github.gamesbyian.chunks.MagnetDraftCheck
+import io.github.gamesbyian.chunks.localFeedMagnetAllowed
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -159,6 +161,34 @@ internal object FeedAutoIntake {
         if (identity != "btih:$hash" || entry.conflictingIdentity) return null
         val parsed = try { io.github.gamesbyian.chunks.rpc.ClientHashes.magnetInfoHash(magnet) } catch (_: IllegalArgumentException) { return null }
         return if (parsed == hash) hash to magnet else null
+    }
+
+    private fun candidate(entry: FeedEntry, feed: FeedSubscription, links: Boolean) =
+        exactV1(entry) ?: exactV1Link(entry)?.takeIf { links && sameSite(it.second, feed.url) }
+
+    data class Sample(val matches: Int, val magnets: Int, val documents: Int)
+
+    /** Offline eligibility only. No baseline, Add history, sign-in or network access. */
+    fun preview(feed: FeedSubscription, snapshot: FeedRefreshState.Updated, filterText: String,
+                local: Boolean, links: Boolean): Sample? {
+        val filter = DiscoveryFilter.parse(filterText)
+        if (filter.isEmpty || filter.invalid.isNotEmpty() || snapshot.fromCurrentSource(feed) == null) return null
+        val magnets = mutableSetOf<String>()
+        val documents = mutableSetOf<String>()
+        var matches = 0
+        for (entry in snapshot.entries) {
+            if (!filter.matches(entry, snapshot.atMillis, feed.host)) continue
+            matches++
+            val (hash, value) = candidate(entry, feed, links) ?: continue
+            if (entry.magnet != null) {
+                if (local) {
+                    val magnet = MagnetDraftCheck.inspect(value) as? MagnetDraftCheck.Valid ?: continue
+                    if (!localFeedMagnetAllowed(magnet, hash)) continue
+                }
+                magnets += hash
+            } else documents += hash
+        }
+        return Sample(matches, magnets.size, documents.size).takeIf { snapshot.fromCurrentSource(feed) != null }
     }
 
     /**
@@ -531,7 +561,7 @@ internal object FeedAutoIntake {
             for ((index, entry) in entries.withIndex()) {
                 val digest = digests[index]
                 if (digest in known) continue
-                val exact = exactV1(entry) ?: exactV1Link(entry)?.takeIf { (if (rule.localDownloads) rule.localFiles else rule.links) && sameSite(it.second, sub.url) }
+                val exact = candidate(entry, sub, if (rule.localDownloads) rule.localFiles else rule.links)
                 if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
                 val hash = exact.first
                 val key = recordKey(rule.feedId, hash)
