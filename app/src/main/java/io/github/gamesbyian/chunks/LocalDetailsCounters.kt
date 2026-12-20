@@ -32,14 +32,15 @@ import kotlinx.coroutines.withContext
  * selectable text so they can be copied; nothing here names a peer, address or tracker.
  */
 @Composable
-internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPort?,
+                                  expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<LocalTransferCounters?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     LaunchedEffect(infoHash, expanded, refresh) {
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
-            try { engine()?.transferCounters(infoHash) }
+            try { engine()?.readForDetails(infoHash, expected) { transferCounters(infoHash) } }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
