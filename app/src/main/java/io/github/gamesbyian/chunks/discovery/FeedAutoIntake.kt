@@ -99,9 +99,14 @@ internal object FeedAutoIntake {
         val paused: Boolean = false,
         val revision: String = "",
         /** Keep old exclusions while a resumed rule waits for a fresh record-only check. */
-        val priorBaseline: List<String>? = null
+        val priorBaseline: List<String>? = null,
+        val maxPayloadMiB: Int? = null
     ) {
         init {
+            if (maxPayloadMiB != null) {
+                require(if (localDownloads) localFiles else links)
+                require(maxPayloadMiB in 1..(if (localDownloads) 64 else 1048576))
+            }
             require(priorBaseline == null || baseline == null)
             require(utcDays in 1..127 && perCheck in 1..MAX_PER_CHECK)
             require(intervalHours in intervals && conditions.activityWindow == null)
@@ -383,6 +388,7 @@ internal object FeedAutoIntake {
         }
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
+            .apply { r.maxPayloadMiB?.let { put("maxPayloadMiB", it) } }
             .apply { r.window?.let { put("utcHours", it.toString()) } }
             .apply {
                 val c = r.conditions
@@ -411,7 +417,8 @@ internal object FeedAutoIntake {
                 if (o.has("revision")) o.get("revision") as String else "",
                 if (o.has("priorBaseline")) o.getJSONArray("priorBaseline").let { a ->
                     (0 until a.length()).map { a.getString(it) }
-                } else null)
+                } else null,
+                if (o.has("maxPayloadMiB")) o.get("maxPayloadMiB") as Int else null)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -591,6 +598,8 @@ internal object FeedAutoIntake {
                 if (digest in known) continue
                 val exact = candidate(entry, sub, if (rule.localDownloads) rule.localFiles else rule.links)
                 if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
+                // A magnet or feed size cannot establish the exact payload before Add.
+                if (rule.maxPayloadMiB != null && entry.magnet != null) continue
                 val hash = exact.first
                 val key = recordKey(rule.feedId, hash)
                 if (store.has(rule.feedId, hash)) continue
@@ -614,8 +623,10 @@ internal object FeedAutoIntake {
                     }
                     ClientAddSource.TorrentFile(bytes)
                 }
-                val folder = rule.localDownloads && source is ClientAddSource.TorrentFile &&
-                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(source.bytes).files.isNotEmpty()
+                val definition = (source as? ClientAddSource.TorrentFile)?.preview
+                if (rule.maxPayloadMiB != null &&
+                    (definition == null || definition.sizeBytes !in 1L..(rule.maxPayloadMiB * 1048576L))) continue
+                val folder = rule.localDownloads && definition != null && definition.files.isNotEmpty()
                 if (folder && (!rule.localFiles || !rule.localFolders)) continue
                 val start = !folder && rule.start && gate.autoStartAllowed &&
                     (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))

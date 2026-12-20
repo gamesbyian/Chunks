@@ -453,6 +453,52 @@ class FeedAutoIntakeTest {
         assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
+    @Test fun cannotChooseTheSmallerOfTwoContradictoryOnePieceLayouts() {
+        val prefix = "d4:infod5:filesld6:lengthi1048576e4:pathl5:x.bineee"
+        val suffix = "4:name4:test12:piece lengthi2097152e6:pieces20:01234567890123456789ee"
+        val parser = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+        assertEquals(1048576L, parser.preview((prefix + suffix).encodeToByteArray()).sizeBytes)
+        assertThrows(IllegalArgumentException::class.java) {
+            parser.preview((prefix + "6:lengthi1048577e" + suffix).encodeToByteArray())
+        }
+    }
+
+    @Test fun verifiedPayloadLimitExcludesMagnetsAndOversizedDefinitionsBeforeAdd() {
+        val saved = store.rules().getValue(feed.id)
+        assertThrows(IllegalArgumentException::class.java) { saved.copy(maxPayloadMiB = 1) }
+        assertTrue(store.setRule(saved.copy(links = true, maxPayloadMiB = 1), feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals(1, store.rules().getValue(feed.id).maxPayloadMiB)
+        val client = Client()
+        val files = listOf(1048577, 1048576).associate { size ->
+            val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("file-$size.bin",
+                    listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("x.bin"), size.toLong()) {
+                        ByteArray(size).inputStream()
+                    }), pieceLength = 16384))
+            "https://feeds.example/$size.torrent" to built
+        }
+        val runner = FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) },
+            { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now) }, clock = { now },
+            fetchLink = { url, _ ->
+                val bytes = files.getValue(url).torrent
+                io.github.gamesbyian.chunks.TorrentLinkResult.Fetched(bytes,
+                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewForAdd(bytes), "feeds.example")
+            })
+        fun run() = runBlocking { runner.tick("client-1", { true }) { ClientOperations(client, 2, 1) } }
+        entries = emptyList()
+        assertEquals(0, run())
+        later()
+        entries = listOf(entry(13)) + files.map { (url, built) ->
+            FeedEntry(url, "ubuntu", null, url, built.infoHashV1, null, null, null)
+        }
+        assertEquals(1, run())
+        assertEquals(listOf(files.values.last().infoHashV1), client.adds.map { it.source.infoHash })
+        assertEquals(1, store.journal().size)
+        later()
+        assertEquals(0, run())
+    }
+
     @Test fun individualLimitSurvivesReopeningAndDefersWithoutRepeating() {
         val saved = store.rules().getValue(feed.id)
         assertEquals(3, saved.perCheck)

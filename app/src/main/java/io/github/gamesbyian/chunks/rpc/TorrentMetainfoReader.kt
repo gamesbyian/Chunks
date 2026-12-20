@@ -412,6 +412,9 @@ object TorrentMetainfoReader {
         val pieces = info["pieces"] as? ByteArray ?: error("Missing v1 piece hashes")
         require(pieces.size >= 20 && pieces.size % 20 == 0) { "Invalid v1 piece hashes" }
 
+        // BEP 3 requires one layout. Both lengths may imply the same piece count
+        // while disagreeing about the bytes a remote client will allocate.
+        require(("length" in info) != ("files" in info)) { "Expected one v1 payload layout" }
         val files = info["files"]
         val fileCount: Int
         val total: Long
