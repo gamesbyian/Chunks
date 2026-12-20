@@ -62,12 +62,15 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
 
     private val key = sha256("${source.length}:$source${target.length}:$target:$hash".toByteArray())
     private val file = AtomicFile(File(root, "job-route-$key"))
-    private fun load(): Entry? = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists())
+    private val priorAutomatic = AtomicFile(File(root, "job-route-automatic-$key"))
+    private fun load(file: AtomicFile = this.file): Entry? = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists())
         decode(file.readFully().decodeToString()) else null
 
     fun read() = synchronized(lock) { runCatching { load() } }
 
-    private fun save(entry: Entry): Entry {
+    fun earlierAutomatic() = synchronized(lock) { runCatching { load(priorAutomatic) } }
+
+    private fun save(entry: Entry, file: AtomicFile = this.file): Entry {
         val stream = file.startWrite()
         try {
             stream.write(entry.encode().toByteArray())
@@ -77,7 +80,7 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
             file.failWrite(stream)
             throw error
         }
-        check(load() == entry)
+        check(load(file) == entry)
         revision.value++
         return entry
     }
@@ -85,8 +88,14 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     fun begin(match: Match): Entry? = synchronized(lock) {
         runCatching {
             val old = load() // Preserve an unreadable record.
-            if (match == Match.AUTOMATIC && old != null && old.copy != Copy.REFUSED)
-                return@synchronized null
+            if (match == Match.AUTOMATIC) {
+                if (load(priorAutomatic) != null || old != null && old.copy != Copy.REFUSED)
+                    return@synchronized null
+            } else if (old?.match == Match.AUTOMATIC && old.copy != Copy.REFUSED) {
+                // An explicit manual action may replace the visible latest result, but even a
+                // refused manual attempt must leave the automatic dispatch block in force.
+                save(old, priorAutomatic)
+            }
             save(Entry(UUID.randomUUID(), System.currentTimeMillis(), match, Copy.REQUESTED))
         }.getOrNull()
     }

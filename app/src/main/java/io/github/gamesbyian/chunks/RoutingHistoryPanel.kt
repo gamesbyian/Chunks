@@ -18,10 +18,13 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var record by remember { mutableStateOf<RoutingHistory.Entry?>(null) }
+    var earlier by remember { mutableStateOf<RoutingHistory.Entry?>(null) }
     LaunchedEffect(history, revision) {
         val result = withContext(Dispatchers.IO) { history.read() }
         record = result.getOrNull()
-        failed = result.isFailure
+        val prior = withContext(Dispatchers.IO) { history.earlierAutomatic() }
+        earlier = prior.getOrNull()
+        failed = result.isFailure || prior.isFailure
     }
     if (failed) Text("Could not verify both job records. No command was repeated.")
     val entry = record ?: return
@@ -39,6 +42,9 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
         RoutingHistory.Copy.UNCONFIRMED -> "Copy unconfirmed"
     }
     Text("Last copy $direction ${other.label} · ${Date(entry.at)}\n$action · $result")
+    earlier?.takeIf { it.id != entry.id }?.let { previous ->
+        Text("Earlier automatic copy · ${Date(previous.at)} · further automatic copies blocked for this job and account pair.")
+    }
     entry.evidence?.let { proof ->
         val kind = io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(proof.kind)
         Text("Metadata match · $kind · ${proof.confidence}% confidence")

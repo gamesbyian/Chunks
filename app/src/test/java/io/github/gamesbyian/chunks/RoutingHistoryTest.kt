@@ -57,6 +57,10 @@ class RoutingHistoryTest {
         assertEquals(RoutingHistory.Seen.BOTH, done.seen)
         assertEquals(TransferAliasStore.MoveAliasCarry.TARGET_ALREADY_SET, done.alias)
         assertNull(reopened.begin(RoutingHistory.Match.AUTOMATIC))
+        val manual = requireNotNull(reopened.begin(RoutingHistory.Match.MANUAL))
+        assertTrue(history.settle(manual, RoutingHistory.Copy.REFUSED, null))
+        assertEquals(done, reopened.earlierAutomatic().getOrThrow())
+        assertNull(RoutingHistory(root, "one", "two", hash).begin(RoutingHistory.Match.AUTOMATIC))
         assertNull(RoutingHistory.decode("1|${first.id}|1|MANUAL|REQUESTED|UNCHECKED|0").evidence)
     }
 }
