@@ -355,6 +355,7 @@ internal class TransmissionClient(
         val (prefix, current) = when (field) {
             QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException("qBittorrent setting only")
             QueueField.STALLED_MINUTES -> {
                 if (target !is QueueTarget.Minutes || ClientQueueEditor.representable(reviewed, field, target) != null)
                     throw ClientRefusedException("Review a positive stalled interval first")
@@ -384,7 +385,7 @@ internal class TransmissionClient(
                     ?: throw ClientRefusedException("Transmission queues need at least one slot"))
                 if (!current.limited) args.put("$prefix-enabled", true)
             }
-            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         call("session-set", args, mutating = true)
     }

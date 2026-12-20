@@ -22,13 +22,14 @@ class ClientQueueEditorTest {
             val limit = when (target) {
                 QueueTarget.Unlimited -> NativeQueue.Limit(false, -1)
                 is QueueTarget.Slots -> NativeQueue.Limit(true, target.count)
-                is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> error("handled above")
+                is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> error("handled above")
             }
             value = when (field) {
                 QueueField.DOWNLOADS -> value.copy(downloads = limit)
                 QueueField.SEEDS -> value.copy(seeds = limit)
                 QueueField.TOTAL -> value.copy(total = limit)
                 QueueField.CHECKING -> value.copy(checking = limit)
+                QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> error("unexpected threshold")
                 QueueField.STALLED_MINUTES, QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> error("handled above")
             }.let { sideEffect?.invoke(it) ?: it }
         }

@@ -174,10 +174,19 @@ private fun QueueEditReview(
         }
         val count = draft.toLongOrNull()
         val interval = field == QueueField.STALLED_MINUTES
-        val proposed = count?.let { if (interval) QueueTarget.Minutes(it) else QueueTarget.Slots(it) }
+        val threshold = field.thresholdKey != null
+        val proposed = count?.let {
+            when {
+                threshold -> QueueTarget.Threshold(it)
+                interval -> QueueTarget.Minutes(it)
+                else -> QueueTarget.Slots(it)
+            }
+        }
+        if (threshold) Text("Choose 0 to ${field.thresholdRange.last} ${field.thresholdUnit}.")
         val valid = proposed != null && ClientQueueEditor.representable(reviewed, field, proposed) == null
-        OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(if (interval) 10 else 5) },
-            label = { Text(if (interval) "New stalled interval (minutes)" else "New ${queueFieldName(field)} (transfers)") }, singleLine = true,
+        OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(if (interval || threshold) 10 else 5) },
+            label = { Text(if (threshold) "New ${queueFieldName(field)} (${field.thresholdUnit})"
+                else if (interval) "New stalled interval (minutes)" else "New ${queueFieldName(field)} (transfers)") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,6 +207,7 @@ private fun QueueEditReview(
         val value = when (chosen) {
             QueueTarget.Unlimited -> "unlimited"
             is QueueTarget.StoredSlots -> "unlimited (save ${chosen.count} slots for later)"
+            is QueueTarget.Threshold -> "${chosen.count} ${field.thresholdUnit}"
             is QueueTarget.Minutes -> "${chosen.count} minutes"
             is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
             is QueueTarget.Switch -> if (field == QueueField.EXEMPT_SLOW) {
@@ -219,6 +229,12 @@ private fun QueueEditReview(
             } else Text("All ${reviewed.localActivity.jobs.size} transfers are manually managed. None will start or pause now. Transfers will review manual Start against these limits. Add does not displace jobs.")
         } else Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.")
+        if (field.thresholdKey != null) {
+            Text("After the startup grace period, transfers below the speed thresholds may stop counting " +
+                "against active limits when the exemption is on. These settings do not cap transfer speeds.")
+            if (requireNotNull(reviewed.thresholds[field]) !in field.thresholdRange)
+                Text("The current value exceeds the range Chunks can restore. Restore it in qBittorrent if needed.")
+        }
         var preview by remember(chosen, reviewed, queueActivity) { mutableStateOf<QueueLimitActivity?>(null) }
         var reading by remember(chosen, reviewed, queueActivity) { mutableStateOf(queueActivity != null) }
         LaunchedEffect(chosen, reviewed, queueActivity) {
@@ -263,6 +279,7 @@ internal fun queueLines(queue: NativeQueue): List<String> = buildList {
     add(line("Active seeds", queue.seeds))
     queue.total?.let { add(line("All active transfers", it)) }
     queue.exemptSlow?.let { add("Slow transfer exemption · " + (if (it) "On" else "Off")) }
+    queue.thresholds.forEach { (field, count) -> add("${queueFieldName(field)} · $count ${field.thresholdUnit}") }
     queue.stalledMinutes?.let { add("Stalled interval · $it minutes") }
     queue.checking?.let { add(line("Checking at once", it)) }
 }
@@ -273,6 +290,9 @@ internal fun queueFieldName(field: QueueField): String = when (field) {
     QueueField.TOTAL -> "overall active limit"
     QueueField.QUEUEING -> "queueing"
     QueueField.EXEMPT_SLOW -> "slow transfer exemption"
+    QueueField.SLOW_DOWNLOAD -> "slow download threshold"
+    QueueField.SLOW_UPLOAD -> "slow upload threshold"
+    QueueField.SLOW_SECONDS -> "slow transfer startup grace period"
     QueueField.STALLED_MINUTES -> "stalled interval"
     QueueField.CHECKING -> "checking limit"
 }

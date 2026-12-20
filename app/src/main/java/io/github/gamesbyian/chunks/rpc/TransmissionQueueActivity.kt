@@ -37,7 +37,7 @@ internal data class TransmissionQueueActivity private constructor(private val ro
             }
             QueueTarget.Unlimited -> Long.MAX_VALUE
             is QueueTarget.Slots -> target.count
-            is QueueTarget.Minutes, is QueueTarget.Switch -> return null
+            is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> return null
         }
         val relevant = if (after > before) rows.filter { it.status == mode.second }
             else rows.filter { it.status == mode.second + 1 }

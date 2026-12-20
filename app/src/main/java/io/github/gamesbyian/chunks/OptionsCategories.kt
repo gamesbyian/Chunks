@@ -179,7 +179,8 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "idle-seeding-limit", "idle-seeding-limit-enabled", "download-dir", "incomplete-dir",
                 "incomplete-dir-enabled", "cache-size-mb", "peer-port", "peer-port-random-on-start",
                 "dht-enabled", "pex-enabled", "lpd-enabled", "port-forwarding-enabled", "encryption"),
-            "qBittorrent" to listOf("dont_count_slow_torrents", "add_to_top_of_queue", "start_paused_enabled", "add_stopped_enabled",
+            "qBittorrent" to io.github.gamesbyian.chunks.rpc.QueueField.entries.mapNotNull { it.thresholdKey } +
+                listOf("dont_count_slow_torrents", "add_to_top_of_queue", "start_paused_enabled", "add_stopped_enabled",
                 "max_active_downloads", "max_active_uploads", "max_active_torrents", "max_active_checking_torrents",
                 "preallocate_all", "incomplete_files_ext", "max_uploads_per_torrent", "scheduler_days",
                 "checking_memory_use", "disk_queue_size", "disk_cache", "disk_cache_ttl", "file_pool_size",

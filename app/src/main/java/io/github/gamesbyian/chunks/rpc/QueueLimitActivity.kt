@@ -47,7 +47,7 @@ internal data class QBittorrentQueueActivity private constructor(private val row
         if (reviewed.queueing == null || ClientQueueEditor.representable(reviewed, field, target) != null) return null
         val enabled = if (field == QueueField.QUEUEING) (target as QueueTarget.Switch).on else reviewed.queueing
         val relevant = rows.filter { it.group.field == field ||
-            (field.isSwitch || field == QueueField.TOTAL) && it.group != Group.STOPPED }
+            (field.isSwitch || field.thresholdKey != null || field == QueueField.TOTAL) && it.group != Group.STOPPED }
         return buildList {
             add("Observed on qBittorrent · ${rows.size} transfers")
             for (group in Group.entries) {
@@ -57,6 +57,8 @@ internal data class QBittorrentQueueActivity private constructor(private val row
             add("Forced across these groups · ${rows.count { it.forced }}")
             add("These are reported states, including stalled jobs. Forced and slow transfers may not count against slots.")
             when {
+                field.thresholdKey != null && reviewed.exemptSlow == false ->
+                    add("Saved for later. Slow transfers still count until the exemption is enabled.")
                 field == QueueField.CHECKING -> add("Changing check concurrency may change how many files are verified at once.")
                 !enabled -> add("With queueing off, download, seed and overall limits do not restrict activity.")
                 else -> add("Download and seed limits apply alongside the overall limit. qBittorrent decides which jobs wait or resume.")
