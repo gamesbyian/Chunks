@@ -1,0 +1,135 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Date
+
+@Composable
+internal fun MultiJobTasksPanel(
+    selected: Set<UnifiedTransferKey>, visible: List<UnifiedTransferObservation>,
+    sources: Map<EnvironmentId, EnvironmentTransferSnapshot>, scopes: Map<EnvironmentId, String>,
+    labels: Map<EnvironmentId, String>, current: () -> Boolean, open: (UnifiedTransferKey) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Close tasks" else "Saved tasks and next steps")
+    }
+    if (!expanded) return
+    val context = LocalContext.current
+    val store = remember { MultiJobStore(context.noBackupFilesDir) }
+    val owners = remember(scopes) { scopes.mapValues { TaskJob.ownerOf(it.value) } }
+    val scope = rememberCoroutineScope()
+    var records by remember { mutableStateOf<List<MultiJobTask>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) {
+        val read = withContext(Dispatchers.IO) { taskResult { store.read() } }
+        records = read.getOrNull()
+        failed = read.isFailure
+    }
+    if (failed) {
+        Text("Couldn’t verify saved tasks. Reload before editing.")
+        OutlinedButton(onClick = { failed = false; records = null; reload++ }) { Text("Reload tasks") }
+        return
+    }
+    val before = records ?: return
+    fun save(after: List<MultiJobTask>) {
+        if (busy || !current()) return
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { taskResult { store.save(before, after) } }
+            if (result.isSuccess) records = after else failed = true
+            busy = false
+        }
+    }
+    Text("Keep a private goal on this device. Select up to 500 jobs below. Opening a job takes you to Details for review.")
+    if (selected.isNotEmpty()) key(selected, before.size) {
+        val jobs = visible.mapNotNull { item ->
+            val k = item.privateRecordKey?.takeIf { it in selected } ?: return@mapNotNull null
+            val job = TaskJob(k, owners[k.environment] ?: return@mapNotNull null)
+            job.takeIf { it.live(sources) != null }?.refresh(sources)
+        }
+        if (jobs.size != selected.size || jobs.size > 500) Text("Select only visible jobs with current, complete inventories.")
+        else if (before.size >= 100) Text("Task limit reached. Remove a saved task to make room.")
+        else {
+            var title by remember { mutableStateOf("") }
+            var next by remember { mutableStateOf("") }
+            TaskField("Goal", title) { title = it }
+            TaskField("Next step", next) { next = it }
+            Button(enabled = !busy && TransferOutcome.validGoal(title) && TransferOutcome.validGoal(next),
+                onClick = { save(listOf(MultiJobTask(title, next, jobs)) + before) }) {
+                Text("Save task with ${jobs.size} jobs")
+            }
+        }
+    }
+    val allowed = before.filter { it.visible(owners) }
+    if (allowed.isEmpty()) Text("No tasks available for these unlocked accounts.")
+    allowed.forEach { task ->
+        key(task.id) {
+            TaskReadout(task, sources, labels, !busy, { if (current()) open(it) }) { replacement ->
+                save(before.mapNotNull { if (it.id == task.id) replacement else it })
+            }
+        }
+    }
+}
+
+private fun <T> taskResult(block: () -> T): Result<T> = runCatching(block)
+
+@Composable
+private fun TaskField(label: String, text: String, change: (String) -> Unit) {
+    OutlinedTextField(text, { if (it.length <= TransferOutcome.MAX_GOAL_LENGTH) change(it) },
+        singleLine = true, label = { Text(label) })
+}
+
+@Composable
+private fun TaskReadout(
+    task: MultiJobTask, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>,
+    labels: Map<EnvironmentId, String>, enabled: Boolean, open: (UnifiedTransferKey) -> Unit,
+    replace: (MultiJobTask?) -> Unit
+) {
+    var details by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { details = !details }) { Text(task.title) }
+    Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs previously verified • " +
+        if (task.marked) "Marked done by you" else task.next)
+    if (!details) return
+    var next by remember(task.next) { mutableStateOf(task.next) }
+    TaskField("Next step", next) { next = it }
+    OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
+        onClick = { replace(task.copy(next = next, marked = false)) }) { Text("Update next step and reopen") }
+    task.jobs.forEachIndexed { index, job ->
+        val row = job.live(sources)
+        Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
+            (row?.displayName ?: "Unavailable here. Reconnect or show all environments."))
+        job.verifiedAt?.let { Text("Engine reported data verified on ${Date(it)}") }
+        if (row != null) {
+            Text(when {
+                row.hasError -> "Job reports an error"
+                row.metadataPending == true -> "Waiting for metadata"
+                row.checkingExistingData == true -> "Checking data"
+                else -> row.progressPpm?.let { "Current progress ${it / 10000}%" } ?: "Progress unknown"
+            })
+            OutlinedButton(enabled = enabled, onClick = { open(job.key) }) { Text("Continue in Details") }
+        }
+    }
+    val updated = task.jobs.map { it.refresh(sources) }
+    OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }) {
+        Text("Record newly verified jobs")
+    }
+    OutlinedButton(enabled = enabled, onClick = { replace(task.copy(marked = !task.marked)) }) {
+        Text(if (task.marked) "Reopen task" else "Mark goal done myself")
+    }
+    if (remove) {
+        Text("Forget this task and its receipts? Jobs and files stay where they are.")
+        OutlinedButton(enabled = enabled, onClick = { replace(null) }) { Text("Forget task only") }
+        TextButton(onClick = { remove = false }) { Text("Cancel") }
+    } else TextButton(onClick = { remove = true }) { Text("Forget task…") }
+}
