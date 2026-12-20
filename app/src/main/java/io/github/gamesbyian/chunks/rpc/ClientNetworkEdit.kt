@@ -24,7 +24,9 @@ internal data class NativeNetwork(
     val downloadSlotsPerTorrent: Limit? = null,
     /** rTorrent only. -1 retains the normal per-job limit. */
     val seedPeerLimit: Long? = null,
-    val seedPeerMinimum: Long? = null
+    val seedPeerMinimum: Long? = null,
+    val normalMinimum: Limit? = null,
+    val seedInheritsMinimum: Boolean = false
 ) {
     /** A limit that is not limited is unlimited; [count] keeps the native value. */
     data class Limit(val limited: Boolean, val count: Long)
@@ -32,7 +34,7 @@ internal data class NativeNetwork(
 }
 
 internal enum class NetworkField { DHT, PEX, LSD, PORT_FORWARDING, PEERS_GLOBAL, PEERS_PER_TORRENT,
-    UPLOAD_SLOTS_GLOBAL, UPLOAD_SLOTS_PER_TORRENT, DOWNLOAD_SLOTS_PER_TORRENT, SEED_PEERS }
+    UPLOAD_SLOTS_GLOBAL, UPLOAD_SLOTS_PER_TORRENT, DOWNLOAD_SLOTS_PER_TORRENT, SEED_PEERS, NORMAL_MINIMUM }
 
 internal sealed interface NetworkTarget {
     data class Switch(val on: Boolean) : NetworkTarget
@@ -74,6 +76,7 @@ internal class ClientNetworkEditor(
         }
 
         fun limitOf(network: NativeNetwork, field: NetworkField): NativeNetwork.Limit? = when (field) {
+            NetworkField.NORMAL_MINIMUM -> network.normalMinimum
             NetworkField.PEERS_GLOBAL -> network.peersGlobal
             NetworkField.PEERS_PER_TORRENT -> network.peersPerTorrent
             NetworkField.UPLOAD_SLOTS_GLOBAL -> network.uploadSlotsGlobal
@@ -89,18 +92,35 @@ internal class ClientNetworkEditor(
         }
 
         fun present(network: NativeNetwork, field: NetworkField) =
-            if (field == NetworkField.SEED_PEERS) network.transferDefaults && network.seedPeerMinimum != null &&
-                network.seedPeerLimit != null else switchOf(network, field) != null || limitOf(network, field) != null
+            when (field) {
+                NetworkField.SEED_PEERS -> network.transferDefaults && network.seedPeerMinimum != null && network.seedPeerLimit != null
+                NetworkField.NORMAL_MINIMUM -> network.transferDefaults && network.normalMinimum != null &&
+                    network.seedPeerMinimum != null && network.seedPeerLimit != null
+                else -> switchOf(network, field) != null || limitOf(network, field) != null
+            }
 
         fun representable(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): String? {
             if (!present(reviewed, field)) return "This client has no such network setting"
             val isSwitch = switchOf(reviewed, field) != null
             return when (target) {
-                NetworkTarget.Inherit -> if (field == NetworkField.SEED_PEERS) null else "Only seed peers can inherit"
+                NetworkTarget.Inherit -> when {
+                    field != NetworkField.SEED_PEERS -> "Only seed peers can inherit"
+                    (reviewed.peersPerTorrent?.count ?: 0) < requireNotNull(reviewed.seedPeerMinimum) ->
+                        "Raise the normal limit to cover the seed minimum first"
+                    else -> null
+                }
                 is NetworkTarget.Switch -> if (isSwitch) null else "Choose a number for a peer limit"
                 NetworkTarget.Unlimited -> if (isSwitch) "Choose on or off"
                     else if (reviewed.unlimitedPeersExpressible) null else "This client needs a peer limit"
                 is NetworkTarget.Count -> if (isSwitch) "Choose on or off"
+                    else if (field == NetworkField.NORMAL_MINIMUM &&
+                        (target.count > (reviewed.peersPerTorrent?.count ?: 0L) ||
+                            reviewed.seedInheritsMinimum && reviewed.seedPeerLimit != -1L &&
+                            target.count > (reviewed.seedPeerLimit ?: 0L))) "Choose a minimum within both applicable limits"
+                    else if (field == NetworkField.PEERS_PER_TORRENT && reviewed.transferDefaults &&
+                        (target.count < (reviewed.normalMinimum?.count ?: 0L) ||
+                            reviewed.seedPeerLimit == -1L && target.count < (reviewed.seedPeerMinimum ?: 0L)))
+                        "Lower the applicable minimum first"
                     else if (field == NetworkField.SEED_PEERS && target.count < requireNotNull(reviewed.seedPeerMinimum))
                         "Choose at least the configured minimum"
                     else if (target.count !in 1..MAX_PEERS) "Choose between 1 and $MAX_PEERS " +
@@ -118,7 +138,9 @@ internal class ClientNetworkEditor(
 
         fun unchangedExcept(reviewed: NativeNetwork, observed: NativeNetwork, field: NetworkField): Boolean =
             observed.transferDefaults == reviewed.transferDefaults &&
-                observed.seedPeerMinimum == reviewed.seedPeerMinimum &&
+                observed.seedInheritsMinimum == reviewed.seedInheritsMinimum &&
+                observed.seedPeerMinimum == (if (field == NetworkField.NORMAL_MINIMUM && reviewed.seedInheritsMinimum)
+                    observed.normalMinimum?.count else reviewed.seedPeerMinimum) &&
                 (field == NetworkField.SEED_PEERS || observed.seedPeerLimit == reviewed.seedPeerLimit) &&
                 observed.listenPort == reviewed.listenPort && observed.randomPortOnRestart == reviewed.randomPortOnRestart &&
                 observed.encryption == reviewed.encryption &&

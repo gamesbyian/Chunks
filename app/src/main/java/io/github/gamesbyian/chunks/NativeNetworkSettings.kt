@@ -246,6 +246,12 @@ private fun NetworkEditReview(
         } else {
             if (field == NetworkField.SEED_PEERS)
                 Text("Choose ${maxOf(1L, reviewed.seedPeerMinimum ?: 1L)} to 65,535 peers, or keep the normal limit.")
+            if (field == NetworkField.NORMAL_MINIMUM) {
+                val cap = requireNotNull(reviewed.peersPerTorrent).count
+                val seed = reviewed.seedPeerLimit?.takeIf { reviewed.seedInheritsMinimum && it > 0 }
+                Text("Choose 1 to ${minOf(cap, seed ?: cap, ClientNetworkEditor.MAX_PEERS)} peers." +
+                    if (reviewed.seedInheritsMinimum) " Seeds also inherit this minimum." else "")
+            }
             val count = draft.toLongOrNull()
             val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
             OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
@@ -254,7 +260,8 @@ private fun NetworkEditReview(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { target = NetworkTarget.Count(requireNotNull(count)) }, enabled = valid,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
-                if (field == NetworkField.SEED_PEERS) OutlinedButton(onClick = { target = NetworkTarget.Inherit },
+                if (field == NetworkField.SEED_PEERS) OutlinedButton(
+                    enabled = ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Inherit) == null, onClick = { target = NetworkTarget.Inherit },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review using normal limit") }
                 if (reviewed.unlimitedPeersExpressible) OutlinedButton(onClick = { target = NetworkTarget.Unlimited },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
@@ -386,6 +393,7 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
+    NetworkField.NORMAL_MINIMUM -> "Minimum peers per transfer"
     NetworkField.SEED_PEERS -> "Seed peer default"
     NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "Download slots per transfer"
 }
@@ -401,6 +409,7 @@ internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
+    NetworkField.NORMAL_MINIMUM -> "minimum peers per transfer"
     NetworkField.SEED_PEERS -> "seed peer default"
     NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "per-transfer download-slot limit"
 }
