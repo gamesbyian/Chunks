@@ -42,7 +42,7 @@ internal class BiglyBtLifecycleClient(
         target.lifecycleState == ClientRunState.STOPPED && !target.bothRateLimitsOff
 
     fun sequential(hash: String): Boolean? = target.sequential.takeIf {
-        this.hash == hash && reports.snapshot.permitsSelection(target) && reports.snapshot.permitsLifecycle(target)
+        this.hash == hash && reports.snapshot.permitsSequential(target)
     }
 
     suspend fun changeSequential(hash: String, desired: Boolean): ClientOperationOutcome =
@@ -89,6 +89,14 @@ internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boole
         selected in 1..(target.totalBytes ?: 0) &&
             target.selectedCompletedBytes?.let { it in 0 until selected } == true
     } == true
+
+/** Ordering cannot change the selection that determines the native queue group. */
+internal fun BiglyBtRpc.Snapshot.permitsSequential(target: BiglyBtRpc.Job): Boolean {
+    if (!target.bothRateLimitsOff || target.lifecycleState != ClientRunState.STOPPED) return false
+    if (target.splitPosition == null) return permitsLifecycle(target)
+    // The catalog assigns splitPosition only for two contiguous, fully selected groups.
+    return !target.wholeSeed && settledRoster(target, split = true)
+}
 
 /** Wanted files and priorities of one stopped job, even when its selected files are complete. */
 internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boolean =

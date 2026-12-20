@@ -4,14 +4,14 @@ import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal.Pending
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import java.io.IOException
 
-/** One explicit, read-only comparison page. Multiple versions require choosing the copy in history. */
+/** One explicit, read-only comparison of a page or the whole eligible folder. Multiple versions require choosing the copy in history. */
 internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJournal, private val place: String) {
     data class Member(val scope: String, val size: Long)
     data class Plan(val member: Member, val receipt: Pending?, val reason: String?)
     data class Result(val message: String, val matched: Boolean = false)
 
     fun plan(members: List<Member>): List<Plan> {
-        require(members.size in 1..5 && members.distinctBy { it.scope }.size == members.size)
+        require(members.size in 1..32 && members.distinctBy { it.scope }.size == members.size)
         return members.map { member ->
             require(member.size in 1L..8388608L)
             val saved = journal.verified(member.scope, place)
