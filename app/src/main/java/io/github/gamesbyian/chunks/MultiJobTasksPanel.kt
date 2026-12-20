@@ -167,8 +167,8 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
         onClick = { replace(task.copy(next = next, marked = false)) }) { Text("Update next step and reopen") }
     Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
-    if (!task.ready) Text("Record required data receipts and finish required manual steps before marking the goal done.")
-    Text("Changing a data requirement reopens the goal. A saved receipt counts even if the job later changes.")
+    if (!task.ready) Text("Record required listing and data receipts and finish required manual steps before marking the goal done.")
+    Text("Changing a listing or data requirement reopens the goal. A saved receipt counts even if the job later changes.")
     val remaining = remember(task) { task.remainingIndices() }
     var outstanding by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf((task.decisionIndex ?: task.checkpoint?.job ?: 0) / 10) }
@@ -219,7 +219,7 @@ private fun TaskReadout(
                 }
                 if (unlinking) {
                     Text("${labels[job.key.environment].orEmpty()} · ${job.key.storedIdentity()}")
-                    Text("Forget job ${index + 1} and its saved receipt, milestones, decision, history and position in this task? " +
+                    Text("Forget job ${index + 1} and its saved receipts, milestones, decision, history and position in this task? " +
                         "The transfer, files, task text and other jobs stay unchanged. The goal will reopen. This account must still be unlocked to see the task.")
                     OutlinedButton({ replace(task.unlink(job)) }, enabled = enabled) { Text("Unlink only from this task") }
                 }
