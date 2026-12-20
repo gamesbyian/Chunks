@@ -203,6 +203,7 @@ internal fun CreateTorrentScreen(
                 isSourceCurrent() && sourceHolder.value === picked
             }
             CreateReview(picked, sourceClipboard)
+            CreatedPaths(picked, !busy) { isSourceCurrent() && sourceHolder.value === picked && !scanning && buildSignal == null && copying == null }
             if (created == null) CreationFileReview(picked, !busy) { replacement ->
                 if (sourceHolder.value === picked && isSourceCurrent() && buildSignal == null &&
                     created == null && copying == null && !scanning) {

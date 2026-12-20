@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
@@ -64,4 +66,59 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
         OutlinedButton({ if (page > 0) page-- }, button, enabled = enabled && page > 0) { Text("Previous paths") }
         OutlinedButton({ if ((page + 1) * 12 < indices.size) page++ }, button, enabled = enabled && start + 12 < indices.size) { Text("Next paths") }
     }
+}
+
+/** Selection uses the exact included list, even after hashing. It never reads a provider again. */
+@Composable
+internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current: () -> Boolean) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val visibility = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision
+    val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+    val policy = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    var open by remember(source, enabled, visibility, foreground, policy) { mutableStateOf(false) }
+    fun allowed() = enabled && current() &&
+        lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+        visibility == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision &&
+        foreground == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision &&
+        policy == io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton({ if (allowed()) open = true }, button, enabled = enabled) { Text("Select included file text") }
+    if (!open) return
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) open = false
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    var page by remember(source) { mutableIntStateOf(0) }
+    val shown = page
+    val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(source to shown, sensitive = true) {
+        open && page == shown && allowed()
+    }
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Included paths · page ${shown + 1}") },
+        text = {
+            key(shown) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Other apps or synced devices may read your clipboard. Paths are relative to this selection.")
+                    io.github.gamesbyian.chunks.SelectableInformation(clipboard) { Text(source.name) }
+                    OutlinedButton({ clipboard.copy(source.name) }, button) { Text("Copy torrent name") }
+                    OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, button) { Text("Copy total bytes") }
+                    for (i in shown * 12 until minOf(source.entries.size, (shown + 1) * 12)) {
+                        val entry = source.entries[i]
+                        val path = entry.path.joinToString("/")
+                        val size = Units.bytes(entry.sizeBytes)
+                        io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+                            Text("${i + 1}. $path\n$size · ${entry.sizeBytes} bytes")
+                        }
+                        OutlinedButton({ clipboard.copy(path) }, button) { Text("Copy path ${i + 1}") }
+                        OutlinedButton({ clipboard.copy(size) }, button) { Text("Copy displayed size ${i + 1}") }
+                        OutlinedButton({ clipboard.copy(entry.sizeBytes.toString()) }, button) { Text("Copy exact bytes ${i + 1}") }
+                    }
+                    if (shown > 0) OutlinedButton({ page = shown - 1 }, button) { Text("Previous included paths") }
+                    if ((shown + 1) * 12 < source.entries.size)
+                        OutlinedButton({ page = shown + 1 }, button) { Text("Next included paths") }
+                }
+            }
+        }, confirmButton = { OutlinedButton({ open = false }, button) { Text("Done selecting") } })
 }

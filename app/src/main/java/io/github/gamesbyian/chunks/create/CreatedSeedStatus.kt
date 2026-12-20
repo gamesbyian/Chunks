@@ -107,6 +107,15 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
                 }
             }
         }) { Text(if (reading) "Checking seed…" else "Check seed and peer activity") }
-        report?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        report?.let { shown ->
+            val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(seed to shown, sensitive = true) {
+                valid() && !reading && report == shown && TransferPrivacyVisibility.current(context.applicationContext,
+                    activity, TransferCollectionStore.LOCAL_ENGINE_SCOPE).mayShow
+            }
+            io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+                Text(shown, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            OutlinedButton({ clipboard.copy(shown) }, Modifier.heightIn(min = 48.dp)) { Text("Copy seed status") }
+        }
     }
 }
