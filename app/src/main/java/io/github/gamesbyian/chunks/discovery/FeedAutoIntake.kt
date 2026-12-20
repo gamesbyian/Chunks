@@ -68,7 +68,9 @@ internal object FeedAutoIntake {
         val nextDueMillis: Long = 0,
         val failures: Int = 0,
         /** Separately chosen: download .torrent links from the feed's own site, with any saved sign-in for it. */
-        val links: Boolean = false
+        val links: Boolean = false,
+        /** Explicit Local enrollment. Never infer permission from a saved profile ID alone. */
+        val localDownloads: Boolean = false
     )
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
@@ -228,11 +230,11 @@ internal object FeedAutoIntake {
          * Remove finished records, or with [includeUnconfirmed] stop reading the client for unconfirmed ones too.
          * Sent hashes are kept, so neither is ever resent.
          */
-        fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
+        fun clear(includeUnconfirmed: Boolean, includeLocal: Boolean = true): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
             val sent = retained(current) ?: return@synchronized false
             write {
-                putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed }))
+                putString(K_JOURNAL, encodeJournal(current.filter { (!includeLocal && it.profileId == "local") || (it.state.open && !includeUnconfirmed) }))
                     .putString(K_SENT, encodeSent(sent))
             }
         }
@@ -278,12 +280,12 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("links", r.links).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
-                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false))
+                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -304,6 +306,11 @@ internal object FeedAutoIntake {
         }
     }
 
+    interface Target {
+        suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
+        suspend fun started(hash: String): Boolean?
+    }
+
     /** Dependencies of one check, replaceable in tests. */
     class Runner(
         private val store: Store,
@@ -320,8 +327,25 @@ internal object FeedAutoIntake {
     ) {
         /** One pass for [profileId]. Returns the number of Add requests sent. */
         suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
+            if (profileId == "local") return 0
+            return pass(profileId, ownerCurrent) {
+                val ops = operations()
+                object : Target {
+                    override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?) =
+                        ops.add(request, beforeAdd = beforeAdd)
+                    override suspend fun started(hash: String): Boolean? = ops.client.torrent(hash)
+                        ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.runState?.started
+                }
+            }
+        }
+
+        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target) = pass("local", ownerCurrent) { target }
+
+        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, operations: () -> Target): Int {
             if (!gate.automaticIntakeAllowed || !ownerCurrent()) return 0
-            val rules = store.rules().values.filter { it.profileId == profileId }
+            val rules = store.rules().values.filter {
+                it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links)
+            }
             val due = rules.filter { clock() >= it.nextDueMillis }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty() || !store.readable()) return 0
@@ -381,7 +405,7 @@ internal object FeedAutoIntake {
         }
 
         private suspend fun admit(rule: Rule, sub: FeedSubscription, filterText: String, result: FeedFetch.Fetched,
-                                  ops: ClientOperations, budget: Int, active: () -> Boolean): Int {
+                                  ops: Target, budget: Int, active: () -> Boolean): Int {
             // Reopen the exact selections at effect boundaries, not for every network buffer.
             fun selected() = active() && sources().singleOrNull { it.id == sub.id } == sub &&
                 filterText in filters() && active()
@@ -438,8 +462,9 @@ internal object FeedAutoIntake {
                 // Consent and ownership are checked again right before the write. Until then nothing has been sent.
                 var attempted = false
                 val outcome = try {
-                    ops.add(ClientAddRequest(source, null, startNow = start)) {
-                        if (!selected()) STOPPED else { attempted = true; null }
+                    fun eligible() = selected() && (!start || gate.autoStartAllowed)
+                    ops.add(ClientAddRequest(source, null, startNow = start), ::eligible) {
+                        if (!eligible()) STOPPED else { attempted = true; null }
                     }
                 } catch (cancel: CancellationException) {
                     if (attempted) store.settle(key, State.UNCERTAIN, clock()) else store.withdraw(record)
@@ -471,7 +496,7 @@ internal object FeedAutoIntake {
         }
 
         /** An interrupted or lost Add is resolved only by reading the client. It is never sent again. */
-        private suspend fun reconcile(profileId: String, ops: ClientOperations,
+        private suspend fun reconcile(profileId: String, ops: Target,
                                       records: List<Record> = store.journal().filter { it.state.open },
                                       ownerCurrent: () -> Boolean) {
             for (record in records) {
@@ -479,7 +504,7 @@ internal object FeedAutoIntake {
                 if (!ownerCurrent()) return
                 if (store.journalOrNull()?.singleOrNull { it.key == record.key } != record) continue
                 val observed = try {
-                    ops.client.torrent(record.hash)
+                    ops.started(record.hash)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -488,9 +513,8 @@ internal object FeedAutoIntake {
                 if (!ownerCurrent()) return
                 // This single later observation cannot prove which operation created the job.
                 val next = when {
-                    observed == null || !observed.hash.equals(record.hash, ignoreCase = true) ||
-                        observed.reportedBep52 != null -> if (record.state == State.SUBMITTING) State.UNCERTAIN else continue
-                    observed.runState.started == record.started -> State.OBSERVED
+                    observed == null -> if (record.state == State.SUBMITTING) State.UNCERTAIN else continue
+                    observed == record.started -> State.OBSERVED
                     else -> State.PENDING
                 }
                 if (next != record.state) store.settleObserved(record, next, clock())
