@@ -7176,7 +7176,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is DeletePreparation.Ready -> {
                 if (scope != null && LocalQueueDeletion.capture(prepared.targets) != scope)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Reviewed files changed")
-                if (prepared.auxiliary.any { !LocalExclusiveRename.absent(it.toPath()) })
+                if (prepared.padParent?.let { !Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true ||
+                    prepared.auxiliary.any { !LocalExclusiveRename.absent(it.toPath()) })
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A padding or part file appeared")
                 val completion = AtomicReference<Boolean?>(null)
                 val pending = PendingDelete(prepared.owner, completion)
@@ -7237,7 +7238,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private sealed interface DeletePreparation {
         data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>, val owner: TorrentIdentity,
-                         val auxiliary: List<File>) : DeletePreparation
+                         val auxiliary: List<File>, val padParent: File?) : DeletePreparation
         data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
             DeletePreparation
     }
@@ -7280,7 +7281,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return DeletePreparation.Blocked("Unsupported file count")
         // The pinned delete_files implementation also unlinks virtual pads and the
         // part file. These names are never included in the user's payload approval.
-        val auxiliary = try {
+        val nativeExtras = try {
             buildSet {
                 for (i in 0 until storage.numFiles()) if (storage.padFileAt(i)) add(storage.filePath(i))
                 owner.v1?.let { add(".$it.parts") }
@@ -7299,6 +7300,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is LocalPayloadCollisionSurvey.Ownership.Known -> observation.keys
             is LocalPayloadCollisionSurvey.Ownership.Unknown -> return DeletePreparation.Blocked(observation.problem)
         }
+        // libtorrent synthesizes name/.pad/N even when name itself is the only
+        // payload file. Its lstat returns ENOTDIR. Require the surveyed ordinary
+        // file at both observations before excluding that unreachable child.
+        val sole = relatives.singleOrNull()?.takeIf { owner.v2 != null && '/' !in it }
+        val auxiliary = nativeExtras.filterNot { path ->
+            sole != null && path.startsWith("$sole/.pad/") &&
+                path.removePrefix("$sole/.pad/").toLongOrNull()?.let { it > 0L } == true
+        }
+        val padParent = if (auxiliary.size != nativeExtras.size) File(root, requireNotNull(sole)) else null
+        if (padParent != null && !Files.isRegularFile(padParent.toPath(), LinkOption.NOFOLLOW_LINKS))
+            return DeletePreparation.Blocked("Cannot confirm the single payload file above the virtual pad")
         if (LocalPayloadCollisionSurvey.inspect(root, auxiliary) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation)
             return DeletePreparation.Blocked("A padding or part file is present or could not be checked. Remove and keep files instead.")
         val extra = LocalPayloadCollisionSurvey.ownershipKeys(root, auxiliary)
@@ -7312,7 +7324,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (full != null && (!checkedPayloadReservations.matches(key, root, relatives) ||
                 checkedPayloadReservations.claimedByOthers(key, selected)))
             return DeletePreparation.Blocked("Cannot confirm exclusive ownership")
-        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) }, owner, auxiliary.map { File(root, it) })
+        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) }, owner, auxiliary.map { File(root, it) }, padParent)
     }
 
     /** Called under the engine monitor for reviewed payload mutations. */
