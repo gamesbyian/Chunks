@@ -102,7 +102,10 @@ internal sealed interface MappingCheck {
     data class Refused(val reason: Reason, val detail: String? = null) : MappingCheck
 
     /** One file of the transfer, where it was found on this device. */
-    data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null)
+    data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null) {
+        fun mediaEligible() = payloadSha256 != null && !node.folder && (node.size ?: 0L) in 1L..8388608L &&
+            path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE
+    }
 
     enum class Reason {
         BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
@@ -393,6 +396,40 @@ internal object RemotePathMapper {
                 at = directories.children(at, checkActive = {})[part]?.singleOrNull() ?: return null
             }
             at
+        } catch (_: IOException) { null } catch (_: SecurityException) { null }
+    }
+
+    /** Only the declared payload range of a fully checked member. Never use a sampled file as evidence. */
+    suspend fun mediaSnapshot(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
+                              current: () -> Boolean): io.github.gamesbyian.chunks.media.inspection.MediaByteSource? {
+        val expected = file.payloadSha256 ?: return null
+        val size = file.node.size ?: return null
+        if (!file.mediaEligible() || !current()) return null
+        val parts = RemotePaths.below(rule.remoteRoot, directory + "/" + file.path) ?: return null
+        val deadline = TimeSource.Monotonic.markNow() + DIRECTORY_BUDGET_MILLIS.milliseconds
+        val operation = currentCoroutineContext()
+        val directories = DirectoryReads(tree)
+        return try {
+            var at = readDirectory(deadline) { tree.root() } ?: return null
+            for (part in parts) {
+                if (!at.folder || !current()) return null
+                at = directories.boundedChildren(at, deadline)[part]?.singleOrNull() ?: return null
+            }
+            if (at != file.node || !current()) return null
+            val bytes = ByteArray(size.toInt())
+            tree.open(at, 0, size).use { input ->
+                var n = 0
+                while (n < bytes.size) {
+                    operation.ensureActive()
+                    if (!current()) return null
+                    val count = input.read(bytes, n, minOf(65536, bytes.size - n))
+                    if (count <= 0) return null
+                    n += count
+                }
+            }
+            operation.ensureActive()
+            if (io.github.gamesbyian.chunks.storage.sha256(bytes) != expected || !current()) return null
+            io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes)
         } catch (_: IOException) { null } catch (_: SecurityException) { null }
     }
 
