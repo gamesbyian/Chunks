@@ -201,9 +201,16 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                     }
                 }
                 QueueDestination(position, roster.rows.size) { planned = it }
+                RelativeQueueDestination(position, remember(checked) { roster.rows.map { job ->
+                    val name = job.torrent?.name?.takeIf { it.none(Char::isISOControl) } ?: "Other download"
+                    listOfNotNull(name, job.torrent?.infoHash, "GID ${job.gid}").joinToString(" · ")
+                } }) { planned = it }
             } else {
                 Text("Move this torrent from position $position to $move. " +
                     "All other waiting jobs keep their relative order.")
+                val expected = roster.moved(row, move)
+                expected.rows.getOrNull(move - 2)?.let { Text("After GID ${it.gid}") }
+                expected.rows.getOrNull(move)?.let { Text("Before GID ${it.gid}") }
                 if (roster.activeCount > 0) Text("The ${roster.activeCount} active seeds will continue seeding.")
                 OutlinedButton(onClick = { apply(checked, row, move) }, enabled = !unresolved, modifier = touch) {
                     Text("Confirm aria2 queue move")
