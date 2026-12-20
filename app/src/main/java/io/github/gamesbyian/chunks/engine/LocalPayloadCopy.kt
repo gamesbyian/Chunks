@@ -58,6 +58,11 @@ internal object LocalPayloadCopy {
     fun originalCurrent(root: Path, item: Original) = parents(root, item.path) == item.parents &&
         LocalExclusiveRename.observe(root.resolve(item.path)) == LocalExclusiveRename.Observed(item.identity, 1)
 
+    /** Fast path for command exclusion after the full content read outside the lock. */
+    fun copiedFileCurrent(root: Path, item: Created): Boolean =
+        !item.folder && item.identity != null && parents(root, item.path) == item.parents &&
+            LocalExclusiveRename.observe(root.resolve(item.path)) == LocalExclusiveRename.Observed(item.identity, 1)
+
     fun originalFolderCurrent(root: Path, folder: String, item: Original): Boolean {
         if (!item.path.startsWith("$folder/")) return false
         val depth = folder.count { it == '/' } + 2

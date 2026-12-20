@@ -450,6 +450,29 @@ class LocalPayloadRelocationEngineTest {
         assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
     }
 
+    @Test fun relocationRequiresTheCompleteReceiptAndUnchangedOriginalsThroughSwitch() {
+        val f = fixture()
+        val device = engine(temp.newFolder("state"))
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val incomplete = made.copy(created = made.created.filter { it.path != "Show/notes.txt" })
+        assertTrue(device.switchToCopy(incomplete) is LocalMovedFolderRebind.Refused)
+        val notes = File(f.original, "Show/notes.txt")
+        val timestamp = Files.getLastModifiedTime(notes.toPath())
+        val changed = f.extra.copyOf().apply { this[0]++ }
+        notes.writeBytes(changed)
+        Files.setLastModifiedTime(notes.toPath(), timestamp)
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Refused)
+        assertEquals(f.original.canonicalFile, File(requireNotNull(device.status(hash)).savePath).canonicalFile)
+        assertArrayEquals(changed, notes.readBytes())
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+        notes.writeBytes(f.extra)
+        Files.setLastModifiedTime(notes.toPath(), timestamp)
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Rebound)
+        assertTrue(device.removeOriginalFiles(incomplete) is LocalOriginalRemoval.Refused)
+        assertArrayEquals(f.extra, notes.readBytes())
+    }
+
     @Test fun editedCopyWithOriginalTimestampIsNeitherAdoptedNorUnlinked() {
         val f = fixture()
         val device = engine()
