@@ -11,6 +11,21 @@ import java.io.RandomAccessFile
 internal object SftpRetrieval {
     data class Copy(val name: String, val uri: android.net.Uri, val resumedAt: Long, val recovered: Boolean)
 
+    fun copyFolder(context: Context, rows: List<LocalSftpDelivery.Member>, password: String,
+                   completed: (Copy) -> Unit, current: () -> Boolean): Int {
+        if (!current() || rows.any { it.verified == null } ||
+            LocalSftpDelivery.folder(context, rows.map { it.review }) != rows) return 0
+        var count = 0
+        for ((review, record) in rows) {
+            if (!current()) break
+            val saved = copy(context, review, requireNotNull(record), password, current = current) ?: break
+            if (!current()) break
+            completed(saved)
+            count++
+        }
+        return count
+    }
+
     @Synchronized
     fun copy(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
              password: String, progress: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
