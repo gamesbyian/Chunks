@@ -244,7 +244,7 @@ Existing native values above the edit range for per-job speeds, peers, split cou
 
 Details → Review transfer limits is the only editor for these live overrides on
 a verified aria2 1.37.0 BitTorrent registration. The daemon owns all values.
-Chunks stores no local default or copy. Zero removes that transfer's cap.
+Chunks stores no local default or copy. Zero removes a bandwidth or peer cap.
 Daemon-wide caps still apply across all transfers. A restart or removal can
 discard the override. Read the current values again after reconnecting.
 
@@ -254,6 +254,10 @@ discard the override. Read the current values again after reconnecting.
 | `max-upload-limit` | Transfer, 0–2,147,483,647 bytes/s | Upload cap alongside shared upload capacity |
 | `bt-max-peers` | Transfer, 0–10,000 peers | Peer ceiling, independent of bandwidth |
 | `bt-request-peer-speed-limit` | Transfer, 0–2,147,483,647 bytes/s | Below this speed aria2 can seek more peers. Zero disables the threshold. |
+| `seed-ratio` | Paused torrent, 0–1000 in hundredths | Zero ignores ratio. The first applicable time or ratio limit ends seeding. |
+| `seed-time` | Paused torrent, 0–525,600 minutes when present | Zero disables seeding after completion. An absent option cannot be restored. |
+| `bt-stop-timeout` | Paused torrent, 0–604,800 seconds | Stop after download inactivity. Zero disables this timeout. |
+| `bt-tracker-connect-timeout`, `bt-tracker-timeout` | Paused torrent, 1–600 seconds each | Tracker connection and response timeouts |
 
 The typed `Aria2TransferLimit` definitions use `getOption` and the two
 aggregate fields from `getGlobalOption`. The existing Details receipt owner
