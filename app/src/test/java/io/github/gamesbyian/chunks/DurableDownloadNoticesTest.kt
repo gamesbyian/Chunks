@@ -20,14 +20,14 @@ class DurableDownloadNoticesTest {
         state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000
     )
 
-    private fun enable(offer: Boolean = false, ratio: Int? = null, upload: Int? = null) {
+    private fun enable(offer: Boolean = false, ratio: Int? = null, upload: Int? = null, either: Boolean = false) {
         val selection = LocalCompletionTemplates.Selection(LocalCompletionWatches.key(downloading), 100, listOf(0))
         val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
             LocalCompletionWatches.Rule.DEFAULT.copy(offerHandoff = offer), selection)).single()
         val evidence = LocalCompletionObservation(downloading, listOf(0), false)
-        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { false })
-        assertTrue(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { true })
-        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { true })
+        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload, either = either) { false })
+        assertTrue(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload, either = either) { true })
+        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload, either = either) { true })
     }
 
     @Test fun fileMilestoneNeedsFreshPieceEvidenceButCanPrecedeWholeDownload() {
@@ -299,5 +299,29 @@ class DurableDownloadNoticesTest {
         assertEquals("Weekly", renamed.displayName)
         assertEquals(paused.copy(nickname = "Weekly", at = renamed.at), renamed)
         assertFalse(renamed.toString().contains("Weekly"))
+    }
+
+    @Test fun eitherUploadGoalMustBeTheSameAcrossBothNativeSamples() {
+        enable(ratio = 100, upload = 1, either = true)
+        val saved = store.read(context)!!.single()
+        assertTrue(saved.either)
+        val ratioOnly = complete.copy(payloadDownloadedBytes = 123, payloadUploadedBytes = 123)
+        val volumeOnly = complete.copy(payloadDownloadedBytes = 0, payloadUploadedBytes = 1048576)
+        assertTrue(saved.reached(ratioOnly))
+        assertTrue(saved.reached(volumeOnly))
+        assertFalse(saved.reached(complete.copy(payloadDownloadedBytes = 0, payloadUploadedBytes = 123)))
+        var posts = 0
+        fun sample(proof: LocalTransferStatus) {
+            store.observe(context, listOf(ratioOnly), { true }, {
+                LocalCompletionObservation(proof, listOf(0), true)
+            }, { null }) { _, _ -> posts++; true }
+        }
+        sample(volumeOnly)
+        assertEquals(0, posts)
+        assertEquals(saved, store.read(context)!!.single())
+        sample(ratioOnly)
+        sample(ratioOnly)
+        assertEquals(1, posts)
+        assertTrue(store.read(context)!!.single().either)
     }
 }

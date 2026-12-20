@@ -41,7 +41,14 @@ internal object DurableDownloadNotices {
                      val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
                      val collection: String? = null, val ratioPercent: Int? = null, val uploadedMiB: Int? = null,
                      val fileCount: Int? = null, val trigger: Trigger? = null,
-                     val nickname: String? = null) {
+                     val nickname: String? = null, val either: Boolean = false) {
+        init { require(!either || (ratioPercent != null && uploadedMiB != null)) }
+        fun uploadSummary(): String? {
+            val goals = listOfNotNull(uploadedMiB?.let { "at least $it MiB uploaded" },
+                ratioPercent?.let { "upload ratio of at least $it%" })
+            if (goals.isEmpty()) return null
+            return "Verified completion with " + goals.joinToString(if (either) " or " else " and ")
+        }
         val displayName get() = nickname ?: suggestion(rule.onError, fileCount)
         init { require(nickname == null || validLabel(nickname)) }
         init {
@@ -55,13 +62,18 @@ internal object DurableDownloadNotices {
             ratioPercent == null && uploadedMiB == null)) }
         init { require(uploadedMiB == null || (!rule.onError && uploadedMiB > 0)) }
         init { require(ratioPercent == null || (!rule.onError && ratioPercent in 1..10000)) }
-        fun reached(status: LocalTransferStatus): Boolean {
-            if (uploadedMiB != null && status.payloadUploadedBytes < uploadedMiB * 1048576L) return false
-            val minimum = ratioPercent ?: return true
-            val down = status.payloadDownloadedBytes
-            val up = status.payloadUploadedBytes
-            return down > 0 && up >= 0 &&
-                up.toBigInteger() * 100.toBigInteger() >= down.toBigInteger() * minimum.toBigInteger()
+        fun reached(status: LocalTransferStatus, proof: LocalTransferStatus = status): Boolean {
+            fun volume(row: LocalTransferStatus) = uploadedMiB == null || row.payloadUploadedBytes >= uploadedMiB * 1048576L
+            fun ratio(row: LocalTransferStatus): Boolean {
+                val minimum = ratioPercent ?: return true
+                val down = row.payloadDownloadedBytes
+                val up = row.payloadUploadedBytes
+                return down > 0 && up >= 0 &&
+                    up.toBigInteger() * 100.toBigInteger() >= down.toBigInteger() * minimum.toBigInteger()
+            }
+            val enoughBytes = volume(status) && volume(proof)
+            val enoughRatio = ratio(status) && ratio(proof)
+            return if (either) enoughBytes || enoughRatio else enoughBytes && enoughRatio
         }
         init { require(collection == null || CollectionMembershipRules.cleanName(collection) == collection) }
         override fun toString() = "Durable notice ($state)"
@@ -69,7 +81,7 @@ internal object DurableDownloadNotices {
 
     val revision = MutableStateFlow(0L)
     private const val LIMIT = 32
-    private const val FORMAT = 8
+    private const val FORMAT = 9
     fun suggestion(error: Boolean, count: Int?) = when {
         error -> "Local download error"
         count != null -> "Local file milestone"
@@ -109,7 +121,8 @@ internal object DurableDownloadNotices {
                         1 -> Trigger(Event.valueOf(input.readUTF()), input.readUTF(), input.readLong(),
                             input.readLong(), input.readInt(), input.readInt())
                         else -> error("Unknown observation")
-                    }, if (format < 8) null else input.readUTF().ifEmpty { null })
+                    }, if (format < 8) null else input.readUTF().ifEmpty { null },
+                    format >= 9 && input.readUnsignedByte().also { require(it in 0..1) } == 1)
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
         }
     } catch (_: Exception) { null }
@@ -120,9 +133,10 @@ internal object DurableDownloadNotices {
             val stream = storage.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                val named = rows.any { it.nickname != null }
+                val grouped = rows.any { it.either }
+                val named = grouped || rows.any { it.nickname != null }
                 val evidence = named || rows.any { it.trigger != null }
-                out.writeInt(if (named) FORMAT else if (evidence) 7 else 6)
+                out.writeInt(if (grouped) FORMAT else if (named) 8 else if (evidence) 7 else 6)
                 out.writeInt(rows.size)
                 for (item in rows) {
                     out.writeLong(item.id.mostSignificantBits)
@@ -149,6 +163,7 @@ internal object DurableDownloadNotices {
                         }
                     }
                     if (named) out.writeUTF(item.nickname.orEmpty())
+                    if (grouped) out.writeBoolean(item.either)
                 }
                 out.flush()
                 stream.fd.sync()
@@ -180,13 +195,14 @@ internal object DurableDownloadNotices {
 
     @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
                              observation: LocalCompletionObservation, collection: String? = null, ratioPercent: Int? = null,
-                             uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null,
+                             uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null, either: Boolean = false,
                              current: () -> Boolean): Boolean {
         if (nickname != null && !validLabel(nickname)) return false
         val rows = read(context) ?: return false
         val status = observation.status
         val key = LocalCompletionWatches.key(status)
         val selected = LocalCompletionTemplates.Selection(key, status.wantedBytes, observation.selectedFiles)
+        if (either && (uploadedMiB == null || ratioPercent == null)) return false
         if (fileCount != null && (fileCount !in 1..10000 || ratioPercent != null || uploadedMiB != null ||
             template.rule.offerHandoff || template.rule.onError || !pendingFiles(fileCount, observation))) return false
         if (uploadedMiB != null && (uploadedMiB <= 0 || template.rule.onError)) return false
@@ -199,7 +215,7 @@ internal object DurableDownloadNotices {
             !current() || !member(context, status, collection) || !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
-            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount, nickname = nickname))
+            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount, nickname = nickname, either = either))
     }
 
     @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
@@ -270,7 +286,7 @@ internal object DurableDownloadNotices {
             val status = observed.status
             if (!current() || LocalCompletionWatches.key(status) != key || observed.selectedFiles.isEmpty()) continue
             if (failed && !LocalCompletionWatches.nativeFailure(status)) continue
-            if (!entry.reached(status)) continue
+            if (!entry.reached(row, status)) continue
             if (goal != null) {
                 if (!LocalCompletionWatches.canWatch(status) && !LocalCompletionWatches.completed(status)) continue
                 val total = observed.nonemptyFiles ?: continue
