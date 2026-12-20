@@ -36,6 +36,19 @@ class SmartRoutingPolicyStoreTest {
         assertTrue(preferences.edit().clear().commit())
     }
 
+    @Test fun leaveExistingJobsAloneSurvivesRestartWithoutDisablingAdd() {
+        val policy = SmartRoutingPolicyStore.Policy(enabled = true, autoSelect = true, leaveInPlace = true,
+            rules = listOf(rule("episodes", aliceId)))
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, SmartRoutingPolicyStore(app).save(0L, policy))
+        val restored = (SmartRoutingPolicyStore(app).read() as SmartRoutingPolicyStore.Read.Ready).policy
+        assertEquals(policy, restored)
+        val target = SmartRoutingAddSuggestion.Candidate(aliceId, "Studio", true, true, true)
+        fun suggest(p: SmartRoutingPolicyStore.Policy) = SmartRoutingAddSuggestion.moveSuggestion(p, episode.title,
+            false, "local", listOf(target), episode.fileNames)
+        assertNull(suggest(restored))
+        assertEquals(aliceId, suggest(restored.copy(leaveInPlace = false))?.environmentId)
+    }
+
     @Test fun absentPolicyIsDisabledAndNeverChoosesAClientAutomatically() {
         val store = SmartRoutingPolicyStore(app)
         assertEquals(SmartRoutingPolicyStore.Read.Ready(

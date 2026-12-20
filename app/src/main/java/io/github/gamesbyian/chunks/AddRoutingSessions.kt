@@ -67,3 +67,16 @@ internal suspend fun <T> readRoutingTarget(read: suspend () -> T): T? {
         null
     }
 }
+
+@Composable
+internal fun rememberLocalRoutingPlace(enabled: Boolean, identity: String?): Boolean {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+    val known = remember(enabled, identity, foreground) { mutableStateOf(false) }
+    LaunchedEffect(enabled, identity, foreground) {
+        if (enabled) known.value = readRoutingTarget {
+            LocalAddPlacePolicy.resolve(LocalDownloadPlaces.inspectResolution(app), identity).selected != null
+        } == true
+    }
+    return known.value
+}

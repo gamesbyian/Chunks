@@ -30,7 +30,8 @@ internal class SmartRoutingPolicyStore(context: Context) {
          * exact client (once per reviewed source, never over the person's own
          * choice). It never submits an Add; the Add tap stays the authority.
          */
-        val autoSelect: Boolean = false
+        val autoSelect: Boolean = false,
+        val leaveInPlace: Boolean = false
     ) {
         val fallbackEnvironmentId get() = (fallback as? RoutingFallback.Target)?.environment?.value
     }
@@ -129,7 +130,9 @@ internal class SmartRoutingPolicyStore(context: Context) {
             // present non-Boolean value is corruption, never a guessed default.
             val autoSelect = if (!objectValue.has("autoSelect")) false
                 else objectValue.get("autoSelect") as? Boolean ?: return Read.Unavailable
-            val policy = Policy(enabledValue, fallback, rules, autoSelect)
+            val leave = if (!objectValue.has("leaveInPlace")) false
+                else objectValue.get("leaveInPlace") as? Boolean ?: return Read.Unavailable
+            val policy = Policy(enabledValue, fallback, rules, autoSelect, leave)
             if (!valid(policy)) Read.Unavailable else Read.Ready(revision, policy)
         } catch (_: Exception) {
             // Never overwrite an unknown future schema, legacy bytes, or a
@@ -163,6 +166,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 .put("enabled", next.enabled)
                 .put("fallback", if (next.fallback is RoutingFallback.Target) "TARGET" else "ASK")
                 .put("autoSelect", next.autoSelect)
+                .put("leaveInPlace", next.leaveInPlace)
             next.fallbackEnvironmentId?.let { json.put("fallbackEnvironmentId", it) }
             val entries = JSONArray()
             for (rule in next.rules) {

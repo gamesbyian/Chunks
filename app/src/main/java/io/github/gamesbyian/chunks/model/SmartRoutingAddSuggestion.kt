@@ -152,7 +152,7 @@ internal object SmartRoutingAddSuggestion {
         fileNames: List<String> = emptyList(),
         sizeBytes: Long? = null
     ): Suggestion? {
-        if (metadataPending == true || originalName.isNullOrBlank() ||
+        if (policy?.leaveInPlace == true || metadataPending == true || originalName.isNullOrBlank() ||
             (metadataPending == null && fileNames.isEmpty())) return null
         val here = Candidate(currentEnvironmentId, "current", live = true, acceptsAdd = true, placeKnown = true)
         val result = evaluate(policy?.copy(fallback = RoutingFallback.Ask), originalName, fileNames,
