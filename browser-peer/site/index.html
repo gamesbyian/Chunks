@@ -138,6 +138,15 @@
       </p>
       <button id="start">Connect to this swarm</button>
     </section>
+    <fieldset id="finishLocal" hidden>
+      <legend>Finish without reconnecting</legend>
+      <p>Try another copy or prefix starting at byte zero. It must contain every missing piece.
+        Only the fully verified file can be saved. An incomplete copy leaves your disconnected progress unchanged.</p>
+      <label>Additional copy for offline completion
+        <input id="lastCopy" type="file" />
+      </label>
+      <button id="completeLocal">Check remaining pieces offline</button>
+    </fieldset>
     <fieldset id="finishRepair" hidden>
       <legend>Optional peer recovery</legend>
       <p>To fill gaps from peers, review the same copies with a trusted WSS address. Connecting shares matching pieces publicly, even before the final file SHA-256 is known. You can also stop and try other files offline.</p>

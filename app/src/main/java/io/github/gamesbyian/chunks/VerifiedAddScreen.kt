@@ -867,8 +867,10 @@ internal fun VerifiedAddScreen(
             val reviewedFiles = declaredFiles
             if (!alreadyAttempted && capabilities.fileChoices && useFile && reviewedFiles != null) {
                 AddFileChoice(reviewedFiles, skippedFiles, fileChoiceOpen,
-                    snapshotChoices = draft.associatedLocalReview?.snapshotChoices?.let {
-                        draft.selectedLocalReview()?.snapshotChoices
+                    snapshotSource = remember(selectedBytes, selectedTorrent, draft.associatedLocalReview) {
+                        draft.selectedLocalReview() ?: selectedTorrent?.let { preview ->
+                            selectedBytes?.let { bytes -> PendingLocalAdd(preview, bytes) }
+                        }
                     },
                     enabled = !submitting,
                     onExpanded = { open ->
