@@ -6,7 +6,8 @@ import java.io.*
 import java.security.MessageDigest
 import java.util.UUID
 
-internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val verifiedAt: Long? = null) {
+internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val verifiedAt: Long? = null,
+                            val requireData: Boolean = false) {
     init {
         require(owner.matches(Regex("[0-9a-f]{64}")) && (verifiedAt == null || verifiedAt >= 0))
     }
@@ -78,7 +79,25 @@ internal data class MultiJobTask(
         require(jobs.size in 1..500 && jobs.distinctBy { it.key }.size == jobs.size)
     }
 
-    val ready get() = milestones.all { !it.required || it.done }
+    val ready get() = milestones.all { !it.required || it.done } && jobs.all { !it.requireData || it.verifiedAt != null }
+
+    fun dataRequirement(job: TaskJob, requireData: Boolean): MultiJobTask {
+        require(!archived && job in jobs)
+        return copy(jobs = jobs.map { if (job == it) it.copy(requireData = requireData) else it }, marked = false)
+    }
+
+    fun receiptSummary(): String = buildString {
+        appendLine("Saved task receipts · historical observations only")
+        appendLine(if (marked) "Goal marked done by you" else "Goal open")
+        appendLine("Manual steps marked by you · ${milestones.count { it.done }} of ${milestones.size}")
+        appendLine("Data checks do not confirm delivery, import or the current state.")
+        jobs.forEachIndexed { index, job ->
+            val source = if (job.key.environment == EnvironmentSnapshots.LOCAL) "Local engine" else "Authenticated client"
+            val requirement = if (job.requireData) "required" else "optional"
+            val evidence = job.verifiedAt?.let { "verified at ${java.time.Instant.ofEpochMilli(it)}" } ?: "no receipt"
+            appendLine("Job ${index + 1} · $source · $requirement · $evidence")
+        }
+    }.trimEnd()
 
     fun add(step: ManualMilestone): MultiJobTask {
         require(!archived && step.changes.isEmpty())
@@ -116,7 +135,13 @@ internal data class MultiJobTask(
 // Only human context and past observations. No commands, credentials, URLs or executable continuations.
 internal class MultiJobStore(root: File) {
     private val file = AtomicFile(File(root, "multi-job-tasks"))
-    private companion object { val lock = Any() }
+    private companion object {
+        val lock = Any()
+        @Volatile var revision = Any()
+    }
+
+    fun review(task: MultiJobTask): Any? = synchronized(lock) { revision.takeIf { task in read() } }
+    fun current(token: Any) = token === revision
 
     fun read(): List<MultiJobTask> = synchronized(lock) {
         val data = try { file.readFully() } catch (missing: FileNotFoundException) {
@@ -127,7 +152,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            val version = input.readInt().also { require(it in 1..3) }
+            val version = input.readInt().also { require(it in 1..4) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -135,7 +160,7 @@ internal class MultiJobStore(root: File) {
                 val marked = input.readBoolean()
                 val jobs = List(input.readInt().also { require(it in 1..500) }) {
                     val key = UnifiedTransferKey.restore(EnvironmentId(input.readUTF()), input.readUTF())
-                    TaskJob(key, input.readUTF(), input.readLong().takeUnless { it == -1L })
+                    TaskJob(key, input.readUTF(), input.readLong().takeUnless { it == -1L }, version >= 4 && input.readBoolean())
                 }
                 if (version == 1) MultiJobTask(title, next, jobs, id, marked, createdAt = null)
                 else {
@@ -165,7 +190,8 @@ internal class MultiJobStore(root: File) {
         require(after.size <= 100 && after.distinctBy { it.id }.size == after.size)
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            output.writeInt(3)
+            val requirements = after.any { task -> task.jobs.any { it.requireData } }
+            output.writeInt(if (requirements) 4 else 3)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -178,6 +204,7 @@ internal class MultiJobStore(root: File) {
                     output.writeUTF(job.key.storedIdentity())
                     output.writeUTF(job.owner)
                     output.writeLong(job.verifiedAt ?: -1L)
+                    if (requirements) output.writeBoolean(job.requireData)
                 }
                 output.writeBoolean(task.archived)
                 output.writeLong(task.createdAt ?: -1L)
@@ -206,6 +233,7 @@ internal class MultiJobStore(root: File) {
             }
         }
         val bytes = buffer.toByteArray()
+        revision = Any()
         val stream = file.startWrite()
         try {
             stream.write(bytes)
