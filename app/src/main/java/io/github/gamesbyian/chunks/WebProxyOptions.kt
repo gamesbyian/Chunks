@@ -35,7 +35,12 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     LaunchedEffect(traffic) {
-        saved = withContext(Dispatchers.IO) { runCatching { traffic.raw() }.getOrNull() }
+        saved = withContext(Dispatchers.IO) {
+            try { traffic.raw() }
+            catch (_: java.io.IOException) { null }
+            catch (_: IllegalArgumentException) { null }
+            catch (_: SecurityException) { null }
+        }
         busy = false
     }
     val current = saved
@@ -68,7 +73,12 @@ private fun WebRouteEditor(traffic: WebTraffic) {
             busy = true
             scope.launch {
                 val accepted = withContext(Dispatchers.IO) {
-                    runCatching { WebProxyRoute.parse(tested).probe() }.isSuccess
+                    try {
+                        WebProxyRoute.parse(tested).probe()
+                        true
+                    } catch (_: java.io.IOException) { false }
+                      catch (_: IllegalArgumentException) { false }
+                      catch (_: SecurityException) { false }
                 }
                 message = if (accepted) "Proxy accepted CONNECT. No TLS or site credentials were tested."
                     else "Tunnel not confirmed. Check the route and proxy permissions."
