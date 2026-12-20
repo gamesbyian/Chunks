@@ -700,8 +700,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
         "using this transfer; its old and new file layouts both stay reserved until then."
-    private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Nothing is read or " +
-        "started; restore the previous file layout, or remove the transfer and keep its files."
+    private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Start is blocked. " +
+        "Review the file layout in Details."
     /** Pending layouts whose backing identity no longer matches the review: read-only until a recovery choice. */
     private val unresolvedBacking = ConcurrentHashMap.newKeySet<String>()
     /** Registrations whose layout commit threw: fenced from snapshots, Start and Remove until restart. */
@@ -3928,7 +3928,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun pendingReattachment(infoHash: String): LocalPendingReattachment? {
         val key = normal(infoHash)
         val record = effectiveMaps[key]?.takeIf { it.prior != null || unresolvedBacking.contains(key) } ?: return null
-        return LocalPendingReattachment(unresolved = unresolvedBacking.contains(key), files = record.map.size)
+        return LocalPendingReattachment(unresolved = unresolvedBacking.contains(key), files = record.map.size, canRestore = record.prior != null)
     }
 
     /**
@@ -4139,9 +4139,61 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
         recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
 
+    /** The command lock is held. A previous snapshot can be restored separately while pending.
+     * After confirmation, only the exact same mapped files can return through a fresh check. */
+    private fun reviewedBackingForCheck(key: String, handle: TorrentHandle, recover: Boolean): Boolean {
+        val record = effectiveMaps[key] ?: return key !in unresolvedBacking
+        val root = File(handle.savePath())
+        val intact = runCatching {
+            record.identities.all { (index, id) ->
+                val path = record.map.getValue(index)
+                val folder = LocalExclusiveRename.exactFolder(root.toPath(), path.substringBeforeLast('/', ""))
+                    ?: return@all false
+                val file = LocalExclusiveRename.observe(folder.resolve(path.substringAfterLast('/')))
+                file?.links == 1 && file.identity.backing == id
+            }
+        }.getOrDefault(false)
+        if (!intact) {
+            unresolvedBacking += key
+            checkedStartProblems[key] = UNRESOLVED_BACKING
+            return false
+        }
+        if (key !in unresolvedBacking) return true
+        if (!recover || !record.verified || record.prior != null || checkedStartProblems[key] != UNRESOLVED_BACKING ||
+            renameJournal?.present(key) == true || shareModeHeld(key, handle)) return false
+        val files = handle.torrentFile()?.files() ?: return false
+        val paths = layoutPaths(declaredFiles(files), record.map)
+        if (!checkedPayloadReservations.matchesRebindSource(key, root, paths)) return false
+        val claim = LocalPayloadCollisionSurvey.ownership(root, paths, requireSingleLinks = true)
+            as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
+        return !checkedPayloadReservations.claimedByOthers(key, claim.keys) && competingBackingProblem(key, claim.keys) == null
+    }
+
+    private fun finishReturnedBacking(key: String, handle: TorrentHandle, row: LocalTransferStatus): Boolean {
+        fun complete() = synchronized(this) {
+            val record = effectiveMaps[key] ?: return@synchronized false
+            if (handles[key] !== handle || !registrationCurrent(row) || !registrationStillStopped(row) ||
+                key in indeterminateLayouts || key in promotingMaps || checkedPayloadReservations.isRebinding(key) ||
+                !reviewedBackingForCheck(key, handle, true)) return@synchronized false
+            val state = handle.status(TorrentHandle.QUERY_NAME)
+            val files = handle.torrentFile()?.files() ?: return@synchronized false
+            val progress = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
+            state.errorCode()?.isError != true && progress.size == files.numFiles() &&
+                record.map.keys.all { progress[it] == files.fileSize(it) }
+        }
+        if (!complete() || !saveResumeDataFor(key, 5_000L, expectedHandle = handle)) return false
+        return synchronized(this) {
+            if (!complete() || checkedStartProblems[key] != UNRESOLVED_BACKING) return@synchronized false
+            unresolvedBacking.remove(key)
+            checkedStartProblems.remove(key, UNRESOLVED_BACKING)
+            true
+        }
+    }
+
     private fun recheckStopped(infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?): LocalCommandResult {
         require(timeoutMs in 0L..600_000L)
         val key = normal(infoHash)
+        val returning: Boolean
         val handle = synchronized(this) {
             synchronized(handles) {
                 val exact = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
@@ -4150,11 +4202,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
                 val state = exact.status(TorrentHandle.QUERY_NAME)
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
-                if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
+                returning = key in unresolvedBacking
+                if (checkedPayloadReservations.isRebinding(key) ||
                     indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
                     state.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
                     !paused || !state.hasMetadata() || awaitingMetadata.contains(key) ||
-                    startWhenMetadataArrives.contains(key) || !currentMagnetRequest(key, exact))
+                    startWhenMetadataArrives.contains(key) || !currentMagnetRequest(key, exact) ||
+                    !reviewedBackingForCheck(key, exact, registration != null))
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
                 // A never-started checked Add reads through its recorded paths only
                 // when the same survey that guards its first Start admits them.
@@ -4188,7 +4242,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // on leaving checking. A Stop during the check also clears it,
                 // but leaves the paused job in a checking state: not done.
                 if (paused && !armed && !checking) {
-                    promoteCheckedMap(key, handle)
+                    if (returning) {
+                        if (registration == null || !finishReturnedBacking(key, handle, registration))
+                            return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+                    } else {
+                        synchronized(this) {
+                            if (handles[key] !== handle || !reviewedBackingForCheck(key, handle, false))
+                                return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+                        }
+                        promoteCheckedMap(key, handle)
+                    }
                     val row = snapshot(key, handle)
                     if (registration != null && (!registration.matchesRegistration(row) || row?.stopped != true ||
                             !registrationCurrent(registration))) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
