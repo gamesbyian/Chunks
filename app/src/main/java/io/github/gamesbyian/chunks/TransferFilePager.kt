@@ -45,10 +45,16 @@ internal object FilePages {
 
     fun select(totalFiles: Int, requestedPage: Int): FilePage {
         require(totalFiles in 0..12000) { "Unexpected file inventory size" }
-        val count = ((totalFiles + SIZE - 1) / SIZE).coerceAtLeast(1)
+        return selectLoaded(totalFiles, requestedPage)
+    }
+
+    /** An already decoded list from another adapter uses that adapter's own read limit. */
+    fun selectLoaded(totalFiles: Int, requestedPage: Int): FilePage {
+        require(totalFiles >= 0)
+        val count = if (totalFiles == 0) 1 else 1 + (totalFiles - 1) / SIZE
         val page = requestedPage.coerceIn(0, count - 1)
         val first = page * SIZE
-        return FilePage(page, count, first, minOf(first + SIZE, totalFiles))
+        return FilePage(page, count, first, first + minOf(SIZE, totalFiles - first))
     }
 }
 

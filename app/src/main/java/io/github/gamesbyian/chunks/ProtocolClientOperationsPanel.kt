@@ -689,26 +689,13 @@ internal fun ProtocolClientOperationsPanel(
             else if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
             else if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
-            if (!selectingText && fixedSelection) shown.forEach {
-                Text(it.path + " · " + priorityLabel(it.priority) +
-                    if (linked?.hasProgress == true) " · ${it.completedBytes} of ${it.sizeBytes} bytes" else "")
+            val changed = shown.mapNotNull { file ->
+                draft[file.index]?.takeIf { it != file.priority }?.let { file.index to it }
+            }.toMap()
+            if (!selectingText) ProtocolPriorityRows(shown, draft, levels, bandsOnly, selectionOnly,
+                fixedSelection, linked?.hasProgress == true, enabled) { next ->
+                if (files === shown && !busy && isOwnerCurrent()) draft = next
             }
-            if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
-                val chosen = draft[file.index] ?: file.priority
-                val display = if (bandsOnly || selectionOnly) "#${file.index} · ${file.path}" else file.path.substringAfterLast('/')
-                OutlinedButton(
-                    onClick = {
-                        val order = ClientFilePriority.entries.filter { (!bandsOnly && it == ClientFilePriority.SKIP) || it in levels }
-                        draft = draft + (file.index to order[(order.indexOf(chosen) + 1) % order.size])
-                    },
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                        contentDescription = display + ", priority " +
-                            chosen.name.lowercase() + ". Tap to change"
-                    }
-                ) { Text(display + " · " + priorityLabel(chosen)) }
-            }
-            val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
             if (linked != null && !linked.running && !selectingText && changed.isEmpty()) {
                 val action = if (linked.hasProgress) "Resume" else "Start"
                 Text("$action can allocate files, contact peers and share data. Check the folder for existing data in aria2 first. " +
@@ -908,6 +895,59 @@ internal fun ProtocolClientOperationsPanel(
 }
 
 private class ProtocolRemoveReview(val directory: String?)
+
+/** Only the draft changes here. Apply always checks the original complete file roster. */
+@Composable
+internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, ClientFilePriority>,
+    levels: Set<ClientFilePriority>, bigly: Boolean, aria: Boolean, fixed: Boolean, progress: Boolean,
+    enabled: Boolean, edit: (Map<Int, ClientFilePriority>) -> Unit) {
+    var query by remember(files) { mutableStateOf("") }
+    var changesOnly by remember(files) { mutableStateOf(false) }
+    var requested by remember(files, query, changesOnly) { mutableStateOf(0) }
+    val sorted = remember(files) { files.sortedBy { it.index } }
+    val changes = sorted.filter { (draft[it.index] ?: it.priority) != it.priority }
+    val rows = if (changesOnly) changes else if (query.isBlank()) sorted else
+        sorted.filter { it.path.contains(query.trim(), ignoreCase = true) }
+    val page = FilePages.selectLoaded(rows.size, requested)
+    if (files.size >= 6) {
+        if (!changesOnly) ClearableTransferSearchField(query, { query = it.take(256) }, "Filter files by path")
+        if (fixed) Text("${rows.size} of ${files.size} files")
+        else {
+            Text("${rows.size} of ${files.size} files · ${changes.size} draft changes across all pages. Apply includes hidden changes.")
+            if (changesOnly || changes.isNotEmpty()) OutlinedButton(
+                onClick = { changesOnly = !changesOnly }, modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text(if (changesOnly) "Back to file list" else "Show all draft changes") }
+        }
+    }
+    if (!fixed && changes.isNotEmpty()) OutlinedButton(enabled = enabled,
+        onClick = { edit(files.associate { it.index to it.priority }); changesOnly = false },
+        modifier = Modifier.heightIn(min = 48.dp)) { Text("Discard draft changes") }
+    RemoteFilePagerControls(page, rows.size, { requested = page.number - 1 }, { requested = page.number + 1 })
+    for (file in rows.subList(page.firstIndex, page.endExclusive)) {
+        if (fixed) {
+            Text(file.path + " · " + priorityLabel(file.priority) +
+                if (progress) " · ${file.completedBytes} of ${file.sizeBytes} bytes" else "")
+            continue
+        }
+        val chosen = draft[file.index] ?: file.priority
+        val display = if (bigly || aria) "#${file.index} · ${file.path}" else file.path
+        val order = ClientFilePriority.entries.filter {
+            if (it == ClientFilePriority.SKIP && bigly) it in levels &&
+                (file.priority == ClientFilePriority.SKIP || file.completedBytes == 0L)
+            else it == ClientFilePriority.SKIP || it in levels
+        }
+        OutlinedButton(
+            onClick = { edit(draft + (file.index to order[(order.indexOf(chosen) + 1) % order.size])) },
+            enabled = enabled && order.size > 1,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                contentDescription = display + ", priority " + chosen.name.lowercase() + ". Tap to change"
+            }
+        ) {
+            val before = if (changesOnly) priorityLabel(file.priority) + " → " else ""
+            Text(display + " · " + before + priorityLabel(chosen))
+        }
+    }
+}
 
 private fun priorityLabel(p: ClientFilePriority) = when (p) {
     ClientFilePriority.SKIP -> "Skip"
