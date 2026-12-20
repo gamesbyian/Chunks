@@ -264,6 +264,13 @@ class InstalledSftpDeliveryTest {
             assertTrue(relay(confirmed.copy(digest = "0".repeat(64))) is LocalWebDavDelivery.Outcome.Refused)
             assertEquals(8, verbs.size)
             assertEquals(listOf("PROPFIND"), requests)
+            var prefix = 0L
+            val stopped = LocalWebDavDelivery.relay(context, member, destination, confirmed, mirror,
+                checkpoint = { prefix = it }) { prefix == 0L }
+            assertTrue(stopped is LocalWebDavDelivery.Outcome.Refused)
+            assertTrue(prefix in 1 until confirmed.size)
+            assertNull(journal.findPending(member.scope, mirror.place.scope))
+            assertEquals(listOf("PROPFIND"), requests)
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Held)
             val intent = requireNotNull(journal.findPending(member.scope, mirror.place.scope))
             assertEquals(confirmed.digest, intent.digest)
@@ -271,7 +278,7 @@ class InstalledSftpDeliveryTest {
             assertTrue(LocalWebDavDelivery.checkPrior(context, member, mirror.owner, mirror, intent) { true }
                 is LocalWebDavDelivery.Outcome.Verified)
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
-            assertEquals(9, verbs.size)
+            assertEquals(10, verbs.size)
             assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
             val sync = DeliveryFolderSync(context, members, destination)
             val rows = check.plan(members.map { DeliveryFolderCheck.Member(it.scope, it.size) })
@@ -283,7 +290,7 @@ class InstalledSftpDeliveryTest {
             assertTrue(LocalWebDavDelivery.checkPrior(context, remaining, mirror.owner, mirror, interrupted) { true }
                 is LocalWebDavDelivery.Outcome.Verified)
             assertTrue(sync.relay(rows, mirror) { true }.startsWith("2 of 2"))
-            assertEquals(10, verbs.size)
+            assertEquals(11, verbs.size)
             assertEquals(listOf("PROPFIND", "PUT", "GET", "GET", "PUT", "GET", "GET", "GET"), requests)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {

@@ -161,7 +161,7 @@ internal object LocalWebDavDelivery {
     /** Only the verified GET supplies the PUT body. No fallback to a Local payload or server-side COPY. */
     fun relay(context: Context, source: Source, from: WebDavDelivery.ReviewedPlace,
               record: LocalWebDavReceiptJournal.Pending, to: WebDavDelivery.ReviewedPlace,
-              current: () -> Boolean): Outcome {
+              checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
         if (!to.place.relayDestination() || from.place.sameFolder(to.place) ||
@@ -170,7 +170,7 @@ internal object LocalWebDavDelivery {
             record in journal.verified(source.scope, from.place.scope) && current()
         if (!active() || journal.findPending(source.scope, to.place.scope) != null ||
             journal.verified(source.scope, to.place.scope).isNotEmpty()) return refused
-        val bytes = from.owner.retrieve(from, record.name, record.size, record.digest, record.etag) {
+        val bytes = WebDavRetrieval.relayBytes(context, source, from, record, to.place.scope, checkpoint) {
             current() && matches(source)
         } ?: return Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
         if (!active()) return refused

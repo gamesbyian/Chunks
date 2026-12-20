@@ -28,9 +28,36 @@ internal object WebDavRetrieval {
             stage.delete()
             return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), true)
         }
+        val (bytes, priorBytes) = receive(context, source, place, record, stage, checkpoint, current) ?: return null
+        if (!authorized()) return null
+        // Never infer a file type or a local path from a remote name. The exclusive durable intent
+        // also rejects concurrent attempts and damaged journals unreadable above.
+        val receipt = OwnedMediaStoreDocumentPublication.publishVerified(context, "WebDAV.bin",
+            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
+            exactOperationId = id, cancelled = { !current() })
+        stage.delete()
+        return Copy(receipt.publishedName, receipt.uri, false, priorBytes)
+    }
+
+    /** Private prefix per reviewed source and relay destination. Only a fresh full digest can authorize PUT. */
+    @Synchronized internal fun relayBytes(context: Context, source: LocalWebDavDelivery.Source,
+        place: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending, target: String,
+        checkpoint: (Long) -> Unit, current: () -> Boolean): ByteArray? {
+        val key = "relay-v1:$target:${record.place}:${record.source}:${record.id}:${record.digest}"
+        val stage = File(context.cacheDir, "dav-${sha256(key.toByteArray())}.part")
+        val (bytes, _) = receive(context, source, place, record, stage, checkpoint, current) ?: return null
+        stage.delete()
+        return bytes.takeIf { current() }
+    }
+
+    private fun receive(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
+        record: LocalWebDavReceiptJournal.Pending, stage: File, checkpoint: (Long) -> Unit,
+        current: () -> Boolean): Pair<ByteArray, Long>? {
         val local = LocalWebDavDelivery.read(source, current) ?: return null
-        if (local.sha256 != record.digest || local.captured.size.toLong() != record.size || !authorized()) return null
+        if (local.sha256 != record.digest || local.captured.size.toLong() != record.size || !current()) return null
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
+        if (!LocalWebDavDelivery.matches(source) || record !in LocalWebDavReceiptJournal(context).verified(
+                source.scope, place.place.scope) || !current()) return null
         val bytes = ByteArray(local.captured.size)
         val priorBytes = RandomAccessFile(stage, "rw").use { cache ->
             // Recovery after a lost PUT can leave the original receipt without a validator.
@@ -66,13 +93,6 @@ internal object WebDavRetrieval {
             if (!ok) return null
             prefix
         }
-        if (!authorized()) return null
-        // Never infer a file type or a local path from a remote name. The exclusive durable intent
-        // also rejects concurrent attempts and damaged journals unreadable above.
-        val receipt = OwnedMediaStoreDocumentPublication.publishVerified(context, "WebDAV.bin",
-            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
-            exactOperationId = id, cancelled = { !current() })
-        stage.delete()
-        return Copy(receipt.publishedName, receipt.uri, false, priorBytes)
+        return bytes to priorBytes
     }
 }
