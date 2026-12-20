@@ -59,6 +59,50 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
         }
     }
 
+    data class Page(val matched: Boolean, val next: Int?)
+
+    /** Read only one Plex page. Never return library names, paths or playback information. */
+    suspend fun page(base: String, token: String, key: Int, root: String, start: Int,
+                     current: () -> Boolean, matches: (String) -> Boolean): Page? {
+        if (start !in 0..1_000_000 || !current()) return null
+        val listed = (sections(base, token, current) as? Sections.Listed)?.sections ?: return null
+        val library = sectionFor(listed, root)?.takeIf { it.key == key } ?: return null
+        val type = when (library.type) {
+            "movie" -> 1
+            "show" -> 4
+            "artist" -> 10
+            else -> return null
+        }
+        if (!current()) return null
+        val uri = URI("$base/library/sections/$key/all?type=$type&X-Plex-Container-Start=$start&X-Plex-Container-Size=25")
+        val (status, bytes) = runInterruptible(Dispatchers.IO) { http.get(uri, headers(token), current) }
+        if (status != 200 || !current()) return null
+        val body = ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true)).getJSONObject("MediaContainer")
+        if (body.opt("librarySectionID")?.toString() != key.toString() || body.optInt("offset", -1) != start) return null
+        val items = body.getJSONArray("Metadata")
+        val count = items.length()
+        val total = body.getInt("totalSize")
+        if (count > 25 || body.getInt("size") != count || total < start + count || (count == 0 && total > start)) return null
+        for (i in 0 until count) {
+            val item = items.getJSONObject(i)
+            if (item.has("librarySectionID") && item.opt("librarySectionID")?.toString() != key.toString()) return null
+            val media = item.optJSONArray("Media") ?: continue
+            for (j in 0 until media.length()) {
+                val parts = media.getJSONObject(j).getJSONArray("Part")
+                for (k in 0 until parts.length()) {
+                    val file = parts.getJSONObject(k).opt("file") as? String ?: continue
+                    if (MediaManagerImport.normalPath(file) != file || sectionFor(listed, file) != library) continue
+                    var candidate = file
+                    repeat(32) {
+                        if (inside(candidate, root) && matches(candidate)) return Page(true, null)
+                        candidate = candidate.take(maxOf(candidate.lastIndexOf('/'), candidate.lastIndexOf('\\'), 0))
+                    }
+                }
+            }
+        }
+        return Page(false, (start + count).takeIf { it < total })
+    }
+
     /** Sends one scan of [path] in section [key], after a fresh check that the folder is inside that section. */
     suspend fun request(base: String, token: String, key: Int, path: String, current: () -> Boolean = { true },
                         onDispatch: () -> Unit = {}): Outcome {

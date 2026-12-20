@@ -386,7 +386,14 @@ class CompletionHandoffTest {
         var status = 200
         var loseReply = false
         val scans = mutableListOf<String>()
+        var listedFile = "/data/tv/Show 20/Episode.mkv"
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+            if (uri.path == "/library/sections/1/all") {
+                check(headers["X-Plex-Token"] == "plex-token-123")
+                check(uri.rawQuery == "type=4&X-Plex-Container-Start=0&X-Plex-Container-Size=25")
+                return 200 to """{"MediaContainer":{"librarySectionID":1,"offset":0,"size":1,"totalSize":2,
+                    "Metadata":[{"Media":[{"Part":[{"file":"$listedFile"}]}]}]}}""".toByteArray()
+            }
             check(uri.path == "/library/sections" && headers["X-Plex-Token"] == "plex-token-123")
             if (status == 401) return 401 to ByteArray(0)
             val locations = org.json.JSONArray().apply { folders.forEach { put(JSONObject().put("path", it)) } }
@@ -426,6 +433,16 @@ class CompletionHandoffTest {
         assertEquals(State.PLEX_ACCEPTED, store.journal().single { it.hash == hash(2) }.state)
         assertEquals(State.UNMAPPED, store.journal().single { it.hash == hash(3) }.state)
         assertEquals(0, tick(client))
+        val receipt = store.journal().single { it.hash == hash(2) }
+        fun observe() = runBlocking { runner.checkLibrary(store.rules().single(), receipt, 0) { true } }
+        assertEquals(PlexLibraryScan.Page(false, 1), observe())
+        plex.listedFile = "/data/tv/Show 2/Episode.mkv"
+        assertEquals(PlexLibraryScan.Page(true, null), observe())
+        plex.extra = listOf("/data/tv/Show 2")
+        assertEquals(PlexLibraryScan.Page(false, 1), observe())
+        plex.extra = emptyList()
+        assertEquals(receipt, store.journal().single { it.hash == hash(2) })
+        assertEquals(1, plex.scans.size)
         // A lost reply is not confirmed and never resent.
         plex.loseReply = true
         client.put(4)

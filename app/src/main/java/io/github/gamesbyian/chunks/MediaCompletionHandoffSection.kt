@@ -337,9 +337,20 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
         }
         val label = if (event != null && record.state == CompletionHandoff.State.UNCERTAIN)
             "Not confirmed. Check the receiver log. Chunks will not send again." else record.state.description
-        Text("$label · ${record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+        SelectableInformation(clipboard) {
+            Text("$label · ${record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+        }
         OutlinedButton(onClick = { clipboard.copy(record.hash) }, modifier = button) {
             Text("Copy transfer hash for ${record.hash.take(12)}…")
+        }
+        record.commandId?.let { command ->
+            OutlinedButton(onClick = { clipboard.copy(command.toString()) }, modifier = button) {
+                Text("Copy scan number $command")
+            }
+        }
+        if (record.state == CompletionHandoff.State.PLEX_ACCEPTED && record.scanBinding != null &&
+            destination?.plexSection != null && client != null && view.readable) {
+            androidx.compose.runtime.key(record, destination, policy, foreground) { CheckLibrary(destination, record, current) }
         }
         if (record.state == CompletionHandoff.State.ACCEPTED && record.scanBinding != null && record.commandId != null) {
             val rule = view.rules.singleOrNull { it.id == record.ruleId && it.kind != null }
@@ -401,5 +412,53 @@ private fun CheckAcceptedScan(rule: CompletionHandoff.Rule, record: CompletionHa
             } finally { reading = false }
         }
     }) { Text(if (reading) "Checking scan…" else "Check scan ${record.commandId}") }
+    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+@Composable
+private fun CheckLibrary(rule: CompletionHandoff.Rule, record: CompletionHandoff.Record,
+                              current: () -> Boolean) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    var reading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun visible() = current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+        policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision
+    var start by remember { mutableIntStateOf(0) }
+    Text("Read up to 25 library items from ${rule.address} with the saved Plex token. " +
+        "Checks for a listed file at or below the mapped transfer path. This check sends no scan and saves no library entries.")
+    OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (reading || !visible()) return@OutlinedButton
+        reading = true
+        message = null
+        scope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                    CompletionHandoff.runner(context).checkLibrary(rule, record, start) {
+                        job?.isActive == true && visible() &&
+                            RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == rule.profileId }
+                                ?.let { CompletionHandoff.clientBinding(it) } == rule.clientBinding
+                    }
+                }
+                if (visible()) {
+                    message = when {
+                        page == null -> "Could not verify this library page."
+                        page.matched -> "Plex listed a file at this path or inside it. This cannot confirm the scan or the file contents."
+                        page.next != null -> "No matching path on this page. More items are available."
+                        else -> "No matching path on this page. This was the last page."
+                    }
+                    start = page?.next ?: 0
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (visible()) message = "Could not read this library page."
+            } finally { reading = false }
+        }
+    }) { Text(if (reading) "Checking library…" else if (start == 0) "Check Plex library" else "Check next page from item ${start + 1}") }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
