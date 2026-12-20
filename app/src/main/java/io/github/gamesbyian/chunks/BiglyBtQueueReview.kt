@@ -146,7 +146,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
             try {
                 comparison = current.roster.move(row, move)?.let { expected ->
                     QueueMoveComparison(ticket, current.binding, current.instance, current.roster, expected,
-                        current.roster.rows.indexOf(row) + 1, expected.rows.indexOf(row) + 1)
+                        current.roster.rank(current.roster.rows.indexOf(row) + 1), expected.rank(expected.rows.indexOf(row) + 1))
                 }
                 val outcome = withTimeout(60_000L) {
                     withContext(ClientOperationWriteBoundary {
@@ -216,7 +216,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                         if (roster.allStoppedAndKnown) add("All jobs are stopped and have metadata.")
                         else if (roster.rows.isNotEmpty()) add("Queue changes require all jobs to be stopped with metadata.")
                         displayed.forEachIndexed { index, job ->
-                            add("${first + index + 1} · ${job.reportName()}")
+                            add("${roster.positionLabel(first + index + 1)} · ${job.reportName()}")
                             add("Reported WebUI hash · ${job.hash}")
                             if (!job.stoppedAndKnown) add(job.blockers().joinToString(" · "))
                         }
@@ -227,9 +227,11 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                     SelectableInformation(clipboard) { Text(summary) }
                     OutlinedButton(onClick = { clipboard.copy(summary) }, modifier = touch) { Text("Copy displayed queue") }
                     if (roster.allStoppedAndKnown && roster.rows.size > 1 && !unresolved) displayed.forEachIndexed { index, job ->
-                        OutlinedButton(onClick = { selected = job }, modifier = touch) {
-                            Text("Review move for position ${first + index + 1}")
-                        }
+                        val position = first + index + 1
+                        if (BiglyBtQueueMove.entries.any { roster.targetPosition(position, it) != null })
+                            OutlinedButton(onClick = { selected = job }, modifier = touch) {
+                                Text("Review move for position ${roster.positionLabel(position)}")
+                            }
                     }
                     if (roster.rows.size > 8) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = touch) { Text("Previous queue jobs") }
@@ -245,10 +247,13 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                             OutlinedButton(onClick = { planned = choice }, modifier = touch) { Text(choice.label) }
                         }
                     } else {
-                        Text("Move this job from position $position to ${roster.targetPosition(position, move)}. " +
-                            "Other jobs keep their relative order.")
-                        OutlinedButton(onClick = { apply(target, current, row, move) }, modifier = touch,
-                            enabled = !unresolved) { Text("Confirm BiglyBT queue move") }
+                        val destination = roster.targetPosition(position, move)
+                        if (destination != null) {
+                            Text("Move this job from position ${roster.positionLabel(position)} to ${roster.positionLabel(destination)}. " +
+                                "Other jobs keep their relative order.")
+                            OutlinedButton(onClick = { apply(target, current, row, move) }, modifier = touch,
+                                enabled = !unresolved) { Text("Confirm BiglyBT queue move") }
+                        }
                     }
                     OutlinedButton(onClick = { selected = null; planned = null }, modifier = touch) { Text("Cancel queue move") }
                 }

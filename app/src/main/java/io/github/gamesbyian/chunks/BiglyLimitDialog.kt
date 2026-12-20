@@ -66,7 +66,9 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                 before == null || !current() -> Text("Refresh or reconnect before making another change.")
                 else -> {
                     val rows = before.reported.map { field -> field.label + " · " + field.display(before[field]) } +
-                        listOfNotNull("Queue size · ${before.queue.rows.size}", before.uploadRate?.let {
+                        listOfNotNull("Queue size · ${before.queue.rows.size}", before.queue.seedCount?.let {
+                            "Separate queues · ${before.queue.rows.size - it} downloads · $it seeds"
+                        }, before.uploadRate?.let {
                             "Reported upload limit · " + BiglyLimit.RATE.display(it) + " (read-only)"
                         }, before.peersGlobal?.let { "Reported global peer limit · $it (read-only)" },
                         before.peersPerTransfer?.let { "Reported peers per transfer · $it (read-only)" }) + before.readOnlyDetails
