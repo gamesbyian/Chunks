@@ -1,6 +1,11 @@
 package io.github.gamesbyian.chunks
 
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import org.junit.Rule
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
@@ -17,6 +22,21 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class InstalledSftpDeliveryTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    private fun waitText(label: String) {
+        ui.waitUntil(30_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun tap(label: String) {
+        waitText(label)
+        ui.onNodeWithText(label).performScrollTo().performClick()
+    }
+
+    private fun type(field: String, value: String) {
+        ui.onNodeWithTag("sftp.$field").performScrollTo().performTextReplacement(value)
+    }
+
     @Test fun recoverAnInterruptedCopyWithoutRewritingThePartial() {
         val fixture = File(InstrumentationRegistry.getInstrumentation().targetContext.dataDir, "sftp-fixture")
         assumeTrue(fixture.isFile)
@@ -33,7 +53,11 @@ class InstalledSftpDeliveryTest {
         val wrong = SftpDelivery(url, "fixture", "SHA256:" + "A".repeat(43))
         assertThrows(IOException::class.java) { wrong.deliver(password, id, bytes, false, { true }, receipt) }
         assertFalse(opened)
+        val sharedParent = SftpDelivery("sftp://127.0.0.1:42224/shared/child", "fixture", pin)
+        assertThrows(IOException::class.java) { sharedParent.deliver(password, id, bytes, false, { true }, receipt) }
+        assertFalse(opened)
         val delivery = SftpDelivery(url, "fixture", pin)
+        assertThrows(IOException::class.java) { delivery.readBack(password, id, bytes) { true } }
         try {
             delivery.deliver(password, id, bytes, false, { !opened || blocks++ == 0 }, receipt)
             fail("Revocation should stop the transfer")
@@ -44,6 +68,8 @@ class InstalledSftpDeliveryTest {
         assertThrows(IOException::class.java) { delivery.deliver(password, id, altered, true, { true }, receipt) }
         assertTrue(delivery.deliver(password, id, bytes, true, { true }, receipt))
         assertTrue(delivery.deliver(password, id, bytes, true, { true }, receipt))
+        assertThrows(IOException::class.java) { delivery.readBack(password, id, altered) { true } }
+        assertTrue(delivery.readBack(password, id, bytes) { true })
     }
 
     private companion object {
@@ -105,7 +131,35 @@ class InstalledSftpDeliveryTest {
             val expectedId = witness.readLines().last()
             assertEquals(expectedId, requireNotNull(recovery.prior).id)
             assertFalse(LocalSftpDelivery.send(context, recovery, password) { false })
-            assertTrue(LocalSftpDelivery.send(context, recovery, password) { true })
+            val transfer = requireNotNull(engine.exactStatus(identity))
+            ui.setContent {
+                LocalSftpEntry(transfer, { engine }, true, TransferPrivacyPolicyStore.revision)
+            }
+            fun chooseFile() {
+                ui.onNodeWithText("Deliver to SFTP…").performClick()
+                type("address", "sftp://127.0.0.1:42224/delivery")
+                type("user", "fixture")
+                type("pin", pin)
+                tap("Choose completed file")
+                tap("fixture.bin")
+            }
+            chooseFile()
+            ui.onNodeWithText("Check and resume").assertIsNotEnabled()
+            type("password", password)
+            tap("Check and resume")
+            val confirmed = "Verified destination bytes · copy-$expectedId.bin"
+            waitText(confirmed)
+            ui.onNodeWithText("Close").performClick()
+            ui.waitForIdle()
+            chooseFile()
+            tap("Review previous SFTP copies")
+            tap("copy-$expectedId.bin")
+            ui.onNodeWithText("Send new copy").assertDoesNotExist()
+            type("password", password)
+            tap("Check saved copy only")
+            waitText(confirmed)
+            ui.onNodeWithText("Close").performClick()
+            ui.waitForIdle()
             assertFalse(LocalSftpDelivery.send(context, recovery, password) { true })
             assertNull(journal.findPending(recovery.source.scope, place))
             val verified = journal.verified(recovery.source.scope, place).single()

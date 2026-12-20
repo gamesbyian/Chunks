@@ -47,6 +47,19 @@ public final class SftpDelivery {
         return transfer((ssh, name) -> ssh.authPassword(name, password), id, bytes, resume, current, receipt);
     }
 
+    /** This path never creates a stage or retries a missing delivery. */
+    public boolean readBack(String password, String id, byte[] bytes, BooleanSupplier current) throws IOException {
+        check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
+                bytes.length > 0 && bytes.length <= 8388608);
+        try (SSHClient ssh = connect((client, name) -> client.authPassword(name, password), current);
+             SFTPClient sftp = ssh.newSFTPClient()) {
+            int uid = inspect(sftp);
+            check(current.getAsBoolean());
+            verify(sftp, root + "/copy-" + id + ".bin", uid, bytes, current);
+            return current.getAsBoolean() && inspect(sftp) == uid && current.getAsBoolean();
+        }
+    }
+
     boolean transfer(Login login, String id, byte[] bytes, boolean resume,
                      BooleanSupplier current, Receipt receipt) throws IOException {
         check(id.matches("[a-f0-9]{32}") && bytes.length > 0 && bytes.length <= 8388608);
@@ -171,7 +184,20 @@ public final class SftpDelivery {
         FileAttributes attrs = sftp.lstat(root);
         check(attrs.has(FileAttributes.Flag.UIDGID) && attrs.getType() == FileMode.Type.DIRECTORY &&
                 attrs.getMode().getPermissionsMask() == 0700);
-        return attrs.getUID();
+        // A private leaf under a shared writable directory could be redirected.
+        // Require a non-root owner and a protected chain up to the server root.
+        int owner = attrs.getUID();
+        check(owner > 0);
+        String parent = root;
+        do {
+            parent = parent.substring(0, Math.max(1, parent.lastIndexOf('/')));
+            FileAttributes ancestor = sftp.lstat(parent);
+            check(ancestor.has(FileAttributes.Flag.UIDGID) && ancestor.has(FileAttributes.Flag.MODE) &&
+                    ancestor.getType() == FileMode.Type.DIRECTORY &&
+                    (ancestor.getUID() == 0 || ancestor.getUID() == owner) &&
+                    (ancestor.getMode().getPermissionsMask() & 0022) == 0);
+        } while (!parent.equals("/"));
+        return owner;
     }
 
     private static boolean exists(SFTPClient sftp, String path) throws IOException {

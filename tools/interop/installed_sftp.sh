@@ -14,6 +14,10 @@ BUILD
         head -c32 /dev/urandom | base64 > /run/pass
         echo "fixture:$(cat /run/pass)" | chpasswd
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
+        mkdir -p /shared/child
+        chown fixture /shared/child
+        chmod 0700 /shared/child
+        chmod 0777 /shared
         echo sentinel > /delivery/bystander
         exec /usr/sbin/sshd -D -e -f /dev/null -h /run/host -o AllowUsers=fixture \
           -o PasswordAuthentication=yes -o DisableForwarding=yes -o ForceCommand=internal-sftp \
@@ -28,6 +32,7 @@ BUILD
     docker exec "$id" cat /run/pass >> "$dir/login"
 elif [[ "$1" == verify ]]; then
     id="$(cat "$dir/container")"
+    docker exec "$id" sh -ec 'test -z "$(ls -A /shared/child)"'
     token=0123456789abcdef0123456789abcdef
     docker exec "$id" cat "/delivery/copy-$token.bin" > "$dir/payload"
     docker exec "$id" cat "/delivery/.chunks-$token.part" > "$dir/partial"

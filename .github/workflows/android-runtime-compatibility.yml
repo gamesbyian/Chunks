@@ -61,6 +61,8 @@ jobs:
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
             :app:dependencyInsight --configuration debugAndroidTestRuntimeClasspath --dependency espresso-core \
             :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
           apks="$RUNNER_TEMP/shared-debug-apks"
           mkdir -p "$apks"
           cp app/build/outputs/apk/debug/app-debug.apk "$apks/app.apk"
