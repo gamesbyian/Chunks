@@ -83,7 +83,7 @@ internal class ReceiverLogComparison private constructor(
     companion object {
         private val id = Regex("[0-9a-f]{64}")
         // Match the bounded wire shape only. Compare the whole line against the original serializer below.
-        private val body = Regex("""\{"event":"[a-z_]{1,64}","time":"[0-9T:.Z+-]{20,32}","id":"([0-9a-f]{64})"\}""")
+        private val body = Regex("""\{"event":"[a-z_]{1,64}"(?:,"time":"[0-9T:.Z+-]{20,32}")?,"id":"([0-9a-f]{64})"\}""")
         const val MAX_CHARS = 200 * 128
 
         fun compare(input: String, history: List<Receipt>, bodies: Boolean = false): ReceiverLogComparison? {

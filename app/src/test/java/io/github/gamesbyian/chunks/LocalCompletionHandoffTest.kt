@@ -85,7 +85,11 @@ class LocalCompletionHandoffTest {
         assertFalse(notices.pendingHandoff(receipt))
     }
 
-    @Test fun aWebhookConsumesTheExternalOfferAndKeepsOnlyARedactedReceipt() = runBlocking {
+    @Test fun aWebhookConsumesTheExternalOfferAndKeepsOnlyARedactedReceipt() = exerciseWebhook(false)
+
+    @Test fun omittingUtcTimeIsBoundToThePostedAndReconciledBody() = exerciseWebhook(true)
+
+    private fun exerciseWebhook(omitTime: Boolean) = runBlocking {
         val receipt = finish()
         assertNull(CompletionWebhook.receiptId(receipt))
         assertTrue(CompletionHistoryFilter.OFFERS.accepts(receipt))
@@ -105,7 +109,9 @@ class LocalCompletionHandoffTest {
                 assertEquals("receiver.example", uri.host)
                 sentId = headers.getValue("Idempotency-Key")
                 posted = String(body, Charsets.UTF_8)
-                assertEquals(CompletionWebhook.preview(receipt), posted)
+                assertEquals(CompletionWebhook.preview(receipt, omitTime), posted)
+                assertEquals(!omitTime, posted.contains("\"time\""))
+                assertEquals(omitTime, LocalCompletionHistoryStore(context).read().single().omitTime)
                 assertEquals(setOf("Accept", "Idempotency-Key", "X-Chunks-Signature"), headers.keys)
                 assertTrue(headers.getValue("X-Chunks-Signature").matches(Regex("sha256=[0-9a-f]{64}")))
                 assertFalse(headers.values.any { it.contains("review-key") || it.contains(receipt.key) })
@@ -120,7 +126,7 @@ class LocalCompletionHandoffTest {
             }
         }
         val webhook = CompletionWebhook({ listOf(address) }, transport)
-        val review = requireNotNull(webhook.review("Receiver", "https://receiver.example/approved"))
+        val review = requireNotNull(webhook.review("Receiver", "https://receiver.example/approved", omitTime))
         repeat(2) { submitCompletionWebhook(context, receipt, review, "review-key", webhook) { true } }
         submitCompletionHandoff(context, receipt, target, { true }, { error("Already consumed") }) { error("No send") }
         assertEquals(1, writes)
@@ -143,7 +149,8 @@ class LocalCompletionHandoffTest {
                 CompletionHistoryFilter.ERRORS.accepts(saved))
         }
         val altered = posted.replace("selected_files_verified_complete", "different_event")
-        val wrongTime = CompletionWebhook.preview(uncertain.copy(recordedAt = uncertain.recordedAt + 1))
+        assertEquals(omitTime, confirmed.omitTime)
+        val wrongTime = CompletionWebhook.preview(uncertain.copy(recordedAt = uncertain.recordedAt + 1), false)
         val unknown = posted.replace(sentId, "b".repeat(64))
         val bodies = listOf(altered, posted, wrongTime, unknown, posted).joinToString("\r\n")
         val exact = requireNotNull(ReceiverLogComparison.compare(bodies, listOf(uncertain), bodies = true))

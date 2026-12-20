@@ -41,6 +41,7 @@ internal fun CompletionWebhookDialog(
     var reviewed by remember(receipt) { mutableStateOf<CompletionWebhook.Review?>(null) }
     var checking by remember(receipt) { mutableStateOf(false) }
     var status by remember(receipt) { mutableStateOf<String?>(null) }
+    var omitTime by remember(receipt) { mutableStateOf(false) }
     val enabled = !checking && !sending
     val review = reviewed
     AlertDialog(
@@ -49,7 +50,7 @@ internal fun CompletionWebhookDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Send this event once to an HTTPS endpoint you are allowed to call. The receiver can act on it. " +
-                    "Chunks sends the event type, UTC time and a unique ID. The name below stays on this device.")
+                    "Chunks sends the event type and a unique ID. You can leave out the UTC time. The name below stays on this device.")
                 OutlinedTextField(name, { if (it.length <= 48) { name = it; reviewed = null; status = null } },
                     label = { Text("Destination name") }, singleLine = true, enabled = enabled,
                     modifier = Modifier.fillMaxWidth())
@@ -61,8 +62,11 @@ internal fun CompletionWebhookDialog(
                     label = "Signing key (optional)", enabled = enabled,
                     modifier = Modifier.fillMaxWidth())
                 Text("With a key, Chunks signs the exact JSON using HMAC-SHA256. The key stays in this review.")
-                Text(CompletionWebhook.preview(receipt))
-                TextButton(onClick = { clipboard.copy(CompletionWebhook.preview(receipt)) }, enabled = enabled,
+                androidx.compose.material3.FilterChip(selected = !omitTime, enabled = enabled,
+                    onClick = { omitTime = !omitTime; reviewed = null },
+                    label = { Text("Include UTC event time") })
+                Text(CompletionWebhook.preview(receipt, omitTime))
+                TextButton(onClick = { clipboard.copy(CompletionWebhook.preview(receipt, omitTime)) }, enabled = enabled,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy exact JSON without sending") }
                 status?.let { Text(it) }
                 if (checking) Text("Checking the destination’s address…")
@@ -79,17 +83,19 @@ internal fun CompletionWebhookDialog(
             TextButton(onClick = {
                 if (!current()) return@TextButton
                 if (review != null) {
+                    if (review !== reviewed || review.omitTime != omitTime) return@TextButton
                     action(webhook, review, signingKey)
                     signingKey = ""
                 } else {
                     checking = true
                     status = null
+                    val proposedOmission = omitTime
                     val proposedName = name
                     val proposedUrl = endpoint
                     scope.launch {
                         try {
-                            val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl) }
-                            if (current()) {
+                            val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
+                            if (current() && proposedName == name && proposedUrl == endpoint && proposedOmission == omitTime) {
                                 reviewed = checked
                                 if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
                             }
@@ -154,7 +160,7 @@ internal fun CompletionRuleWebhookFields(
         val proposedKey = signingKey
         scope.launch {
             try {
-                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl) }
+                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
                 if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey) return@launch
                 reviewed = checked
                 if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
