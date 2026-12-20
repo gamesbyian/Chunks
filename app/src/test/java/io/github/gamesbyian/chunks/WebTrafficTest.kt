@@ -122,11 +122,32 @@ class WebTrafficTest {
         }
     }
 
-    private fun deniedTunnel(group: WebTraffic, request: () -> Unit) {
+    @Test fun independentMetadataRoutesSendOnlyNumericConnectEvenForGraphql() {
+        val groups = mapOf("api.themoviedb.org" to WebTraffic.TMDB, "api.tvmaze.com" to WebTraffic.TVMAZE,
+            "query.wikidata.org" to WebTraffic.WIKIDATA, "commons.wikimedia.org" to WebTraffic.WIKIDATA,
+            "graphql.anilist.co" to WebTraffic.ANILIST, "openlibrary.org" to WebTraffic.OPENLIBRARY,
+            "musicbrainz.org" to WebTraffic.MUSICBRAINZ, "coverartarchive.org" to WebTraffic.MUSICBRAINZ)
+        for ((host, group) in groups) {
+            assertEquals(WebTraffic.ARTWORK, io.github.gamesbyian.chunks.media.mediaRoute(host, true))
+            assertEquals(group, io.github.gamesbyian.chunks.media.mediaRoute(host.uppercase() + ".", false))
+            assertEquals(WebTraffic.MEDIA, io.github.gamesbyian.chunks.media.mediaRoute("$host.example", false))
+            deniedTunnel(group, host) {
+                assertNull(WebTraffic.MEDIA.lease().route())
+                val policy = io.github.gamesbyian.chunks.media.mediaHostPolicy(listOf(host))
+                val http = UrlConnectionMediaHttp()
+                assertThrows(MediaHttpException::class.java) {
+                    if (group == WebTraffic.ANILIST) http.postJson("https://$host", policy, "{}")
+                    else http.get("https://$host/metadata", policy)
+                }
+            }
+        }
+    }
+
+    private fun deniedTunnel(group: WebTraffic, host: String = "index.example", request: () -> Unit) {
         WebTraffic.initialize(RuntimeEnvironment.getApplication())
         java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { proxy ->
             proxy.soTimeout = 5000
-            val indexer = "127.0.0.1:${proxy.localPort}\nindex.example=93.184.216.34"
+            val indexer = "127.0.0.1:${proxy.localPort}\n$host=93.184.216.34"
             assertTrue(group.save("", indexer))
             try {
                 val witness = java.util.concurrent.FutureTask {
