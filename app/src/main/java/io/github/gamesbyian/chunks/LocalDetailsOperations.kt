@@ -83,6 +83,8 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Restoring is unavailable")
     /** O103: rename one complete file of a stopped transfer within its own folder; never replaces a file. */
     fun fileRenamePlaceProblem(savePath: String): String? = "Renaming files is unavailable"
+    fun declaredRelinkRoster(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner,
+                             roster: List<LocalTransferFile>): List<LocalTransferFile>? = roster
     fun originalNamesForRename(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner): Map<Int, String> = emptyMap()
     fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
@@ -270,6 +272,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun pendingReattachment(infoHash: String) = engine.pendingReattachment(infoHash)
     override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun fileRenamePlaceProblem(savePath: String) = engine.fileRenamePlaceProblem(savePath)
+    override fun declaredRelinkRoster(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner,
+                                      roster: List<LocalTransferFile>) = engine.declaredRelinkRoster(owner, roster)
     override fun originalNamesForRename(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner) =
         engine.originalNamesForRename(owner)
     override fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String) =

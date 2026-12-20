@@ -3584,6 +3584,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return replaceLayout(infoHash, reviewToken, savePath, emptyMap(), emptyMap(), source to newName, drainTimeoutMs, checkTimeoutMs)
     }
 
+    /** Translate only a confirmed layout back to metainfo order for a subsequent file check.
+     * Returned paths identify digest windows only. Open files using the effective roster. */
+    @Synchronized
+    internal fun declaredRelinkRoster(owner: LocalFolderOwner, roster: List<LocalTransferFile>): List<LocalTransferFile>? {
+        val key = owner.identity.legacyLocator()
+        val handle = handles[key] ?: return null
+        if (!owner.confirmsFileReadback(fileRegistration(key, handle), checkedPayloadReservations.isRebinding(key)) ||
+            key in indeterminateLayouts || key in unresolvedBacking || promotingMaps.containsKey(key) ||
+            renameJournal?.present(key) == true) return null
+        val record = effectiveMaps[key]
+        if (record != null && (!record.verified || record.prior != null || !backingMatches(File(owner.place), record)))
+            return null
+        val files = handle.torrentFile()?.files() ?: return null
+        val indices = (0 until files.numFiles()).filterNot { files.padFileAt(it) }
+        if (indices.size != roster.size) return null
+        return roster.mapIndexed { position, row ->
+            val index = indices[position]
+            if (row.registration != owner || row.index != index || row.sizeBytes != files.fileSize(index) ||
+                row.path != backingPath(key, files, index)) return null
+            row.copy(path = files.filePath(index))
+        }
+    }
+
     /** Offer only same-folder returns. The ordinary rename dispatch still
      * requires a new source observation, an absent destination and a stopped check. */
     @Synchronized
@@ -3722,7 +3745,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             fun replacedSinceCheck() = move == null && try {
                 proposed.any { (index, path) ->
                     LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]
-                } || !reviewCurrent()
+                } || prior?.identities?.any { (index, identity) ->
+                    index !in proposed && LocalBackingIdentity.of(root.toPath().resolve(prior.map.getValue(index))) != identity
+                } == true || !reviewCurrent()
             } catch (_: Exception) { true }
             if (replacedSinceCheck())
                 return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
@@ -3730,10 +3755,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: return LocalFileRelink.Refused("The reattached backing paths cannot be confirmed")
             competingBackingProblem(key, selected)?.let { return LocalFileRelink.Refused(it) }
             // Every mapped file is bound to its reviewed identity: the selected ones to the
-            // descriptor that was checked, already-verified ones to what holds them now.
+            // descriptor that was checked, unchanged mappings to their durable identities.
             val identities = merged.mapValues { (index, path) ->
                 val held = if (move?.first?.index == index) move.first.from else path
-                expected[index] ?: LocalBackingIdentity.of(root.toPath().resolve(held))
+                expected[index] ?: prior?.identities?.get(index)?.takeIf { index !in proposed }
+                    ?: LocalBackingIdentity.of(root.toPath().resolve(held))
                     ?: return LocalFileRelink.Refused("A reattached file cannot be identified")
             }
             // Compose the replacement from the snapshot just committed for this exact handle.
