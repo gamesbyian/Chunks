@@ -58,6 +58,8 @@ internal fun BrowserReceiver(plan: BrowserSeederExport, current: () -> Boolean) 
         OutlinedButton({ if (valid()) approved = true }, button) { Text("I trust $receiver for this definition") }
         return
     }
+    Text("Scanning in a browser can contact $receiver. Local Add can read this QR offline. Share signaling separately.")
+    CheckedLinkQr(link, "browser setup") { approved && valid() }
     val clipboard = rememberInformationClipboard(link, sensitive = true) { approved && valid() }
     OutlinedButton({ error = !clipboard.copy(link) }, button) { Text("Copy browser setup link") }
     OutlinedButton({

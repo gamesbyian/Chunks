@@ -39,6 +39,20 @@ class BrowserSeederExportTest {
         val plan = requireNotNull(BrowserSeederExport.prepare(TorrentMetainfoBuilder.build(request), request))
         val root = "https://peer.example/"
         assertEquals(root + "#" + plan.peerCode(), plan.receiverLink(root))
+        val link = requireNotNull(plan.receiverLink(root))
+        val matrix = requireNotNull(publicLinkModules(link))
+        val margin = matrix.topLeftOnBit[0]
+        val width = matrix.width - 2 * margin
+        val modules = com.google.zxing.common.BitMatrix(width)
+        for (y in 0 until width) for (x in 0 until width) {
+            if (matrix[x + margin, y + margin]) modules.set(x, y)
+        }
+        val text = com.google.zxing.qrcode.decoder.Decoder().decode(modules).text
+        assertEquals(link, text)
+        val draft = requireNotNull(io.github.gamesbyian.chunks.browserPeerDraft(text))
+        assertArrayEquals(plan.bytes, draft.bytes)
+        assertNull(draft.originalDocument)
+        assertNull(io.github.gamesbyian.chunks.browserPeerDraft(text.replace(root, root + "redirect/")))
         for (bad in listOf("http://peer.example/", "https://user@peer.example/", "https://peer.example:443/",
             "https://PEER.example/", root + "#other/", root + "?token/", root + "peer/", root + "/",
             "https://127.0.0.1/", "https://xn--peer.example/", "https://peer.example", root + "\n/"))
