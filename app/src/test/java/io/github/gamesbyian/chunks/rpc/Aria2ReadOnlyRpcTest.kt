@@ -45,7 +45,7 @@ class Aria2ReadOnlyRpcTest {
     ) {
         var session = "a".repeat(40)
         var options: JSONObject? = null
-        var jobOptions: JSONObject? = null
+        var jobOptions: JSONObject? = JSONObject().put("bt-remove-unselected-file", "false")
         var afterJobRead: (() -> Unit)? = null
         var stopped = JSONArray()
         var active = JSONArray()
@@ -346,7 +346,8 @@ class Aria2ReadOnlyRpcTest {
                     assertArrayEquals(source.bytes, java.util.Base64.getDecoder().decode(params.getString(1)))
                     assertEquals(0, params.getJSONArray(2).length())
                     val options = params.getJSONObject(3)
-                    assertEquals(5, options.length())
+                    assertEquals(6, options.length())
+                    assertEquals("false", options.opt("bt-remove-unselected-file"))
                     assertEquals("1,3", options.getString("select-file"))
                     assertEquals("true", options.getString("pause"))
                     assertEquals("false", options.getString("rpc-save-upload-metadata"))
@@ -574,7 +575,7 @@ class Aria2ReadOnlyRpcTest {
     }
 
     @Test fun freshMagnetReviewAllowsOnlyExactPausedSelection() = runBlocking {
-        for (scenario in listOf("ok", "ignored", "lost", "moved", "restart", "changed", "parent", "sibling", "owner", "late")) {
+        for (scenario in listOf("ok", "ignored", "lost", "moved", "restart", "changed", "parent", "sibling", "owner", "late", "cleanup")) {
             val parentId = "c123000000000001"
             val files = JSONArray()
             for (i in 1..3) files.put(JSONObject().put("index", i.toString()).put("path", "/fixture/$i")
@@ -584,7 +585,7 @@ class Aria2ReadOnlyRpcTest {
             parent.getJSONObject("bittorrent").remove("info")
             val f = Fixture(child, job("b123000000000001", "paused", false), fileReply = files)
             f.stopped.put(parent)
-            f.jobOptions = JSONObject()
+            if (scenario == "cleanup") f.jobOptions!!.put("bt-remove-unselected-file", "true")
             f.lostReply = scenario == "lost"
             var current = true
             val client = Aria2Rpc(endpoint, secret) { address, bytes ->
@@ -1234,7 +1235,8 @@ class Aria2ReadOnlyRpcTest {
     }
 
     @Test fun admissionRequiresSameFullQueuePolicyAndRegistrationAndOneWrite() = runBlocking {
-        for (condition in listOf("valid", "active", "limit", "adaptive", "waiting", "session", "lost", "disturbed")) {
+        for (condition in listOf("valid", "active", "limit", "adaptive", "waiting", "session", "lost", "disturbed",
+            "cleanup", "unknown", "malformed")) {
             val row = job(gid, "paused", true)
             val other = job("b123000000000001", "paused", false).put("dir", "/tmp")
                 .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
@@ -1249,6 +1251,9 @@ class Aria2ReadOnlyRpcTest {
             val review = (ops.client as Aria2LifecycleClient).reviewQueue()
             assertEquals(1, review.position)
             when (condition) {
+                "cleanup" -> fixture.jobOptions!!.put("bt-remove-unselected-file", "true")
+                "unknown" -> fixture.jobOptions!!.remove("bt-remove-unselected-file")
+                "malformed" -> fixture.jobOptions!!.put("bt-remove-unselected-file", false)
                 "active" -> active.put("gid", "d123000000000001")
                 "limit" -> options.put("max-concurrent-downloads", "2")
                 "adaptive" -> options.put("optimize-concurrent-downloads", "true")
