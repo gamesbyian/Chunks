@@ -6,7 +6,7 @@ trap 'rm -rf -- "$work"' EXIT
 build_log="$work/build.log"
 extra=()
 
-# Only exact test dependencies that exhausted four Central attempts. All pins
+# Only exact dependencies that exhausted four Central attempts. All pins
 # were compared against repo.maven.apache.org and Google's Central mirror.
 stage_fixture() {
   local group=$1 name=$2 version=$3
@@ -68,6 +68,14 @@ PINS
 47c6a50b14151e8faf7f350a95235c37d12abc38bfb055b668974293172daf2c  kotlinx-coroutines-core-jvm-1.8.1.pom
 09b81c9d11c2deebf133ad87b707927c1f04099cb611ef008c7725b3eb308329  kotlinx-coroutines-core-jvm-1.8.1.module
 f3d4f5de1c391bbcc20f3b3435ccbac013521e76b6902d7d59635ec15c1f797e  kotlinx-coroutines-core-jvm-1.8.1.jar
+PINS
+  fi
+  if [[ ! -e "$work/sshj.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/hierynomus/sshj/0\.50\.0/sshj-0\.50\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_fixture com.hierynomus sshj 0.50.0 pom module jar <<'PINS' || :
+0e3632027889afd4a782c5123fb411cda51b39334f7954277148ba2da7a924eb  sshj-0.50.0.pom
+b561ded426a21a1781905c408b48dc1c2ab3aeec2c4e41d886d21d5a358667a4  sshj-0.50.0.module
+9fa5aef244caa567f74281cc3280d7de0cb5dfdef1d53dcb5e39b2820e66ed2e  sshj-0.50.0.jar
 PINS
   fi
   echo "::warning::Maven Central rate-limited the Android dependency download. Retrying the same Gradle build in $delay seconds."
