@@ -376,14 +376,16 @@ class RemoteSnapshotSelectedPlaceInstalledTest {
         val sources = listOf(
             definition("ui-stopped-batch-one.bin"),
             definition("ui-stopped-batch-two.bin"))
+        val excluded = definition("ui-stopped-batch-excluded.bin")
+        val archiveItems = sources + excluded
         val manifest = SnapshotManifestV1.Manifest(
             "chunks-android", "2026-11-23T00:00:00Z",
             SnapshotManifestV1.Source.LOCAL,
-            sources.map { (hash, bytes) ->
+            archiveItems.map { (hash, bytes) ->
                 SnapshotManifestV1.Item(hash, TorrentMetainfoReader.preview(bytes).name,
                     SnapshotManifestV1.Recovery.METAINFO)
             }.sortedBy { it.infoHashV1 })
-        val bytes = SnapshotManifestV1.encode(manifest, sources.toMap())
+        val bytes = SnapshotManifestV1.encode(manifest, archiveItems.toMap())
         val uri = OwnedDiagnosticExportProvider.publish(
             context, "disposable-ui-stopped-batch.chunksnap", bytes)
         val picker = object : ActivityResultRegistryOwner {
@@ -434,6 +436,9 @@ class RemoteSnapshotSelectedPlaceInstalledTest {
         }
         compose.onNodeWithText("Compare saved snapshot with rTorrent client").performClick()
         compose.onNodeWithText("Choose .chunksnap to compare").performScrollTo().performClick()
+        await("Review 3 stopped remote restores")
+        compose.onNodeWithText("Choose definitions to restore").performScrollTo().performClick()
+        compose.onNodeWithText("ui-stopped-batch-excluded.bin · " + excluded.first).performScrollTo().performClick()
         await("Review 2 stopped remote restores")
         compose.onNodeWithText("Review 2 stopped remote restores").performScrollTo().performClick()
         await("Confirm 2 stopped restores")
@@ -447,6 +452,7 @@ class RemoteSnapshotSelectedPlaceInstalledTest {
         assertEquals(1, settled)
         assertEquals(0, singleAdmitted)
         runBlocking {
+            assertNull(independent.lookupName(excluded.first))
             val roster = independent.listCompleteSessionTransfers()
             assertEquals(initial.map { it.uppercase() }.toSet(),
                 roster.filterNot { row -> sources.any { it.first.equals(row.hash, true) } }
