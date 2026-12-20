@@ -529,6 +529,49 @@ class LocalV2DiskCheckTest {
     @Test fun stoppedHybridRecoversLayersFromSeparateV1AndPureV2Transfers() =
         checkTrackerRecovery(null, useLocal = true, multiple = true)
 
+    @Test fun equalLengthPartialMembersRebuildSeparateHybridLayersByRoot() {
+        val receiver = engine(temp.newFolder())
+        val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+        val payloads = (0..1).map { ByteArray(65536).also { bytes -> Random(81L + it).nextBytes(bytes) } }
+        fun directory(name: String) = temp.newFolder("root-$name", name).also { root ->
+            payloads.forEachIndexed { i, bytes -> File(root, "$i.bin").writeBytes(bytes) }
+        }
+        val bytes = TorrentBuilder().path(directory("destination")).pieceSize(16384).generate().entry().bencode()
+        val id = reader.inspectV2(bytes).identity
+        val request = requireNotNull(LocalPeerDefinition.forLocalDraft(
+            io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.topics(id)))
+        val incomplete = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
+        fun donor(name: String, first: Boolean): List<LocalStoppedSwarmReview.Sample> {
+            val root = directory(name)
+            val torrent = TorrentBuilder().path(root).pieceSize(if (first) 16384 else 32768)
+                .apply { if (first) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val identity = reader.inspectV2(torrent).identity
+            payloads.forEachIndexed { i, payload ->
+                File(root, "$i.bin").writeBytes(payload.copyOf().apply {
+                    if (first) fill(0, 32768, size) else fill(0, 0, 32768)
+                })
+            }
+            val row = (receiver.addStoppedChecked(torrent, root.parentFile, identity) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(row).outcome)
+            return LocalStoppedSwarmReview.layerSources(receiver, null, requireNotNull(identity.v2)) { true }
+                .also { assertEquals(2, it.size) }
+        }
+        val left = donor("prefix", true)
+        val right = donor("suffix", false)
+        val all = left + right.reversed()
+        val saved = all.map { it.backing.readBytes() }
+        fun repair(files: List<LocalStoppedSwarmReview.Sample>) =
+            LocalStoppedSwarmReview.documentLayers(receiver, request, incomplete, files, emptyList()) { true }
+        assertNull(repair(all.dropLast(1)))
+        assertNull(repair(left + left))
+        val result = requireNotNull(repair(all))
+        assertEquals(id, reader.inspectV2(result).identity)
+        assertEquals(2, receiver.list().size)
+        all.forEachIndexed { i, sample -> assertArrayEquals(saved[i], sample.backing.readBytes()) }
+        right.first().backing.writeBytes(ByteArray(65536))
+        assertNull(repair(all))
+    }
+
     @Test fun partialSourcesRecoverStoppedHybridWithoutACompleteCopy() =
         checkTrackerRecovery(null, useLocal = true, partial = true)
 

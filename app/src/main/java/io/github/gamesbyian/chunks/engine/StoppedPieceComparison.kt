@@ -17,6 +17,8 @@ internal class StoppedPieceComparison private constructor(
     private val member: Int = 0,
     val firstNativePiece: Int = 0
 ) {
+    /** Only a grouping hint. Every assembled byte must still verify under every contributing definition. */
+    internal val memberRoot: String? get() = v2?.files?.get(member)?.piecesRoot
     val count = (size - 1) / width + 1
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
