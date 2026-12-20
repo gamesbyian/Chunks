@@ -15,12 +15,29 @@ internal class HostedAtom(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.HOSTED_ATOM),
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.HOSTED_ATOM)
 ) {
+    data class Listing(val position: Int, val title: String, val description: String, val date: java.time.Instant) {
+        override fun toString() = "Listing($position)"
+    }
+
+    data class Difference(val selected: Listing?, val published: Listing?) {
+        fun chronology(): String? {
+            if (selected == null || published == null || selected == published) return null
+            return when {
+                selected.date < published.date -> "Public timestamp is later"
+                selected.date > published.date -> "Public timestamp is earlier"
+                selected.copy(position = published.position) == published -> null
+                else -> "Text differs at the same timestamp"
+            }
+        }
+    }
+
     sealed interface Check {
         data object Exact : Check
         data object Unconfirmed : Check
         data object Different : Check
         data class Changes(val missing: Set<String>, val additional: Set<String>,
-                           val revised: Map<String, List<String>>) : Check {
+                           val revised: Map<String, List<String>>,
+                           val details: Map<String, Difference>) : Check {
             override fun toString() = "Changes(${missing.size}, ${additional.size}, ${revised.size})"
         }
     }
@@ -37,21 +54,23 @@ internal class HostedAtom(
     internal fun changes(expected: ByteArray, actual: ByteArray): Check {
         fun facts(bytes: ByteArray) = try {
             PublicShareManifest.atomEntries(bytes.decodeToString(throwOnInvalidSequence = true))
-                .associate { it.shareId to Triple(it.title, it.description, it.reviewedAt) }
+                .mapIndexed { i, it -> it.shareId to Listing(i + 1, it.title, it.description, it.reviewedAt) }.toMap()
         } catch (_: Exception) { null }
         val local = facts(expected) ?: return Check.Different
         val remote = facts(actual) ?: return Check.Different
         val revised = linkedMapOf<String, List<String>>()
         for ((id, selected) in local) {
             val published = remote[id] ?: continue
-            if (selected == published) continue
+            if (selected.copy(position = published.position) == published) continue
             revised[id] = buildList {
-                if (selected.first != published.first) add("title")
-                if (selected.second != published.second) add("description")
-                if (selected.third != published.third) add("date")
+                if (selected.title != published.title) add("title")
+                if (selected.description != published.description) add("description")
+                if (selected.date != published.date) add("date")
             }
         }
-        return Check.Changes(local.keys - remote.keys, remote.keys - local.keys, revised)
+        val details = (local.keys + remote.keys).filter { local[it] != remote[it] }
+            .associateWith { Difference(local[it], remote[it]) }
+        return Check.Changes(local.keys - remote.keys, remote.keys - local.keys, revised, details)
     }
 
     /** Recipient preview only. A hosted JSON file or a generic Atom feed is not a Chunks snapshot. */

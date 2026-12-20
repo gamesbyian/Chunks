@@ -272,4 +272,29 @@ class MultiJobTaskTest {
         MultiJobStore(root).save(before, listOf(task))
         assertEquals(task, MultiJobStore(root).read().single())
     }
+
+    @Test fun privateDecisionFollowsOneMilestoneWithoutExecutingOrClaimingIt() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val store = MultiJobStore(root)
+        val step = ManualMilestone(jobs.last().key, "Review delivery", true)
+        val initial = task.add(step)
+        val saved = initial.bookmark(step, "Private question", 123)
+        assertFalse(saved.ready)
+        assertFalse(saved.receiptSummary().contains("Private question"))
+        assertEquals(1, saved.decisionIndex)
+        val moved = saved.position(jobs.last(), 0).record(step, ManualProgress.WAITING, 129)
+        assertEquals(0, moved.decisionIndex)
+        assertEquals(ManualProgress.OPEN, moved.decision?.status)
+        assertEquals(ManualProgress.WAITING, moved.decisionStep?.progress)
+        assertNull(moved.unlink(jobs.last()).decision)
+        assertEquals(moved.decision, moved.unlink(jobs.first()).decision)
+        assertNull(saved.forget(step).decision)
+        assertThrows(IllegalArgumentException::class.java) { saved.revise(step, "Other", true) }
+        assertThrows(IllegalArgumentException::class.java) { saved.copy(paused = true).bookmark(step, "Paused", 1) }
+        val both = listOf(moved, initial.copy(id = java.util.UUID.randomUUID()))
+        store.save(emptyList(), both)
+        assertEquals(both, MultiJobStore(root).read())
+        store.save(both, listOf(initial))
+        assertEquals(initial, MultiJobStore(root).read().single())
+    }
 }

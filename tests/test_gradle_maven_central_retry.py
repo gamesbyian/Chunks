@@ -150,6 +150,7 @@ done
                                      ("org/robolectric", "junit", "4.17"),
                                      ("org/robolectric", "resources", "4.17"),
                                      ("org/robolectric", "sandbox", "4.17"),
+                                     ("org/robolectric", "nativeruntime", "4.17"),
                                      ("org/robolectric", "utils-reflector", "4.17"),
                                      ("com/dropbox/differ", "differ-jvm", "0.3.0")):
             for variant in (version, version + ".1"):
@@ -167,8 +168,10 @@ done
         result, calls = self.invoke(20, failure, simulate_valid_pins=True)
         self.assertEqual(0, result.returncode, result.stderr)
         fixtures = ("roborazzi", "roborazzi-core-android", "roborazzi-compose", "differ-jvm",
-                    "robolectric", "shadows-framework", "junit", "resources", "sandbox", "utils-reflector")
-        self.assertEqual(3 * len(fixtures), calls.count("mirror"))
+                    "robolectric", "shadows-framework", "junit", "resources", "sandbox", "utils-reflector",
+                    "plugins-maven-dependency-resolver", "nativeruntime")
+        self.assertEqual(sum(2 if name == "plugins-maven-dependency-resolver" else 3 for name in fixtures),
+                         calls.count("mirror"))
         self.assertEqual(len(fixtures), calls[-1].count("--init-script"))
         for name in fixtures:
             self.assertIn(f"/{name}.gradle", calls[-1])

@@ -44,6 +44,14 @@ afd922c4b79db9b38d6eba6bd3e3e8ff2c4b01d5baf43c1178455cbfacaecc1e  sandbox-4.17.j
 PINS
 }
 
+stage_nativeruntime() {
+    stage_fixture org.robolectric nativeruntime 4.17 pom module jar <<'PINS' || :
+d79187d1241f3b7cc7a3338678874329aa0d6de9fc7bc9f8a1d7b350d9d777fd  nativeruntime-4.17.jar
+8a99312c3859f05229c3f01dc805051f76a58f6e6c759b6e2c64345c47ebb8c0  nativeruntime-4.17.module
+6f45b5afcc5e6664e8ca06cd0bb94df510167ab3e7cd7d438ba789ef9af6819b  nativeruntime-4.17.pom
+PINS
+}
+
 stage_resolver() {
     stage_fixture org.robolectric plugins-maven-dependency-resolver 4.17 pom jar <<'PINS' || :
 a833b576c740a3e387e849e777d0a97aab41a2ababcf6f87c7e54dfcace88d0c  plugins-maven-dependency-resolver-4.17.jar
@@ -85,6 +93,10 @@ for delay in 30 90 180 ""; do
   if [[ ! -e "$work/plugins-maven-dependency-resolver.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/plugins-maven-dependency-resolver/4\.17/plugins-maven-dependency-resolver-4\.17\.(pom|jar)'\. Received status code 429 " "$build_log"; then
     stage_resolver
+  fi
+  if [[ ! -e "$work/nativeruntime.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/nativeruntime/4\.17/nativeruntime-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_nativeruntime
   fi
   if [[ ! -e "$work/utils-reflector.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/utils-reflector/4\.17/utils-reflector-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
@@ -164,6 +176,9 @@ PINS
     fi
     if [[ $family_ok == true && ! -e "$work/plugins-maven-dependency-resolver.gradle" ]]; then
       stage_resolver
+    fi
+    if [[ $family_ok == true && ! -e "$work/nativeruntime.gradle" ]]; then
+      stage_nativeruntime
     fi
     if [[ $family_ok == true && ! -e "$work/utils-reflector.gradle" ]]; then
       stage_reflector

@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.create.HostedAtom.Check
 import kotlinx.coroutines.CancellationException
@@ -90,6 +91,10 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                     check.revised.forEach { (id, fields) ->
                         add(id to ("Same torrent · different " + fields.joinToString()))
                     }
+                    check.details.forEach { (id, item) ->
+                        if (id !in check.revised && item.selected != null && item.published != null)
+                            add(id to "Same torrent and text · different position")
+                    }
                 }
             }
             if (rows.isNotEmpty()) {
@@ -100,7 +105,11 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                         lifecycle.currentState == Lifecycle.State.RESUMED
                 }
                 Text("Difference ${index + 1} of ${rows.size} · $status")
-                Text(id)
+                val detail = check.details.getValue(id)
+                detail.chronology()?.let { Text(it) }
+                SelectableInformation(copy) { Text(id) }
+                detail.selected?.let { ComparedListing("Selected", it, copy) }
+                detail.published?.let { ComparedListing("Public feed", it, copy) }
                 OutlinedButton({ copy.copy(id) }, button, enabled = enabled && !checking) { Text("Copy share ID") }
                 if (index > 0) OutlinedButton({ index = (index - 1).coerceAtLeast(0) }, button) { Text("Previous difference") }
                 if (index < rows.lastIndex) OutlinedButton({ index = (index + 1).coerceAtMost(rows.lastIndex) }, button) { Text("Next difference") }
@@ -121,4 +130,14 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
             if (enabled) CheckedLinkQr(verified, "feed", stillChecked)
         }
     }
+}
+
+@Composable
+private fun ComparedListing(label: String, listing: HostedAtom.Listing,
+                            clipboard: io.github.gamesbyian.chunks.InformationClipboard) {
+    Text("$label · position ${listing.position}")
+    SelectableInformation(clipboard) { Text(listing.date.toString()) }
+    SelectableInformation(clipboard) { Text(listing.title) }
+    if (listing.description.isEmpty()) Text("No description")
+    else SelectableInformation(clipboard) { Text(listing.description) }
 }
