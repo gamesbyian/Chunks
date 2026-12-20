@@ -469,10 +469,6 @@ internal object FeedAutoIntake {
                 (pending.drop(first) + pending.take(first)).take(MAX_PER_CHECK)
             }
             for (rule in due) {
-                if (rule.feedId in full) {
-                    store.advance(rule, rule.copy(nextDueMillis = clock() + rule.intervalMillis))
-                    continue
-                }
                 val now = clock()
                 fun active() = ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed &&
                     store.rules()[rule.feedId] == rule
@@ -496,6 +492,10 @@ internal object FeedAutoIntake {
                             filterText in filters() && authorized()
                     }
                     if (!authorized()) continue
+                }
+                if (rule.feedId in full) {
+                    store.advance(rule, rule.copy(nextDueMillis = clock() + rule.intervalMillis))
+                    continue
                 }
                 when (val result = fetch(sub, ticket, ::authorized)) {
                     FeedFetch.Stopped -> return sent
