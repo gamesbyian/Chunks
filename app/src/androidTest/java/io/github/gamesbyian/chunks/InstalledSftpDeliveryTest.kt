@@ -310,14 +310,14 @@ class InstalledSftpDeliveryTest {
             assertEquals(2, LocalSftpDelivery.sync(context, afterStop, password, true, {}) { true })
             assertEquals(2, LocalSftpDelivery.sync(context, plan(), password, true, {}) { true })
             val complete = plan()
-            val original = complete.first()
+            val siblingSource = complete.single { it.review.source.name == "One.bin" }
             val sibling = SftpDelivery("sftp://127.0.0.1:42224/sibling", "fixture", pin)
-            val receipt = requireNotNull(original.verified)
+            val receipt = requireNotNull(siblingSource.verified)
             fun relaySibling(place: SftpDelivery = sibling, active: Boolean = true, sole: Boolean = true,
                              proof: LocalWebDavReceiptJournal.Pending = receipt): Boolean {
-                val target = LocalSftpDelivery.review(context, original.review.source, place)
+                val target = LocalSftpDelivery.review(context, siblingSource.review.source, place)
                 return LocalSftpDelivery.deliver(context, target, password, sole,
-                    LocalSftpDelivery.FromSftp(original.review, proof) { active }) { true }
+                    LocalSftpDelivery.FromSftp(siblingSource.review, proof) { active }) { true }
             }
             assertFalse(relaySibling(account))
             assertFalse(relaySibling(SftpDelivery("sftp://127.0.0.1:42224/sibling", "other", pin)))
