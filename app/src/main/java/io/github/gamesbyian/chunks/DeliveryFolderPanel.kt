@@ -35,13 +35,16 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     var syncStatus by remember(shown, foreground, destination) { mutableStateOf("") }
     var recovering by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var stopping by remember(shown, foreground) { mutableStateOf(false) }
+    var stopping by remember(shown, foreground, destination) { mutableStateOf(false) }
     var checking by remember { mutableStateOf<String?>(null) }
-    var failed by remember(shown, foreground) { mutableStateOf(false) }
-    var plan by remember(shown, foreground) { mutableStateOf<List<DeliveryFolderCheck.Plan>?>(null) }
-    var results by remember(shown, foreground) { mutableStateOf<List<DeliveryFolderCheck.Result>?>(null) }
+    var failed by remember(shown, foreground, destination) { mutableStateOf(false) }
+    var plan by remember(shown, foreground, destination) { mutableStateOf<List<DeliveryFolderCheck.Plan>?>(null) }
+    var results by remember(shown, foreground, destination) { mutableStateOf<List<DeliveryFolderCheck.Result>?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
-    fun active() = current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+    val latestShown by rememberUpdatedState(shown)
+    val latestDestination by rememberUpdatedState(destination)
+    val enabledNow by rememberUpdatedState(selectionEnabled)
+    fun active() = latestShown === shown && latestDestination === destination && current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
     fun run(review: List<DeliveryFolderCheck.Plan>?, recover: Boolean = false, includeSaved: Boolean = false) {
         if (busy || !active() || review !== plan) return
@@ -104,6 +107,44 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 if (recover) plan = null
                 failed = !stopping
             } finally { checking = null; busy = false }
+        }
+    }
+
+    fun retrieve(rows: List<DeliveryFolderCheck.Plan>) {
+        if (busy || !active() || rows !== plan || !selectionEnabled || rows.any { it.receipt == null }) return
+        syncing = true
+        busy = true
+        stopping = false
+        results = null
+        syncStatus = ""
+        scope.launch {
+            val copies = mutableListOf<String>()
+            try {
+                withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    DeliveryFolderSync(context, shown, destination).retrieve(rows,
+                        { job.isActive && !stopping && plan === rows && enabledNow && active() },
+                        { checking = it }) { path, copy ->
+                        copies.add("$path → ${copy.name}" + if (copy.recovered) " · already verified" else "")
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // A previous MediaStore claim can only be checked, never repeated.
+            } finally {
+                if (active()) {
+                    syncStatus = "${copies.size} of ${rows.size} verified in Downloads.\n" +
+                        copies.joinToString("\n") + if (copies.size == rows.size) "" else
+                            "\nStopped. Find receipts again and review the same files to continue."
+                }
+                plan = null
+                selected = emptySet()
+                checking = null
+                stopping = false
+                syncing = false
+                busy = false
+            }
         }
     }
 
@@ -228,6 +269,14 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 OutlinedButton({ sync(rows, displayed) }, button) { Text(if (uploads.size == 1) "Sync 1 missing file to WebDAV" else "Sync ${uploads.size} missing files to WebDAV") }
             }
             val eligible = rows.mapNotNull { it.receipt }
+            if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
+                Text("Copy all ${eligible.size} saved WebDAV files shown above to shared Downloads as separate .bin files. " +
+                    "Other apps may read these copies. Up to ${eligible.sumOf { it.size }} bytes. " +
+                    "Recheck previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
+                OutlinedButton({ retrieve(rows) }, button) {
+                    Text("Copy or resume ${eligible.size} files to Downloads")
+                }
+            }
             val pending = rows.mapNotNull { it.pending }
             if (pending.isNotEmpty()) {
                 Text("Check Local files and read up to ${pending.sumOf { it.size }} bytes from ${pending.size} pending WebDAV copies. Only matching receipts are confirmed. No uploads or replacements.")
@@ -240,7 +289,15 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                     Text("Compare saved copies and confirm pending deliveries")
                 }
             }
-            if (checked != null && recovering) Text("${checked.count { it.recovered != null }} deliveries confirmed in this check.", feedback)
+            if (checked != null && recovering) {
+                Text("${checked.count { it.recovered != null }} deliveries confirmed in this check.", feedback)
+                OutlinedButton({
+                    if (!busy && active() && rows === plan) {
+                        plan = null
+                        run(null)
+                    }
+                }, button) { Text("Reload verified copies") }
+            }
             if (checked != null) {
                 Text(folderReviewSummary(rows, checked), feedback)
                 if (checked.any { !it.matched }) FolderAttention(shown, checked, ::active, choose)

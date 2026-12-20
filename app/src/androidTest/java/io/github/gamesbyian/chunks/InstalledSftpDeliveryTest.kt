@@ -209,11 +209,39 @@ class InstalledSftpDeliveryTest {
                 assertTrue(later.recovered)
                 assertEquals(downloaded.uri, later.uri)
                 assertEquals(listOf("PROPFIND", "PUT", "PUT", "GET", "GET", "GET"), verbs)
+                val batch = DeliveryFolderSync(context, members, destination)
+                val checked = check.plan(members.map { DeliveryFolderCheck.Member(it.scope, it.size) })
+                assertThrows(IllegalArgumentException::class.java) {
+                    batch.retrieve(checked.reversed(), { true }, {}, { _, _ -> error("Wrong selection") })
+                }
+                var authorized = true
+                assertThrows(IllegalStateException::class.java) {
+                    batch.retrieve(checked, { authorized }, {}) { _, seen ->
+                        assertEquals(downloaded.uri, seen.uri)
+                        authorized = false
+                    }
+                }
+                assertEquals(6, verbs.size)
+                tap("Reload verified copies")
+                tap("Copy or resume 2 files to Downloads")
+                ui.waitUntil(30000) {
+                    ui.onAllNodesWithText("2 of 2 verified in Downloads.", substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                val second = requireNotNull(WebDavRetrieval.copy(context, members.last(), destination, pending.last()) { true })
+                try {
+                    assertTrue(second.recovered)
+                    assertNotEquals(downloaded.uri, second.uri)
+                    assertArrayEquals(originals.getValue(members.last().name),
+                        requireNotNull(context.contentResolver.openInputStream(second.uri)).use { it.readBytes() })
+                    assertEquals(7, verbs.size)
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(second.uri, null, null))
+                }
             } finally {
                 assertEquals(1, context.contentResolver.delete(downloaded.uri, null, null))
             }
             assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
-            assertEquals(6, verbs.size)
+            assertEquals(7, verbs.size)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()

@@ -23,6 +23,21 @@ internal class DeliveryFolderSync(
         return rows.filter { it.missing && it.member.scope in saved }.map { it.member.scope }.toSet()
     }
 
+    /** One fresh approval for the exact saved page. Each publication independently owns its receipt. */
+    fun retrieve(rows: List<DeliveryFolderCheck.Plan>, current: () -> Boolean,
+                 starting: (String) -> Unit, completed: (String, WebDavRetrieval.Copy) -> Unit) {
+        require(rows.size in 2..32 && rows.map { it.member } == members && rows.all { it.receipt != null })
+        check(current() && folder.unchanged(rows) && current())
+        for ((index, row) in rows.withIndex()) {
+            val source = sources[index]
+            check(current() && folder.unchanged(listOf(row)) && current())
+            starting(source.memberPath)
+            val copy = WebDavRetrieval.copy(context, source, destination, requireNotNull(row.receipt), current)
+                ?: return
+            completed(source.memberPath, copy)
+        }
+    }
+
     fun copy(rows: List<DeliveryFolderCheck.Plan>, selected: Set<String>, current: () -> Boolean,
              starting: (String) -> Unit, completed: (String, LocalWebDavDelivery.Outcome) -> Unit) {
         require(selected.isNotEmpty() && rows.map { it.member } == members)
