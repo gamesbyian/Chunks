@@ -118,6 +118,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                 } else {
                     Text("To ${checked.place.collection} · ${checked.place.principal}")
                     if (batch.isNotEmpty()) {
+                        FolderNetworkReview()
                         Text(batch.joinToString("\n") { it.first.destinationPattern(false) })
                         Text("Check existing destination copies against saved digests and copy only missing files through this device. " +
                             "Up to ${3 * batch.sumOf { it.second.size }} bytes of file traffic. Stop at the first uncertain result. " +
@@ -144,4 +145,27 @@ internal fun LocalWebDavDelivery.Outcome.copyMessage(): String = when (val resul
     is LocalWebDavDelivery.Outcome.Refused -> result.message
     is LocalWebDavDelivery.Outcome.Held -> "Check ${result.name} by reopening delivery for the destination. Do not resend."
     else -> "Check destination history before continuing."
+}
+
+@Composable
+internal fun DavToSftpFolder(sources: List<LocalWebDavDelivery.Source>, from: WebDavDelivery.ReviewedPlace,
+                             receipts: List<LocalWebDavReceiptJournal.Pending>, enabled: Boolean, current: () -> Boolean) {
+    val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    var grant by remember(sources, from, receipts, revision, visibility, enabled) {
+        mutableStateOf<List<LocalSftpDelivery.FromDav>?>(null)
+    }
+    OutlinedButton({
+        if (enabled && current() && grant == null) grant = sources.zip(receipts).map { (source, receipt) ->
+            LocalSftpDelivery.FromDav(source, from, receipt) {
+                current() && visibility == TransferPrivacyRuntime.visibilityRevision
+            }
+        }
+    }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Copy ${sources.size} saved WebDAV files to SFTP…")
+    }
+    grant?.let { rows ->
+        if (enabled && current()) SftpDialog(sources.first().transfer, { sources.first().engine }, revision,
+            dav = rows) { grant = null }
+    }
 }

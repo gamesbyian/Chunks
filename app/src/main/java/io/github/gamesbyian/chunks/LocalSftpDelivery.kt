@@ -84,6 +84,63 @@ internal object LocalSftpDelivery {
         }.takeIf { rows -> rows.distinctBy { it.name }.size == reviews.size }
     }
 
+    /** Source and destination are separately reviewed snapshots of this exact inventory. */
+    @Synchronized fun siblingSync(context: Context, rows: List<Member>, targets: List<Member>,
+                                  password: String, soleWriter: Boolean, completed: (Int) -> Unit,
+                                  current: () -> Boolean): Int {
+        if (!soleWriter || !current() || rows.size != targets.size ||
+            folder(context, rows.map { it.review }) != rows ||
+            folder(context, targets.map { it.review }) != targets) return 0
+        val uid = rows.first().verified?.let(::owner) ?: return 0
+        for ((row, target) in rows.zip(targets)) {
+            val receipt = row.verified ?: return 0
+            if (target.review.source !== row.review.source || owner(receipt) != uid ||
+                !target.review.destination.siblingOf(row.review.destination)) return 0
+            val saved = target.verified
+            if (saved != null && (saved.digest != receipt.digest || owner(saved) != uid)) return 0
+        }
+        var count = 0
+        for ((row, target) in rows.zip(targets)) {
+            if (!current() || !LocalWebDavDelivery.matches(row.review.source)) break
+            val saved = target.verified
+            val verified = if (saved == null) deliver(context, target.review, password, soleWriter,
+                FromSftp(row.review, requireNotNull(row.verified), current), allowed = current)
+            else recheck(context, target.review, saved, password, current)
+            if (!verified || !current()) break
+            completed(++count)
+        }
+        return count
+    }
+
+    @Synchronized fun davSync(context: Context, rows: List<FromDav>, targets: List<Member>,
+                              password: String, soleWriter: Boolean, completed: (Int) -> Unit,
+                              current: () -> Boolean): Int {
+        if (!soleWriter || rows.size !in 2..32 || rows.size != targets.size || !current() ||
+            folder(context, targets.map { it.review }) != targets) return 0
+        val journal = LocalWebDavReceiptJournal(context)
+        val from = rows.first().place
+        fun authorized() = current() && rows.all { it.active() } && current()
+        for ((row, target) in rows.zip(targets)) {
+            if (row.place !== from || target.review.source !== row.source || row.receipt.size != row.source.size ||
+                row.receipt !in journal.verified(row.source.scope, from.place.scope) ||
+                journal.findPending(row.source.scope, from.place.scope) != null ||
+                (target.verified != null && target.verified.digest != row.receipt.digest)) return 0
+        }
+        var count = 0
+        for ((row, target) in rows.zip(targets)) {
+            if (!authorized() || !LocalWebDavDelivery.matches(row.source) ||
+                journal.findPending(row.source.scope, from.place.scope) != null ||
+                row.receipt !in journal.verified(row.source.scope, from.place.scope)) break
+            val saved = target.verified
+            val verified = if (saved == null) deliver(context, target.review, password, soleWriter,
+                row, allowed = ::authorized)
+            else recheck(context, target.review, saved, password, ::authorized)
+            if (!verified || !authorized()) break
+            completed(++count)
+        }
+        return count
+    }
+
     @Synchronized fun sync(context: Context, rows: List<Member>, password: String, soleWriter: Boolean,
                            completed: (Int) -> Unit, current: () -> Boolean): Int {
         if (!soleWriter || !current() || folder(context, rows.map { it.review }) != rows) return 0
