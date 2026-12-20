@@ -35,14 +35,13 @@ internal fun LocalLayerDonorPanel(
         selected = emptyList()
         input = ""
         problem = ""
-    }) { Text(if (expanded) "Close Local source selection" else "Use files from a stopped Local transfer") }
+    }) { Text(if (expanded) "Close Local source selection" else "Use files from stopped Local transfers") }
     if (!expanded) return
-    Text("Enter one public source’s full hash. Finding files checks names, sizes and native piece records only. " +
-        "Rebuilding reads the chosen files on this device. Both transfers stay stopped.")
+    Text("Enter one public source hash at a time. Finding files checks names, sizes and native piece records only. " +
+        "Selected files stay on the list when you search another source. Rebuilding reads up to 32 selected files (8 MiB total). All transfers stay stopped.")
     OutlinedTextField(input, { value ->
         input = value.takeIf { it.length <= 110 && !it.contains('?') }.orEmpty()
         files = emptyList()
-        selected = emptyList()
         problem = ""
     }, enabled = enabled, singleLine = true, label = { Text("Full v1 or v2 source hash") })
     val digest = LocalStoppedSwarmReview.sourceInput(input)?.takeIf { LocalStoppedSwarmReview.sourceTopics(it) != null }
@@ -51,7 +50,6 @@ internal fun LocalLayerDonorPanel(
             busy(true)
             files = emptyList()
             problem = ""
-            selected = emptyList()
             scope.launch {
                 try {
                     files = withContext(Dispatchers.IO) {
@@ -67,18 +65,28 @@ internal fun LocalLayerDonorPanel(
         }
     }) { Text("Find complete Local files") }
     if (problem.isNotEmpty()) Text(problem)
-    if (files.isEmpty()) return
-    val job = files.first().job
-    Text("${job.key.storedIdentity()}\n${job.place}")
     val total = selected.sumOf { it.job.readSize }
+    files.firstOrNull()?.job?.let { job -> Text("${job.key.storedIdentity()}\n${job.place}") }
     for (file in files) {
-        val included = file in selected
-        OutlinedButton(enabled = enabled && (included || total + file.job.readSize <= LocalPeerLayers.LIMIT),
-            modifier = touch, onClick = {
-                selected = if (included) selected - file else selected + file
+        val included = selected.any {
+            it.physical.dev == file.physical.dev && it.physical.inode == file.physical.inode
+        }
+        OutlinedButton(enabled = enabled && !included && selected.size < LocalPeerLayers.MAX_COPIES &&
+            total + file.job.readSize <= LocalPeerLayers.LIMIT, modifier = touch, onClick = {
+                selected = selected + file
                 problem = ""
             }) {
-            Text((if (included) "Exclude " else "Include ") + file.file.path + " · ${file.job.readSize} bytes")
+            Text((if (included) "Already selected · " else "Include ") + file.file.path + " · ${file.job.readSize} bytes")
+        }
+    }
+    if (selected.isNotEmpty()) {
+        Text("Selected files · ${selected.size} of ${LocalPeerLayers.MAX_COPIES}")
+        for (file in selected) {
+            Text("${file.job.key.storedIdentity()}\n${file.job.place}")
+            OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+                selected = selected - file
+                problem = ""
+            }) { Text("Exclude ${file.file.path} · ${file.job.readSize} bytes") }
         }
     }
     if (selected.isEmpty()) return
@@ -94,7 +102,7 @@ internal fun LocalLayerDonorPanel(
                     }
                 }
                 if (result != null && LocalEngineHolder.current() === engine) confirmed(result)
-                else problem = "Could not verify every required layer against both jobs. Nothing was saved."
+                else problem = "Could not verify every required layer against the selected transfers. Nothing was saved."
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { problem = "Could not read the selected files. Nothing was saved." }
             finally { busy(false) }
