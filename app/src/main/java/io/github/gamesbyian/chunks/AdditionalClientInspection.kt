@@ -473,6 +473,8 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
 private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized: () -> Boolean,
     close: (() -> Unit)? = null) {
     val pieces = review.pieces
+    var page by remember(review) { mutableStateOf(0) }
+    val displayed = page
     val report = buildList {
         add("${review.client.title} pieces for ${review.row.name}")
         add("Total pieces · ${pieces.total}")
@@ -483,12 +485,32 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
             add("$reporter supplied no piece presence data for this job")
         } else {
             add("Reported present · $present of ${pieces.total}")
-            val positions = pieces.presentPositions.joinToString(", ").ifEmpty { "none" }
-            add("Reported present within the first ${pieces.shownPositions} positions · $positions")
+            val range = pieces.range(displayed)
+            add("Pieces ${range.first}–${range.last} · numbered from 1")
+            fun positions(reported: Boolean) = pieces.positions(displayed, reported).joinToString(", ").ifEmpty { "none" }
+            add("Reported present · ${positions(true)}")
+            add("Not reported present · ${positions(false)}")
+            add("This sample does not distinguish partial, skipped or unavailable pieces.")
         }
     }.joinToString("\n")
-    val clipboard = rememberInformationClipboard(review, sensitive = true, authorized = authorized)
+    val clipboard = rememberInformationClipboard(review to displayed, sensitive = true) {
+        page == displayed && authorized()
+    }
     SelectableInformation(clipboard) { Text(report) }
+    if (pieces.present != null && pieces.lastPage > 0) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            fun go(target: Int) {
+                if (page == displayed && target in 0..pieces.lastPage && authorized()) page = target
+            }
+            OutlinedButton(onClick = { go(0) }, enabled = displayed > 0) { Text("First pieces") }
+            OutlinedButton(onClick = { go(displayed - 1) }, enabled = displayed > 0) { Text("Previous pieces") }
+            OutlinedButton(onClick = { go(displayed + 1) }, enabled = displayed < pieces.lastPage) { Text("Next pieces") }
+            OutlinedButton(onClick = { go(pieces.lastPage) }, enabled = displayed < pieces.lastPage) { Text("Last pieces") }
+            pieces.nextGapPage(displayed)?.let { gap ->
+                OutlinedButton(onClick = { go(gap) }) { Text("Next page with gaps") }
+            }
+        }
+    }
     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Copy displayed piece report")
     }

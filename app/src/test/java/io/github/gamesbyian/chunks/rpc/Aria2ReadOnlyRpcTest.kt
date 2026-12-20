@@ -1555,15 +1555,29 @@ class Aria2ReadOnlyRpcTest {
             "aria2.tellStatus"), fixture.methods.takeLast(5))
     }
 
+    @Test fun readsPastTheFirstPageThroughTheShortFinalPiece() = runBlocking {
+        val initial = job(gid, "paused", true).put("numPieces", "73").put("pieceLength", "16384")
+            .put("bitfield", "ffffffffffffffffdf80")
+        val fixture = Fixture(initial, job("b123000000000001", "paused", false), statusReadback = initial,
+            expectedStatusFields = setOf("numPieces", "pieceLength", "bitfield"))
+        val reader = Aria2Rpc(endpoint, secret, fixture.wire)
+        val pieces = reader.inspectPieces(reader.inspect().torrents.single())
+        assertEquals(72, pieces.present)
+        assertEquals(1, pieces.nextGapPage(0))
+        assertEquals(listOf(67), pieces.positions(1, false))
+        assertEquals(73, pieces.positions(1, true).last())
+        assertEquals(null, pieces.nextGapPage(1))
+    }
+
     @Test fun exactPieceReadbackUsesNativeMsbOrderingAndDistinguishesUnavailableBits(): Unit = runBlocking {
         val initial = job(gid, "paused", true).put("numPieces", "9").put("pieceLength", "16384")
         val known = JSONObject(initial.toString()).put("bitfield", "a080")
         val empty = JSONObject(initial.toString()).put("bitfield", "0000")
         val other = job("b123000000000001", "paused", false)
         for ((readback, expected) in listOf(
-            known to ReportedPieceLayout(9, 16384, 3, 9, listOf(1, 3, 9)),
-            empty to ReportedPieceLayout(9, 16384, 0, 9, emptyList()),
-            initial to ReportedPieceLayout(9, 16384, null, 0, emptyList())
+            known to ReportedPieceLayout(9, 16384, "101000001"),
+            empty to ReportedPieceLayout(9, 16384, "000000000"),
+            initial to ReportedPieceLayout(9, 16384, null)
         )) {
             val fixture = Fixture(initial, other, statusReadback = readback,
                 expectedStatusFields = setOf("numPieces", "pieceLength", "bitfield"))
