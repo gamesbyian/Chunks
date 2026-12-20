@@ -3,15 +3,16 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.routing.RoutingCondition
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One foreground grant. No automatic source removal and no persisted dispatch authority. */
 internal class LateRoute(
     val hash: String, val registration: LocalJobRegistration, val target: String, val directory: String,
-    val policy: SmartRoutingPolicyStore.Read.Ready, val current: () -> Boolean
+    val policy: SmartRoutingPolicyStore.Read.Ready, ruleId: String? = null, val current: () -> Boolean
 ) {
     private val claimed = AtomicBoolean()
-    val rule = requireNotNull(singleRule(policy, target))
+    val rule = requireNotNull(eligible(policy, target).singleOrNull { ruleId == null || it.id == ruleId })
 
     init {
         require(registration.token.isNotBlank() && registration.place.isNotBlank())
@@ -53,12 +54,15 @@ internal class LateRoute(
     }
 
     companion object {
-        fun singleRule(snapshot: SmartRoutingPolicyStore.Read.Ready, target: String): SmartRoutingPreview.Rule? {
+        /** A rule that needs unavailable evidence can never be silently bypassed. */
+        fun eligible(snapshot: SmartRoutingPolicyStore.Read.Ready, target: String): List<SmartRoutingPreview.Rule> {
             val policy = snapshot.policy
-            if (!policy.enabled || policy.leaveInPlace) return null
-            return policy.rules.singleOrNull()?.takeIf {
-                it.targetEnvironmentId == target && it.conditions.isEmpty() && it.kind != null
-            }
+            if (!policy.enabled || policy.leaveInPlace || policy.rules.distinctBy { it.id }.size != policy.rules.size)
+                return emptyList()
+            return policy.rules.sortedByDescending { it.priority }.takeWhile { rule ->
+                rule.conditions.all { it is RoutingCondition.Extension || it is RoutingCondition.NameContains ||
+                    it is RoutingCondition.MinimumBytes || it is RoutingCondition.MaximumBytes }
+            }.filter { it.targetEnvironmentId == target && it.kind != null }
         }
     }
 }

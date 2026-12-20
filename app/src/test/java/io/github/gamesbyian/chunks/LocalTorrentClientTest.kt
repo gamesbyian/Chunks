@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.routing.RoutingCondition
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -364,7 +365,15 @@ class LocalTorrentClientTest {
         fun grant(ok: Boolean = true, selected: SmartRoutingPreview.Rule = rule, token: String = owner.token) =
             LateRoute(hash, owner.copy(token = token), "other", target.place.path,
                 policy.copy(policy = policy.policy.copy(rules = listOf(selected)))) { ok }
-        val once = grant()
+        val exact = rule.copy(conditions = listOf(RoutingCondition.Extension("mp3"),
+            RoutingCondition.MinimumBytes(1024), RoutingCondition.MaximumBytes(1024), RoutingCondition.NameContains("song")))
+        val earlier = rule.copy(id = "other-rule", priority = 1, kind = SmartRoutingPreview.Kind.TV)
+        fun ordered(first: SmartRoutingPreview.Rule) = policy.copy(policy = policy.policy.copy(rules = listOf(exact, first)))
+        fun choose(first: SmartRoutingPreview.Rule) = LateRoute(hash, owner, "other", target.place.path,
+            ordered(first), exact.id) { true }
+        val incomplete = ordered(earlier.copy(conditions = listOf(RoutingCondition.TrackerHost("example.org"))))
+        assertTrue(LateRoute.eligible(incomplete, "other").isEmpty())
+        val once = choose(earlier)
         waitFor { source.engine.status(hash)?.let { it.metadataKnown && it.stopped } == true }
         source.observe()
         target.observe()
@@ -381,6 +390,9 @@ class LocalTorrentClientTest {
                 true
             })
         for (result in listOf(copy(grant(false)), copy(grant(), true), copy(grant(token = "replaced")),
+                copy(grant(selected = rule.copy(conditions = listOf(RoutingCondition.MinimumBytes(1025))))),
+                copy(choose(earlier.copy(kind = rule.kind))),
+                copy(choose(earlier.copy(kind = rule.kind, targetEnvironmentId = "unavailable"))),
                 copy(grant(selected = rule.copy(kind = SmartRoutingPreview.Kind.TV))))) {
             assertTrue("$result", result is ClientJobTransfer.CopyResult.Refused)
         }

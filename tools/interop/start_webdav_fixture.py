@@ -10,8 +10,10 @@ from wsgidav.wsgidav_app import WsgiDAVApp
 if __name__ == "__main__":
     root = Path(os.environ["CHUNKS_WEBDAV_LOCAL_ROOT"])
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mirror = root.with_name(root.name + "-mirror")
+    mirror.mkdir(mode=0o700, exist_ok=True)
     app = WsgiDAVApp({
-        "provider_mapping": {"/collection": str(root)},
+        "provider_mapping": {"/collection": str(root), "/mirror": str(mirror)},
         "http_authenticator": {
             "domain_controller": "wsgidav.dc.simple_dc.SimpleDomainController",
             "accept_basic": True,
@@ -20,6 +22,8 @@ if __name__ == "__main__":
         },
         "simple_dc": {"user_mapping": {"*": {"fixture": {
             "password": os.environ["CHUNKS_WEBDAV_KEY"], "roles": ["editor"],
+        }, "receiver": {
+            "password": "second-" + os.environ["CHUNKS_WEBDAV_KEY"], "roles": ["editor"],
         }}}},
         "verbose": 0,
     })

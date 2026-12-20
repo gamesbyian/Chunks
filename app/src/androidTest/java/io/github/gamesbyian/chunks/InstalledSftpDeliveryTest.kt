@@ -247,6 +247,27 @@ class InstalledSftpDeliveryTest {
             }
             assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
             assertEquals(8, verbs.size)
+            val alias = requireNotNull(io.github.gamesbyian.chunks.storage.WebDavPlace.review(
+                "https://DAV.interop.example:443/%63ollection/", "receiver", "separate"))
+            assertTrue(destination.place.sameFolder(alias))
+            val (mirror, requests) = installedDav(context, false, mirror = true)
+            fun relay(saved: LocalWebDavReceiptJournal.Pending = confirmed, allowed: Boolean = true) =
+                LocalWebDavDelivery.relay(context, member, destination, saved, mirror) { allowed }
+            assertTrue(LocalWebDavDelivery.relay(context, member, destination, confirmed, destination) { true }
+                is LocalWebDavDelivery.Outcome.Refused)
+            assertTrue(relay(allowed = false) is LocalWebDavDelivery.Outcome.Refused)
+            assertTrue(relay(confirmed.copy(digest = "0".repeat(64))) is LocalWebDavDelivery.Outcome.Refused)
+            assertEquals(8, verbs.size)
+            assertEquals(listOf("PROPFIND"), requests)
+            assertTrue(relay() is LocalWebDavDelivery.Outcome.Held)
+            val intent = requireNotNull(journal.findPending(member.scope, mirror.place.scope))
+            assertEquals(confirmed.digest, intent.digest)
+            assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
+            assertTrue(LocalWebDavDelivery.checkPrior(context, member, mirror.owner, mirror, intent) { true }
+                is LocalWebDavDelivery.Outcome.Verified)
+            assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
+            assertEquals(9, verbs.size)
+            assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()

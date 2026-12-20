@@ -92,6 +92,28 @@ class FeedAutoIntakeTest {
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
 
+    @Test fun aLongerScheduleSurvivesReopeningAndSkipsIntermediatePasses() {
+        val rule = store.rules().getValue(feed.id)
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(intervalHours = 0) }
+        assertTrue(store.setRule(rule.copy(intervalHours = 6), feed.id))
+        val client = Client()
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        val due = now + 6 * FeedAutoIntake.INTERVAL_MS
+        store = FeedAutoIntake.Store(context)
+        assertEquals(due, store.rules().getValue(feed.id).nextDueMillis)
+        entries = listOf(entry(1), entry(2))
+        now = due - 1
+        assertEquals(0, tick(client))
+        assertEquals(1, fetches)
+        now = due
+        assertEquals(1, tick(client))
+        assertEquals(hash(2), client.adds.single().source.infoHash)
+        later()
+        assertEquals(0, tick(client))
+        assertEquals(2, fetches)
+    }
+
     @Test fun receiptSearchSeparatesPendingStateFromAnUnconfirmedSubmissionWithoutSearchingInternalIds() {
         val records = State.entries.map { FeedAutoIntake.Record(it.wire, "feed-private", "profile-private",
             "abcdef" + "1".repeat(34), it, 100L, false) }

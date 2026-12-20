@@ -154,11 +154,37 @@ internal object LocalWebDavDelivery {
         if (prior != null) return Outcome.Held(prior.name)
         val captured = try { read(source, current) } catch (_: Exception) { null }
             ?: return Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
+        return publish(journal, source, delivery, place, captured.captured, captured.sha256, includeName, current,
+            missingOnly, progress)
+    }
+
+    /** Only the verified GET supplies the PUT body. No fallback to a Local payload or server-side COPY. */
+    fun relay(context: Context, source: Source, from: WebDavDelivery.ReviewedPlace,
+              record: LocalWebDavReceiptJournal.Pending, to: WebDavDelivery.ReviewedPlace,
+              current: () -> Boolean): Outcome {
+        val journal = LocalWebDavReceiptJournal(context)
+        val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
+        if (from.place.sameFolder(to.place) ||
+            source.size != record.size || !current()) return refused
+        fun active() = current() && matches(source) &&
+            record in journal.verified(source.scope, from.place.scope) && current()
+        if (!active() || journal.findPending(source.scope, to.place.scope) != null ||
+            journal.verified(source.scope, to.place.scope).isNotEmpty()) return refused
+        val bytes = from.owner.retrieve(from, record.name, record.size, record.digest, record.etag) {
+            current() && matches(source)
+        } ?: return Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
+        if (!active()) return refused
+        return publish(journal, source, to.owner, to, bytes, record.digest, false, ::active, true) {}
+    }
+
+    private fun publish(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
+                        place: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String, includeName: Boolean,
+                        current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {
         fun ownSource() = current() && matches(source)
         if (!ownSource()) return Outcome.Refused("The source changed before delivery.")
         val id = UUID.randomUUID().toString().replace("-", "")
         val name = source.destinationName(id, includeName)
-        val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, captured.sha256)
+        val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, digest)
         val handle = try { journal.tryBegin(id, record, missingOnly) } catch (_: LocalWebDavReceiptJournal.Full) {
             return Outcome.Refused("Delivery history is full for this transfer and destination. No copy was sent. Choose another folder.")
         } catch (_: Exception) { null }
@@ -170,12 +196,12 @@ internal object LocalWebDavDelivery {
                     return Outcome.Refused("Delivery permission changed before submission.")
                 }
                 progress(Progress.Submitted(0))
-                val tag = delivery.create(place, name, captured.captured, { n -> progress(Progress.Submitted(n)) }, ::ownSource)
+                val tag = delivery.create(place, name, bytes, { n -> progress(Progress.Submitted(n)) }, ::ownSource)
                 if (tag == null) Outcome.Held(name)
                 else {
                     it.append(JSONObject().put("etag", tag).toString())
                     progress(Progress.ReadBack(0))
-                    if (delivery.verify(place, name, source.size, captured.sha256, tag,
+                    if (delivery.verify(place, name, source.size, digest, tag,
                             { n -> progress(Progress.ReadBack(n)) }, current)) {
                         it.append(LocalWebDavReceiptJournal.CONFIRMED)
                         Outcome.Verified(name)

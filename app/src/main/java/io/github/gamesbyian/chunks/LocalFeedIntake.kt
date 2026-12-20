@@ -63,14 +63,14 @@ internal class LocalFeedTarget(
         it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS && it.verified
     }?.place
 
-    override suspend fun started(hash: String): Boolean? {
+    override suspend fun observe(hash: String): FeedAutoIntake.ObservedJob? {
         val engine = LocalEngineHolder.current() ?: return null
         val place = downloads() ?: return null
         val row = engine.status(hash) ?: return null
         if (row.infoHash != hash || row.identityUnresolved || row.verifiedV2Identity != null ||
             !row.metadataKnown || !engine.registrationCurrent(row) || row.savePath != place.root.absolutePath ||
             LocalEngineHolder.current() !== engine) return null
-        return LocalUniversalAddAdapter.observedPayloadStarted(row)
+        return LocalUniversalAddAdapter.observedPayloadStarted(row)?.let { FeedAutoIntake.ObservedJob(it) }
     }
 
     override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome {

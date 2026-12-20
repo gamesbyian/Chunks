@@ -48,17 +48,48 @@ internal data class TaskCheckpoint(val job: Int, val observedAt: Long, val phase
     }
 }
 
+/** Explicit declarations only. List order preserves transitions even if the clock changes. */
+internal data class ManualMilestone(
+    val job: UnifiedTransferKey, val title: String, val required: Boolean,
+    val id: UUID = UUID.randomUUID(), val created: Long = System.currentTimeMillis(),
+    val changes: List<Pair<Boolean, Long>> = emptyList()
+) {
+    val done get() = changes.lastOrNull()?.first == true
+    init {
+        require(TransferOutcome.validGoal(title) && created >= 0 && changes.size <= 16)
+        require(changes.all { it.second >= 0 } && changes.zipWithNext().all { it.first.first != it.second.first })
+    }
+}
+
 internal data class MultiJobTask(
     val title: String, val next: String, val jobs: List<TaskJob>,
     val id: UUID = UUID.randomUUID(), val marked: Boolean = false,
     val checkpoint: TaskCheckpoint? = null, val archived: Boolean = false,
-    val createdAt: Long? = System.currentTimeMillis(), val updatedAt: Long? = createdAt
+    val createdAt: Long? = System.currentTimeMillis(), val updatedAt: Long? = createdAt,
+    val milestones: List<ManualMilestone> = emptyList()
 ) {
     init {
         require(TransferOutcome.validGoal(title) && TransferOutcome.validGoal(next))
+        require(milestones.size <= 32 && milestones.distinctBy { it.id }.size == milestones.size)
+        require(milestones.all { step -> jobs.any { it.key == step.job } })
+        require(!marked || ready)
         require(checkpoint == null || checkpoint.job in jobs.indices)
         require((createdAt == null || createdAt >= 0) && (updatedAt == null || updatedAt >= 0))
         require(jobs.size in 1..500 && jobs.distinctBy { it.key }.size == jobs.size)
+    }
+
+    val ready get() = milestones.all { !it.required || it.done }
+
+    fun add(step: ManualMilestone): MultiJobTask {
+        require(!archived && step.changes.isEmpty())
+        return copy(milestones = milestones + step, marked = marked && !step.required)
+    }
+
+    fun toggle(expected: ManualMilestone, time: Long): MultiJobTask {
+        require(!archived && expected in milestones)
+        val change = expected.copy(changes = (expected.changes + (!expected.done to time)).takeLast(16))
+        return copy(milestones = milestones.map { if (it.id == change.id) change else it },
+            marked = marked && (!change.required || change.done))
     }
 
     fun observe(index: Int, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>): TaskCheckpoint? {
@@ -96,7 +127,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            val version = input.readInt().also { require(it in 1..2) }
+            val version = input.readInt().also { require(it in 1..3) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -114,7 +145,14 @@ internal class MultiJobStore(root: File) {
                     val checkpoint = if (!input.readBoolean()) null else TaskCheckpoint(
                         input.readInt(), input.readLong(), TaskCheckpoint.Phase.valueOf(input.readUTF()),
                         input.readInt().takeUnless { it == -1 }, input.readUTF().ifEmpty { null })
-                    MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated)
+                    val steps = if (version < 3) emptyList() else List(input.readInt().also { require(it in 0..32) }) {
+                        val owner = jobs[input.readInt().also { require(it in jobs.indices) }]
+                        ManualMilestone(owner.key, input.readUTF(), input.readBoolean(), UUID.fromString(input.readUTF()),
+                            input.readLong(), List(input.readInt().also { require(it in 0..16) }) {
+                                input.readBoolean() to input.readLong()
+                            })
+                    }
+                    MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated, steps)
                 }
             }.also { tasks ->
                 require(input.read() == -1 && tasks.distinctBy { it.id }.size == tasks.size)
@@ -127,7 +165,7 @@ internal class MultiJobStore(root: File) {
         require(after.size <= 100 && after.distinctBy { it.id }.size == after.size)
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            output.writeInt(2)
+            output.writeInt(3)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -151,6 +189,19 @@ internal class MultiJobStore(root: File) {
                     output.writeUTF(it.phase.name)
                     output.writeInt(it.progress ?: -1)
                     output.writeUTF(it.folder.orEmpty())
+                }
+                output.writeInt(task.milestones.size)
+                task.milestones.forEach { step ->
+                    output.writeInt(task.jobs.indexOfFirst { it.key == step.job })
+                    output.writeUTF(step.title)
+                    output.writeBoolean(step.required)
+                    output.writeUTF(step.id.toString())
+                    output.writeLong(step.created)
+                    output.writeInt(step.changes.size)
+                    step.changes.forEach { (done, time) ->
+                        output.writeBoolean(done)
+                        output.writeLong(time)
+                    }
                 }
             }
         }

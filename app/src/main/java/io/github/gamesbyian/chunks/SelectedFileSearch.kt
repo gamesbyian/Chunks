@@ -90,9 +90,36 @@ internal object SelectedFileSearch {
         val sizeBytes: Long,
         val completedBytes: Long?,
         val observedAtMillis: Long,
-        val priority: ClientFilePriority
+        val priority: ClientFilePriority,
+        val cost: Int? = null
     )
+    enum class Order(val label: String) {
+        SOURCE("Provider order"), RELEVANCE("Best match"), PATH("Path A to Z"),
+        SIZE("Largest first"), REMAINING("Most bytes remaining first")
+    }
+
     data class Result(val matches: List<Match>, val sources: List<SourceResult>) {
+        val identity = Any()
+        suspend fun ordered(order: Order): List<Match> {
+            if (order == Order.SOURCE) return matches
+            return withContext(Dispatchers.Default) {
+                val context = currentCoroutineContext()
+                val comparator = when (order) {
+                    Order.RELEVANCE -> compareBy<Match> { it.cost }
+                    Order.PATH -> compareBy<Match, String>(String.CASE_INSENSITIVE_ORDER) { it.path }
+                    Order.SIZE -> compareByDescending<Match> { it.sizeBytes }
+                    Order.REMAINING -> compareByDescending<Match> { row ->
+                        row.completedBytes?.let { row.sizeBytes - it }
+                    }
+                    Order.SOURCE -> error("Provider order already available")
+                }
+                matches.sortedWith { left, right ->
+                    context.ensureActive()
+                    comparator.compare(left, right)
+                }
+            }
+        }
+
         // The same content can occur in more than one transfer. Sum reported rows, never disk usage.
         val matchedBytes = matches.sumOf { it.sizeBytes.toBigInteger() }
         val unknownProgress = matches.count { it.completedBytes == null }
@@ -227,9 +254,10 @@ internal object SelectedFileSearch {
             ) return Inspected(Coverage.INVALID, 0, 0, emptyList())
             examined++
             pathChars += file.path.length
-            if (filters.accepts(file) && (query == null || query.cost(file.path) != null)) {
+            if (filters.accepts(file)) {
+                val cost = if (query == null) null else query.cost(file.path) ?: continue
                 matches += Match(target.key, target.clientLabel, target.transferName, file.index,
-                    file.path, file.sizeBytes, file.completedBytes, observedAt, file.priority)
+                    file.path, file.sizeBytes, file.completedBytes, observedAt, file.priority, cost)
             }
         }
         return Inspected(if (files.size > examined) Coverage.LIMITED else Coverage.OBSERVED,

@@ -23,6 +23,13 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
     val scope: String = sha256((collection.host.lowercase(Locale.ROOT) + "\u0000" +
         (if (collection.port == -1) 443 else collection.port) + "\u0000" + collection.rawPath + "\u0000" + principal).toByteArray())
 
+    /** Account changes, escaped path characters and an explicit HTTPS default port do not create another folder. */
+    internal fun sameFolder(other: WebDavPlace): Boolean =
+        collection.host.trimEnd('.').equals(other.collection.host.trimEnd('.'), ignoreCase = true) &&
+            (if (collection.port == -1) 443 else collection.port) ==
+            (if (other.collection.port == -1) 443 else other.collection.port) &&
+            collection.path == other.collection.path
+
     fun objectUri(name: String): URI {
         require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")) && name != "." && name != "..")
         return collection.resolve(name)

@@ -319,6 +319,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Retrieve ${record.name} to Downloads…")
                         }
+                        WebDavPlaceCopy(source, destination, record, enabled && !busy) {
+                            !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                history === records && records.drop(page * 5).take(5) == displayed &&
+                                engine() === source.engine
+                        }
                         Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { run(source, false, listOf(record)) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }
