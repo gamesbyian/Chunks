@@ -27,6 +27,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
     val foreground = remember { TransferPrivacyRuntime.lifecycleRevision }
     val scope = rememberCoroutineScope()
     var source by remember(file, owner.generation) { mutableStateOf<MediaByteSource?>(null) }
+    var preview by remember(file, owner.generation) { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     fun allowed() = lifecycle.currentState == Lifecycle.State.RESUMED && owner.current() &&
@@ -36,7 +37,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("Mapped media") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(if (file.textEligible()) "Mapped text" else "Mapped media") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
             val checked = source
@@ -50,8 +51,14 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                         if (!reading && allowed()) {
                             reading = true
                             scope.launch {
-                                val result = withContext(Dispatchers.IO) { load(::allowed) }
+                                val (result, text) = withContext(Dispatchers.IO) {
+                                    val snapshot = load(::allowed)
+                                    val plain = snapshot?.takeIf { file.textEligible() && it.size == file.node.size }
+                                        ?.let { LocalFileInspection.inertText(it.read(0, it.size.toInt())) }
+                                    snapshot to plain
+                                }
                                 if (allowed()) {
+                                    preview = text
                                     source = result
                                     failed = result == null
                                 }
@@ -59,6 +66,13 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                             }
                         }
                     }) { Text("Read and compare file") }
+                }
+                file.textEligible() -> {
+                    val text = preview.orEmpty()
+                    Text("Verified snapshot · UTF-8 preview. Unsupported characters and hidden controls appear as �.")
+                    val access = DetailCopyOwner(owner.generation to file, ::allowed)
+                    SelectableDetailText(access, text) { Text(text) }
+                    CopyDetailValue(access, "Copy text preview", text)
                 }
                 else -> {
                     Text("Matches the checked payload. Inspection uses this snapshot.")

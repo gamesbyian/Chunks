@@ -59,7 +59,7 @@ pre-entry selection, recovery after interruption, control of conflicting
 operations and a status distinct from ordinary completion.
 
 **Product path.** Local Details has **Share mode (expert)…**, collapsed and off by default.
-- **Entry** requires a stopped, current registration with metadata, durable engine state and an explicit consent check. The engine first writes every native file priority, the full identity and the Place to an app-private record. The record is written with exclusive create, fsync, atomic rename and a directory fsync. Only then does the engine set the flag, read it back fresh and confirm it in the exact saved resume data.
+- **Entry** requires a stopped, current registration with metadata, durable engine state and an explicit consent check. The engine first writes every native file priority, the full identity and the Place to an app-private record. New records use a checksum, exclusive creation and file and directory fsync. A valid earlier registration can be archived under a distinct name. Unreadable, torn or linked records cannot supply choices. Version 2 records remain readable. Only then does the engine set the flag, read it back fresh and confirm it in the exact saved resume data.
 - **While held:** as long as the record or the live flag exists, every file-choice writer refuses. That covers file selection, priorities, Finish in Order, episode focus and streaming demand. Ordinary completion stays withheld as before.
 - **Exit** applies the recorded priorities and clears the flag. Both are read back live and in the saved resume data before the record is removed. Exit can be repeated after an interruption.
 

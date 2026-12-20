@@ -578,10 +578,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
   "kind": "broad-catch",
-  "fingerprint": "9850a32e32c336e37b5d02fe",
+  "fingerprint": "743415337f761b69bdfea8a5",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "Cancellation is caught first, recorded as an uncertain Add and rethrown. Other failures become an uncertain outcome that is reconciled only by reading the client, never resent."
+  "reason": "Cancellation is caught first and rethrown. Before the dispatch guard admits the exact source and filter, withdraw only an unsent claim. After admission retain uncertainty for read-only reconciliation."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt",

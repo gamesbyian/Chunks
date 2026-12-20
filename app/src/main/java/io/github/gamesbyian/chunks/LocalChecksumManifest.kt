@@ -51,6 +51,11 @@ internal object LocalChecksumManifest {
         } catch (_: CharacterCodingException) {
             return ReviewResult.Refused("The checksum document must use UTF-8 text.")
         }
+        return parse(content, algorithm, inventory, cancelled)
+    }
+
+    fun parse(content: String, algorithm: LocalChecksumComparison.Algorithm,
+        inventory: List<LocalTransferFile>, cancelled: () -> Boolean = { false }): ReviewResult {
         val rows = linkedMapOf<String, LocalChecksumComparison.Row>()
         for ((index, line) in content.removePrefix("\uFEFF").lineSequence().withIndex()) {
             if (cancelled()) return ReviewResult.Refused("Manifest review was cancelled.")

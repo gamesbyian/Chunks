@@ -193,6 +193,18 @@ private fun SeedingLimitReview(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!reviewed.action.removes) Button(onClick = { target = proposed }, enabled = proposed != null && refusal == null,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+            if (reviewed.storesDisabledLimits && !reviewed.action.removes &&
+                ClientSeedingLimitEditor.satisfies(reviewed, field, SeedingLimitTarget.Off)) {
+                val stored = when (proposed) {
+                    is SeedingLimitTarget.Ratio -> proposed.copy(keepOff = true)
+                    is SeedingLimitTarget.Minutes -> proposed.copy(keepOff = true)
+                    else -> null
+                }
+                OutlinedButton(onClick = { target = stored }, enabled = stored != null &&
+                    ClientSeedingLimitEditor.representable(reviewed, field, stored) == null &&
+                    !ClientSeedingLimitEditor.satisfies(reviewed, field, stored),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review value and keep off") }
+            }
             OutlinedButton(onClick = { target = SeedingLimitTarget.Off },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Review off") }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
@@ -205,7 +217,8 @@ private fun SeedingLimitReview(
         }
         val consequence = if (chosen == SeedingLimitTarget.Off) "" else
             " The client ${actionVerb(reviewed.action)} any transfer that has already reached it."
-        Text("Set the ${seedingFieldName(field)} on $label to $value? This changes the client itself and applies to " +
+        if (chosen.keepOff) Text("Store $value for the ${seedingFieldName(field)} on $label? The limit will stay off.")
+        else Text("Set the ${seedingFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.$consequence")
         // Try a change: the combined explanation as it would read after this edit; nothing is sent.
         var preview by remember(chosen) { mutableStateOf<EffectiveSeedingExplanation.Explanation?>(null) }

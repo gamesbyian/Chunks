@@ -1,6 +1,6 @@
 # External destination delivery for local torrents
 
-**Status:** Manual WebDAV delivery is available for eligible verified Local members up to 8 MiB. The dialog counts bytes submitted for upload and bytes read back separately. Confirmation requires complete verification. The SFTP adapter and recovery UI remain disabled pending directory exclusivity, quota and independent safety review. O094 and O116 in the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) track the exact coverage. **Decision:** D-EXTERNAL-DELIVERY-20261030. Authority: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [WORK-QUEUE](WORK-QUEUE.md).
+**Status:** Manual WebDAV delivery is available for eligible verified Local members up to 8 MiB. The dialog counts bytes submitted for upload and bytes read back separately. Confirmation requires complete verification. The SFTP adapter and recovery UI remain disabled pending directory exclusivity and independent safety review. O094 and O116 in the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) track the exact coverage. **Decision:** D-EXTERNAL-DELIVERY-20261030. Authority: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [WORK-QUEUE](WORK-QUEUE.md).
 
 ## Purpose and scope
 
@@ -51,7 +51,7 @@ Use a durable versioned DeliveryPlan/DeliveryJournal with exact file path mappin
 | 200% font, TalkBack, offline, simultaneous local+remote environments | Clear destination vs execution labels, distinct statuses, accessible controls |
 | Capability unavailable | Honest Keep local/Choose another Place fallback; no pretend cloud-backed torrent storage |
 
-**Evidence:** The [installed SFTP proof](https://github.com/gamesbyian/Chunks/actions/runs/50572224968) used Android API 35 and 37 emulators with a disposable OpenSSH account. Independent server reads checked recovered bytes and preserved partial files. This leaves other providers, account limits, physical handset recovery and accessibility to qualify separately.
+**Evidence:** The [installed SFTP proof](https://github.com/gamesbyian/Chunks/actions/runs/50572224968) used Android API 35 and 37 emulators with a disposable OpenSSH account. Independent server reads checked recovered bytes and preserved partial files. A [second installed run](https://github.com/gamesbyian/Chunks/actions/runs/50574267302) exhausted the fixture account’s quota with free filesystem space remaining. On both runtimes the server verified the 65,536-byte partial file, then the complete 131,071-byte copy after quota release and Android process restart. The original partial and control file stayed intact. This covers that OpenSSH configuration. Other providers, physical handset recovery and accessibility remain to qualify.
 
 ## Dependencies and related artifacts
 

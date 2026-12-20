@@ -101,16 +101,29 @@ internal val BiglyBtRpc.Job.wholeSeed: Boolean get() =
 internal val BiglyBtRpc.Job.readySeed: Boolean get() =
     wholeSeed && hasError == false && reportedStatus == 5 && nativeState == 40
 
-/** Completed and incomplete jobs have separate queue positions in XMWebUI.
- * Allow Start/Stop on a complete seed roster only. Keep removal and sequential selection separate. */
-internal fun BiglyBtRpc.Snapshot.permitsRunControl(target: BiglyBtRpc.Job): Boolean =
-    permitsLifecycle(target) || (jobs.all { it.wholeSeed } && settledRoster(target, ClientRunState.SEEDING))
+/** XMWebUI numbers downloads and seeds separately. Only full selections have an unambiguous group. */
+internal fun hasSeparateBiglyQueues(jobs: List<BiglyBtRpc.Job>): Boolean {
+    if (jobs.any { it.totalBytes == null || it.totalBytes <= 0L || it.selectedBytes != it.totalBytes ||
+            it.selectedCompletedBytes == null }) return false
+    val groups = jobs.groupBy { it.wholeSeed }
+    return groups.size == 2 && groups.values.all { rows ->
+        rows.mapNotNull { it.queuePosition }.sorted() == (1..rows.size).toList()
+    }
+}
+
+internal fun BiglyBtRpc.Snapshot.permitsRunControl(target: BiglyBtRpc.Job): Boolean {
+    if (target.splitPosition != null) {
+        val running = if (target.wholeSeed) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
+        return settledRoster(target, running, split = true)
+    }
+    return permitsLifecycle(target) || (jobs.all { it.wholeSeed } && settledRoster(target, ClientRunState.SEEDING))
+}
 
 private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job,
-    running: ClientRunState = ClientRunState.DOWNLOADING) =
+    running: ClientRunState = ClientRunState.DOWNLOADING, split: Boolean = false) =
     instance != null && jobs.any { it === target } && jobs.all { job ->
         job.forced == false && job.catalogIdentity?.v1 != null && job.registeredAt != null &&
-            job.queuePosition != null && job.reportedDirectory != null &&
+            (if (split) job.splitPosition else job.queuePosition) != null && job.reportedDirectory != null &&
             (job.lifecycleState == ClientRunState.STOPPED ||
                 (job === target && (job.lifecycleState == running || running == ClientRunState.SEEDING && job.readySeed)))
     }

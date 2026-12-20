@@ -13,6 +13,61 @@ class LocalFolderIdentityInstrumentedTest {
 
     @Test fun stoppedHybridFindMoveAndColdRecovery() = verify(hybrid = true)
 
+    @Test fun interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts() {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(parent.toPath(), "share-choices").toFile().canonicalFile
+        try {
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(root, "state"),
+                enableDht = false, enableLsd = false)
+            val file = File(root, "video.bin").apply { writeBytes(ByteArray(65_536) { 42 }) }
+            val metadata = TorrentBuilder().path(file).pieceSize(16_384).generate().entry().bencode()
+            val id = TorrentMetainfoReader.inspectV2(metadata).identity
+            val key = requireNotNull(id.v1)
+            assertNotNull(id.v2)
+            val place = File(root, "payload").apply { check(mkdir()) }
+            val record = File(root, "state-share-mode/$key.share")
+            val saved = LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val row = (engine.addStoppedChecked(metadata, place, id) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilePriority(key, engine.files(key)!!.single(), 1))
+                assertEquals(LocalShareModeOutcome.ENTERED, engine.enterShareMode(requireNotNull(engine.exactStatus(id))))
+                assertEquals(LocalShareModeStatus(true, true, true), engine.shareMode(key))
+                @Suppress("UNCHECKED_CAST")
+                val handles = LocalTorrentEngine::class.java.getDeclaredField("handles").apply { isAccessible = true }
+                    .get(engine) as Map<String, org.libtorrent4j.TorrentHandle>
+                handles.getValue(row.infoHash).unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+                assertTrue(engine.saveResumeDataFor(key))
+                record.readBytes()
+            }
+            val original = File(root, "original")
+            assertTrue(record.renameTo(original))
+            Files.createSymbolicLink(record.toPath(), original.toPath())
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val held = requireNotNull(engine.exactStatus(id))
+                assertTrue(held.stopped)
+                assertEquals(LocalShareModeStatus(false, false, true), engine.shareMode(key))
+                assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(held).outcome)
+                assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(held))
+                assertArrayEquals(saved, original.readBytes())
+                assertTrue(Files.isSymbolicLink(record.toPath()))
+                assertTrue(record.delete())
+                assertTrue(original.renameTo(record))
+                assertEquals(LocalShareModeOutcome.EXITED, engine.exitShareMode(held))
+                assertFalse(record.exists())
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertTrue(requireNotNull(engine.exactStatus(id)).stopped)
+                assertEquals(LocalShareModeStatus(false, false, true), engine.shareMode(key))
+                assertEquals(1, engine.files(key)!!.single().priority)
+            }
+            assertFalse(File(place, "video.bin").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun verify(hybrid: Boolean) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "folder-owner").toFile().canonicalFile

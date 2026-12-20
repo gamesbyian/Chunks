@@ -308,6 +308,7 @@ internal object FeedAutoIntake {
         private val filters: () -> List<String>,
         private val fetch: (FeedSubscription, DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch,
         private val clock: () -> Long = System::currentTimeMillis,
+        private val sourceGuard: (FeedSubscription) -> (() -> Boolean) = { { true } },
         /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
         private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = { link, proceed ->
             fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
@@ -343,12 +344,15 @@ internal object FeedAutoIntake {
                     store.advance(rule, rule.copy(nextDueMillis = now + INTERVAL_MS, failures = rule.failures + 1))
                     continue
                 }
-                when (val result = fetch(sub, ticket, ::active)) {
+                val guard = sourceGuard(sub)
+                fun authorized() = guard() && active()
+                if (!authorized()) continue
+                when (val result = fetch(sub, ticket, ::authorized)) {
                     FeedFetch.Stopped -> return sent
                     is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1,
                         nextDueMillis = now + DiscoveryWatchPolicy.backoff(INTERVAL_MS, rule.failures + 1)))
                     // The per-check limit covers every feed bound to this client.
-                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, MAX_PER_CHECK - sent, ::active)
+                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, MAX_PER_CHECK - sent, ::authorized)
                 }
             }
             return sent
@@ -356,6 +360,10 @@ internal object FeedAutoIntake {
 
         private suspend fun admit(rule: Rule, sub: FeedSubscription, filterText: String, result: FeedFetch.Fetched,
                                   ops: ClientOperations, budget: Int, active: () -> Boolean): Int {
+            // Reopen the exact selections at effect boundaries, not for every network buffer.
+            fun selected() = active() && sources().singleOrNull { it.id == sub.id } == sub &&
+                filterText in filters() && active()
+            if (!selected()) return 0
             val entries = result.parse.entries
             val digests = entries.map { DiscoveryWatchPolicy.digest(it.magnetIdentity ?: it.key) }
             val baseline = rule.baseline
@@ -385,7 +393,7 @@ internal object FeedAutoIntake {
                 val source = if (entry.magnet != null) ClientAddSource.Magnet(exact.second) else {
                     // Only the .torrent file is downloaded, from the link's own HTTPS site. A file that is not exactly
                     // this v1 torrent is never added; a network failure leaves the item for the next check.
-                    if (downloads >= MAX_PER_CHECK) { deferred += digest; continue }
+                    if (downloads >= MAX_PER_CHECK || !selected()) { deferred += digest; continue }
                     downloads++
                     val fetched = fetchLink(exact.second, active)
                     if (!active()) { deferred += digest; continue }
@@ -400,7 +408,7 @@ internal object FeedAutoIntake {
                 }
                 val start = rule.start && gate.autoStartAllowed
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
-                if (!store.begin(record)) {
+                if (!selected() || !store.begin(record)) {
                     deferred += digest
                     continue
                 }
@@ -409,7 +417,7 @@ internal object FeedAutoIntake {
                 var attempted = false
                 val outcome = try {
                     ops.add(ClientAddRequest(source, null, startNow = start)) {
-                        if (!active()) STOPPED else { attempted = true; null }
+                        if (!selected()) STOPPED else { attempted = true; null }
                     }
                 } catch (cancel: CancellationException) {
                     if (attempted) store.settle(key, State.UNCERTAIN, clock()) else store.withdraw(record)
@@ -473,6 +481,11 @@ internal object FeedAutoIntake {
         val signIns = io.github.gamesbyian.chunks.DownloadSignInStore(context)
         return Runner(Store(context), gate, { sources.list() }, { DiscoverySavedFilterStore(context).list() },
             { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) },
+            sourceGuard = { sub ->
+                val ticket = sources.ticket(sub)
+                val valid: () -> Boolean = { ticket?.current == true }
+                valid
+            },
             fetchLink = { link, proceed -> fetchTorrentLink(link, proceed, signIns) })
     }
 }

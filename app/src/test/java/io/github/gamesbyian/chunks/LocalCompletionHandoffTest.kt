@@ -133,6 +133,15 @@ class LocalCompletionHandoffTest {
         val uncertain = confirmed.copy(outcome = Outcome.WEBHOOK_UNCERTAIN)
         assertTrue(CompletionHistoryFilter.UNCERTAIN.accepts(uncertain))
         assertEquals(sentId, CompletionWebhook.receiptId(uncertain))
+        val unresolved = setOf(Outcome.HANDOFF_SUBMITTED, Outcome.HANDOFF_UNCERTAIN,
+            Outcome.COLLECTION_UNCONFIRMED, Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_UNCERTAIN)
+        for (result in Outcome.entries.filterNot { it == Outcome.WATCHING }) {
+            val saved = confirmed.copy(outcome = result)
+            assertEquals(result in unresolved, CompletionHistoryFilter.UNCERTAIN.accepts(saved))
+            assertEquals(result.name.startsWith("COLLECTION_"), CompletionHistoryFilter.COLLECTIONS.accepts(saved))
+            assertEquals(result.name.startsWith("FAILURE_") || result == Outcome.FINISHED_WITHOUT_FAILURE,
+                CompletionHistoryFilter.ERRORS.accepts(saved))
+        }
         val altered = posted.replace("selected_files_verified_complete", "different_event")
         val wrongTime = CompletionWebhook.preview(uncertain.copy(recordedAt = uncertain.recordedAt + 1))
         val unknown = posted.replace(sentId, "b".repeat(64))

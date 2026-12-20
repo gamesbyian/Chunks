@@ -44,7 +44,7 @@ class NativeSeedingLimitEditTest {
             writes += field to target
             value = value.copy(ratio = when (target) {
                 SeedingLimitTarget.Off -> NativeSeedingLimits.Ratio(false, BigDecimal("-1"))
-                is SeedingLimitTarget.Ratio -> NativeSeedingLimits.Ratio(true, target.value)
+                is SeedingLimitTarget.Ratio -> NativeSeedingLimits.Ratio(!target.keepOff, target.value)
                 else -> error("unused")
             })
         }
@@ -96,6 +96,32 @@ class NativeSeedingLimitEditTest {
         rule.onNodeWithText("Apply change").performScrollTo().performClick()
         rule.waitUntil(10_000) { daemon.writes.isNotEmpty() }
         assertEquals(listOf(SeedingLimitField.RATIO to SeedingLimitTarget.Ratio(BigDecimal("1.75"))), daemon.writes)
+    }
+
+    @Test fun storedRatioNeverEnablesTheLimit() {
+        val daemon = Daemon(NativeSeedingLimits(NativeSeedingLimits.Ratio(false, BigDecimal("2")),
+            null, null, SeedLimitAction.STOP, storesDisabledLimits = true))
+        val editor = ClientSeedingLimitEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeSeedingLimitSettings("Studio", "Deluge", editor) { daemon.nativeSeedingLimits() }
+                }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Transfer seeding limits")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Transfer seeding limits").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(PortableNativeSettings.Client.DELUGE_SEEDING,
+                mapOf("ratio-hundredths" to -1L, "stored-ratio-hundredths" to 175L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Stored ratio: 1.75").performScrollTo().performClick()
+        rule.onNodeWithText("The limit will stay off.", substring = true).assertExists()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        rule.waitUntil(10_000) { daemon.writes.isNotEmpty() }
+        assertEquals(listOf(SeedingLimitField.RATIO to SeedingLimitTarget.Ratio(BigDecimal("1.75"), true)), daemon.writes)
+        assertEquals(false, daemon.value.ratio?.enabled)
     }
 
     @Test fun aReviewedRatioIsSentOnceWhenTheClientStopsAtLimits() {

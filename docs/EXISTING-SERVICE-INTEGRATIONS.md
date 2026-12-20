@@ -38,6 +38,8 @@ For a folder, choose one eligible direct file up to 8 MiB. Chunks checks the sel
 
 If submission is uncertain, return to the same file, account and folder and choose **Check a prior delivery**. This checks for the saved copy without uploading again. For a previously verified delivery, choose **Show previously verified copies**. Recheck one file or up to five shown on the current page. The byte total shown is the download budget. A changed version or a missing response requires investigation. Rechecking cannot replace or delete anything.
 
+In the WebDAV file chooser, **Find saved receipts for these files** reads the local journal for the displayed page. **Compare these files with WebDAV** checks Local bytes against the torrent before reading the exact saved copy. A match means another copy is unnecessary. A missing receipt does not prove a file is absent. Select one member separately to create a new copy, check a pending delivery or choose among earlier copies. Folder comparison never uploads, replaces or deletes files.
+
 ## Storage copy and optional synchronization UX
 
 **Entry:** `Places → selected folder → More → Copy / Sync`, with **Copy once** first (opens [CROSS-SEED-AND-PAYLOAD-COPY](CROSS-SEED-AND-PAYLOAD-COPY.md)) and a secondary **Set up synchronization…** option. Also `Settings → Connections → Storage adapters` to manage credentials and authorized roots. No permanent global Sync tab, no server-management tile on Transfers and no default scan of remote homes.
