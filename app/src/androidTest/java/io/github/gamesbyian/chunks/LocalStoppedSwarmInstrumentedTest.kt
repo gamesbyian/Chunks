@@ -344,10 +344,19 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer() =
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true, fullSource = true)
 
+    @Test fun shortV2SourceStopsBeforeColdHybridRecovery() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true,
+            active = true, startPartial = true, shortDonor = true)
+
+    @Test fun shortHybridTargetRequiresFullReplacementProof() =
+        reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
+            fullSource = true, noTargetPieces = true, shortTarget = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
-                            startPartial: Boolean = false) {
+                            startPartial: Boolean = false, shortDonor: Boolean = false,
+                            shortTarget: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -370,11 +379,12 @@ class LocalStoppedSwarmInstrumentedTest {
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
             assertTrue(original.delete())
             val first = donor.copyOf().apply { if (!fullSource) fill(0, 32_768, size) }
+                .let { if (shortDonor) it.copyOf(32_845) else it }
             val last = bytes.copyOf().apply {
                 fill(0, 0, 32_768)
                 if (partial) fill(7, 32_768, 65_536)
                 if (noTargetPieces) fill(17)
-            }
+            }.let { if (shortTarget) it.copyOf(17_321) else it }
             val expectedBytes = bytes.copyOf().apply { if (partial) fill(0, 32_768, 65_536) }
             val sourcePieces = List(donor.size / 16_384) { fullSource || it < 2 }
             val a = File(root, "a/data.bin").apply { check(parentFile!!.mkdir()); writeBytes(first) }
@@ -488,8 +498,18 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
                 var inspected = 0L
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
-                assertEquals(2L * (donor.size + bytes.size), inspected)
-                val review = requireNotNull(sampled)
+                assertEquals(2L * (first.size + last.size), inspected)
+                var review = requireNotNull(sampled)
+                if (shortDonor || shortTarget) {
+                    val short = if (shortDonor) a else b
+                    val length = short.length()
+                    short.appendBytes(byteArrayOf(1))
+                    assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
+                    assertFalse(folder.exists())
+                    assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
+                    java.io.RandomAccessFile(short, "rw").use { it.setLength(length) }
+                    review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) {})
+                }
                 if (reordered) {
                     assertEquals(if (noTargetPieces) mapOf(0 to 32_768, 1 to 0) else mapOf(0 to 32_768),
                         review.evidence.shiftedOffsets)

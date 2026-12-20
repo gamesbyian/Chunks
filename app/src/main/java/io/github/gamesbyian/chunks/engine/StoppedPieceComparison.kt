@@ -38,7 +38,7 @@ internal class StoppedPieceComparison private constructor(
     /** Only combine native-verified ranges at their original file offsets. Never credit a gap. */
     fun contributeToLayer(bytes: ByteArray, have: List<Boolean>, output: ByteArray,
                           covered: java.util.BitSet, cancelled: () -> Boolean): Boolean {
-        if (output.size != size || !verifiedMap(bytes, have, cancelled)) return false
+        if (output.size != size || !verifiedOriginalMap(bytes, have, cancelled)) return false
         for (i in have.indices) {
             if (!have[i]) continue
             if (cancelled()) return false
@@ -180,7 +180,7 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (size > LIMIT || targetBytes.size != size) return null
+        if (size > LIMIT || targetBytes.size !in 1..size) return null
         return scan(source, sourceBytes, sourceHave, targetBytes, targetHave, cancelled)
     }
 
@@ -196,7 +196,7 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray?, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (source.size > LIMIT || source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
+        if (source.size > LIMIT || source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size !in 1..source.size ||
             sourceHave.size != source.count || targetHave.size != count ||
             sourceHave.none { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
@@ -205,11 +205,11 @@ internal class StoppedPieceComparison private constructor(
         }
         // One bounded pass over disjoint destination-width windows in the reviewed member.
         // Index only complete windows covered by independently confirmed native source pieces.
-        fun covered(from: Int, to: Int) = to <= source.size &&
+        fun covered(from: Int, to: Int) = to <= sourceBytes.size &&
             (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
         val locations = mutableMapOf<String, Int>()
         val shifted = mutableMapOf<Int, Int>()
-        for (window in 0 until source.size / width) {
+        for (window in 0 until sourceBytes.size / width) {
             if (cancelled()) return null
             val offset = window * width
             if (!covered(offset, offset + width)) continue
@@ -249,7 +249,7 @@ internal class StoppedPieceComparison private constructor(
      * silently produce a different valid piece map than the one the user approved. */
     fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
                     cancelled: () -> Boolean): ByteArray? {
-        if (size > LIMIT || source.size !in 1..LIMIT || target.size != size || have.size != count ||
+        if (size > LIMIT || source.size !in 1..LIMIT || target.size !in 1..size || have.size != count ||
             !evidence.recoverable ||
             evidence.present + evidence.missing != size) return null
         val copy = ByteArray(size)
@@ -259,6 +259,7 @@ internal class StoppedPieceComparison private constructor(
         for (piece in have.indices) {
             if (cancelled()) return null
             if (have[piece]) {
+                if (end(piece) > target.size) return null
                 target.copyInto(copy, start(piece), start(piece), end(piece))
                 retained += end(piece) - start(piece)
             }
@@ -294,8 +295,12 @@ internal class StoppedPieceComparison private constructor(
         return original.takeIf { verifiedMap(it, recorded, cancelled) }
     }
 
-    fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
-        if (size > LIMIT || bytes.size != size || expected.size != count) return false
+    fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
+        bytes.size == size && verifiedOriginalMap(bytes, expected, cancelled)
+
+    /** An original may end mid-piece. Only fully readable pieces can match. */
+    fun verifiedOriginalMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
+        if (size > LIMIT || bytes.size !in 1..size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
         return expected.indices.all { !cancelled() && matches(bytes, it, digest) == expected[it] }
     }
