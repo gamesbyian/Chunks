@@ -111,7 +111,7 @@ const [browser, receiver] = mixed === 'chromium' ? [secondary, primary] : [prima
 console.log('Seed and receiver', browser.version(), receiver.version())
 async function exercise() {
   const page = async (role, bytes, image, expected, second) => {
-    const p = await (role === 'receive' ? receiver : browser).newPage({ ignoreHTTPSErrors: true })
+    const p = await (['receive','resume'].includes(role) ? receiver : browser).newPage({ ignoreHTTPSErrors: true })
     p.on('pageerror', (err) => console.log(err.message))
     await p.addInitScript(() => {
       window.ice = []
@@ -565,6 +565,53 @@ async function exercise() {
   await receive.waitForFunction(() => window.connections.every(pc => pc.signalingState === 'closed'))
   assert.equal(await receive.inputValue('#expected'), '')
   console.log('BLOCK wrong file SHA-256 after real peer receipt')
+  await seed.click('#stop')
+  const completeResume = await page('resume', data)
+  assert.match(await completeResume.textContent('#status'), /All pieces match/)
+  assert.deepEqual(await completeResume.evaluate(() => window.ice), [])
+  await completeResume.close()
+  const empty = await page('resume', damaged.subarray(0, 32767))
+  assert.match(await empty.textContent('#status'), /No complete pieces match/)
+  assert.deepEqual(await empty.evaluate(() => window.ice), [])
+  await empty.close()
+  const resumed = await page('resume', damaged, null, sums)
+  assert.match(await resumed.textContent('#details'), /114689 verified bytes. Request 16384 missing bytes/)
+  assert.deepEqual(await resumed.evaluate(() => window.ice), [])
+  const sender = await page('seed', data)
+  // Observe the sender's BitTorrent frames independently of the receiving page's progress.
+  await sender.evaluate(() => {
+    window.sent = []
+    const send = RTCDataChannel.prototype.send
+    RTCDataChannel.prototype.send = function (data) {
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data)
+      window.sent.push(...bytes)
+      return send.call(this, data)
+    }
+  })
+  await sender.click('#start')
+  await sender.waitForTimeout(1200)
+  await resumed.click('#start')
+  await resumed.waitForSelector('#save', { timeout: 25000 })
+  assert.match(await resumed.textContent('#status'), /Reused 114689 local bytes. Expected SHA-256 matched/)
+  const [resumedFile] = await Promise.all([resumed.waitForEvent('download'), resumed.click('#save')])
+  assert.deepEqual(fs.readFileSync(await resumedFile.path()), data)
+  const wire = Buffer.from(await sender.evaluate(() => window.sent))
+  assert.equal(wire.subarray(1, 20).toString(), 'BitTorrent protocol')
+  const blocks = []
+  for (let pos = 68; pos < wire.length;) {
+    const length = wire.readUInt32BE(pos)
+    assert(pos + 4 + length <= wire.length)
+    if (length && wire[pos + 4] === 7) {
+      blocks.push([wire.readUInt32BE(pos + 5), wire.readUInt32BE(pos + 9), length - 9])
+      assert.deepEqual(wire.subarray(pos + 13, pos + 4 + length), prefix)
+    }
+    pos += 4 + length
+  }
+  assert.deepEqual(blocks, [[0, 0, 16384]])
+  console.log('MATCH resumed receipt, exact piece frames', blocks)
+  await resumed.click('#stop')
+  await sender.click('#stop')
 }
 try {
   await exercise()

@@ -94,6 +94,32 @@ export class MissingPieces extends Error {
   }
 }
 
+// Only whole pieces at their original offsets may enter the peer's store.
+async function matchingPiece(plan, file, start, end, active) {
+  requireValid(active())
+  if (file.size < end) return null
+  const piece = new Uint8Array(await file.slice(start, end).arrayBuffer())
+  requireValid(piece.length === end - start && active())
+  const digest = await sha1(piece)
+  requireValid(active())
+  const offset = 20 * (start / plan.chunk)
+  return digest.every((b, j) => b === plan.pieces[offset + j]) ? piece : null
+}
+
+export async function resumePieces(plan, file, active) {
+  requireValid(file?.size > 0 && file.size <= plan.length)
+  const pieces = new Map()
+  let reused = 0
+  for (let start = 0; start < file.size; start += plan.chunk) {
+    const piece = await matchingPiece(plan, file, start, Math.min(plan.length, start + plan.chunk), active)
+    if (piece) {
+      pieces.set(start / plan.chunk, piece)
+      reused += piece.length
+    }
+  }
+  return { pieces, reused }
+}
+
 export async function recoverPieces(plan, files, active) {
   requireValid(files.length >= 2 && files.length <= 4)
   requireValid(files.every(file => file?.size > 0 && file.size <= plan.length))
@@ -101,16 +127,12 @@ export async function recoverPieces(plan, files, active) {
   const used = files.map(() => 0)
   let missing = 0
   let firstGap
-  for (let i = 0, offset = 0; i < data.length; i += plan.chunk, offset += 20) {
+  for (let i = 0; i < data.length; i += plan.chunk) {
     const end = Math.min(data.length, i + plan.chunk)
     let found = false
     for (const [index, file] of files.entries()) {
-      requireValid(active())
-      if (file.size < end) continue
-      const piece = new Uint8Array(await file.slice(i, end).arrayBuffer())
-      requireValid(piece.length === end - i && active())
-      const digest = await sha1(piece)
-      if (!digest.every((b, j) => b === plan.pieces[offset + j])) continue
+      const piece = await matchingPiece(plan, file, i, end, active)
+      if (!piece) continue
       data.set(piece, i)
       used[index]++
       found = true
