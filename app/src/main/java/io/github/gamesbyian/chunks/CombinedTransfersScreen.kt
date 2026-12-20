@@ -1376,7 +1376,7 @@ internal fun CombinedTransfersScreen(
                 )
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
-                    ProtocolSeedingExplanation(focusedKey.infoHash, profile.label) {
+                    ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
                         loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
                     }
                 }
@@ -1635,7 +1635,7 @@ internal fun CombinedTransfersScreen(
                     val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.environmentOf(boundRemote)
                     if (seedingEnvironment != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                         ProtocolSeedingExplanation(focusedKey.infoHash,
-                            labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent") {
+                            labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent", seedingEnvironment) {
                             loadSeedingFacts(context, seedingEnvironment, focusedKey.infoHash,
                                 io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote), limitsSupported = false)
                         }

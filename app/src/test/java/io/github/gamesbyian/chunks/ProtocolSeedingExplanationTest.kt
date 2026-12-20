@@ -63,17 +63,18 @@ class ProtocolSeedingExplanationTest {
             io.github.gamesbyian.chunks.rpc.NativeBandwidth.Limit(true, 51_200), null, 1024)
         val lines = protocolSeedingLines("rTorrent", ProtocolSeedingFacts(cappedPolicy, true, null, bandwidth, limitsSupported = false))
         assertTrue(lines.contains(false to "Stops at ratio 2.00 (Chunks)"))
-        assertTrue(lines.any { !it.first && it.second.contains("rTorrent caps 50.0 KiB/s for all transfers together") })
-        assertTrue(lines.any { it.second.startsWith("Note: rTorrent's client-wide cap") })
-        assertEquals(false to "rTorrent has no seeding limits of its own; only Chunks rules stop seeding here.", lines.last())
+        assertTrue(lines.any { !it.first && it.second.contains("rTorrent caps uploads at 50.0 KiB/s for all transfers together") })
+        assertTrue(lines.any { it.first && it.second.contains("cannot apply") })
+        assertEquals(false to "rTorrent does not report native seeding limits through this connection.", lines.last())
         assertTrue(lines.none { it.second.contains("could not be read") })
     }
 
     @Test fun nothingIsReadUntilAskedAndTheExplanationAppearsAfterOneRead() {
+        val account = androidx.compose.runtime.mutableStateOf("one")
         val reads = AtomicInteger()
         rule.setContent {
             ChunksTheme {
-                ProtocolSeedingExplanation("a".repeat(40), "qBittorrent") {
+                ProtocolSeedingExplanation("a".repeat(40), "qBittorrent", account.value) {
                     reads.incrementAndGet()
                     ProtocolSeedingFacts(managed, true, removesWithFiles, null)
                 }
@@ -87,5 +88,26 @@ class ProtocolSeedingExplanationTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(1, reads.get())
+        rule.onNodeWithText("Refresh seeding limits").performClick()
+        rule.waitUntil(10_000) { reads.get() == 2 }
+        rule.runOnIdle { account.value = "two" }
+        rule.onNodeWithText("Why these seeding limits?").assertExists()
+        rule.onNodeWithText("Refresh seeding limits").assertDoesNotExist()
+        assertEquals(2, reads.get())
+    }
+
+    @Test fun savedTargetsAreSeparateFromReportedCapsEvenWhenDisabledOrUnconfirmed() {
+        val target = io.github.gamesbyian.chunks.seeding.RateLimit(1024, io.github.gamesbyian.chunks.seeding.RateLimit.Unit.KIB)
+        val saved = managed.copy(policy = managed.policy!!.copy(uploadLimit = target), capPending = true,
+            stopAttemptedReason = "ratio")
+        val facts = ProtocolSeedingFacts(saved, true, null, null, observedCap = 0L)
+        val lines = protocolSeedingLines("Deluge", facts)
+        assertTrue(lines.any { it.second.contains("no per-transfer upload cap") })
+        assertTrue(lines.any { it.first && it.second.contains("differs") })
+        assertTrue(lines.any { it.first && it.second.contains("previous stop") })
+        assertTrue(lines.none { it.second.startsWith("At most") })
+        val off = protocolSeedingLines("Deluge", facts.copy(enforced = false, observedCap = 2048L))
+        assertTrue(off.any { it.second.contains("2048 B/s") })
+        assertTrue(off.none { it.second.contains("Stops at ratio") })
     }
 }
