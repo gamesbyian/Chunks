@@ -78,13 +78,38 @@ class WebTrafficTest {
             FeedSubscription.Kind.TORZNAB, "fixture-secret")
         val url = requireNotNull(sub.searchUrl("sample"))
         val feed = "127.0.0.1:1081\nfeed.example=93.184.216.35"
+        assertTrue(WebTraffic.DISCOVERY.save("", feed))
+        try {
+            deniedTunnel(WebTraffic.INDEXERS) {
+                val fetcher = DiscoveryFeedFetcher(gate)
+                assertTrue(fetcher.refresh(url) is FeedFetch.Refused)
+                assertTrue(fetcher.refresh(url, requireNotNull(gate.begin()), sub) is FeedFetch.Refused)
+            }
+        } finally { assertTrue(WebTraffic.DISCOVERY.save(feed, "")) }
+    }
+
+    @Test fun automaticIntakeAndMonitUseTheirOwnTunnelsEvenWhenLinksAreDirect() {
+        assertNull(WebTraffic.LINKS.lease().route())
+        deniedTunnel(WebTraffic.MONIT) {
+            assertThrows(java.io.IOException::class.java) {
+                MonitStatus().read("https://index.example", "fixture", "user", "private") { true }
+            }
+        }
+        deniedTunnel(WebTraffic.INTAKE) {
+            val refused = kotlinx.coroutines.runBlocking {
+                FeedAutoIntake.fetchTorrentLink("https://index.example/file.torrent", { true }, DownloadSignInSource.NONE)
+            }
+            assertTrue(refused is TorrentLinkResult.Refused)
+        }
+    }
+
+    private fun deniedTunnel(group: WebTraffic, request: () -> Unit) {
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
         java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { proxy ->
             proxy.soTimeout = 5000
             val indexer = "127.0.0.1:${proxy.localPort}\nindex.example=93.184.216.34"
-            assertTrue(WebTraffic.DISCOVERY.save("", feed))
-            assertTrue(WebTraffic.INDEXERS.save("", indexer))
+            assertTrue(group.save("", indexer))
             try {
-                val fetcher = DiscoveryFeedFetcher(gate)
                 val witness = java.util.concurrent.FutureTask {
                     proxy.accept().use { socket ->
                         socket.soTimeout = 5000
@@ -95,13 +120,11 @@ class WebTrafficTest {
                     }
                 }
                 Thread(witness).start()
-                assertTrue(fetcher.refresh(url) is FeedFetch.Refused)
-                assertTrue(fetcher.refresh(url, requireNotNull(gate.begin()), sub) is FeedFetch.Refused)
+                request()
                 assertEquals(listOf("CONNECT 93.184.216.34:443 HTTP/1.1", "Host: 93.184.216.34:443"),
                     witness.get(6, java.util.concurrent.TimeUnit.SECONDS))
             } finally {
-                assertTrue(WebTraffic.INDEXERS.save(indexer, ""))
-                assertTrue(WebTraffic.DISCOVERY.save(feed, ""))
+                assertTrue(group.save(indexer, ""))
             }
         }
     }

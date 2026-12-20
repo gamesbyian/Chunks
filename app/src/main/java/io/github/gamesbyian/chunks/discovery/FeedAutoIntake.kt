@@ -45,7 +45,7 @@ internal object FeedAutoIntake {
             refusal == signInUnreadable(host)
     }
 
-    private suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean,
+    internal suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean,
                                          signIns: io.github.gamesbyian.chunks.DownloadSignInSource): io.github.gamesbyian.chunks.TorrentLinkResult =
         when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
             // Interrupted on cancellation; consent is rechecked before every request, redirects included.
