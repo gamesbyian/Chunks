@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import io.github.gamesbyian.chunks.rpc.QueueField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -299,12 +301,22 @@ internal fun PortableNativeSettingsControls(
         lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(ticket)
     if (!authorized() || values.isEmpty()) return
 
-    val grouped = groupedSettings(client, owner, values) { authorized() }
     var open by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
     var input by remember(owner, policy, lifecycle, ticket) { mutableStateOf("") }
     val local = rememberSettingsComparison(owner, client.wire)
     var saved by (comparison ?: local)
     var invalid by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    val comparisonAnchor = remember { BringIntoViewRequester() }
+    var revealComparison by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    val grouped = groupedSettings(client, owner, values, { authorized() }) { report ->
+        if (authorized()) {
+            saved = report
+            input = ""
+            invalid = false
+            open = true
+            revealComparison = true
+        }
+    }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     OutlinedButton(onClick = {
         if (authorized()) {
@@ -354,7 +366,13 @@ internal fun PortableNativeSettingsControls(
         if (invalid) Text("This is not a supported ${client.title} settings snapshot.",
             Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         saved?.let { report ->
-            Text("Review each difference separately. Comparing settings makes no changes.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text("Review each difference separately. Comparing settings makes no changes.",
+                Modifier.bringIntoViewRequester(comparisonAnchor).semantics { liveRegion = LiveRegionMode.Polite })
+            if (revealComparison) LaunchedEffect(report) {
+                try {
+                    if (authorized() && saved === report) comparisonAnchor.bringIntoView()
+                } finally { revealComparison = false }
+            }
             PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
             if ("alternate-active" in report && report["alternate-active"] != values["alternate-active"]) {
                 Text("To restore the speed mode, first match the saved download and upload limits for that mode.")
