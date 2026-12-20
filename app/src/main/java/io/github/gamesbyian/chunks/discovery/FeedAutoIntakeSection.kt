@@ -82,7 +82,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic intake", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Add new matching feed items to a saved client without opening Add. Checks run about hourly, only while " +
+        Text("Add new matching feed items to a saved client without opening Add. Checks run at the chosen interval or later, only while " +
             "Chunks is open and that client is connected, or in background checks you allow for that client. The first check records the feed without adding anything. " +
             "Only items with one exact v1 magnet, or, where a rule allows it, an HTTPS .torrent link whose file matches the " +
             "feed's v1 hash, are added, each once. During later checks Chunks can read up to three pending states per client for 24 hours. It never resends the request.", style = MaterialTheme.typography.bodySmall)
@@ -110,7 +110,11 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                         (if (rule.links || rule.localFiles) " · links" else "") + " · first check pending"
                     else -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + (if (rule.links || rule.localFiles) " · links" else "")
                 }, style = MaterialTheme.typography.bodySmall)
-                if (rule?.localDownloads == true && rule.localBackground) Text("Also while minimized during Local transfers")
+                if (rule != null && (!rule.localDownloads || current.showLocal)) {
+                    val due = if (rule.nextDueMillis > 0) DateFormat.getDateTimeInstance().format(Date(rule.nextDueMillis)) else null
+                    Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
+                }
+                if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text("Also while minimized during Local transfers")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text(if (rule == null) "Set up…" else "Change…") }
@@ -180,6 +184,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }
+    var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }
     var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
     AlertDialog(onDismissRequest = onDismiss,
@@ -220,7 +225,8 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
                         "The file is added only if it is a v1 torrent with the hash the feed states.")
                 }
-                Text("Saving starts again from the feed as it is now.")
+                IntakeInterval(hours) { hours = it }
+                Text("Saving starts again from the feed as it is now. The first check records existing items. Later checks may be delayed by connection, permission or retry limits.")
             }
         },
         confirmButton = {
@@ -230,7 +236,8 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 if (chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
-                    localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local"))
+                    localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
+                    intervalHours = hours))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
@@ -323,4 +330,19 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
     if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {
         if ((page + 1) * 10 < selected.size) page++
     }, modifier = button) { Text("More records") }
+}
+
+private fun intervalLabel(hours: Int) = if (hours == 1) "Every hour" else "Every $hours hours"
+
+@Composable
+private fun IntakeInterval(hours: Int, choose: (Int) -> Unit) {
+    Text("Minimum time between feed checks")
+    FeedAutoIntake.intervals.forEach { value ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(hours == value, role = Role.RadioButton) {
+            choose(value)
+        }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(hours == value, onClick = null)
+            Text(intervalLabel(value))
+        }
+    }
 }
