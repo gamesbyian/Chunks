@@ -265,6 +265,7 @@ discard the override. Read the current values again after reconnecting.
 | `seed-time` | Paused torrent, 0–525,600 minutes when present | Zero disables seeding after completion. An absent option cannot be restored. |
 | `bt-stop-timeout` | Paused torrent, 0–604,800 seconds | Stop after download inactivity. Zero disables this timeout. |
 | `bt-tracker-connect-timeout`, `bt-tracker-timeout` | Paused torrent, 1–600 seconds each | Tracker connection and response timeouts |
+| `bt-remove-unselected-file` | Paused torrent, turn off only | Preserve skipped files at completion. Excluded from import and export. |
 
 The typed `Aria2TransferLimit` definitions use `getOption` and the two
 aggregate fields from `getGlobalOption`. The existing Details receipt owner

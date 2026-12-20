@@ -23,17 +23,28 @@ readers may reject these source kinds.
 
 ## qBittorrent client snapshot
 
-In a qBittorrent profile's **Client settings**, **Prepare qBittorrent
+In a qBittorrent profile's **Client settings**, **Prepare qBittorrent v1
 snapshot** reads all of the client's transfers again. It records each name and
 v1 hash under schema 1 source `qbittorrent`. qBittorrent lists a v2-capable
 job under its truncated v2 digest. Hybrid and pure v2 jobs are left out rather
 than flattened to v1-only records. A client with more than 512 transfers is
 refused with that limit. Folder hints, aliases, magnets and payloads are
-never recorded. Use **Choose transfers for snapshot** to select a subset by
+never recorded. Use **Choose v1 transfers for snapshot** to select a subset by
 name and full hash. Changing the selection resets consent to include originals.
 The next read must still match each selected hash and name.
 
-**Include original .torrent definitions** is a separate choice. It reads each
+For pure v2 and hybrid jobs, use **Choose v2 and hybrid transfers** to
+select by name or full hash, or stay in whole-client mode. Enable originals
+after selecting. A changed name or identity blocks the selected export. **Prepare v2 and hybrid snapshot** creates a separate
+schema 4 file or schema 6 with optional file choices. All payload paths,
+sizes and order must match and every choice must be Skip, Normal or High.
+One unsupported priority omits the whole choice list for that transfer.
+Review the names and full hashes before sharing. Only exact
+originals verified against fresh registrations are included. The truncated
+locator is used to request bytes only. In snapshot inspection, open one
+definition in Add and review its destination and start choice separately.
+
+**Include original .torrent definitions** is a separate choice for v1. It reads each
 definition through qBittorrent's export endpoint. A definition is kept only if
 its v1 hash and name match the inventory row. qBittorrent re-encodes keys
 outside the info dictionary, so file bytes can differ while the hash stays

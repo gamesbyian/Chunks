@@ -134,6 +134,9 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings() =
         memberDonor(false, complete = true, live = true)
 
+    @Test fun runningHybridMemberRequiresTwoSeparateStops() = memberDonor(true, live = true)
+    @Test fun runningAlignedV1MemberRequiresTwoSeparateStops() = memberDonor(false, v1 = true, live = true)
+
     @Test fun alignedV1MemberDonatesOnlyItsOwnPieces() = memberDonor(false, v1 = true)
     @Test fun sharedV1BoundaryDisqualifiesBothMembers() = memberDonor(false, v1 = true, shared = true)
 
@@ -168,7 +171,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }
                 .generate().entry().bencode()
             val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(donor).identity
-            val receiver = TorrentBuilder().path(target).pieceSize(32_768)
+            val receiver = TorrentBuilder().path(target).pieceSize(if (live && !complete) 16_384 else 32_768)
                 .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
             val first = bytes.copyOf().apply { if (!complete) fill(0, 32_768, size) }
             val last = bytes.copyOf().apply { fill(0, 0, 32_768) }
@@ -200,7 +203,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     val locator = b.key.identity.legacyLocator()
                     assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(key).outcome)
                     val deadline = System.nanoTime() + 30_000_000_000L
-                    while (engine.status(key)?.state != LocalTransferState.SEEDING) {
+                    while (engine.status(key)?.state != (if (complete) LocalTransferState.SEEDING else LocalTransferState.DOWNLOADING)) {
                         check(System.nanoTime() < deadline)
                         Thread.sleep(40)
                     }
@@ -210,11 +213,24 @@ class LocalStoppedSwarmInstrumentedTest {
                         b.key.environment, requireNotNull(started.status))
                     assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running) { true })
                         .none { it.source.key == a.key })
+                    if (!complete) {
+                        val offer = requireNotNull(LocalSwarmSourceStop.review(engine, running, a.key.storedIdentity()) { true })
+                        assertEquals(listOf("set/b.bin"), offer.memberPaths)
+                        assertEquals(32_768, offer.possible)
+                        assertTrue(fence.beginMutation())
+                        assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(
+                            engine, running, offer.copy(memberPaths = listOf("set/a.bin"))) { true })
+                        assertFalse(requireNotNull(engine.status(key)).stopped)
+                        assertEquals(LocalSwarmSourceStop.Result.SAVED, LocalSwarmSourceStop.stop(engine, running, offer) { true })
+                        assertFalse(requireNotNull(engine.status(locator)).stopped)
+                        assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, running, offer) { true })
+                        readBackPair(engine, a, b)
+                    }
                     val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
                         sourceHash = a.key.storedIdentity(), includeUnmatched = true) { true })
                         .single { it.source.member?.path == "set/b.bin" }
                     val member = hint.source
-                    assertTrue(member.seeding)
+                    assertEquals(complete, member.seeding)
                     assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, member, hint) { true })
                     val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
                         verify = listOf(member)) { true }).single()
@@ -258,7 +274,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertTrue(fence.beginMutation())
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
                 assertEquals(result.message, 32_768L, result.recovered)
-                if (live) {
+                if (live && complete) {
                     val hash = a.key.identity.legacyLocator()
                     val running = requireNotNull(engine.status(hash))
                     assertTrue(selected.matches(running))

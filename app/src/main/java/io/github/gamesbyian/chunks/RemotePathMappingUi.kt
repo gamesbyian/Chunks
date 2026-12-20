@@ -470,6 +470,7 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
     val paths = remember(files) { files.map { it.path } }
+    if (copyOwner != null && query.isEmpty()) MappedChecksumTools(files, copyOwner)
     if (files.size > 1) ClearableTransferSearchField(query, { query = it.take(256) },
         "Search mapped files", semanticTag = "$REMOTE_PATHS_TAG.search")
     val matches = rememberMatchingFileIndices(paths, query)
@@ -509,5 +510,29 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
     }
     if (end < matches.size) OutlinedButton(modifier = button, onClick = { start = end }) {
         Text("More mapped files")
+    }
+}
+
+@Composable
+private fun MappedChecksumTools(files: List<MappingCheck.Found>, owner: DetailCopyOwner) {
+    val manifest = remember(files) { MappedChecksums.export(files) } ?: return
+    val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+    key(owner.generation, foreground, manifest) {
+        var expanded by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { if (owner.current()) expanded = !expanded },
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (expanded) "Hide checksums" else "Compare or copy checksums for all ${files.size} mapped files")
+        }
+        if (expanded) {
+            Text("Uses the last full check across all pages. Run another full check if the files may have changed.")
+            CopyDetailValue(owner, "Copy SHA256SUMS for all ${files.size} mapped files", manifest)
+            var input by remember { mutableStateOf("") }
+            OutlinedTextField(input, { input = it.take(MappedChecksums.LIMIT + 1) },
+                maxLines = 6, label = { Text("Paste SHA256SUMS with exact relative paths") })
+            val report = remember(input) { MappedChecksums.compare(files, input) }
+            report.forEachIndexed { index, line ->
+                Text(line, modifier = if (index == 0) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
+            }
+        }
     }
 }

@@ -206,7 +206,9 @@ fi
 if [[ "$scope" == cross-seed-copy ]]; then
     cases=('LocalDetailsOperationsInstrumentedTest#independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback'
            'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd'
-           'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures')
+           'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures'
+           'LocalDetailsOperationsInstrumentedTest#mappedPureV2MemberCopiesOnlyItsConfirmedBacking'
+           'LocalDetailsOperationsInstrumentedTest#mappedHybridMemberCopiesOnlyItsConfirmedBacking')
 fi
 if [[ "$scope" == sftp-delivery ]]; then
     cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'

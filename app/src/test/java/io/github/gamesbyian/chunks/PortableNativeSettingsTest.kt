@@ -8,6 +8,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PortableNativeSettingsTest {
+    @Test fun groupedReportsRejectMixedClientsDuplicateSectionsAndNonSettings() {
+        for (kind in listOf("rTorrent", "Transmission", "qBittorrent", "Deluge")) {
+            val fields = mapOf(requireNotNull(PortableBandwidthSettings.client(kind)) to mapOf("download-policy" to 4096L),
+                requireNotNull(PortableNetworkSettings.client(kind)) to mapOf("peers_per_torrent" to 40L))
+            val text = NativeSettingsGroup.encode(kind, fields)
+            assertEquals(fields, NativeSettingsGroup.decode(kind, text.replace("\n", "\r\n")))
+            assertNull(NativeSettingsGroup.decode(if (kind == "Deluge") "qBittorrent" else "Deluge", text))
+            assertNull(NativeSettingsGroup.decode(kind, text + "\n\n" + text.substringAfter("\n")))
+            assertNull(NativeSettingsGroup.decode(kind, text.replace("4096", "04096")))
+            assertNull(NativeSettingsGroup.decode(kind, text + "\npassword=1"))
+            assertNull(NativeSettingsGroup.decode(kind, text + " ".repeat(4096)))
+            assertTrue(NativeSettingsGroup.sections(kind).none { it.wire.endsWith("-transfer") })
+        }
+    }
+
     private val aria = PortableNativeSettings.Client.ARIA2
     private val bigly = PortableNativeSettings.Client.BIGLYBT
 

@@ -92,6 +92,17 @@ class FeedAutoIntakeTest {
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
 
+    @Test fun receiptSearchSeparatesPendingStateFromAnUnconfirmedSubmissionWithoutSearchingInternalIds() {
+        val records = State.entries.map { FeedAutoIntake.Record(it.wire, "feed-private", "profile-private",
+            "abcdef" + "1".repeat(34), it, 100L, false) }
+        fun find(outcome: IntakeOutcome, query: String) = intakeMatches(records, outcome, query,
+            { "Open Releases" }, { "Home client" }).map { it.state }
+        assertEquals(listOf(State.SUBMITTING, State.UNCERTAIN), find(IntakeOutcome.OPEN, "ABCDEF"))
+        assertEquals(listOf(State.PENDING), find(IntakeOutcome.PENDING, " home "))
+        assertEquals(listOf(State.REFUSED), find(IntakeOutcome.REFUSED, "releases"))
+        assertTrue(find(IntakeOutcome.ALL, "private").isEmpty())
+    }
+
     @Test fun fullDispatchHistoryKeepsTheOldestHashAndRecoversEarlierUnconfirmedIds() {
         val owner = feed.id
         fun record(n: Int) = FeedAutoIntake.Record(FeedAutoIntake.recordKey(owner, hash(n)), owner, "client-1",

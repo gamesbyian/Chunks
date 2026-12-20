@@ -221,10 +221,12 @@ internal class TransmissionClient(
             NetworkField.PEX -> "pex-enabled"
             NetworkField.LSD -> "lpd-enabled"
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
+            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING,
             NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
             NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
+            NetworkField.ATTEMPTS_PER_SECOND -> throw ClientRefusedException("No connection attempt rate over RPC")
             NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT ->
                 throw ClientRefusedException("Transmission has no upload-slot setting over RPC")
         }

@@ -38,7 +38,8 @@ internal object RemoteCapabilities {
     private val rates = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
     private val network = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
     private val disk = listOf("pieces.memory.max", "network.max_open_files")
-    val settingKeys = rates + network + disk + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
+    private val ceilings = listOf("throttle.max_uploads.global", "throttle.max_downloads.global")
+    val settingKeys = rates + network + disk + ceilings + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
 
     fun panel(probe: RemoteProbe): List<Graded> {
         val settings = buildList {
@@ -62,6 +63,8 @@ internal object RemoteCapabilities {
             for (direction in listOf("download", "upload")) {
                 val minimum = "throttle.min_${direction}s"
                 val maximum = "throttle.max_${direction}s"
+                add(Feature("Edit global $direction slot ceiling", listOf("system.multicall") + network + rates +
+                    ceilings + "$maximum.global.set"))
                 val read = listOf("system.multicall") + network + listOf(minimum, maximum)
                 add(Feature("Edit default $direction slots", read + "$maximum.set"))
                 add(Feature("Edit minimum $direction slots", read + "$minimum.set"))
