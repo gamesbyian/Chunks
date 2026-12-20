@@ -4,7 +4,7 @@ import java.math.BigDecimal
 import java.util.Base64
 import org.json.JSONObject
 
-/** The qualified RPC 17 stopped-torrent bitfield and its independently reported byte total. */
+/** The qualified RPC 17–19 stopped-torrent bitfield and its independently reported byte total. */
 internal object TransmissionPieceStates {
     const val VERSION = "4.0.5 (a6fe2a64aa)"
     val fields = listOf("hashString", "id", "addedDate", "downloadDir", "status", "metadataPercentComplete",

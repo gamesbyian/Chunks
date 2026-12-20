@@ -108,6 +108,26 @@ class TransmissionTransferRatesTest {
             version = "4.1.0-beta.2 (unknown)"
             assertTrue(runCatching { client.stoppedRates(hash) }.isFailure)
             assertEquals(17, writes.size)
+
+            version = "4.0.5 (a6fe2a64aa)"
+            row.remove("sequential_download")
+            assertTrue(change("peers", 50) is ClientOperationOutcome.Verified)
+            assertTrue(change("session-limits", 1) is ClientOperationOutcome.Verified)
+            assertTrue(change("bandwidth-priority", 0) is ClientOperationOutcome.Verified)
+            assertTrue(change("download", 24000) is ClientOperationOutcome.Verified)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Refused)
+            val prior = client.stoppedRates(hash)
+            version = "4.1.1 (56442e2929)"
+            assertTrue(client.changeStoppedRate(prior, "download", 0) is ClientOperationOutcome.Refused)
+            assertTrue(change("download", 0) is ClientOperationOutcome.Verified)
+            row.put("sequential_download", false)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Refused)
+            row.put("sequential_download_from_piece", 0)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Verified)
+            val current = client.stoppedRates(hash)
+            version = "4.1.5 (004527f8d1)"
+            assertTrue(client.changeStoppedRate(current, "sequential", 0) is ClientOperationOutcome.Refused)
+            assertEquals(23, writes.size)
         }
     }
 }
