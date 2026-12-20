@@ -5788,7 +5788,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Reject unsupported native path targets before priority-driven writes. */
     /** File-priority changes can move bytes into or out of the part file, including on Skip. */
     private fun layoutPriorityHold(key: String, handle: TorrentHandle): String? {
-        if (key in indeterminateLayouts || key in promotingMaps) return INDETERMINATE_LAYOUT
+        if (key in indeterminateLayouts || promotingMaps.containsKey(key)) return INDETERMINATE_LAYOUT
         if (key in unresolvedBacking) return UNRESOLVED_BACKING
         if (renameJournal?.present(key) == true) return UNRESOLVED_RENAME
         val record = effectiveMaps[key] ?: return null
