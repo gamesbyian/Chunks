@@ -1358,6 +1358,7 @@ private fun ResultCard(
                         .semantics { contentDescription = "Copy full title for ${e.title}" }) {
                     Text("Copy full title")
                 }
+                ResultValues(listing, clipboard)
             } else {
                 val seen = isSeen(listing)
                 ResultInformation(listing, seen)
@@ -1390,6 +1391,43 @@ private fun WatchMatchFilter(checked: Boolean, onChange: (Boolean) -> Unit) {
     }
     if (checked) Text("Matches stay with each feed’s latest results until the next refresh or app restart.",
         style = MaterialTheme.typography.bodySmall)
+}
+
+/** Never include a provider URL, tracker string, magnet parameters or opaque item key. */
+internal fun resultCopyValues(listing: DiscoverListing): List<Pair<String, String>> = buildList {
+    val item = listing.entry
+    add("Source host" to listing.host)
+    if (item.magnetIdentity != null) {
+        val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(requireNotNull(item.magnet))
+        topics.btih?.let { add("Listed v1 info hash" to it) }
+        topics.btmh?.let { add("Listed v2 info hash" to it) }
+    }
+    item.sizeBytes?.let {
+        add("Displayed size" to sizeText(it))
+        add("Exact bytes" to it.toString())
+    }
+    item.publishedAtMillis?.let { add("Published UTC" to java.time.Instant.ofEpochMilli(it).toString()) }
+    add("Checked UTC" to java.time.Instant.ofEpochMilli(listing.snapshot.atMillis).toString())
+    item.seeders?.let { add("Reported seeders" to it.toString()) }
+    item.peers?.let { add("Reported peers" to it.toString()) }
+}
+
+@Composable
+private fun ResultValues(listing: DiscoverListing, clipboard: io.github.gamesbyian.chunks.InformationClipboard) {
+    var expanded by remember(listing, clipboard) { mutableStateOf(false) }
+    OutlinedButton({ expanded = !expanded }, Modifier.heightIn(min = 48.dp)
+        .semantics { contentDescription = "Copy result values for ${listing.entry.title}" }) {
+        Text(if (expanded) "Hide result values" else "Copy result values…")
+    }
+    if (expanded) {
+        Text("Values from this listing. Torrent contents are unverified.")
+        for ((label, value) in remember(listing) { resultCopyValues(listing) }) {
+            OutlinedButton({ clipboard.copy(value) }, Modifier.heightIn(min = 48.dp)
+                .semantics { contentDescription = "Copy $label for ${listing.entry.title}" }) {
+                Text("$label · $value")
+            }
+        }
+    }
 }
 
 @Composable
