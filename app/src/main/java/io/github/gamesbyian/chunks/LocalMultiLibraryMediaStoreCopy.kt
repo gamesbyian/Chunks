@@ -58,6 +58,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
 
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
     fun plexNames(paths: List<String>): Map<String, String>? {
+        if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
         val videos = paths.filter { it.substringAfterLast('.') in setOf("mp4", "mkv") }
         if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
         val proposed = videos.associate { path ->

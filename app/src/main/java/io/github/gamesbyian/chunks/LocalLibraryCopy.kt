@@ -142,7 +142,7 @@ internal fun LocalLibraryCopyPanel(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
         ) {
             Text("Copy finished files", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("Save up to 8 completed wanted .txt, .json, .bin, .torrent or .chunksnap files as new documents in Downloads/Chunks Exports. Total limit is 64 MiB. For verified v2 and hybrid batches, files in subfolders can be copied into one folder when their names are distinct. Originals keep seeding.")
+            Text("Save up to 8 completed wanted .txt, .json, .bin, .torrent or .chunksnap files as new documents in Downloads/Chunks Exports. Batches also support .mp4, .mkv, .srt and .vtt. Total limit is 64 MiB. For verified v2 and hybrid batches, files in subfolders can be copied into one folder when their names are distinct. Originals keep seeding.")
             androidx.compose.material3.Button(
                 onClick = {
                     busy = true
@@ -320,11 +320,13 @@ private fun BatchDownloadsDialog(
     confirm: (Set<String>, Boolean) -> Unit
 ) {
     var skipped by remember(review) { mutableStateOf(emptySet<String>()) }
-    val count = review.source.files.size - skipped.size
-    val proposed = remember(review, skipped) {
-        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.files.map { it.outputPath }.filterNot { it in skipped })
+    val shownSkipped = skipped
+    val count = review.source.files.size - shownSkipped.size
+    val proposed = remember(review, shownSkipped) {
+        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.files.map { it.outputPath }.filterNot { it in shownSkipped })
     }
-    var plex by remember(review, skipped) { mutableStateOf(false) }
+    var plex by remember(review, shownSkipped) { mutableStateOf(false) }
+    val shownPlex = plex
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Keep both or skip files") },
@@ -336,21 +338,21 @@ private fun BatchDownloadsDialog(
                 }
                 if (proposed != null) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(plex, role = Role.Checkbox) { plex = it },
+                        .toggleable(shownPlex, role = Role.Checkbox) { plex = it },
                         verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = plex, onCheckedChange = null)
+                        Checkbox(checked = shownPlex, onCheckedChange = null)
                         Text("Use Plex names and a shared unique suffix for matching videos and subtitles")
                     }
                 }
                 review.source.files.forEach { file ->
                     val name = file.outputPath
-                    val include = name !in skipped
+                    val include = name !in shownSkipped
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .toggleable(include, role = Role.Checkbox) { checked ->
                             skipped = if (checked) skipped - name else skipped + name
                         }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = include, onCheckedChange = null)
-                        val label = if (plex && include) "$name\nCopy as ${proposed?.get(name)} with the shared suffix"
+                        val label = if (shownPlex && include) "$name\nCopy as ${proposed?.get(name)} with the shared suffix"
                             else if ('/' in name) "$name\nCopy as ${name.substringAfterLast('/')} with a unique suffix" else name
                         Text(label, Modifier.padding(start = 8.dp))
                     }
@@ -358,7 +360,9 @@ private fun BatchDownloadsDialog(
             }
         },
         confirmButton = {
-            OutlinedButton(onClick = { confirm(skipped, plex) }, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+            OutlinedButton(onClick = {
+                if (skipped == shownSkipped && plex == shownPlex) confirm(shownSkipped, shownPlex)
+            }, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Copy selected ($count)")
             }
         },
