@@ -28,7 +28,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A sample of the original registration. Never start the engine or announce to obtain it. */
-internal fun createdSeedStatus(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding): String? {
+internal data class SeedReading(val summary: String, val uploaded: Long, val at: Long) {
+    fun since(first: SeedReading): String {
+        if (uploaded < first.uploaded || first.uploaded < 0 || at < first.at)
+            return "Upload counter or clock changed. Check again."
+        return "Uploaded since monitoring began · ${uploaded - first.uploaded} bytes over ${(at - first.at) / 1000} seconds"
+    }
+}
+
+internal fun createdSeedStatus(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding) =
+    createdSeedReading(engine, seed)?.summary
+
+internal fun createdSeedReading(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding): SeedReading? {
     val original = seed.registration
     if (original.infoHash != seed.identity.legacyLocator() ||
         original.verifiedV2Identity != seed.identity.takeIf { it.v2 != null }) return null
@@ -49,9 +60,10 @@ internal fun createdSeedStatus(engine: LocalTorrentEngine, seed: CreateSeedCopy.
         trackers.total == 0 -> "No trackers"
         else -> "Trackers reporting success · ${trackers.working} of ${trackers.total}"
     }
-    return "Last check · $state\n$reports\nConnected peers · ${row.peers}\n" +
+    return SeedReading("Last check · $state\n$reports\nConnected peers · ${row.peers}\n" +
         "Uploaded payload · ${row.payloadUploadedBytes} bytes\n" +
-        "These readings cannot confirm public reachability or a complete download by anyone else."
+        "These readings cannot confirm public reachability or a complete download by anyone else.",
+        row.payloadUploadedBytes, System.currentTimeMillis())
 }
 
 @Composable
@@ -80,33 +92,66 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
         fun valid() = current() && lifecycle.currentState == Lifecycle.State.RESUMED &&
             policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
             visibility == TransferPrivacyRuntime.visibilityRevision
-        OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-            if (valid() && !reading) {
-                fun decision() = TransferPrivacyVisibility.current(context.applicationContext, activity,
-                    TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-                secure = false
+        var monitor by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(seed) {
+            onPauseOrDispose {
+                monitor?.cancel()
                 report = null
-                if (!decision().mayShow) report = "Unlock Local transfers before checking."
-                else if (valid()) {
-                    reading = true
-                    scope.launch {
-                        val engine = LocalEngineHolder.current()
+                secure = false
+            }
+        }
+        fun checkSeed(repeat: Boolean) {
+            if (!valid() || reading || monitor != null) return
+            fun decision() = TransferPrivacyVisibility.current(context.applicationContext, activity,
+                TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+            report = null
+            val engine = LocalEngineHolder.current()
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                var first: SeedReading? = null
+                try {
+                    do {
+                        if (!valid() || !decision().mayShow) {
+                            report = if (valid()) "Unlock Local transfers before checking." else null
+                            break
+                        }
+                        reading = true
                         val sample = withContext(Dispatchers.IO) {
-                            try { engine?.let { createdSeedStatus(it, seed) } }
+                            try { engine?.let { createdSeedReading(it, seed) } }
                             catch (cancel: CancellationException) { throw cancel }
                             catch (_: Exception) { null }
                         }
                         val access = if (valid()) decision() else null
-                        if (access?.mayShow == true && valid() && (!access.needsSecureWindow || activity != null)) {
-                            secure = access.needsSecureWindow
-                            report = sample?.takeIf { LocalEngineHolder.current() === engine }
-                                ?: "The original seed session could not be confirmed. Check On this device."
+                        if (access?.mayShow != true || !valid() || (access.needsSecureWindow && activity == null)) {
+                            report = null
+                            break
                         }
+                        secure = access.needsSecureWindow
+                        if (sample == null || LocalEngineHolder.current() !== engine) {
+                            report = "The original seed session could not be confirmed. Check On this device."
+                            break
+                        }
+                        val baseline = first ?: sample
+                        first = baseline
+                        report = sample.summary + "\nObserved · ${java.time.Instant.ofEpochMilli(sample.at)}" +
+                            if (repeat) "\n" + sample.since(baseline) else ""
                         reading = false
-                    }
+                        if (repeat) kotlinx.coroutines.delay(10_000)
+                    } while (repeat)
+                } finally {
+                    reading = false
+                    monitor = null
                 }
             }
-        }) { Text(if (reading) "Checking seed…" else "Check seed and peer activity") }
+            monitor = job
+            job.start()
+        }
+        val button = Modifier.heightIn(min = 48.dp)
+        OutlinedButton({ checkSeed(false) }, button, enabled = monitor == null) {
+            Text(if (reading) "Checking seed…" else "Check seed and peer activity")
+        }
+        if (monitor == null) OutlinedButton({ checkSeed(true) }, button) {
+            Text("Monitor this seed every 10 seconds while open")
+        } else OutlinedButton({ monitor?.cancel() }, button) { Text("Stop checking") }
         report?.let { shown ->
             val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(seed to shown, sensitive = true) {
                 valid() && !reading && report == shown && TransferPrivacyVisibility.current(context.applicationContext,

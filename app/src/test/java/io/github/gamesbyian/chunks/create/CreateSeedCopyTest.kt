@@ -63,6 +63,7 @@ class CreateSeedCopyTest {
         val seed = outcome as CreateSeedCopy.Outcome.Seeding
         assertEquals("Last check · Seeding", requireNotNull(createdSeedStatus(seeder, seed)).lineSequence().first())
         assertNull(createdSeedStatus(seeder, seed.copy(registration = seed.registration.copy(nativeReviewToken = "old"))))
+        val baseline = requireNotNull(createdSeedReading(seeder, seed))
         val leecher = engine()
         val target = temp.newFolder("peer")
         val hash = (leecher.addStopped(created.torrent, target,
@@ -80,7 +81,17 @@ class CreateSeedCopyTest {
         assertFalse("The seeding copy must not materialize virtual padding", File(root, "Shared set/.pad").exists())
         assertFalse("The downloaded copy must not materialize virtual padding", File(target, "Shared set/.pad").exists())
         assertEquals(payload.size, leecher.files(hash)?.size)
-        val report = requireNotNull(createdSeedStatus(seeder, seed))
+        // The peer's CACHE_FLUSHED does not synchronize the seeder's all-time stats tick.
+        val until = System.nanoTime() + 15_000_000_000L
+        var final = requireNotNull(createdSeedReading(seeder, seed))
+        while (final.uploaded == baseline.uploaded && System.nanoTime() < until) {
+            Thread.sleep(100)
+            final = requireNotNull(createdSeedReading(seeder, seed))
+        }
+        assertTrue(final.since(baseline), final.uploaded > baseline.uploaded)
+        assertTrue(final.since(baseline).contains("${final.uploaded - baseline.uploaded} bytes"))
+        assertTrue(baseline.since(final).contains("changed"))
+        val report = final.summary
         assertTrue(report, report.contains("cannot confirm public reachability"))
         seeder.pause(hash)
         assertTrue(requireNotNull(createdSeedStatus(seeder, seed)).startsWith("Last check · Stopped"))
