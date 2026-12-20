@@ -312,7 +312,21 @@ class LocalDonorGroupTest {
                 val added = engine.addStoppedChecked(definition, root, owner) as LocalAddResult.AddedStopped
                 return requireNotNull(engine.recheckRegistration(added.status).status) to file
             }
-            val (source, original) = create("donor", true)
+            val (initial, declared) = create("donor", true)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(initial).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (engine.status(initial.infoHash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline)
+                Thread.sleep(40)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(initial.infoHash).outcome)
+            val before = requireNotNull(engine.status(initial.infoHash))
+            val original = File(declared.parentFile, "current.bin")
+            java.nio.file.Files.move(declared.toPath(), original.toPath())
+            val relink = engine.relinkFiles(before.infoHash, before.nativeReviewToken, before.savePath,
+                mapOf(0 to original.name), mapOf(0 to requireNotNull(LocalBackingIdentity.of(original.toPath()))))
+            assertTrue("$relink", relink is LocalFileRelink.Relinked && relink.verified)
+            val source = requireNotNull(engine.status(initial.infoHash))
             val (target, file) = create("empty", false)
             val started = requireNotNull(engine.toggleReviewed(target).status)
             assertFalse(started.stopped)
@@ -335,6 +349,10 @@ class LocalDonorGroupTest {
             assertArrayEquals(bytes, LocalStoppedSwarmReview.prepare(engine, review, { false }) {})
             assertArrayEquals(ByteArray(bytes.size), file.readBytes())
             assertArrayEquals(bytes, original.readBytes())
+            java.nio.file.Files.move(original.toPath(), declared.toPath())
+            original.writeBytes(bytes)
+            assertNull(LocalStoppedSwarmReview.prepare(engine, review, { false }) {})
+            assertArrayEquals(bytes, declared.readBytes())
         }
     }
 
