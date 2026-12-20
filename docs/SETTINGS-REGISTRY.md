@@ -226,6 +226,9 @@ The aria2 client limits screen reads and edits daemon defaults for new jobs. Exi
 | `timeout`, `connect-timeout` | 1 to 600 seconds |
 | `bt-tracker-timeout`, `bt-tracker-connect-timeout` | 1 to 600 seconds for new torrents |
 | `max-connection-per-server` | 1 to 16 connections per host per download |
+| `bt-stop-timeout` | 0 disables the timeout. Chunks offers 1–604,800 seconds of zero download speed before a new torrent stops. |
+| `enable-http-keep-alive` | Allow HTTP connection reuse for new jobs. |
+| `ftp-reuse-connection` | Allow FTP control connection reuse for new jobs. |
 | `bt-request-peer-speed-limit` | 0 to 2,147,483,647 bytes/s below which aria2 can seek more peers |
 | `lowest-speed-limit` | 0 to 2,147,483,647 bytes/s, zero disables disconnection of slow sources. Does not affect BitTorrent. |
 | `max-file-not-found` | 0 to 1,000 HTTP or FTP missing file responses before receiving data, zero disables the threshold |
