@@ -231,13 +231,13 @@ internal fun DiscoverScreen(
             watch = settings
             if (!add) {
                 val queryId = DiscoveryWatchPolicy.filterIdentity(text)
-                DiscoveryResults.watchedSearches.filterValues { it.queryId == queryId }.keys.forEach(::clearWatchedSearch)
+                DiscoveryResults.watchedSearches.filterValues { ScheduledIndexerSearch.parse(it.queryId)?.wordsId == queryId }.keys.forEach(::clearWatchedSearch)
             }
             notice = status
         }
     }
 
-    fun changeSearchWatch(sub: FeedSubscription, query: String?) {
+    fun changeSearchWatch(sub: FeedSubscription, query: String?, category: Int? = null) {
         if (watchSourceChanging) return
         val g = gate ?: return
         val permission = g.begin() ?: return
@@ -249,8 +249,9 @@ internal fun DiscoverScreen(
             try {
                 val (saved, settings) = withContext(Dispatchers.IO) {
                     val watchStore = DiscoveryWatchStore(context)
-                    val saved = watchStore.setSearchWatch(sub.id, query?.let(DiscoveryWatchPolicy::filterIdentity)) {
-                        (query == null || (roster.confirmedIndexer(sub) && query in savedOwner.confirmed())) &&
+                    val schedule = query?.let { ScheduledIndexerSearch(DiscoveryWatchPolicy.filterIdentity(it), category) }
+                    val saved = watchStore.setSearchWatch(sub.id, schedule?.id) {
+                        (query == null || (roster.confirmedIndexer(sub) && schedule?.request(sub, query) != null && query in savedOwner.confirmed())) &&
                             source.current && g.stillAllowed(permission)
                     }
                     syncWatch(context)
@@ -310,7 +311,7 @@ internal fun DiscoverScreen(
         jobKey: String,
         states: MutableMap<String, FeedRefreshState>,
         previous: FeedRefreshState.Updated? = null,
-        query: String? = null
+        query: String? = null, category: Int? = null
     ) {
         val g = gate ?: return
         if (DiscoveryResults.changingEnabled.value) return
@@ -319,7 +320,7 @@ internal fun DiscoverScreen(
         val reviewed = seen
         scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source, restore = { result ->
             if (filters == null || reviewed == null) emptySet() else withContext(Dispatchers.IO) {
-                DiscoveryWatchStore(context).foregroundMatches(sub, query, result, filters::list, reviewed::isSeen)
+                DiscoveryWatchStore(context).foregroundMatches(sub, query, result, filters::list, category, reviewed::isSeen)
             }
         }) { ticket, active ->
             withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, source.source, active) }
@@ -658,9 +659,10 @@ internal fun DiscoverScreen(
                     val typed = DiscoverySavedFilterStore.normalize(queryText)?.takeIf { it in savedSearches }
                     for (sub in indexers) {
                         val queryId = currentWatch.searches[sub.id]
-                        val scheduled = savedSearches.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == queryId }
-                        if (scheduled != null) {
-                            Text("Saved check on ${sub.label}: $scheduled", style = MaterialTheme.typography.bodySmall)
+                        val schedule = queryId?.let(ScheduledIndexerSearch::parse)
+                        val scheduled = savedSearches.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == schedule?.wordsId }
+                        if (scheduled != null && schedule != null) {
+                            Text("Saved check on ${sub.label}: $scheduled" + (schedule.category?.let { " · Category $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
                             val checked = DiscoveryResults.watchedSearches[sub.id]
                             if (sub !in selectedIndexers) {
                                 Text("Select this indexer above to view or recheck its results.")
@@ -671,6 +673,7 @@ internal fun DiscoverScreen(
                                         clearSearch()
                                         queryText = scheduled
                                         DiscoveryResults.searchQuery.value = scheduled
+                                        DiscoveryResults.requestedPage.value = schedule.page
                                         DiscoveryResults.searchStates[sub.id] = checked.update
                                     }
                                 }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -680,11 +683,12 @@ internal fun DiscoverScreen(
                                 OutlinedButton(onClick = {
                                     if (sub !in selectedNow() || watch?.searches?.get(sub.id) != queryId ||
                                         scheduled !in savedSearches || gate?.enabled != true || savingSearchIds) return@OutlinedButton
-                                    val url = sub.searchUrl(scheduled) ?: return@OutlinedButton
+                                    val url = schedule.request(sub, scheduled) ?: return@OutlinedButton
                                     clearSearch()
                                     queryText = scheduled
                                     DiscoveryResults.searchQuery.value = scheduled
-                                    request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = scheduled)
+                                    DiscoveryResults.requestedPage.value = schedule.page
+                                    request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = scheduled, category = schedule.category)
                                 }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Check this search on ${sub.label} now")
                                 }
@@ -694,11 +698,23 @@ internal fun DiscoverScreen(
                             enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Stop scheduled search on ${sub.label}")
                         }
-                        if (typed != null && typed != scheduled && sub in selectedIndexers) OutlinedButton(
+                        if (typed != null && sub in selectedIndexers) OutlinedButton(
                             onClick = { searchWatchReview = sub to typed }, enabled = !watchSourceChanging,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review scheduling on ${sub.label}") }
                     }
                     searchWatchReview?.takeIf { (sub, search) -> sub in selectedIndexers && typed == search }?.let { (sub, search) ->
+                        val existing = currentWatch.searches[sub.id]?.let(ScheduledIndexerSearch::parse)
+                        var number by remember(sub, search, existing) { mutableStateOf(existing?.category?.toString().orEmpty()) }
+                        val category = number.toIntOrNull()
+                        val valid = number.isEmpty() || (category in 1..99999 && IndexerPage(1, category).request(sub, search) != null)
+                        if ('?' !in sub.url && '#' !in sub.url) {
+                            OutlinedTextField(number, { number = it }, enabled = !watchSourceChanging,
+                                modifier = Modifier.testTag("chunks.discover.schedule.category"),
+                                label = { Text("Scheduled category number, optional") }, singleLine = true, isError = !valid)
+                            Text(if (number.isEmpty()) "Send the saved words without a category."
+                                else if (valid) "Request category $category on page 1 with up to 50 results. The indexer may ignore it."
+                                else "Use a category from 1 to 99999 or leave it blank.")
+                        }
                         if (sub.id in currentWatch.searches) Text("This replaces the previous schedule for this indexer.")
                         Text("Check for ‘$search’ on ${sub.label} at ${sub.host}. The first check records a baseline. Later checks find new items matching your saved filters.",
                             style = MaterialTheme.typography.bodySmall)
@@ -706,9 +722,9 @@ internal fun DiscoverScreen(
                             style = MaterialTheme.typography.bodySmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
-                                if (searchWatchReview == (sub to search) && sub in selectedNow() &&
-                                    DiscoverySavedFilterStore.normalize(queryText) == search) changeSearchWatch(sub, search)
-                            }, enabled = !watchSourceChanging && !savingSearchIds,
+                                if (valid && searchWatchReview == (sub to search) && sub in selectedNow() &&
+                                    DiscoverySavedFilterStore.normalize(queryText) == search) changeSearchWatch(sub, search, category)
+                            }, enabled = valid && !watchSourceChanging && !savingSearchIds,
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Schedule this saved search") }
                             OutlinedButton(onClick = { searchWatchReview = null }, enabled = !watchSourceChanging,
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
