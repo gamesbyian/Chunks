@@ -47,14 +47,29 @@ internal fun DeliveryChecksums(rows: List<Pending>, enabled: Boolean, current: (
     ChecksumTools(rows, text, "this page", enabled, current)
 }
 
+/** Preserve the exact Local namespace when a provider has generated anonymous object names. */
+internal fun checkedLocalPaths(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>,
+                               paths: Map<String, String>): List<LocalChecksumComparison.Row>? {
+    val matched = matchedFolderReceipts(plan, results) ?: return null
+    if (paths.size != matched.size) return null
+    val rows = matched.map { LocalChecksumComparison.Row(paths[it.source] ?: return null, it.digest) }
+    return rows.takeIf { PayloadChecksums.export(it) != null }
+}
+
 @Composable
-internal fun FolderChecksumTools(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>, current: () -> Boolean) {
+internal fun FolderChecksumTools(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>,
+                                 paths: Map<String, String>, current: () -> Boolean) {
     val rows = remember(plan, results) { matchedFolderReceipts(plan, results) }
     if (rows == null) {
         Text("A checksum list needs unique WebDAV names and a match for every shown file.")
         return
     }
     ChecksumTools(rows, requireNotNull(manifestText(rows)), "these files", true, current)
+    val local = remember(plan, results, paths) { checkedLocalPaths(plan, results, paths) }
+    if (local != null) PayloadChecksumTools(local, DetailCopyOwner(plan to local, current),
+        "the ${local.size} shown Local paths",
+        "Includes the original Local folder and file names. Share only with someone who may see them. " +
+            "Compare with a full mapped check using the same relative paths. Only the files shown here are included.")
 }
 
 @Composable
