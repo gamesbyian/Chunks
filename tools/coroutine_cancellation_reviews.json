@@ -10,10 +10,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalChecksumManifestDocument.kt",
   "kind": "broad-catch",
-  "fingerprint": "6cb718fc41651d063c1292c7",
+  "fingerprint": "ea4dd2d789849931dc563cf2",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "Blocking provider worker. Coroutine cancellation is handled first and propagates to the continuation. Android read failures publish only a refusal while the caller still exists."
+  "reason": "Blocking provider worker for manifest and delivery checks. Coroutine cancellation is handled first and propagates to the continuation. Android read failures publish only a refusal while the caller still exists."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/CombinedTransfersScreen.kt",
