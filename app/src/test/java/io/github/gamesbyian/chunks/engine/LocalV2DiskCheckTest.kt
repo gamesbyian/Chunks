@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.definitionRecoveryTarget
 import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.belongsToStoppedTransfer
@@ -404,6 +405,13 @@ class LocalV2DiskCheckTest {
             assertTrue(receiver.saveResumeDataFor(key))
             val row = requireNotNull(receiver.status(key))
             assertTrue(LocalDefinitionBinding.eligible(row))
+            val detail = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(localRegistration = "stale")))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(reportedSaveFolder = place.path)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(started = true)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(metadataPending = true)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(localIdentityUnresolved = false)))
+            assertEquals(row.nativeReviewToken, receiver.definitionRecoveryTarget(detail)?.nativeReviewToken)
             val choices = receiver.stoppedBindingTrackers(row)
             val count = if (other == null) 1 else 2
             assertEquals(count, choices.size)
@@ -465,6 +473,10 @@ class LocalV2DiskCheckTest {
             assertEquals(0, reader.reviewLocalFile(review.bytes()).trackerCount)
             assertTrue(cache.list().orEmpty().isEmpty())
             assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, receiver.bindStoppedDefinition(review))
+            assertNull(receiver.definitionRecoveryTarget(detail))
+            val bound = requireNotNull(receiver.exactStatus(identity))
+            assertEquals(row.nativeReviewToken, bound.nativeReviewToken)
+            assertEquals(identity, UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key.identity)
             assertTrue(receiver.stoppedBindingTrackers(row).isEmpty())
             receiver.close()
             val restored = requireNotNull(engine(state).exactStatus(identity))

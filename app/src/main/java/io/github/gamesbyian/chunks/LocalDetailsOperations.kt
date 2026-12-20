@@ -487,6 +487,10 @@ internal fun LocalDetailsOperations(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (current && reviewedRegistration != null) {
             if (!locked) VerifiedLocalPeers(reviewedRegistration)
+            if (!locked && copyOwner != null && reviewedRegistration.localIdentityUnresolved &&
+                reviewedRegistration.metadataPending == false && reviewedRegistration.started == false) {
+                LocalDetailsDefinitionRecovery(reviewedRegistration, copyOwner)
+            }
             LocalMergeStatus(reviewedRegistration)
             LocalCandidateCopyProgress(reviewedRegistration)
             if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)
