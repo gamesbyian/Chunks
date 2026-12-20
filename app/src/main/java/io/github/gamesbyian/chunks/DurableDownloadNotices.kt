@@ -20,7 +20,10 @@ internal object DurableDownloadNotices {
     }
     data class Entry(val id: UUID, val target: String, val selection: String,
                      val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
-                     val collection: String? = null, val ratioPercent: Int? = null, val uploadedMiB: Int? = null) {
+                     val collection: String? = null, val ratioPercent: Int? = null, val uploadedMiB: Int? = null,
+                     val fileCount: Int? = null) {
+        init { require(fileCount == null || (fileCount in 1..10000 && !rule.onError && !rule.offerHandoff &&
+            ratioPercent == null && uploadedMiB == null)) }
         init { require(uploadedMiB == null || (!rule.onError && uploadedMiB > 0)) }
         init { require(ratioPercent == null || (!rule.onError && ratioPercent in 1..10000)) }
         fun reached(status: LocalTransferStatus): Boolean {
@@ -37,7 +40,7 @@ internal object DurableDownloadNotices {
 
     val revision = MutableStateFlow(0L)
     private const val LIMIT = 32
-    private const val FORMAT = 5
+    private const val FORMAT = 6
     private val digest = Regex("[0-9a-f]{64}")
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "download-notices.bin"))
     private fun target(key: LocalCompletionWatches.Key, id: UUID) =
@@ -61,7 +64,8 @@ internal object DurableDownloadNotices {
                         1 -> input.readUTF()
                         else -> error("Unknown collection field")
                     }, if (format < 4) null else input.readInt().takeUnless { it == 0 },
-                    if (format < 5) null else input.readInt().takeUnless { it == 0 })
+                    if (format < 5) null else input.readInt().takeUnless { it == 0 },
+                    if (format < 6) null else input.readInt().takeUnless { it == 0 })
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
         }
     } catch (_: Exception) { null }
@@ -86,6 +90,7 @@ internal object DurableDownloadNotices {
                     item.collection?.let(out::writeUTF)
                     out.writeInt(item.ratioPercent ?: 0)
                     out.writeInt(item.uploadedMiB ?: 0)
+                    out.writeInt(item.fileCount ?: 0)
                 }
                 out.flush()
                 stream.fd.sync()
@@ -108,29 +113,39 @@ internal object DurableDownloadNotices {
         } catch (_: RuntimeException) { false }
     }
 
+    private fun pendingFiles(goal: Int?, observation: LocalCompletionObservation): Boolean {
+        if (goal == null) return true
+        val total = observation.nonemptyFiles ?: return false
+        val complete = observation.verifiedNonempty ?: return false
+        return total in 1..observation.selectedFiles.size && goal in 1..total && complete in 0 until goal
+    }
+
     @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
                              observation: LocalCompletionObservation, collection: String? = null, ratioPercent: Int? = null,
-                             uploadedMiB: Int? = null, current: () -> Boolean): Boolean {
+                             uploadedMiB: Int? = null, fileCount: Int? = null, current: () -> Boolean): Boolean {
         val rows = read(context) ?: return false
         val status = observation.status
         val key = LocalCompletionWatches.key(status)
         val selected = LocalCompletionTemplates.Selection(key, status.wantedBytes, observation.selectedFiles)
+        if (fileCount != null && (fileCount !in 1..10000 || ratioPercent != null || uploadedMiB != null ||
+            template.rule.offerHandoff || template.rule.onError || !pendingFiles(fileCount, observation))) return false
         if (uploadedMiB != null && (uploadedMiB <= 0 || template.rule.onError)) return false
         if (ratioPercent != null && (ratioPercent !in 1..10000 || template.rule.onError)) return false
         if (rows.size >= LIMIT || template.selection == null ||
             !LocalCompletionWatches.canWatch(status) || observation.selectedFiles.isEmpty() ||
             !template.accepts(selected) || template !in LocalCompletionTemplates.read(context).orEmpty() ||
-            rows.any { it.state in setOf(State.WAITING, State.PAUSED) && it.target == target(key, it.id) && it.rule.onError == template.rule.onError } ||
+            rows.any { it.state in setOf(State.WAITING, State.PAUSED) && it.target == target(key, it.id) && it.rule.onError == template.rule.onError &&
+                (it.fileCount == null) == (fileCount == null) } ||
             !current() || !member(context, status, collection) || !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
-            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB))
+            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount))
     }
 
     @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
                              current: () -> Boolean): Boolean {
         if (expected.state !in setOf(State.WAITING, State.PAUSED) || expected.rule.onError != rule.onError ||
-            expected.rule == rule || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
+            (expected.fileCount != null && rule.offerHandoff) || expected.rule == rule || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
         val rows = read(context)?.toMutableList() ?: return false
         val index = rows.indexOf(expected)
         if (index < 0 || !current()) return false
@@ -143,7 +158,7 @@ internal object DurableDownloadNotices {
         expected.state == State.WAITING && transition(context, expected, State.PAUSED) != null
 
     fun matches(entry: Entry, observation: LocalCompletionObservation): Boolean {
-        if (entry.state != State.PAUSED || observation.selectedFiles.isEmpty() ||
+        if (!pendingFiles(entry.fileCount, observation) || entry.state != State.PAUSED || observation.selectedFiles.isEmpty() ||
             !LocalCompletionWatches.canWatch(observation.status)) return false
         val key = LocalCompletionWatches.key(observation.status)
         return target(key, entry.id) == entry.target &&
@@ -175,12 +190,15 @@ internal object DurableDownloadNotices {
                 completion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?,
                 failure: (LocalCompletionWatches.Key) -> LocalCompletionObservation?,
                 offerReview: () -> Unit = {},
+                samplePartial: Boolean = true,
+                postFiles: () -> Boolean = { false },
                 post: (Int, Boolean) -> Boolean) {
         for (entry in read(context).orEmpty()) {
             if (entry.state != State.WAITING || !current()) continue
+            val goal = entry.fileCount
             val error = entry.rule.onError
             val row = rows.singleOrNull {
-                (LocalCompletionWatches.completed(it) || (error && LocalCompletionWatches.nativeFailure(it))) &&
+                (LocalCompletionWatches.completed(it) || (goal != null && samplePartial && LocalCompletionWatches.canWatch(it)) || (error && LocalCompletionWatches.nativeFailure(it))) &&
                     target(LocalCompletionWatches.key(it), entry.id) == entry.target
             } ?: continue
             val key = LocalCompletionWatches.key(row)
@@ -191,7 +209,12 @@ internal object DurableDownloadNotices {
             if (!current() || LocalCompletionWatches.key(status) != key || observed.selectedFiles.isEmpty()) continue
             if (failed && !LocalCompletionWatches.nativeFailure(status)) continue
             if (!entry.reached(status)) continue
-            if (!failed && (!LocalCompletionWatches.completed(status) || !observed.verifiedFilesComplete)) continue
+            if (goal != null) {
+                if (!LocalCompletionWatches.canWatch(status) && !LocalCompletionWatches.completed(status)) continue
+                val total = observed.nonemptyFiles ?: continue
+                val count = observed.verifiedNonempty ?: continue
+                if (total !in 1..observed.selectedFiles.size || count !in goal..total) continue
+            } else if (!failed && (!LocalCompletionWatches.completed(status) || !observed.verifiedFilesComplete)) continue
             val selection = LocalCompletionTemplates.Selection(key, status.wantedBytes, observed.selectedFiles)
             val next = when {
                 selection.fingerprint(entry.id) != entry.selection -> State.CHANGED
@@ -207,7 +230,7 @@ internal object DurableDownloadNotices {
                     transition(context, claimed, State.OUTSIDE)
                     continue
                 }
-                val posted = current() && post(1, error)
+                val posted = current() && (if (goal == null) post(1, error) else postFiles())
                 val settled = transition(context, claimed, if (posted) State.POSTED else State.BLOCKED)
                 // Only a freshly settled completion can create a live offer. Never rebuild it from POSTED.
                 if (posted && !error && settled?.rule?.offerHandoff == true && current()) offerReview()

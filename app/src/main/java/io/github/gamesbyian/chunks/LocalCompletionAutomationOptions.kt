@@ -437,7 +437,7 @@ private fun DurableNoticeList(context: android.content.Context) {
         val waiting = entry.state == DurableDownloadNotices.State.WAITING
         val id = entry.id.toString().take(8)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
-            entry.rule.templateDescription())
+            entry.rule.templateDescription(entry.fileCount))
         entry.uploadedMiB?.let { Text("At least $it MiB uploaded over the completed job’s lifetime required") }
         entry.ratioPercent?.let { Text("Completed with upload ratio of at least $it% required") }
         entry.collection?.let { Text("Also requires exact Local Collection · $it") }
@@ -487,7 +487,7 @@ private fun EditDurableNotice(context: android.content.Context, entry: DurableDo
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CompletionTemplateEditor(null, null, emptyList(), !busy, cancel = { open = false },
-                    test = null, active = entry.rule, durable = true, save = { draft ->
+                    test = null, active = entry.rule, durable = true, fileCount = entry.fileCount, save = { draft ->
                         if (!busy && current()) {
                             busy = true
                             scope.launch {

@@ -55,6 +55,8 @@ class LocalCompletionNoticeEngineTest {
                 assertNotNull(initial)
                 requireNotNull(initial)
                 assertFalse(initial.verifiedFilesComplete)
+                assertEquals(1, initial.nonemptyFiles)
+                assertEquals(0, initial.verifiedNonempty)
                 val watches = LocalCompletionWatches()
                 val collection = if (place || withdraw) LocalCompletionWatches.CollectionAction("Linux", 1) else null
                 assertTrue(watches.watch(initial.status, initial.selectedFiles, collection = collection))
@@ -100,6 +102,9 @@ class LocalCompletionNoticeEngineTest {
                 await("piece-verified completion") { poll(); calls.isNotEmpty() }
                 poll()
                 assertEquals(listOf(1), calls)
+                val verified = requireNotNull(device.observeCompletion(seedHash, added.nativeReviewToken))
+                assertEquals(1, verified.verifiedNonempty)
+                assertEquals(null, device.observeCompletion(seedHash, "different generation"))
                 if (withdraw) assertTrue(placements.isEmpty())
                 if (place) {
                     val request = placements.single()
