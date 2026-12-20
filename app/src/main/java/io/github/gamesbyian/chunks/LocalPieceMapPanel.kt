@@ -97,6 +97,12 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
             if (failed) Text("Current verified-piece information is unavailable or exceeds the 65,536-piece review limit.",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             observed?.let { map ->
+                val recovery = map.recovery
+                if (recovery == null) Text("Verified file bytes and selected bytes still missing are unavailable.")
+                else Text("At last review · ${recovery.verified} verified payload bytes across all files. " +
+                    "Selected files · ${recovery.selectedVerified} verified bytes · ${recovery.selectedMissing} bytes still missing. " +
+                    "Includes only whole verified pieces for reuse. Padding is excluded. Bytes inspected and original source are unknown.",
+                    style = MaterialTheme.typography.bodySmall)
                 val selectedLayer = layer
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LocalPieceLayer.entries.forEach { choice ->
