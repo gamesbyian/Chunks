@@ -47,7 +47,7 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
     var candidates by remember(client) { mutableStateOf<List<SnapshotManifestV1.Item>?>(null) }
     var chosen by remember(client) { mutableStateOf<Map<String, String>>(emptyMap()) }
     val stale = "The qBittorrent connection changed. Open Client settings again before preparing a snapshot."
-    Text("Transfer snapshot for $label: names and v1 hashes from a fresh qBittorrent read. Folders, client settings and payloads are not included. Hybrid and v2 jobs are left out.")
+    Text("Transfer snapshot for $label: names and v1 hashes from a fresh qBittorrent read. Folders, client settings and payloads are not included. Hybrid and v2 jobs have a separate snapshot with verified originals.")
     val list = candidates
     if (list == null) {
         OutlinedButton(enabled = !busy, onClick = {
@@ -98,12 +98,13 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
         .toggleable(priorities, enabled = !busy, role = Role.Checkbox) { priorities = it },
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(priorities, onCheckedChange = null)
-        Text("Include matching file choices. Skip, Normal and High only. Maximum or renamed files leave out choices for that transfer.")
+        Text("Include matching v1 file choices. Skip, Normal and High only. Maximum or renamed files leave out choices for that transfer.")
     }
-    OutlinedButton(onClick = {
-        if (busy || !current()) return@OutlinedButton
+    fun prepare(bep52: Boolean) {
+        if (busy || !current()) return
+        if (bep52 && (!originals || priorities || candidates != null)) return
         val subset = if (candidates == null) null else chosen
-        if (subset != null && subset.isEmpty()) return@OutlinedButton
+        if (subset != null && subset.isEmpty()) return
         val withOriginals = originals
         val withPriorities = withOriginals && priorities
         fun stillChosen() = current() && originals == withOriginals && (!withOriginals || priorities == withPriorities) &&
@@ -121,6 +122,22 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                 if (rows.size > SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS) {
                     progress = "qBittorrent reports ${rows.size} transfers. A snapshot holds at most " +
                         "${SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS}. Larger client snapshots are not available yet."
+                    return@launch
+                }
+                if (bep52) {
+                    val (archive, entries) = captureQBittorrentBep52(rows, { client.torrents() },
+                        { client.metainfo(it) }, ::stillChosen) { done, total ->
+                        progress = "Checking v2 and hybrid definitions $done of $total…"
+                    }
+                    if (!stillChosen()) progress = stale
+                    else if (entries.isEmpty()) progress = "No matching v2 or hybrid originals available."
+                    else {
+                        prepared = Prepared(archive, rows.size, entries.size, rows.size - entries.size, entries.size,
+                            0, true, entries.associate {
+                                ((it.identity.v1?.let { hash -> "v1 $hash · " } ?: "") + "v2 ${it.identity.v2}") to it.originalName
+                            }, null)
+                        progress = ""
+                    }
                     return@launch
                 }
                 val fresh = SnapshotInventoryCaptureV1.qBittorrent(rows, Instant.now())
@@ -158,11 +175,16 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                 busy = false
             }
         }
-    }, enabled = !busy && (list == null || chosen.isNotEmpty()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    }
+    if (list == null && originals && !priorities) {
+        Text("Only matching v2 and hybrid originals will be included. Missing, oversized and renamed definitions are omitted.")
+        OutlinedButton(onClick = { prepare(true) }, enabled = !busy) { Text("Prepare v2 and hybrid snapshot") }
+    }
+    OutlinedButton(onClick = { prepare(false)    }, enabled = !busy && (list == null || chosen.isNotEmpty()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(when {
             busy -> "Preparing snapshot…"
             list != null -> "Prepare snapshot of ${chosen.size} selected transfers"
-            else -> "Prepare qBittorrent snapshot"
+            else -> "Prepare qBittorrent v1 snapshot"
         })
     }
     if (progress.isNotEmpty()) Text(progress, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
