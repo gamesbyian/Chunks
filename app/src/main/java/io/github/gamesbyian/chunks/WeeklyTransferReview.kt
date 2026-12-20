@@ -19,18 +19,19 @@ import kotlinx.coroutines.*
 
 /** An in-app offer for one UTC day. No background polling, job mutation or saved transfer list. */
 internal data class WeeklyTransferReview(
-    val id: UUID, val day: DayOfWeek, val attention: Boolean, val minimum: Int, val handled: Long = -1
+    val id: UUID, val days: Set<DayOfWeek>, val attention: Boolean, val minimum: Int, val handled: Long = -1,
+    val paused: Boolean = false
 ) {
-    init { require(minimum in 1..500 && handled in -1L..(Long.MAX_VALUE / DAY)) }
+    init { require(days.isNotEmpty() && minimum in 1..500 && handled in -1L..(Long.MAX_VALUE / DAY)) }
     val label get() = if (attention) "Needs attention" else "Stopped"
     val filter get() = if (attention) UnifiedTransferFilter.ATTENTION else UnifiedTransferFilter.STOPPED
 
     fun matches(snapshot: EnvironmentTransferSnapshot, now: Long): Int? {
         val date = now / DAY
         val observed = snapshot.observedAtEpochMillis ?: return null
-        if (snapshot.environment != EnvironmentSnapshots.LOCAL || !snapshot.canClaimCompleteLiveInventory ||
+        if (paused || snapshot.environment != EnvironmentSnapshots.LOCAL || !snapshot.canClaimCompleteLiveInventory ||
             observed !in (now - 15_000)..now || observed / DAY != date ||
-            date <= handled || LocalDate.ofEpochDay(date).dayOfWeek != day) return null
+            date <= handled || LocalDate.ofEpochDay(date).dayOfWeek !in days) return null
         return snapshot.transfers.count { if (attention) it.hasError else it.started == false }.takeIf { it >= minimum }
     }
 
@@ -42,10 +43,18 @@ internal data class WeeklyTransferReview(
             val file = storage(context)
             if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
             return DataInputStream(file.openRead()).use { input ->
-                check(input.readInt() == 1)
-                val result = if (!input.readBoolean()) null else WeeklyTransferReview(
-                    UUID(input.readLong(), input.readLong()), DayOfWeek.of(input.readInt()),
-                    input.readBoolean(), input.readInt(), input.readLong())
+                val version = input.readInt()
+                check(version in 1..2)
+                val result = if (!input.readBoolean()) null else {
+                    val id = UUID(input.readLong(), input.readLong())
+                    val value = input.readInt()
+                    val days = if (version == 1) setOf(DayOfWeek.of(value)) else {
+                        check(value in 1..127)
+                        DayOfWeek.values().filter { value and (1 shl it.ordinal) != 0 }.toSet()
+                    }
+                    WeeklyTransferReview(id, days, input.readBoolean(), input.readInt(), input.readLong(),
+                        paused = version == 2 && input.readUnsignedByte().also { check(it in 0..1) } == 1)
+                }
                 check(input.read() == -1)
                 result
             }
@@ -58,15 +67,16 @@ internal data class WeeklyTransferReview(
             val stream = file.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                out.writeInt(1)
+                out.writeInt(2)
                 out.writeBoolean(after != null)
                 if (after != null) {
                     out.writeLong(after.id.mostSignificantBits)
                     out.writeLong(after.id.leastSignificantBits)
-                    out.writeInt(after.day.value)
+                    out.writeInt(after.days.fold(0) { bits, day -> bits or (1 shl day.ordinal) })
                     out.writeBoolean(after.attention)
                     out.writeInt(after.minimum)
                     out.writeLong(after.handled)
+                    out.writeBoolean(after.paused)
                 }
                 out.flush()
                 stream.fd.sync()
@@ -147,27 +157,50 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
         val done = before.copy(handled = now / WeeklyTransferReview.DAY)
         Text("Weekly Local review · ${before.label} · $count")
         OutlinedButton({ change(done, true) }, button, enabled = !busy) { Text("Apply this Local filter") }
-        OutlinedButton({ change(done) }, button, enabled = !busy) { Text("Skip this week") }
+        OutlinedButton({ change(done) }, button, enabled = !busy) { Text("Skip today") }
         return
     }
-    Text("On the chosen UTC day, Transfers offers a Local filter when a fresh list meets your minimum. " +
+    Text("Once per selected UTC day, Transfers offers a Local filter when a fresh list meets your minimum. " +
         "Only while viewing Transfers with Local visible. Missed days are skipped. No job will start or stop.")
-    if (before != null) {
-        Text("Every ${before.day} UTC · ${before.label} · at least ${before.minimum}")
+    var editing by remember(before) { mutableStateOf(false) }
+    if (before != null && !editing) {
+        Text(before.days.sorted().joinToString() + " UTC · ${before.label} · at least ${before.minimum}")
         if (before.handled >= 0) Text("Last reviewed or skipped · ${LocalDate.ofEpochDay(before.handled)} UTC")
-        OutlinedButton({ change(null) }, button, enabled = !busy) { Text("Remove weekly review") }
-    } else {
-        var day by remember { mutableStateOf(DayOfWeek.MONDAY) }
-        var attention by remember { mutableStateOf(false) }
-        var threshold by remember { mutableStateOf("1") }
-        OutlinedButton({ day = day.plus(1) }, button, enabled = !busy) { Text("Day · $day UTC · Change") }
-        OutlinedButton({ attention = !attention }, button, enabled = !busy) {
-            Text(if (attention) "If needs attention · Change" else "If stopped · Change")
+        OutlinedButton({ change(before.copy(paused = !before.paused)) }, button, enabled = !busy) {
+            Text(if (before.paused) "Resume weekly review" else "Pause weekly review")
         }
-        OutlinedTextField(threshold, { threshold = it.take(3) }, enabled = !busy, singleLine = true,
-            label = { Text("Minimum jobs (1–500)") })
-        val minimum = threshold.toIntOrNull() ?: 0
-        OutlinedButton({ change(WeeklyTransferReview(UUID.randomUUID(), day, attention, minimum)) },
-            button, enabled = !busy && minimum in 1..500) { Text("Enable weekly review") }
+        OutlinedButton({ editing = true }, button, enabled = !busy) { Text("Edit schedule and condition") }
+        OutlinedButton({ change(null) }, button, enabled = !busy) { Text("Remove weekly review") }
+    } else key(before) {
+        WeeklyReviewEditor(before, busy, { editing = false }) { change(it) }
     }
+}
+
+@Composable
+private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, cancel: () -> Unit,
+                               save: (WeeklyTransferReview) -> Unit) {
+    var days by remember { mutableStateOf(before?.days ?: setOf(DayOfWeek.MONDAY)) }
+    var attention by remember { mutableStateOf(before?.attention ?: false) }
+    var threshold by remember { mutableStateOf(before?.minimum?.toString() ?: "1") }
+    val button = Modifier.heightIn(min = 48.dp)
+    Text("When · Select one or more UTC days")
+    for (day in DayOfWeek.values()) {
+        FilterChip(day in days, { days = if (day in days) days - day else days + day },
+            label = { Text(day.name) }, modifier = button, enabled = !busy)
+    }
+    OutlinedButton({ attention = !attention }, button, enabled = !busy) {
+        Text(if (attention) "If needs attention · Change" else "If stopped · Change")
+    }
+    OutlinedTextField(threshold, { threshold = it.take(3) }, enabled = !busy, singleLine = true,
+        label = { Text("Minimum jobs (1–500)") })
+    val minimum = threshold.toIntOrNull() ?: 0
+    Text("Then · Offer the matching Local filter")
+    if (before?.paused == true) Text("Saving keeps this review paused.")
+    OutlinedButton({
+        save(before?.copy(days = days, attention = attention, minimum = minimum)
+            ?: WeeklyTransferReview(UUID.randomUUID(), days, attention, minimum))
+    }, button, enabled = !busy && days.isNotEmpty() && minimum in 1..500) {
+        Text(if (before == null) "Enable weekly review" else "Save review changes")
+    }
+    if (before != null) OutlinedButton(cancel, button, enabled = !busy) { Text("Cancel edit") }
 }
