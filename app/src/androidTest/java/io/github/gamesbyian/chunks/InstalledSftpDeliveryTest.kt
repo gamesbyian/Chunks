@@ -2,6 +2,11 @@ package io.github.gamesbyian.chunks
 
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import io.github.gamesbyian.chunks.engine.LocalTransferState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -78,6 +83,57 @@ class InstalledSftpDeliveryTest {
 
     private companion object {
         val process = UUID.randomUUID().toString()
+    }
+
+    @Test fun recoverTwoPendingFolderMembersWithoutReplayingEitherUpload() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(File(context.dataDir, "dav-fixture").isFile)
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "dav-batch").toFile()
+        val folder = root.resolve("Scores").apply { check(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            val originals = mapOf("One.bin" to ByteArray(16384) { (it % 241).toByte() },
+                "Two.bin" to ByteArray(32768) { (it % 251).toByte() })
+            originals.forEach { (name, bytes) -> folder.resolve(name).writeBytes(bytes) }
+            engine.start()
+            val torrent = TorrentBuilder().path(folder).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()
+            val added = (engine.addStopped(torrent, root) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(added.infoHash).outcome)
+            ui.waitUntil(30000) { engine.status(added.infoHash)?.state == LocalTransferState.SEEDING }
+            val members = LocalWebDavDelivery.reviewSources(engine, requireNotNull(engine.status(added.infoHash)))
+            assertEquals(originals.keys, members.map { it.name }.toSet())
+            val (destination, verbs) = installedDav(context, false)
+            for (source in members) {
+                val sent = LocalWebDavDelivery.send(context, source, destination.owner, destination, false, { true })
+                assertTrue(sent is LocalWebDavDelivery.Outcome.Held)
+            }
+            val journal = LocalWebDavReceiptJournal(context)
+            val place = destination.place.scope
+            val pending = members.map { requireNotNull(journal.findPending(it.scope, place)) }
+            ui.setContent {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        DeliveryFolderPanel(members, destination, null, emptyMap(), {}, { true }) { error("Unexpected navigation") }
+                    }
+                }
+            }
+            tap("Find saved receipts for these files")
+            pending.forEach { waitText("Pending delivery · ${it.name}") }
+            assertEquals(listOf("PROPFIND", "PUT", "PUT"), verbs)
+            tap("Check and confirm pending deliveries")
+            waitText("2 deliveries confirmed in this check.")
+            assertEquals(listOf("PROPFIND", "PUT", "PUT", "GET", "GET"), verbs)
+            for ((source, before) in members.zip(pending)) {
+                assertNull(journal.findPending(source.scope, place))
+                assertEquals(before, journal.verified(source.scope, place).single())
+                assertArrayEquals(originals.getValue(source.name), folder.resolve(source.name).readBytes())
+            }
+            assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
+        } finally {
+            engine.close()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun interruptAfterTheLocalCreateReceipt() = hybrid(false)
