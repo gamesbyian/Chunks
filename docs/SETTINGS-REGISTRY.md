@@ -161,6 +161,8 @@ settings leaves current transfers running as they were.
 | Queue activity | File checking target | 256 blocks | 64–1,024 blocks of 16 KiB per checking transfer. Whole pieces and native minimum reads can exceed the target. |
 | Peer tuning | Connection attempts per second | 30 | 1–100 |
 | Peer tuning | Connect timeout | 15 s | 5–60 s |
+| Peer tuning | Peer reconnect delay | 60 s | 10–600 s, multiplied by one plus the current failure count |
+| Peer tuning | Peer failure limit | 3 | 1–10 failures before skipping a peer. A successful connection resets the count and rediscovery outside DHT can lower it. |
 | Peer tuning | Idle peer timeout | 120 s | 60–600 s |
 | Peer tuning | Known peers per running transfer | 3,000 | 500–10,000 including disconnected peers |
 | Peer tuning | Known peers per paused transfer | 1,000 | 50–3,000 up to the running limit |
