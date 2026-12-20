@@ -32,10 +32,19 @@ elif [[ "$1" == verify ]]; then
     docker exec "$id" cat "/delivery/copy-$token.bin" > "$dir/payload"
     docker exec "$id" cat "/delivery/.chunks-$token.part" > "$dir/partial"
     docker exec "$id" cat /delivery/bystander > "$dir/bystander"
+    other="$(docker exec "$id" sh -c 'ls /delivery/copy-*.bin' | grep -v -F "$token")"
+    [[ "$other" =~ ^/delivery/copy-([0-9a-f]{32})\.bin$ ]]
+    local_id="${BASH_REMATCH[1]}"
+    docker exec "$id" cat "$other" > "$dir/local-payload"
+    docker exec "$id" cat "/delivery/.chunks-$local_id.part" > "$dir/local-partial"
     python3 - "$dir" <<'PY'
 from pathlib import Path
 import hashlib, sys
 root = Path(sys.argv[1])
+local = bytes(i % 239 for i in range(131071))
+assert (root/'local-payload').read_bytes() == local
+assert (root/'local-partial').read_bytes() == local[:16384]
+print('Local hybrid delivery and retained prefix matched', hashlib.sha256(local).hexdigest())
 expected = bytes(i % 251 for i in range(131071))
 assert (root/'payload').read_bytes() == expected
 assert (root/'partial').read_bytes() == expected[:16384]
