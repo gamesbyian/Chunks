@@ -680,10 +680,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
             val bandsOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
-            if (bandsOnly) Text("BiglyBT reports Low, Normal, High or Skip. Applying a change replaces that file’s exact " +
-                "priority, including custom values. Skip is limited to files with no reported bytes. BiglyBT may still " +
-                "create the file or fill shared pieces. Keep at least one file wanted. " +
-                "A priority does not promise download order.")
+            if (bandsOnly) BiglyPriorityNotice(ClientFilePriority.SKIP in levels)
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
             val fixedSelection = linked?.hasProgress == true || ariaRegistration != null && shown.size < 2
             if (linked?.completedSelection == true) Text("aria2 reports the selected files complete. Resume can upload them and download repairs. Seed hash checking must be on. File choices are locked.")
@@ -1054,6 +1051,15 @@ internal fun Aria2AdmissionReview(
     OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Keep paused")
     }
+}
+
+@Composable
+private fun BiglyPriorityNotice(canSkip: Boolean) {
+    Text("BiglyBT reports Low, Normal or High for wanted files. Applying a change replaces that file’s exact " +
+        "priority, including custom values. A priority does not promise download order.")
+    if (canSkip) Text("Skip is limited to files with no reported bytes. BiglyBT may still create the file or " +
+        "fill shared pieces. Keep at least one file wanted.")
+    else Text("Downloads and seeds have separate queue positions. All files must stay wanted in this review.")
 }
 
 @Composable
