@@ -199,7 +199,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
                 NativeDiskCacheSettings(profile.label, kind, diskEditor,
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
-                if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile.label, client) {
+                if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile, client) {
                     latestWitness.value == boundWitness
                 } else if (client is TransmissionClient || client is DelugeClient) {
                     io.github.gamesbyian.chunks.snapshots.PublicTransferSnapshot(client) {

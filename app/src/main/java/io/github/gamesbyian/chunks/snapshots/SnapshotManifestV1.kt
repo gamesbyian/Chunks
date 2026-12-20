@@ -18,7 +18,7 @@ import java.time.Instant
  *
  * Schema 3 separates BEP 52 inventory from definition-bearing records.
  * Schema 6 stores complete Local BEP 52 priority vectors in payload order.
- * Schema 5 adds optional aliases only for verified Local definitions.
+ * Schema 5 adds optional aliases only for verified definitions.
  * Schema 4 can retain original BEP 52 definitions for manual extraction or a separately authorized stopped restore.
  * Imported inventory never grants Add, settings or journal authority.
  */
@@ -200,7 +200,7 @@ internal object SnapshotManifestV1 {
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
         require(!(source.inventoryOnly || source.publicMagnetOnly) || version == 1L) { "Unsupported client inventory schema" }
-        require(source != Source.QBITTORRENT || version <= 2L || version == 4L || version == 6L) { "Unsupported qBittorrent schema" }
+        require(source != Source.QBITTORRENT || version <= 2L || version in 4L..6L) { "Unsupported qBittorrent schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
         require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
@@ -305,16 +305,16 @@ internal object SnapshotManifestV1 {
         if (manifest.source == Source.QBITTORRENT) {
             val identifiers = mutableSetOf<String>()
             if (manifest.bep52.isNotEmpty()) require(manifest.items.isEmpty() && manifest.bep52.all {
-                it.hasDefinition && it.displayAlias == null && it.sourceDirectoryHint == null &&
+                it.hasDefinition && it.sourceDirectoryHint == null &&
                     it.filePriorities?.let { levels -> levels.size < 2 || SnapshotFilePriorities.Level.LOW in levels ||
                         levels.all { level -> level == SnapshotFilePriorities.Level.SKIP } } != true &&
                     identifiers.add(requireNotNull(it.identity.v2).take(40)) &&
                     it.identity.v1?.let(identifiers::add) != false
             }) { "Expected distinct verified qBittorrent definitions" }
             require(manifest.items.all {
-                it.settings?.displayAlias == null && it.magnet == null && it.sourceDirectoryHint == null &&
+                (it.settings == null || it.recovery == Recovery.METAINFO) && it.magnet == null && it.sourceDirectoryHint == null &&
                     (it.recovery == Recovery.INVENTORY || it.recovery == Recovery.METAINFO)
-            }) { "This client snapshot supports only v1 inventory, verified definitions and file priorities" }
+            }) { "This client snapshot supports only v1 inventory, verified definitions and their settings" }
         }
         require(manifest.producer == "chunks-android") { "Unknown snapshot producer" }
         require(manifest.createdAtUtc.length in 20..40 &&
