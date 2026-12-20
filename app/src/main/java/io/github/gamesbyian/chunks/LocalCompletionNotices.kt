@@ -422,6 +422,13 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         }
     }
 
+    /** A live review only. No recipient or dispatch permission is imported from a saved rule. */
+    @Synchronized fun offerPostedCompletion() {
+        terminal.addFirst(Entry(nextId++, Outcome.DELIVERED, System.currentTimeMillis(), offerHandoff = true))
+        if (terminal.size > capacity) terminal.removeLast()
+        publish()
+    }
+
     private fun rememberOutcome(watch: Watch) {
         terminal.addFirst(watch.entry().copy(recordedAt = System.currentTimeMillis(),
             offerHandoff = watch.rule.offerHandoff && watch.outcome == Outcome.DELIVERED))
@@ -606,7 +613,8 @@ internal object LocalCompletionNotices {
             } catch (_: RuntimeException) { false }
         }
         try {
-            DurableDownloadNotices.observe(context, rows, engineCurrent, readCompletion, readFailure, ::post)
+            DurableDownloadNotices.observe(context, rows, engineCurrent, readCompletion, readFailure,
+                watches::offerPostedCompletion, ::post)
         } catch (_: Exception) {
             // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }

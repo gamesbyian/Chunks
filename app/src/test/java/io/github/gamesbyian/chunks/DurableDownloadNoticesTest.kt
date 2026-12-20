@@ -20,10 +20,10 @@ class DurableDownloadNoticesTest {
         state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000
     )
 
-    private fun enable() {
+    private fun enable(offer: Boolean = false) {
         val selection = LocalCompletionTemplates.Selection(LocalCompletionWatches.key(downloading), 100, listOf(0))
         val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
-            LocalCompletionWatches.Rule.DEFAULT, selection)).single()
+            LocalCompletionWatches.Rule.DEFAULT.copy(offerHandoff = offer), selection)).single()
         val evidence = LocalCompletionObservation(downloading, listOf(0), false)
         assertFalse(store.enable(context, template, evidence) { false })
         assertTrue(store.enable(context, template, evidence) { true })
@@ -85,5 +85,31 @@ class DurableDownloadNoticesTest {
             LocalCompletionObservation(complete, listOf(1), true)
         }, { null }) { _, _ -> error("Wrong selection") }
         assertEquals(DurableDownloadNotices.State.CHANGED, store.read(context)!!.single().state)
+    }
+
+    @Test fun restoredOfferRequiresFreshSuccessfulPostAndDoesNotReplay() {
+        enable(offer = true)
+        val live = LocalCompletionWatches()
+        val row = complete.copy(nativeReviewToken = "new-generation")
+        fun observe(watches: LocalCompletionWatches) = store.observe(context, listOf(row), { true },
+            { LocalCompletionObservation(row, listOf(0), true) }, { null }, watches::offerPostedCompletion) { _, _ -> true }
+        observe(live)
+        observe(live)
+        val entry = live.centre.value.single()
+        assertTrue(entry.offerHandoff)
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERED, entry.outcome)
+        assertTrue(live.settleOffer(entry, LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN))
+        assertFalse(live.settleOffer(entry, LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN))
+        val restarted = LocalCompletionWatches()
+        observe(restarted)
+        assertTrue(restarted.centre.value.isEmpty())
+    }
+
+    @Test fun blockedPostNeverCreatesDeliveryReview() {
+        enable(offer = true)
+        store.observe(context, listOf(complete), { true },
+            { LocalCompletionObservation(complete, listOf(0), true) }, { null },
+            { error("No delivery without a posted notice") }) { _, _ -> false }
+        assertEquals(DurableDownloadNotices.State.BLOCKED, store.read(context)!!.single().state)
     }
 }
