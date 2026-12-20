@@ -967,7 +967,8 @@ class TransferMediaController(
     fun relatedKeptCount(key: MediaTransferKey): Int = sameNamed(key).count(::userDecided)
 
     private fun userDecided(s: TransferMediaUiState) =
-        s.state == MediaAssignmentState.CHOSEN_BY_USER || s.state == MediaAssignmentState.CATEGORY_ART_BY_USER
+        s.state == MediaAssignmentState.CHOSEN_BY_USER || s.state == MediaAssignmentState.CATEGORY_ART_BY_USER ||
+            s.assignment?.let { it.squareCrop != null || it.userPosterUrl != null || it.userBannerUrl != null || it.userArtwork != null } == true
 
     /**
      * Another client/account's transfer is related only while it is currently shown to the user, so a
@@ -993,10 +994,17 @@ class TransferMediaController(
      * series identity plus their own recognized season/episode (no per-episode network calls); the
      * artwork is the shared series/album/work art. Presentation only, reversible per transfer.
      */
-    fun applyChoiceTo(source: MediaTransferKey, targets: Collection<MediaTransferKey>, includeImages: Boolean = false) {
+    fun applyChoiceTo(source: MediaTransferKey, targets: Collection<MediaTransferKey>, includeImages: Boolean = false,
+                      reviewed: List<RelatedCandidate> = relatedForChoice(source),
+                      choice: TransferMediaAssignment? = flow(source)?.value?.assignment,
+                      current: () -> Boolean = { true }) {
+        if (choice == null || !current()) return
+        val selected = reviewed.filter { it.key in targets }.associateBy { it.key }
+        if (selected.isEmpty()) return
         scope.launch(lookupDispatcher) {
+            if (!current()) return@launch
             // Only a match the user actually chose spreads; an automatic match under a user image does not.
-            val sourceAssignment = store.get(source)?.takeIf { it.state == MediaAssignmentState.CHOSEN_BY_USER &&
+            val sourceAssignment = store.get(source)?.takeIf { it == choice && it.state == MediaAssignmentState.CHOSEN_BY_USER &&
                 it.stateBeforeImage != MediaAssignmentState.AUTOMATIC } ?: return@launch
             val chosen = sourceAssignment.match ?: return@launch
             // Chosen poster/banner roles and the tile crop travel only by explicit choice, and an image
@@ -1009,11 +1017,13 @@ class TransferMediaController(
                 artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER || chosen.kind != MediaKind.TV_EPISODE },
                 creatorRefs = showLevelCreators(chosen))
             val batch = mutableListOf<Pair<MutableStateFlow<TransferMediaUiState>, TransferMediaAssignment>>()
-            for (t in targets.distinct()) {
-                if (t == source || !sameAccount(t, source)) continue
+            val prior = mutableMapOf<MediaTransferKey, TransferMediaAssignment?>()
+            val fresh = relatedForChoice(source).associateBy { it.key }
+            for ((t, shown) in selected) {
+                if (fresh[t] != shown || !current()) continue
                 val f = flow(t) ?: continue
                 val prev = store.get(t)
-                if (prev?.state == MediaAssignmentState.CHOSEN_BY_USER || prev?.state == MediaAssignmentState.CATEGORY_ART_BY_USER) continue
+                if (userDecided(f.value.copy(assignment = prev))) continue
                 val r = f.value.recognition
                 val c = if (chosen.kind.isTv) series.copy(kind = if (r.episode != null) MediaKind.TV_EPISODE else if (r.season != null) MediaKind.TV_SEASON else MediaKind.TV_SERIES,
                     season = r.season, episode = r.episode,
@@ -1027,14 +1037,28 @@ class TransferMediaController(
                     userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = squareCrop, updatedAtMs = clock(),
                     posterFocus = sourceAssignment.posterFocus?.takeIf { poster != null },
                     bannerFocus = sourceAssignment.bannerFocus?.takeIf { banner != null })
-                beginUndo(t, prev)
+                prior[t] = prev
                 batch.add(f to a)
             }
-            for ((_, a) in batch) commitUndo(a.key, a)
-            synchronized(undoLock) { appliedBatches.remove(source); appliedBatches[source] = batch.map { it.second } }
-            for ((f, a) in batch) f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
-            // Persisting last bumps the assignment revision once Undo state and rows are ready.
-            store.putAll(batch.map { it.second })
+            val eligible = relatedForChoice(source).associateBy { it.key }
+            synchronized(assignmentLock) {
+                if (batch.isEmpty() || store.get(source) != sourceAssignment || !current() ||
+                    batch.any { (f, a) ->
+                        eligible[a.key] != selected[a.key] || !sameAccount(a.key, source) ||
+                            f.value.recognition.raw != selected[a.key]?.originalName ||
+                            store.get(a.key) != prior[a.key]
+                    }) return@launch
+                if (!current()) return@launch
+                store.putAll(batch.map { it.second })
+                for ((_, a) in batch) {
+                    beginUndo(a.key, prior[a.key])
+                    commitUndo(a.key, a)
+                }
+                synchronized(undoLock) { appliedBatches.remove(source); appliedBatches[source] = batch.map { it.second } }
+            }
+            for ((f, a) in batch) f.update {
+                if (store.get(a.key) != a) it else it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null)
+            }
             for ((_, a) in batch) loadArtwork(a.key, pin = true)
         }
     }
