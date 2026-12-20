@@ -24,9 +24,12 @@ class RTorrentPieceStatesTest {
         assertNull(RTorrentPieceStates.map(ReportedPieceMap.MAX_PIECES + 1, 0, ""))
     }
 
-    @Test fun exactStoppedMapUsesOnlyReadsThroughAnAuthenticatingGateway() = withServer { remote, seen ->
+    @Test fun exactStoppedMapUsesOnlyReadsThroughAnAuthenticatingGateway() {
+        for (build in listOf("0.9.8", "0.16.17")) withServer(version = build) { remote, seen ->
         assertEquals(listOf(1, 0, 1), remote.readPieceMap(hash)?.ranges?.map { it.downloaded })
-        assertEquals(listOf("system.client_version", "system.multicall", "d.bitfield", "system.multicall"), seen.toList())
+        assertEquals(listOf("system.client_version", "system.multicall", "d.bitfield", "system.multicall",
+            "system.client_version"), seen.toList())
+        }
     }
 
     @Test fun anUncheckedJobCannotSupplyABitfieldAndChangedPositionsAreRefused() {
@@ -43,16 +46,53 @@ class RTorrentPieceStatesTest {
         }
     }
 
+    private val job = RemoteTransfer(hash, "test", 90L, 60L, false, "/fixture", metadataPending = false)
+
+    @Test fun eachChangeUsesOneAuthenticatedWriteAndIndependentReadback() {
+        for (build in listOf("0.9.8", "0.16.17")) withServer(version = build) { remote, seen ->
+            val editor = RTorrentTransferEditor(remote, job)
+            for (field in RTorrentTransferField.entries) {
+                val before = requireNotNull(editor.read())
+                val target = if (field.minimum) 3L else 17L
+                val result = editor.edit.apply(before, field, target)
+                assertEquals(SettingEditOutcome.Verified(before.proposed(field, target)), result)
+            }
+            assertEquals(RTorrentTransferField.entries.map { it.method + ".set" }, seen.filter { it.endsWith(".set") })
+        }
+    }
+
+    @Test fun rejectChangedBuildReloadAndConflictingLimitsWithoutDispatch() {
+        var loaded = 1L
+        var build = "0.9.8"
+        withServer(loaded = { loaded }, reported = { build }) { remote, seen ->
+            val editor = RTorrentTransferEditor(remote, job)
+            val before = requireNotNull(editor.read())
+            val field = RTorrentTransferField.UP_MIN
+            assertTrue(editor.edit.apply(before, field, 51L) is SettingEditOutcome.Refused)
+            loaded++
+            assertTrue(editor.edit.apply(before, field, 2L) is SettingEditOutcome.ChangedSinceReview)
+            loaded--
+            build = "0.16.17"
+            assertTrue(editor.edit.apply(before, field, 2L) is SettingEditOutcome.ChangedSinceReview)
+            assertNull(RTorrentTransferEditor(remote, job.copy(directory = "/other")).read())
+            assertTrue(seen.none { it.endsWith(".set") })
+        }
+        withServer(checked = 0L) { remote, _ -> assertNull(remote.transferLimits(job)) }
+    }
+
     private fun withServer(
         checked: Long = 1L,
         afterBitmap: String = "A0",
         afterPlace: String = "/fixture",
         afterHash: String = hash,
         version: String = "0.9.8",
+        loaded: () -> Long = { 1L },
+        reported: () -> String = { version },
         test: suspend (RTorrentRemote, List<String>) -> Unit
     ): Unit = runBlocking {
         val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
         val authenticated = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val limits = RTorrentTransferField.entries.associate { it.method to if (it.minimum) 0L else 50L }.toMutableMap()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/RPC2") { exchange ->
             assertEquals("No write preauthorization", "POST", exchange.requestMethod)
@@ -67,7 +107,7 @@ class RTorrentPieceStatesTest {
             }
             authenticated += method
             val value = when (method) {
-                "system.client_version" -> xmlValue(version)
+                "system.client_version" -> xmlValue(reported())
                 "d.bitfield" -> {
                     assertTrue(request.contains(hash))
                     xmlValue("A0")
@@ -76,16 +116,26 @@ class RTorrentPieceStatesTest {
                     val getters = Regex("<name>methodName</name><value><string>([^<]+)</string></value>")
                         .findAll(request).map { it.groupValues[1] }.toList()
                     val after = getters.lastOrNull() == "d.bitfield"
-                    assertEquals(if (after) fields + "d.bitfield" else fields, getters)
+                    if ("d.load_date" in getters) {
+                        assertEquals(listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.completed_bytes",
+                            "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing", "d.is_meta",
+                            "d.complete", "d.hashing_failed", "d.load_date") + limits.keys, getters)
+                    } else assertEquals(if (after) fields + "d.bitfield" else fields, getters)
                     assertTrue(request.contains(hash))
                     val facts = listOf(if (after) afterHash else hash, 0L, 0L, 1L, checked, 0L, 0L,
                         if (after) afterPlace else "/fixture", 3L, 2L)
-                    val values = if (after) facts + afterBitmap else facts
+                    val values = if ("d.load_date" in getters) listOf(hash, "test", "/fixture", 90L, 60L,
+                        0L, 0L, 1L, checked, 0L, 0L, 0L, 0L, loaded()) + limits.values
+                    else if (after) facts + afterBitmap else facts
                     values.joinToString("", "<value><array><data>", "</data></array></value>") {
                         "<value><array><data>${xmlValue(it)}</data></array></value>"
                     }
                 }
-                else -> error("Unexpected RPC request")
+                else -> {
+                    assertTrue(method.endsWith(".set") && method.removeSuffix(".set") in limits && request.contains(hash))
+                    limits[method.removeSuffix(".set")] = request.substringAfter("<i8>").substringBefore("</i8>").toLong()
+                    xmlValue(0L)
+                }
             }
             val body = "<methodResponse><params><param>$value</param></params></methodResponse>".toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
@@ -95,7 +145,7 @@ class RTorrentPieceStatesTest {
         try {
             val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${server.address.port}/RPC2", "fixture", "test-secret"))
             test(remote, authenticated)
-            assertEquals(authenticated.flatMap { listOf(it, it) }, requested.toList())
+            assertEquals(authenticated.flatMap { listOf(if (it.endsWith(".set")) "system.client_version" else it, it) }, requested.toList())
         } finally {
             server.stop(0)
         }
