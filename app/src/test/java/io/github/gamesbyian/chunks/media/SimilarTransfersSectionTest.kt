@@ -20,6 +20,9 @@ import io.github.gamesbyian.chunks.media.ui.SimilarTransferDisplay
 import io.github.gamesbyian.chunks.media.ui.SimilarTransfersSection
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.model.MediaRelationEvidence
+import io.github.gamesbyian.chunks.model.MediaRelationKind
+import io.github.gamesbyian.chunks.model.RelatedTransferCandidate
 import io.github.gamesbyian.chunks.model.MediaRelationIndex
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import org.junit.Assert.assertEquals
@@ -59,6 +62,28 @@ class SimilarTransfersSectionTest {
         rule.onNodeWithText("Nearby episode", substring = true).assertExists()
         rule.onNodeWithContentDescription("cached, may be out of date", substring = true).assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(next, opened)
+    }
+
+    @Test fun reasonsExpandSeparatelyFromNavigationAndRespectVisibility() {
+        val key = UnifiedTransferKey.of(EnvironmentId("local"), "a".repeat(40))
+        val other = UnifiedTransferKey.of(EnvironmentId("remote"), "b".repeat(40))
+        fun evidence(kind: MediaRelationKind, name: String?) = MediaRelationEvidence(kind, "opaque", name, "source", "member")
+        val rows = listOf(RelatedTransferCandidate(key, listOf(evidence(MediaRelationKind.SAME_SERIES, null),
+            evidence(MediaRelationKind.SAME_COMPOSER, "Dana"), evidence(MediaRelationKind.SHARED_ACTOR, "Jo"),
+            evidence(MediaRelationKind.SHARED_ACTOR, "Jo")), 2, 3),
+            RelatedTransferCandidate(other, listOf(evidence(MediaRelationKind.SHARED_ACTOR, "Hidden")), 1, 1))
+        rule.setContent { ChunksTheme {
+            SimilarTransfersSection(rows, { if (it == key) SimilarTransferDisplay("Film", "Local", ChunksColors.Orange, "Done") else null },
+                { error("Expanding reasons cannot navigate") })
+        } }
+        rule.onNodeWithText("Same composer · Dana").assertDoesNotExist()
+        rule.onNodeWithText("More reasons (2)").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Same composer · Dana").assertExists()
+        rule.onNodeWithText("Featuring Jo").assertExists()
+        rule.onNodeWithText("Across all reasons, 2 of 3 items match.").assertExists()
+        rule.onNodeWithText("Featuring Hidden").assertDoesNotExist()
+        rule.onNodeWithText("Hide other reasons").performClick()
+        rule.onNodeWithText("Featuring Jo").assertDoesNotExist()
     }
 
     @Test fun nothingRendersWithoutCandidates() {
