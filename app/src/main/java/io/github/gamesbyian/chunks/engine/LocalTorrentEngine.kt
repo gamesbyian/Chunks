@@ -7690,9 +7690,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** A partial reconstruction has its own exact bitmap. It grants no complete-file read permission. */
-    internal fun checkpointStoppedReconstruction(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean {
+    internal fun checkpointStoppedReconstruction(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean =
+        pieces.any { it } && checkpointStoppedSwarm(reviewed, pieces)
+
+    /** A Stop before the first piece can prove a zero map, never reconstruction success. */
+    internal fun checkpointStoppedSwarm(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean {
         val key = reviewed.infoHash
-        if (pieces.isEmpty() || pieces.none { it } || pieces.size > StoppedPieceComparison.LIMIT / 16_384) return false
+        if (pieces.isEmpty() || pieces.size > StoppedPieceComparison.LIMIT / 16_384 ||
+            pieces.none { it } && reviewed.doneBytes != 0L) return false
         fun matches(): Boolean {
             val row = status(key) ?: return false
             return reviewed.matchesRegistration(row) && row.stopped && row.error == null && !row.automaticallyManaged &&

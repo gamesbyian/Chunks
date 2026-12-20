@@ -244,7 +244,7 @@ queue limits** or **Open BiglyBT queue order**. The separate temporary
 inspection remains read-only. Queue order uses its existing reviewed move
 and receipt. Limit changes use the shared client setting editor. Each edit
 requires matching authenticated session, complete stopped queue with metadata,
-positive limits and downloads within total activity. Refresh after an unknown
+and confirmed settings. Slot edits also require positive limits with downloads within total activity. Refresh after an unknown
 result. These settings affect all jobs, including future admissions.
 
 The editor also offers the following settings when XMWebUI reports them.
@@ -252,14 +252,18 @@ The editor also offers the following settings when XMWebUI reports them.
 | Native field | Effect |
 | --- | --- |
 | `speed-limit-down` | Whole KiB/s, 0 through 2,097,151. Zero disables the cap. Read both speed flags to distinguish disabled limits from remembered rates. |
+| `seedRatioLimit` | Stop ratio from 0 to 1000 in hundredths. Zero disables the ratio. BiglyBT decides how its native queue applies this rule. |
 | `start-added-torrents` | Boolean default for new jobs. Universal Add still requires a stopped registration. |
 | `rename-partial-files` | Boolean setting for the incomplete file suffix. |
 
 Upload speed and global and per-transfer peer counts are read-only.
 The same review shows the incoming TCP port, port randomization at launch,
-encryption preference, DHT status and stop ratio when reported. These values
+encryption preference and DHT status when reported. These values
 are read-only and excluded from portable settings. DHT can still be starting.
 The stop ratio requires agreement between `seedRatioLimit` and `seedRatioLimited`.
+Only ratios reproducible as a native float from whole hundredths can enter the portable report or editor.
+The review sends only the numeric limit. The pinned offline fixture verified 2.25, 1.1 and Off with the same three stopped jobs.
+This does not qualify automatic seeding behavior or restart persistence.
 
 XMWebUI's upload setter also affects automatic speed management and the
 seeding-only rate. The client does not expose enough information here to

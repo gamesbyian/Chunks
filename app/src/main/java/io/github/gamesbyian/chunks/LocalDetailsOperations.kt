@@ -466,10 +466,7 @@ internal fun LocalDetailsOperations(
     val lockHeld by LocalMutationFence.revision.blockingState
     val running = LocalDetailsRuns.running[infoHash] == true
     val locked = !current || stale || lockHeld || running
-    val swarmSource = remember(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
-        reviewedRegistration?.reportedSaveFolder, copyOwner?.generation) {
-        mutableStateOf<LocalStoppedSwarmReview.Job?>(null)
-    }
+    val swarmSource = rememberSwarmSource(reviewedRegistration)
     val outcome = LocalDetailsRuns.outcomes[infoHash]
     // Retained across the job leaving the list; dropped when the person leaves Details
     // (unless a change is still settling), so a later same-hash job starts clean.

@@ -97,7 +97,11 @@ internal object PortableNativeSettings {
         }
         Client.BIGLYBT -> BiglyLimit.entries.associate { field ->
             field.key to Field(field.label,
-                { value -> if (field.isSwitch) value in 0L..1L else value in 0L..Int.MAX_VALUE.toLong() },
+                { value -> when {
+                    field.isSwitch -> value in 0L..1L
+                    field == BiglyLimit.RATIO -> value in BiglyLimit.RATIO_RANGE
+                    else -> value in 0L..Int.MAX_VALUE.toLong()
+                } },
                 field::display)
         } + mapOf(
             "speed-limit-up" to Field("Reported upload limit (read-only)", { it in 0L..Int.MAX_VALUE.toLong() },

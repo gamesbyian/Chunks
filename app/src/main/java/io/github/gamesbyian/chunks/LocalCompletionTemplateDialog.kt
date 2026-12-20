@@ -39,6 +39,7 @@ internal fun LocalCompletionTemplatePicker(
     enabled: Boolean = true,
     draft: Rule? = null,
     onError: Boolean = draft?.onError == true,
+    selection: LocalCompletionTemplates.Selection? = null,
     applyDraft: ((Rule) -> Unit)? = null
 ) {
     val context = LocalContext.current.applicationContext
@@ -106,7 +107,7 @@ internal fun LocalCompletionTemplatePicker(
         title = { Text("Saved download templates") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Use a template only with the same event, either completion or a retryable download error. Saved templates stay on this device unless you copy them. They exclude names and downloads. Each use requires a new preview and enable step.")
+                Text("Use a template only with the same event, either completion or a retryable download error. Saved templates stay on this device unless you copy them. They exclude names, credentials and recipients. A selection restriction stays on this device and is never copied. Each use requires a new preview and enable step.")
                 feedback?.let { Text(it) }
                 when {
                     saved == null -> Unit
@@ -184,7 +185,27 @@ internal fun LocalCompletionTemplatePicker(
                                     else "Could not copy this template."
                                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy template ${index + 1}") }
                             }
-                            if (applyDraft != null && row.rule.onError == onError) OutlinedButton(enabled = !busy, onClick = {
+                            val matches = remember(row, selection) { row.accepts(selection) }
+                            if (row.selection != null) {
+                                Text(when {
+                                    selection == null -> "Restricted to a saved file selection."
+                                    matches -> "This torrent, location and wanted files match the saved selection."
+                                    else -> "This preview differs from the saved selection."
+                                })
+                                if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                    submit("Restriction removed. No rule enabled.") {
+                                        LocalCompletionTemplates.restrict(context, saved, row, null)
+                                    }
+                                }) { Text("Allow template ${index + 1} with any selection") }
+                            } else if (selection != null && row.rule.onError == onError) {
+                                Text("Save a fingerprint of this torrent, location and wanted files for later review. This does not resume or enable a rule.")
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    submit("Selection saved. Reopen the same download to review after restart.") {
+                                        LocalCompletionTemplates.restrict(context, saved, row, selection)
+                                    }
+                                }) { Text("Restrict template ${index + 1} to this selection") }
+                            }
+                            if (applyDraft != null && matches && row.rule.onError == onError) OutlinedButton(enabled = !busy, onClick = {
                                 submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
                             }) { Text("Use template ${index + 1} in preview") }
                             OutlinedButton(enabled = !busy, onClick = { removing = row }) {

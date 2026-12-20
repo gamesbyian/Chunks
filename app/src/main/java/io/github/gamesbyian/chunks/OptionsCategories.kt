@@ -167,7 +167,7 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
         // Discovery only. The authenticated editor decides which options the live version supports.
         private val nativeKeys = mapOf(
             "aria2" to io.github.gamesbyian.chunks.rpc.Aria2Limit.entries.map { it.key },
-            "BiglyBT" to listOf("download-queue-enabled", "speed-limit-down-enabled", "speed-limit-up-enabled",
+            "BiglyBT" to listOf("seedratiolimit", "download-queue-enabled", "speed-limit-down-enabled", "speed-limit-up-enabled",
                 "download-queue-size", "active-queue-size", "speed-limit-down", "speed-limit-up",
                 "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files") +
                 io.github.gamesbyian.chunks.rpc.BiglyBtLimits.detailKeys.map { it.lowercase() },

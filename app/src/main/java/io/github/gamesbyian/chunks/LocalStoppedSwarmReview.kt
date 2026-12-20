@@ -92,13 +92,31 @@ internal object LocalStoppedSwarmReview {
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
         return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash, verify = verify,
-            includeUnmatched = includeUnmatched)
+            includeUnmatched = includeUnmatched, running = expected.started == true)
+    }
+
+    /** Only narrow earlier read-only evidence. A lost piece would require a new scan.
+     * A separate native sample after ranking must still agree with the new map. */
+    internal fun <T> remainingMatches(before: List<Boolean>, after: List<Boolean>,
+        matches: List<Pair<T, java.util.BitSet>>, keepEmpty: Boolean): List<Pair<T, java.util.BitSet>>? {
+        if (before.size != after.size || after.all { it }) return null
+        val arrived = java.util.BitSet(before.size)
+        for (index in before.indices) {
+            if (before[index] && !after[index]) return null
+            if (after[index]) arrived.set(index)
+        }
+        return matches.mapNotNull { (job, original) ->
+            if (original.length() > before.size) return null
+            val remaining = original.clone() as java.util.BitSet
+            remaining.andNot(arrived)
+            if (keepEmpty || !remaining.isEmpty) job to remaining else null
+        }
     }
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
                        metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null,
-                       includeUnmatched: Boolean = false): List<Suggestion>? {
+                       includeUnmatched: Boolean = false, running: Boolean = false): List<Suggestion>? {
         val limit = StoppedPieceComparison.SEARCH_LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit)
@@ -177,19 +195,22 @@ internal object LocalStoppedSwarmReview {
             return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
         fun summarize(results: List<Pair<Job, java.util.BitSet>>): List<Suggestion>? {
-            val ranked = destination.rank(results)
+            val have = if (running) targetMap(false)?.have ?: return null else targetHave
+            val available = if (have == targetHave) results else remainingMatches(targetHave, have, results,
+                keepEmpty = verify != null || includeUnmatched && sourceHash != null) ?: return null
+            val ranked = destination.rank(available)
             val latest = targetMap(true) ?: return null
-            if (latest.have != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
+            if (latest.have != have || !valid() || engine.status(locator)?.let(matches) != true) return null
             val active = latest.inProgress
-            val byJob = results.toMap()
-            if (byJob.size != results.size) return null
+            val byJob = available.toMap()
+            if (byJob.size != available.size) return null
             // Re-rank only selectable files: a large search-only hit must not mask a
             // smaller readable alternative. Prefer less I/O for an equal match.
             val gains = if (verify != null || !metadataOnly) emptyMap() else destination.rank(
                 ranked.map { it.first }.filter { it.readSize in 1L..StoppedPieceComparison.LIMIT.toLong() }
                     .sortedBy { it.readSize }.map { it to byJob.getValue(it) }
             ).take(MAX_BYTE_CHECKS).associate { it.first to it.third }
-            val coverage = destination.coverage(targetHave, ranked.map { byJob.getValue(it.first) }, active)
+            val coverage = destination.coverage(have, ranked.map { byJob.getValue(it.first) }, active)
                 ?: return null
             return ranked.map { (job, bytes, additional) ->
                 val busy = active?.let {
