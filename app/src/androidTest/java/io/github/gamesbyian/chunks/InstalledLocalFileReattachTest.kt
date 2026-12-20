@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
@@ -55,6 +57,117 @@ class InstalledLocalFileReattachTest {
 
     @Test fun hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether() = batch(false)
     @Test fun v1SharedBoundaryReattachesBothEqualLengthFilesInReversePickerOrder() = batch(true)
+
+    @Test fun renamedFolderVerifiesSharedV1PiecesAndRestoresAllTwelveFilesCold() = folderRecovery(1)
+    @Test fun renamedFolderChecksEveryPureV2FileAndRefusesAChangedLastMember() = folderRecovery(2)
+    @Test fun renamedFolderVerifiesBothHybridDigestFamiliesBeforeOneCommit() = folderRecovery(3)
+
+    private fun folderRecovery(kind: Int) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val place = Files.createTempDirectory(context.filesDir.toPath(), "folder-review").toFile()
+        val state = Files.createTempDirectory(context.cacheDir.toPath(), "folder-state").toFile()
+        val original = File(place, "series").apply { check(mkdir()) }
+        val renamed = File(place, "renamed")
+        val bytes = List(12) { Random(140 + it).nextBytes(5001 + it) }
+        bytes.forEachIndexed { index, data -> File(original, "$index.bin").writeBytes(data) }
+        val definition = TorrentBuilder().path(original).pieceSize(16384).apply {
+            if (kind == 1) flags(TorrentBuilder.V1_ONLY)
+            if (kind == 2) flags(TorrentBuilder.V2_ONLY)
+        }.generate().entry().bencode()
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(definition).identity
+        val hash = identity.legacyLocator()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state,
+            fileRenameRoots = { LocalDownloadPlaces.fileRenameRoots(context) })
+        val device = LocalTorrentEngine(config)
+        val readback = LocalFixtureReadback(rule)
+        var failure: Throwable? = null
+        try {
+            device.start()
+            val added = if (kind == 1) device.addStoppedChecked(definition, place)
+                else device.addStoppedChecked(definition, place, identity)
+            assertTrue(added is LocalAddResult.AddedStopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline)
+                Thread.sleep(60)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+            val row = requireNotNull(device.status(hash))
+            val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
+            val port = EngineLocalDetailsPort(device)
+            assertTrue(original.renameTo(renamed))
+            val bystander = File(renamed, "extra").apply { writeText("untouched") }
+            fun checkName(name: String) = LocalFolderReattachment.check(port, owner, name) { false }
+            assertTrue(checkName("../renamed") == null)
+            assertTrue(LocalFolderReattachment.check(port, owner.copy(token = "old"), renamed.name) { false } == null)
+            assertTrue(port.fileRenamePlaceProblem(owner.place) == null)
+            assertEquals(owner, LocalCrossSeedComparison.capture(port, hash)?.owner())
+            assertTrue(port.status(hash)?.stopped == true)
+            val saved = requireNotNull(port.comparisonMetainfo(hash))
+            val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(saved)
+            assertEquals(identity, preview.identity)
+            val roster = requireNotNull(port.files(hash))
+            assertEquals(12, roster.size)
+            assertTrue(roster.all { it.wanted && it.registration == owner && it.path.startsWith("series/") })
+            assertEquals(roster, port.declaredRelinkRoster(owner, roster))
+            val root = requireNotNull(LocalReattachmentBackingProof.Place.observe(place))
+            assertTrue(root.current())
+            assertTrue(io.github.gamesbyian.chunks.engine.LocalExclusiveRename.absent(original.toPath()))
+            val replacement = requireNotNull(LocalReattachmentBackingProof.Place.observe(renamed))
+            assertTrue(replacement.current())
+            for (item in roster) {
+                val path = "renamed/${item.path.substringAfter('/')}"
+                val pin = LocalPinnedReadIdentity.from(android.system.Os.lstat(File(root.root, path).path))
+                assertEquals(item.sizeBytes, pin.size)
+                assertTrue(LocalReattachmentBackingProof.stillCurrent(root, path, pin))
+            }
+            val stale = requireNotNull(checkName(renamed.name))
+            assertTrue(LocalFolderReattachment.apply(port, stale) { true } is LocalFileReattachment.Outcome.Refused)
+            val last = File(renamed, "11.bin")
+            last.writeBytes(ByteArray(bytes.last().size))
+            assertTrue(checkName(renamed.name) == null)
+            assertTrue(LocalFolderReattachment.apply(port, stale) { false } is LocalFileReattachment.Outcome.Refused)
+            last.writeBytes(bytes.last())
+            assertTrue(original.mkdir())
+            assertTrue(checkName(renamed.name) == null)
+            assertTrue(original.delete())
+            assertEquals(row.nativeReviewToken, device.status(hash)?.nativeReviewToken)
+            readback.accept(device, hash)
+            val access = DetailCopyOwner(Any()) { true }
+            rule.setContent { ChunksTheme { Column { LocalFolderReattachmentPanel(owner, access) { port } } } }
+            rule.onNodeWithText("Check a renamed folder…").performClick()
+            rule.onNodeWithTag("local.folderMatch").performTextReplacement(renamed.name)
+            rule.onNodeWithText("Read and check folder").performClick()
+            val use = "Use verified folder and recheck"
+            rule.waitUntil(20_000) { rule.onAllNodesWithText(use).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(row.nativeReviewToken, device.status(hash)?.nativeReviewToken)
+            readback.expectAfterDispatch(device, hash)
+            rule.onNodeWithText(use).performClick()
+            rule.waitUntil(120_000) {
+                rule.onAllNodesWithText("All 12 mapped files verified", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            readback.accept(device, hash)
+            device.close()
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val restored = requireNotNull(cold.status(hash))
+                assertTrue(restored.stopped)
+                assertEquals(identity, cold.readVerifiedInfohashes(hash)?.identity)
+                assertEquals(1_000_000, cold.recheckRegistration(restored).status?.progressPpm)
+                assertEquals(bytes.indices.map { "renamed/$it.bin" }.sorted(), cold.files(hash)?.map { it.path }?.sorted())
+                bytes.forEachIndexed { index, data -> assertArrayEquals(data, File(renamed, "$index.bin").readBytes()) }
+                assertFalse(original.exists())
+                assertEquals("untouched", bystander.readText())
+            }
+        } catch (t: Throwable) {
+            failure = t
+            throw t
+        } finally {
+            readback.tearDown(failure, { device.close() }, { assertTrue(place.deleteRecursively()) },
+                { assertTrue(state.deleteRecursively()) })
+        }
+    }
 
     private fun batch(v1: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

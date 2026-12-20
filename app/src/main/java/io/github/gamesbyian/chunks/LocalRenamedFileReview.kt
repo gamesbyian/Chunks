@@ -499,6 +499,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         Text("Check with sibling documents…")
     }
     if (owner != null && copyOwner != null && !busy && !confirmReattach) {
+        LocalFolderReattachmentPanel(owner, copyOwner, engine)
         LocalSelectedFileSearchPanel(owner, copyOwner, engine, !fence.blockingState.value) {
             receipt = null
             message = null
