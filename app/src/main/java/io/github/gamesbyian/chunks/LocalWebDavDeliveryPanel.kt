@@ -141,7 +141,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val available = choices
             if (review == null && available != null) {
-                DeliveryFolderPanel(available.first, available.second, lastMember, sessionResults, {
+                DeliveryFolderPanel(available.first, available.second, lastMember, sessionResults, { receipts ->
+                    sessionResults = sessionResults + receipts.associate {
+                        it.source to LocalWebDavDelivery.Outcome.Verified(it.name)
+                    }
+                }, {
                     startCurrent() && choices === available && engine() === available.first.first().engine && review == null
                 }) { member ->
                     if (review == null && choices === available && startCurrent() && member in available.first) {

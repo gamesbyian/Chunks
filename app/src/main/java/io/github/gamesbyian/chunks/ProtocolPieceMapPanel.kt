@@ -129,7 +129,7 @@ private enum class PieceSource(
         "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client.",
         includesAvailability = true),
     RTORRENT("rTorrent", false,
-        "Piece states are unavailable. rTorrent 0.9.8 needs a stopped v1 transfer with a completed data check.")
+        "Piece states are unavailable. Use rTorrent 0.9.8 or 0.16.17 with a stopped v1 transfer with a completed data check.")
 }
 
 @Composable
