@@ -150,13 +150,18 @@ export async function resumePieces(plan, file, active, additional = []) {
 }
 
 // A disconnected snapshot is immutable. Never offer additional local bytes to the peer store.
-export async function completeFromCopy(plan, pieces, file, active) {
-  requireValid(active() && file?.size > 0 && file.size <= plan.length)
+export async function completeFromCopy(plan, pieces, file, active, additional = []) {
+  const files = [file, ...additional]
+  requireValid(active() && files.length <= 4 && files.every(item => item?.size > 0 && item.size <= plan.length))
   const data = new Uint8Array(plan.length)
   for (let start = 0; start < plan.length; start += plan.chunk) {
     const end = Math.min(plan.length, start + plan.chunk)
     const index = start / plan.chunk
-    const piece = pieces.get(index) ?? await matchingPiece(plan, file, start, end, active)
+    let piece = pieces.get(index)
+    for (const candidate of files) {
+      if (piece) break
+      piece = await matchingPiece(plan, candidate, start, end, active)
+    }
     requireValid(active())
     if (!piece || piece.length !== end - start) return null
     data.set(piece, start)
