@@ -5237,6 +5237,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null }
     }
 
+    /** Read-only recovery evidence. Never authorize a switch or cleanup from the path alone. */
+    @Synchronized
+    internal fun savedFolderMatches(owner: LocalFolderOwner): Boolean? {
+        val key = owner.identity.legacyLocator()
+        val live = handles[key]?.let { fileRegistration(key, it) }
+        require(owner.confirmsFileReadback(live, checkedPayloadReservations.isRebinding(key)))
+        val saved = readStoredResume(key) ?: return null
+        return try {
+            val info = saved.torrentInfo ?: return null
+            if (!info.isValid || LocalResumeIdentity.read(info) != owner.identity ||
+                LocalResumeIdentity.read(saved.infoHashes) != owner.identity ||
+                !File(saved.savePath).isAbsolute) return null
+            saved.savePath == owner.place
+        } catch (_: Exception) { null }
+    }
+
     private fun readStoredResume(key: String): AddTorrentParams? = try {
         resumeEvents?.current(key)?.let { bytes ->
             val error = error_code()

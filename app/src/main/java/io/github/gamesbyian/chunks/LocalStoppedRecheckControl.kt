@@ -64,7 +64,7 @@ internal object LocalRecheckRuns {
 @Composable
 internal fun LocalStoppedRecheckControl(
     infoHash: String,
-    recheck: (String) -> LocalCommandResult? = { LocalEngineHolder.current()?.recheckStopped(it) }
+    recheck: (String) -> LocalCommandResult?
 ) {
     val busy = LocalRecheckRuns.running[infoHash] == true
     val outcome = LocalRecheckRuns.outcomes[infoHash]
