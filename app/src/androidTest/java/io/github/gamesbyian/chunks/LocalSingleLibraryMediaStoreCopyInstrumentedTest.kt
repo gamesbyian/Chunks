@@ -356,7 +356,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 }
             }
             compose.onNodeWithText("Copy multiple files to Downloads").performClick()
-            awaitReview()
+            awaitReview(names.size)
             compose.onNodeWithText("Use Plex names", substring = true).performClick()
             compose.onNodeWithText("Copy as $marker.Show.s01e05.720p.HDTV.srt", substring = true).assertExists()
             compose.onNodeWithText("Copy selected (3)").performClick()
@@ -443,9 +443,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         }
     }
 
-    private fun awaitReview() {
+    private fun awaitReview(count: Int = 2) {
         compose.waitUntil(30_000) {
-            compose.onAllNodesWithText("Copy selected (2)").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Copy selected ($count)").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
