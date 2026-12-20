@@ -81,6 +81,67 @@ class QBittorrentStopTest {
         }
     }
 
+    @Test fun v1LimitRequiresExplicitUniqueOwnerAndFreshRate() = runBlocking {
+        val hash = "a".repeat(40)
+        for (direction in QBittorrentClient.CapDirection.entries)
+        for (scenario in listOf("set", "clear", "missing", "hybrid", "duplicate", "changed", "stale", "journal", "ignored")) {
+            var writes = 0
+            var reads = 0
+            val target = if (scenario == "clear") 0L else 24576L
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.1.0")
+                        "torrents/info" -> {
+                            val added = if (scenario == "changed" && reads == 2) 43 else 42
+                            val row = JSONObject().put("hash", hash).put("added_on", added)
+                                .put("total_size", 32768).put("save_path", "/jobs")
+                            if (scenario != "missing") row.put("infohash_v1", hash)
+                                .put("infohash_v2", if (scenario == "hybrid") hash + "b".repeat(24) else "")
+                            ok(if (scenario == "duplicate") "[$row,$row]" else "[$row]")
+                        }
+                        direction.readPath -> {
+                            reads++
+                            val value = when {
+                                writes > 0 && scenario != "ignored" -> target
+                                scenario == "stale" && reads == 2 -> 123L
+                                scenario == "clear" -> 24576L
+                                else -> 0L
+                            }
+                            ok("""{"$hash":$value}""")
+                        }
+                        direction.writePath -> {
+                            assertEquals("hashes=$hash&limit=${if (target == 0L) -1L else target}",
+                                requireNotNull(call.body).decodeToString())
+                            writes++
+                            ok("")
+                        }
+                        else -> error("Unexpected request")
+                    }
+                })
+            assertNull(client.reviewV1Cap(hash, direction))
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (scenario == "journal") throw ClientRefusedException("journal")
+            }) {
+                val review = client.reviewV1Cap(hash, direction)
+                if (scenario in setOf("missing", "hybrid", "duplicate")) assertNull(review)
+                else {
+                    val result = requireNotNull(review).apply(target)
+                    when (scenario) {
+                        "set", "clear" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
+                        else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
+                    }
+                    assertTrue(review.apply(target) is ClientOperationOutcome.Refused)
+                }
+            }
+            assertEquals(scenario, if (scenario in setOf("set", "clear", "ignored")) 1 else 0, writes)
+        }
+    }
+
     @Test fun bothLimitsRequireExactRegistrationCapAndSingleDispatch() = runBlocking {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
