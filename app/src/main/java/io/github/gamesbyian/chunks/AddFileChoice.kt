@@ -200,6 +200,9 @@ internal fun AddFileChoice(
             if (shortfall != null && shortfall > 0)
                 Text("If all selected pieces are new, the download volume is short by ${Units.bytes(shortfall)}.",
                     color = MaterialTheme.colorScheme.error)
+            if (localStorage.volumeLimit?.wouldExceed(selection.bytes) == true)
+                Text("If all selected pieces need new space, the combined volume limit would be exceeded.",
+                    color = MaterialTheme.colorScheme.error)
             if (selection.aboveCap(localStorage) == true)
                 Text("Adding all selected pieces to the current folder total would exceed its advisory limit.",
                     color = MaterialTheme.colorScheme.error)

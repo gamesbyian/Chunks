@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.WebTraffic
+import io.github.gamesbyian.chunks.PinnedTorrentLinkTransport
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -64,6 +66,10 @@ class UrlConnectionMediaHttp(
 
     private fun request(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int, post: ByteArray?): MediaHttpResponse {
         if (post != null && post.size > 64 * 1024) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Request too large")
+        val lease = WebTraffic.MEDIA.lease()
+        val route = try { lease.route() } catch (_: IOException) {
+            throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route unavailable")
+        }
         var current = url
         repeat(4) {
             val uri = try { URI(current) } catch (e: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Malformed URL") }
@@ -71,6 +77,43 @@ class UrlConnectionMediaHttp(
             val host = uri.host ?: throw MediaHttpException(MediaHttpFailure.IO, "Missing host")
             if (!hosts.allows(host)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider")
             if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Unexpected port or credentials")
+            if (!lease.current()) throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route changed")
+            if (route != null) {
+                val response = try {
+                    val pins = route.resolve(host)
+                    if (!pins.all(hosts::allowsPeer)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host blocked")
+                    val client = PinnedTorrentLinkTransport(routeLease = lease)
+                    val requestHeaders = mapOf("User-Agent" to userAgent, "Accept" to "*/*", "Accept-Encoding" to "identity") + headers
+                    val timeout = maxOf(connectTimeoutMs, readTimeoutMs)
+                    fun authorized() = lease.current() && pins.all(hosts::allowsPeer)
+                    val hop = if (post == null) client.getSigned(uri, pins, timeout, requestHeaders, ::authorized)
+                        else client.postJsonSigned(uri, pins, timeout, requestHeaders, post, ::authorized)
+                    hop.use {
+                        if (it.status in 300..399) {
+                            if (post != null) throw MediaHttpException(MediaHttpFailure.IO, "Unexpected redirect")
+                            val next = it.header("Location") ?: throw IOException("Missing location")
+                            current = uri.resolve(next).toString()
+                            return@repeat
+                        }
+                        if (it.contentLength > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
+                        val data = ByteArrayOutputStream()
+                        val buffer = ByteArray(16384)
+                        val input = it.body()
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count > maxBytes - data.size()) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
+                            data.write(buffer, 0, count)
+                        }
+                        val fields = listOf("content-type", "retry-after").mapNotNull { name ->
+                            it.header(name)?.let { value -> name to value }
+                        }.toMap()
+                        MediaHttpResponse(it.status, fields, data.toByteArray(), current)
+                    }
+                } catch (failure: MediaHttpException) { throw failure }
+                  catch (_: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Media proxy unavailable") }
+                return response
+            }
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 // Through an HTTP proxy the TCP peer is the proxy, which resolves the name itself; then only
                 // the name-level resolution check applies. Direct connections also check the real peer.

@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 class ChunksApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        WebTraffic.initialize(this)
         configureSelectionToolbar(resources.configuration)
     }
 
