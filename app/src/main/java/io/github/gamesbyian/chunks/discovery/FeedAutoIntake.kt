@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks.discovery
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.retainDispatches
 
+import io.github.gamesbyian.chunks.WebTraffic
+import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
+import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import android.content.Context
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
@@ -42,12 +45,13 @@ internal object FeedAutoIntake {
             refusal == signInUnreadable(host)
     }
 
-    private suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean,
+    internal suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean,
                                          signIns: io.github.gamesbyian.chunks.DownloadSignInSource): io.github.gamesbyian.chunks.TorrentLinkResult =
         when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
             // Interrupted on cancellation; consent is rechecked before every request, redirects included.
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable -> kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                io.github.gamesbyian.chunks.TorrentLinkFetcher(signIns = signIns).fetch(check, sameSiteOnly = true, proceed = proceed)
+                io.github.gamesbyian.chunks.TorrentLinkFetcher(defaultTorrentLinkResolver(WebTraffic.INTAKE),
+                    defaultTorrentLinkTransport(WebTraffic.INTAKE), signIns = signIns).fetch(check, sameSiteOnly = true, proceed = proceed)
             }
             else -> io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.UNEXPECTED)
         }

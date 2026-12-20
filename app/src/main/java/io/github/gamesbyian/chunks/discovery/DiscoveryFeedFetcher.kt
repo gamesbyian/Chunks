@@ -41,10 +41,13 @@ class DiscoveryFeedFetcher internal constructor(
     private val transport: TorrentLinkTransport,
     private val clock: () -> Long,
     private val maxRedirects: Int = 5,
-    private val timeoutMs: Int = 15_000
+    private val timeoutMs: Int = 15_000,
+    private val indexers: DiscoveryFeedFetcher? = null
 ) {
     constructor(gate: DiscoveryGate) : this(gate, defaultTorrentLinkResolver(WebTraffic.DISCOVERY),
-        defaultTorrentLinkTransport(WebTraffic.DISCOVERY), System::currentTimeMillis)
+        defaultTorrentLinkTransport(WebTraffic.DISCOVERY), System::currentTimeMillis,
+        indexers = DiscoveryFeedFetcher(gate, defaultTorrentLinkResolver(WebTraffic.INDEXERS),
+            defaultTorrentLinkTransport(WebTraffic.INDEXERS), System::currentTimeMillis))
 
     fun refresh(feedUrl: String): FeedFetch {
         val ticket = gate.begin() ?: return FeedFetch.Stopped
@@ -55,6 +58,9 @@ class DiscoveryFeedFetcher internal constructor(
         feedUrl: String, ticket: DiscoveryGate.Ticket, source: FeedSubscription? = null,
         active: () -> Boolean = { true }
     ): FeedFetch {
+        // Use the saved source kind for the entire redirect chain, never an untrusted URL parameter.
+        if (source?.kind == FeedSubscription.Kind.TORZNAB && indexers != null)
+            return indexers.refresh(feedUrl, ticket, source, active)
         fun current() = active() && gate.stillAllowed(ticket)
         if (!current()) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {

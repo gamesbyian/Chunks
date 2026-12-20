@@ -67,7 +67,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
     var kind by remember { mutableStateOf(MonitStatus.Check.Process) }
     var service by remember { mutableStateOf("") }
     val provider = if (monit) "Monit" else "WebDAV"
-    val traffic = if (monit) WebTraffic.LINKS else WebTraffic.DELIVERY
+    val traffic = if (monit) WebTraffic.MONIT else WebTraffic.DELIVERY
     val route = remember(traffic) { traffic.lease() }
     var routeRead by remember(route) { mutableStateOf(false) }
     var routeSummary by remember(route) { mutableStateOf<String?>(null) }

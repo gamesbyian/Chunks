@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.discovery.*
 import java.io.File
 import java.net.UnknownHostException
 import org.junit.Assert.*
@@ -41,7 +42,8 @@ class WebTrafficTest {
         WebTraffic.initialize(app)
         val parent = "127.0.0.1:1081\nfirst.example=93.184.216.34"
         val own = "127.0.0.1:1082\nsecond.example=93.184.216.35"
-        for (group in listOf(WebTraffic.PROWLARR, WebTraffic.PUBLISHING, WebTraffic.WEBHOOKS, WebTraffic.PLEX)) {
+        for (group in listOf(WebTraffic.PROWLARR, WebTraffic.PUBLISHING, WebTraffic.WEBHOOKS, WebTraffic.PLEX,
+                WebTraffic.INDEXERS, WebTraffic.INTAKE, WebTraffic.MONIT)) {
             val base = requireNotNull(group.parent)
             val before = group.lease()
             assertTrue(base.save("", parent))
@@ -62,6 +64,67 @@ class WebTrafficTest {
             } finally {
                 File(app.noBackupFilesDir, "web-route-${group.name}").delete()
                 assertTrue(base.save(parent, ""))
+            }
+        }
+    }
+
+    @Test fun torznabUsesOnlyItsOwnNumericTunnelEvenWhenTheFeedRouteCannotResolveThatHost() {
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
+        val gate = DiscoveryGate(object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings) = true
+        })
+        val sub = FeedSubscription("index", "Index", "https://index.example/api", 1L,
+            FeedSubscription.Kind.TORZNAB, "fixture-secret")
+        val url = requireNotNull(sub.searchUrl("sample"))
+        val feed = "127.0.0.1:1081\nfeed.example=93.184.216.35"
+        assertTrue(WebTraffic.DISCOVERY.save("", feed))
+        try {
+            deniedTunnel(WebTraffic.INDEXERS) {
+                val fetcher = DiscoveryFeedFetcher(gate)
+                assertTrue(fetcher.refresh(url) is FeedFetch.Refused)
+                assertTrue(fetcher.refresh(url, requireNotNull(gate.begin()), sub) is FeedFetch.Refused)
+            }
+        } finally { assertTrue(WebTraffic.DISCOVERY.save(feed, "")) }
+    }
+
+    @Test fun automaticIntakeAndMonitUseTheirOwnTunnelsEvenWhenLinksAreDirect() {
+        assertNull(WebTraffic.LINKS.lease().route())
+        deniedTunnel(WebTraffic.MONIT) {
+            assertThrows(java.io.IOException::class.java) {
+                MonitStatus().read("https://index.example", "fixture", "user", "private") { true }
+            }
+        }
+        deniedTunnel(WebTraffic.INTAKE) {
+            val refused = kotlinx.coroutines.runBlocking {
+                FeedAutoIntake.fetchTorrentLink("https://index.example/file.torrent", { true }, DownloadSignInSource.NONE)
+            }
+            assertTrue(refused is TorrentLinkResult.Refused)
+        }
+    }
+
+    private fun deniedTunnel(group: WebTraffic, request: () -> Unit) {
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { proxy ->
+            proxy.soTimeout = 5000
+            val indexer = "127.0.0.1:${proxy.localPort}\nindex.example=93.184.216.34"
+            assertTrue(group.save("", indexer))
+            try {
+                val witness = java.util.concurrent.FutureTask {
+                    proxy.accept().use { socket ->
+                        socket.soTimeout = 5000
+                        val reader = socket.getInputStream().bufferedReader()
+                        val request = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                        socket.getOutputStream().write("HTTP/1.1 407 Denied\r\n\r\n".toByteArray())
+                        request
+                    }
+                }
+                Thread(witness).start()
+                request()
+                assertEquals(listOf("CONNECT 93.184.216.34:443 HTTP/1.1", "Host: 93.184.216.34:443"),
+                    witness.get(6, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                assertTrue(group.save(indexer, ""))
             }
         }
     }
