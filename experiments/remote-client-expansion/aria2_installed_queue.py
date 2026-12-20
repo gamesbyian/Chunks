@@ -89,6 +89,9 @@ def multi_file(tracker, name="queue-fixture-0.bin"):
 
 
 def exercise(daemon, command):
+    # Seed time cannot be unset. Provision it before any registration so
+    # both the daemon and the per-job test have an exact reversible baseline.
+    assert daemon.rpc("changeGlobalOption", {"seed-time": "20"}) == "OK"
     tracker = free_port()
     meta = multi_file(tracker, "universal-aria")
     # This synthetic dictionary has exactly two keys, announce then info.
@@ -119,33 +122,40 @@ def exercise(daemon, command):
     keys = ("max-concurrent-downloads", "max-overall-download-limit", "max-overall-upload-limit",
             "max-download-limit", "max-upload-limit", "bt-max-peers", "split", "max-tries",
             "retry-wait", "connect-timeout", "timeout", "bt-tracker-connect-timeout",
-            "bt-tracker-timeout", "max-connection-per-server", "bt-request-peer-speed-limit",
-            "bt-max-open-files", "lowest-speed-limit", "max-file-not-found", "min-split-size")
+            "bt-tracker-timeout", "bt-stop-timeout", "enable-http-keep-alive", "ftp-reuse-connection",
+            "max-connection-per-server", "bt-request-peer-speed-limit",
+            "bt-max-open-files", "lowest-speed-limit", "max-file-not-found", "min-split-size",
+            "seed-ratio", "seed-time")
     def settings():
         options = daemon.rpc("getGlobalOption")
         return {key: options[key] for key in keys}
 
     initial = dict(zip(keys, ("5", "0", "0", "0", "0", "55", "5", "5", "0", "60", "60",
-                              "60", "60", "1", "51200", "100", "0", "0", "20971520"), strict=True))
+                              "60", "60", "0", "true", "true", "1", "51200", "100", "0", "0",
+                              "20971520", "0", "20"), strict=True))
     assert settings() == initial
     targets = {key: "7" for key in keys}
     targets.update({key: "65537" for key in (*keys[1:5], "bt-request-peer-speed-limit")})
     targets["max-concurrent-downloads"] = "3"
     targets.update({"bt-max-open-files": "64", "lowest-speed-limit": "65537", "min-split-size": "3145728"})
+    targets.update({"bt-stop-timeout": "65537", "enable-http-keep-alive": "false",
+                    "ftp-reuse-connection": "false", "seed-ratio": "655.37", "seed-time": "65537"})
     edits = [(key, value) for key in keys for value in (targets[key], initial[key])]
     changes = []
     selections = []
     expected = ["1,3", "1,2,3"]
 
-    job_keys = ("max-download-limit", "max-upload-limit", "bt-max-peers", "bt-request-peer-speed-limit")
+    job_keys = ("max-download-limit", "max-upload-limit", "bt-max-peers", "bt-request-peer-speed-limit",
+                "seed-ratio", "seed-time", "bt-stop-timeout", "bt-tracker-connect-timeout", "bt-tracker-timeout")
     def job_settings(gid):
         raw = daemon.rpc("getOption", gid)
+        assert raw["bt-remove-unselected-file"] == "false"
         return {key: raw[key] for key in job_keys}
 
     original = {gid: job_settings(gid) for gid in TORRENTS}
-    assert original[TORRENTS[0]] == dict(zip(job_keys, ("0", "0", "55", "51200")))
+    assert original[TORRENTS[0]] == {key: initial[key] for key in job_keys}
     transfer_edits = [(key, value) for key in job_keys for value in
-                      ("42" if key == "bt-max-peers" else "65537", original[TORRENTS[0]][key])]
+                      ("42" if key == "bt-max-peers" else targets[key], original[TORRENTS[0]][key])]
     applied = []
 
     def check_transfer_edits():
@@ -394,7 +404,7 @@ def exercise(daemon, command):
             env = os.environ | {"CHUNKS_ARIA2_SOURCE": encoded, "CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
             # One 420 s instrumentation run plus bounded adb setup, diagnostics,
             # termination and reverse removal. Never replay an interrupted run.
-            subprocess.run(command, check=True, timeout=510, env=env)
+            subprocess.run(command, check=True, timeout=930, env=env)
         finally:
             with lock:
                 accepting = False

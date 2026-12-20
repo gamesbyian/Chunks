@@ -23,6 +23,7 @@ import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.Aria2TransferLimit
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.TransportFailure
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
@@ -111,7 +112,11 @@ class InstalledAria2QueueTest {
         press("Close aria2 queue")
         assertEquals(before, profiles.list().map { it.id })
 
-        // Finish the eight independent RPC edits before opening live Details.
+        // Leave the form on the selected backend while the native checks run.
+        // No credentials are entered and no profile exists until the explicit Connect below.
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
+        LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
+        // Finish independent RPC edits before opening live Details.
         // Its normal adaptive inventory read retires the previous registration
         // and its sensitive reports. Do not disable refresh or hold an old row.
         stage("inventory")
@@ -169,8 +174,17 @@ class InstalledAria2QueueTest {
             val receipts = ProtocolOperationReceiptOwner()
             val key = ProtocolOperationReceiptOwner.Key("aria2-fixture", row.infoHash)
             var prior = first
-            for (field in io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.entries) {
-                val target = if (field == io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.PEERS) 42L else 65537L
+            val cleanup = Aria2TransferLimit.REMOVE_SKIPPED
+            check(first[cleanup] == 0L)
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { error("Unsafe cleanup") }) {
+                check(client.changeLimit(row.infoHash, first, cleanup, 1L) is ClientOperationOutcome.Refused)
+            }
+            for (field in Aria2TransferLimit.entries.filterNot { it == cleanup }) {
+                val target = when (field) {
+                    Aria2TransferLimit.PEERS -> 42L
+                    Aria2TransferLimit.TRACKER_CONNECT, Aria2TransferLimit.TRACKER_TIMEOUT -> 7L
+                    else -> 65537L
+                }
                 for (value in listOf(target, first[field])) {
                     val ticket = requireNotNull(receipts.begin(key, "fixture", ProtocolOperationKind.TRANSFER_LIMIT))
                     val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
@@ -189,8 +203,7 @@ class InstalledAria2QueueTest {
         assertEquals(before, profiles.list().map { it.id })
 
         // The review above must remain ephemeral. Only explicit Connect saves this fixture.
-        rule.openConnectionFormIfNeeded()
-        LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
+        stage("connect")
         LazyComposeActions.replaceText(rule, hasText("aria2 JSON-RPC URL"), "http://127.0.0.1:19097")
         LazyComposeActions.replaceText(rule, hasText("Password"), credential)
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT))
