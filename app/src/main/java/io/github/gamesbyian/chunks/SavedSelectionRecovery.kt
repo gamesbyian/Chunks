@@ -43,7 +43,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
-    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null) {
+    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null) {
         if (busy || !active() || chosen != null && chosen !in matches) return
         if (resume != null && resume !in paused) return
         paused = emptyList()
@@ -87,12 +87,12 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     }
                     chosen != null && durable -> {
                         val saved = withContext(Dispatchers.IO) {
-                            DurableDownloadNotices.enable(context, chosen, observation) {
+                            DurableDownloadNotices.enable(context, chosen, observation, collection) {
                                 active() && LocalCompletionNotices.allowed(context)
                             }
                         }
                         if (active()) message = if (saved) "One notice saved across restarts. Manage it in Automation."
-                            else "Could not save. Check notification permission and existing notices in Automation."
+                            else "Could not save. Check Collection membership, notification permission and existing notices in Automation."
                     }
                     chosen != null && LocalCompletionNotices.allowed(context) -> apply(chosen.rule, observation)
                     chosen != null -> message = "Check notification permission before restoring this rule."
@@ -114,6 +114,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     message?.let { Text(it) }
     paused.forEach { entry ->
         Text(entry.rule.templateDescription())
+        entry.collection?.let { Text("Requires exact Local Collection · $it") }
         Text("Only future observations count. This notice stays enabled across restarts and re-adds.")
         OutlinedButton({ recover(null, resume = entry) }, button, enabled = enabled && !busy) {
             Text("Resume notice ${entry.id.toString().take(8)}")
@@ -130,8 +131,18 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                 "Changing the template will not change this notice. Cancel it in Automation.")
             if (row.rule.offerHandoff) Text("After a successful notice, Automation history offers a one-time app or webhook review. " +
                 "Choose a recipient and confirm before sending. No recipient or credential is saved. Restarting clears the offer.")
-            OutlinedButton({ recover(row, durable = true) }, button, enabled = enabled && !busy) {
-                Text("Enable notice ${index + 1} across restarts")
+            androidx.compose.runtime.key(key, row) {
+                var name by remember { mutableStateOf("") }
+                val required = io.github.gamesbyian.chunks.model.CollectionMembershipRules.cleanName(name)
+                androidx.compose.material3.OutlinedTextField(name, { name = it },
+                    enabled = enabled && !busy, singleLine = true,
+                    label = { Text("Require Local Collection (optional)") })
+                Text("Enter an existing name exactly, including case. This extra requirement applies even with Any or None. " +
+                    "The name stays on this device. Missing or unconfirmed membership at the event skips the notice.")
+                OutlinedButton({ recover(row, durable = true, collection = required) }, button,
+                    enabled = enabled && !busy && (name.isEmpty() || required == name)) {
+                    Text("Enable notice ${index + 1} across restarts" + (required?.let { " · Only in $it" } ?: ""))
+                }
             }
         }
     }

@@ -30,6 +30,45 @@ class DurableDownloadNoticesTest {
         assertFalse(store.enable(context, template, evidence) { true })
     }
 
+    @Test fun collectionConditionReadsOnlyReviewedLocalMembershipBeforePosting() {
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val collections = TransferCollectionStore(context)
+        val identity = downloading.localRecordIdentity()
+        val selection = LocalCompletionTemplates.Selection(LocalCompletionWatches.key(downloading), 100, listOf(0))
+        val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
+            LocalCompletionWatches.Rule.DEFAULT, selection)).single()
+        val evidence = LocalCompletionObservation(downloading, listOf(0), false)
+        fun arm(name: String) = store.enable(context, template, evidence, name) { true }
+        assertTrue(collections.add("other account", identity, "Films"))
+        assertFalse(arm("Films"))
+        assertTrue(collections.add(scope, identity, "Films"))
+        assertFalse(arm("films"))
+        assertTrue(arm("Films"))
+        val entry = store.read(context)!!.single()
+        assertEquals("Films", entry.collection)
+        assertFalse(entry.toString().contains("Films"))
+        assertTrue(store.pause(context, entry))
+        val paused = store.read(context)!!.single()
+        assertTrue(collections.remove(scope, identity, "Films"))
+        assertFalse(store.resume(context, paused, evidence) { true })
+        assertTrue(collections.add(scope, identity, "Films"))
+        assertTrue(store.resume(context, paused, evidence) { true })
+        var posted = 0
+        fun finish() = store.observe(context, listOf(complete), { true },
+            { LocalCompletionObservation(complete, listOf(0), true) }, { null }) { _, _ -> posted++; true }
+        assertTrue(collections.remove(scope, identity, "Films"))
+        finish()
+        assertEquals(DurableDownloadNotices.State.OUTSIDE, store.read(context)!!.single().state)
+        assertTrue(collections.add(scope, identity, "Films"))
+        finish()
+        assertEquals(0, posted)
+        assertTrue(arm("Films"))
+        finish()
+        finish()
+        assertEquals(1, posted)
+        assertEquals(listOf("Films"), collections.readForEdit(scope, identity))
+    }
+
     @Test fun exactSelectionAcrossRestartClaimsBeforeDispatchAndNeverReplaysUncertainNotice() {
         enable()
         val restored = complete.copy(nativeReviewToken = "after-restart")
