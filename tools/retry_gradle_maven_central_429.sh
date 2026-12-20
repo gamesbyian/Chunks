@@ -47,6 +47,14 @@ for delay in 30 90 180 ""; do
      ! grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/[^']+'.*Received status code 429" "$build_log"; then
     exit "$build_status"
   fi
+  if [[ ! -e "$work/resources.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/resources/4\.17/resources-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
+17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
+0ce1722e70dcd9d5009ac73f14c752ffac350368b506ca8df8a835893504beb5  resources-4.17.module
+56a68e8e0f79a0a57ba50fa04a3b688794478e1f1e86a060d98332da01177118  resources-4.17.jar
+PINS
+  fi
   if [[ ! -e "$work/json.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/json/json/20240303/json-20240303\.(pom|jar)'\. Received status code 429 " "$build_log"; then
     stage_fixture org.json json 20240303 pom jar <<'PINS' || :
