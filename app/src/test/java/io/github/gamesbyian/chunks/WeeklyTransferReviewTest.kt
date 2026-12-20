@@ -112,4 +112,49 @@ class WeeklyTransferReviewTest {
         assertFalse(store.change(context, handled, handled.copy(handled = 11)) { true })
         assertNull(store.read(context))
     }
+
+    @Test fun simultaneousReviewsKeepSeparateClaimsAndRejectStaleWholeListEdits() {
+        val store = WeeklyTransferReview
+        val initial = List(8) { rule.copy(id = UUID.randomUUID()) }
+        assertTrue(store.replace(context, emptyList(), initial) { true })
+        assertFalse(store.replace(context, initial, initial + rule) { true })
+        assertFalse(store.replace(context, initial, listOf(rule, rule)) { true })
+        val updated = listOf(initial.first().decide(4, false), initial[1].copy(paused = true)) + initial.drop(2)
+        assertTrue(store.replace(context, initial, updated) { true })
+        assertFalse(store.replace(context, initial, initial.drop(1)) { true })
+        val restored = store.readAll(context)
+        assertEquals(updated, restored)
+        assertEquals(initial.drop(2), restored.filter { it.matches(snapshot, now) != null })
+        assertTrue(store.replace(context, restored, restored.drop(1)) { true })
+        assertEquals(updated.drop(1), store.readAll(context))
+    }
+
+    @Test fun singleScheduleVersionsUpgradeWithoutLosingState() {
+        for (v in 1..4) {
+            java.io.DataOutputStream(java.io.File(context.noBackupFilesDir, "weekly-transfer-review").outputStream()).use {
+                it.writeInt(v)
+                it.writeBoolean(true)
+                it.writeLong(rule.id.mostSignificantBits)
+                it.writeLong(rule.id.leastSignificantBits)
+                it.writeInt(1)
+                if (v >= 3) it.writeUTF(rule.filter.name) else it.writeBoolean(false)
+                it.writeInt(1)
+                it.writeLong(4)
+                if (v >= 2) it.writeBoolean(true)
+                if (v >= 3) it.writeInt(30)
+                if (v >= 4) {
+                    it.writeInt(100)
+                    it.writeByte(1)
+                    it.writeLong(4)
+                    it.writeUTF(rule.filter.name)
+                    it.writeBoolean(true)
+                }
+            }
+            val old = rule.copy(handled = 4, paused = v >= 2, startMinute = if (v >= 3) 30 else 0,
+                lastMinute = if (v >= 4) 100 else 1439, history = if (v >= 4) rule.decide(4, true).history else emptyList())
+            val both = listOf(old, rule.copy(id = UUID.randomUUID()))
+            assertTrue(WeeklyTransferReview.replace(context, listOf(old), both) { true })
+            assertEquals(both, WeeklyTransferReview.readAll(context))
+        }
+    }
 }

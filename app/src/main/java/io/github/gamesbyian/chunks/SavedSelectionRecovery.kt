@@ -43,7 +43,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
-    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null, ratioPercent: Int? = null, uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null) {
+    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null, collection: String? = null, ratioPercent: Int? = null, uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null, either: Boolean = false) {
         if (busy || !active() || chosen != null && chosen !in matches) return
         if (resume != null && resume !in paused) return
         paused = emptyList()
@@ -87,7 +87,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     }
                     chosen != null && durable -> {
                         val saved = withContext(Dispatchers.IO) {
-                            DurableDownloadNotices.enable(context, chosen, observation, collection, ratioPercent, uploadedMiB, fileCount, nickname) {
+                            DurableDownloadNotices.enable(context, chosen, observation, collection, ratioPercent, uploadedMiB, fileCount, nickname, either) {
                                 active() && LocalCompletionNotices.allowed(context)
                             }
                         }
@@ -115,8 +115,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     paused.forEach { entry ->
         Text(entry.displayName)
         Text(entry.rule.templateDescription(entry.fileCount))
-        entry.uploadedMiB?.let { Text("Wait for verified completion and at least $it MiB uploaded") }
-        entry.ratioPercent?.let { Text("Wait for completed transfer with upload ratio of at least $it%") }
+        entry.uploadSummary()?.let { Text(it) }
         entry.collection?.let { Text("Requires exact Local Collection · $it") }
         Text("Only future observations count. This notice stays enabled across restarts and re-adds.")
         OutlinedButton({ recover(null, resume = entry) }, button, enabled = enabled && !busy) {
@@ -162,27 +161,34 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                 val minimum = upload.toIntOrNull()?.takeIf { it > 0 }
                 var ratio by remember { mutableStateOf("") }
                 val percent = ratio.toIntOrNull()?.takeIf { it in 1..10000 }
+                var either by remember(minimum, percent, files) { mutableStateOf(false) }
                 if (!row.rule.onError && files.isEmpty()) {
                     androidx.compose.material3.OutlinedTextField(upload, { value ->
                         if (value.length <= 10 && value.all { it in '0'..'9' }) upload = value
                     }, enabled = enabled && !busy, singleLine = true, isError = upload.isNotEmpty() && minimum == null,
                         label = { Text("Minimum uploaded MiB (optional)") })
                     Text("Whole MiB across this job’s lifetime, including uploads before this rule. " +
-                        "When both targets are set, both must be reached at verified completion or later.")
+                        "Both targets are required by default when set.")
                     androidx.compose.material3.OutlinedTextField(ratio, { value ->
                         if (value.length <= 5 && value.all { it in '0'..'9' }) ratio = value
                     }, enabled = enabled && !busy, singleLine = true, isError = ratio.isNotEmpty() && percent == null,
                         label = { Text("Wait for upload ratio in percent (optional)") })
                     Text("1–10000. At 100% this job must have uploaded at least as many bytes as it downloaded. " +
-                        "Chunks waits for verified completion and the ratio together. Zero downloaded bytes cannot qualify. " +
+                        "Zero downloaded bytes cannot meet the ratio. Verified completion is always required. " +
                         "Other conditions apply then. A paused seed may never reach the target. Seeding settings stay unchanged.")
+                    if (minimum != null && percent != null) {
+                        androidx.compose.material3.FilterChip(either, { either = !either },
+                            enabled = enabled && !busy, label = { Text("Accept either upload target") })
+                        Text("At completion or later, both readings must confirm " +
+                            if (either) "the same target or both." else "both targets.")
+                    }
                 }
                 if (files.isNotEmpty()) OutlinedButton({
                     if (goal != null) recover(row, durable = true, collection = required, nickname = nickname, fileCount = goal)
                 }, button, enabled = enabled && !busy && valid && goal != null && (name.isEmpty() || required == name)) {
                     Text("Enable file count notice across restarts")
                 }
-                else OutlinedButton({ recover(row, durable = true, collection = required, nickname = nickname, ratioPercent = percent, uploadedMiB = minimum) }, button,
+                else OutlinedButton({ recover(row, durable = true, collection = required, nickname = nickname, ratioPercent = percent, uploadedMiB = minimum, either = either) }, button,
                     enabled = enabled && !busy && valid && (upload.isEmpty() || minimum != null) && (ratio.isEmpty() || percent != null) && (name.isEmpty() || required == name)) {
                     Text("Enable notice ${index + 1} across restarts" + (required?.let { " · Only in $it" } ?: ""))
                 }
