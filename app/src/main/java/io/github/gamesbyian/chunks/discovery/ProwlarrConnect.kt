@@ -75,9 +75,15 @@ sealed class ProwlarrCheck {
         val version: String, val indexers: List<ProwlarrIndexer>,
         private val base: String, private val apiKey: String,
         private val gate: DiscoveryGate, private val ticket: DiscoveryGate.Ticket,
-        private val source: FeedSubscriptionStore.SourceTicket?
+        private val source: FeedSubscriptionStore.SourceTicket?,
+        private val client: ProwlarrClient
     ) : ProwlarrCheck() {
         internal fun current(): Boolean = gate.stillAllowed(ticket) && source?.current != false
+
+        internal fun refresh(active: () -> Boolean): ProwlarrCheck {
+            val saved = source ?: return ProwlarrCheck.Stopped
+            return client.checkSaved(saved) { current() && active() }
+        }
 
         /** Compare the saved sign-in's exact endpoints with this response, without importing or searching. */
         internal fun compareSaved(roster: List<FeedSubscription>): ProwlarrComparison? {
@@ -207,22 +213,22 @@ class ProwlarrClient internal constructor(
     /** Read Prowlarr's identity, then its indexers; nothing is written anywhere. */
     fun check(base: String, apiKey: String): ProwlarrCheck = check(base, apiKey, source = null)
 
-    internal fun checkSaved(source: FeedSubscriptionStore.SourceTicket): ProwlarrCheck {
+    internal fun checkSaved(source: FeedSubscriptionStore.SourceTicket, active: () -> Boolean = { true }): ProwlarrCheck {
         val saved = source.source
         val base = saved.prowlarrBase?.takeIf { FeedSubscription.prowlarrBaseFor(it, saved.url, saved.kind) == it }
         val key = saved.apiKey
         if (!source.current || base == null || key == null) return ProwlarrCheck.Refused(SOURCE_CHANGED)
-        return check(base, key, source)
+        return check(base, key, source, active)
     }
 
-    private fun check(base: String, apiKey: String, source: FeedSubscriptionStore.SourceTicket?): ProwlarrCheck {
+    private fun check(base: String, apiKey: String, source: FeedSubscriptionStore.SourceTicket?, active: () -> Boolean = { true }): ProwlarrCheck {
         val root = normalBase(base, allowHttpForInterop) ?: return ProwlarrCheck.Refused(NOT_HTTPS)
         val key = apiKey.trim()
         if (!FeedSubscription.validApiKey(key)) return ProwlarrCheck.Refused(FeedSubscriptionStore.API_KEY)
         val headers = mapOf("X-Api-Key" to key, "Accept" to "application/json")
         val ticket = gate.begin() ?: return ProwlarrCheck.Stopped
         fun blocked(): ProwlarrCheck? = when {
-            !gate.stillAllowed(ticket) -> ProwlarrCheck.Stopped
+            !active() || !gate.stillAllowed(ticket) -> ProwlarrCheck.Stopped
             source?.current == false -> ProwlarrCheck.Refused(SOURCE_CHANGED)
             else -> null
         }
@@ -243,7 +249,7 @@ class ProwlarrClient internal constructor(
             readProwlarrIndexer(o)
         }
         if (indexers.distinctBy(ProwlarrIndexer::id).size != indexers.size) return ProwlarrCheck.Refused(UNEXPECTED)
-        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source)
+        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source, this)
     }
 
     private class Reply(val json: Any?)
@@ -371,7 +377,13 @@ internal fun ProwlarrConnectSection(
     var message by remember { mutableStateOf<String?>(null) }
     var showSaved by remember { mutableStateOf(false) }
     var reviewDisconnect by remember { mutableStateOf<ProwlarrDisconnectReview?>(null) }
+    var refresh by remember { mutableStateOf<ProwlarrRefresh?>(null) }
+    fun stopRefresh() {
+        refresh?.stop()
+        refresh = null
+    }
     fun discardReview() {
+        stopRefresh()
         result = null
         chosen = emptySet()
         message = null
@@ -425,6 +437,7 @@ internal fun ProwlarrConnectSection(
                     }
                 }
                 if (disconnect != null) OutlinedButton(onClick = {
+                    stopRefresh()
                     if (!busy) reviewDisconnect = ProwlarrDisconnectReview.from(source, savedSources)
                 }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Review disconnect for ${source.label}")
@@ -472,6 +485,32 @@ internal fun ProwlarrConnectSection(
         (result as? ProwlarrCheck.Connected)?.takeIf { enabled && it.current() }?.let { connected ->
             val comparison = connected.compareSaved(savedSources)
             if (comparison != null) {
+                ProwlarrRefreshControl(connected, refresh, !busy && chosen.isEmpty() && reviewDisconnect == null,
+                    start = {
+                        if (result === connected && stillEnabled && !busy && chosen.isEmpty() &&
+                            reviewDisconnect == null && refresh == null && connected.current()) {
+                            refresh = ProwlarrRefresh(connected)
+                        }
+                    }, stop = { stopRefresh() },
+                    received = { session, response ->
+                        if (session === refresh && session.active && result === connected && connected.current() &&
+                            stillEnabled && !busy && chosen.isEmpty()) {
+                            if (response is ProwlarrCheck.Connected && response.current()) {
+                                val old = connected.indexers.associateBy { it.id }
+                                val fresh = response.indexers.associateBy { it.id }
+                                val changed = fresh.count { (id, item) -> old[id] != item }
+                                session.stop()
+                                refresh = ProwlarrRefresh(response)
+                                result = response
+                                message = "Refreshed at ${java.text.DateFormat.getTimeInstance().format(java.util.Date())}. " +
+                                    "$changed new or changed · ${(old.keys - fresh.keys).size} no longer listed."
+                            } else {
+                                stopRefresh()
+                                message = "Refresh stopped. Showing the earlier response. " +
+                                    ((response as? ProwlarrCheck.Refused)?.message ?: "Review the sign-in again.")
+                            }
+                        }
+                    })
                 Text("Compared saved endpoints with this response. Links, names and sign-ins stay unchanged.")
                 if (comparison.absent.isNotEmpty()) {
                     Text("Not listed in this response for the selected sign-in. The list may be incomplete.")
@@ -495,7 +534,12 @@ internal fun ProwlarrConnectSection(
             shown.forEach { ix ->
                 val reason = ix.unsupported
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = ix.id in chosen, enabled = reason == null && !busy,
-                    role = Role.Checkbox, onValueChange = { on -> chosen = if (on) chosen + ix.id else chosen - ix.id })
+                    role = Role.Checkbox, onValueChange = { on ->
+                        if (result === connected && connected.current() && stillEnabled && !busy && reviewDisconnect == null) {
+                            stopRefresh()
+                            chosen = if (on) chosen + ix.id else chosen - ix.id
+                        }
+                    })
                     .testTag("$PROWLARR_TAG.indexer.${ix.id}"), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
                     Column(Modifier.weight(1f)) {
@@ -525,4 +569,48 @@ internal fun ProwlarrConnectSection(
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PROWLARR_TAG.message")) }
     }
+}
+
+private class ProwlarrRefresh(val owner: ProwlarrCheck.Connected) {
+    @Volatile var active = true
+        private set
+    fun stop() { active = false }
+}
+
+@Composable
+private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: ProwlarrRefresh?, available: Boolean,
+                                   start: () -> Unit, stop: () -> Unit,
+                                   received: (ProwlarrRefresh, ProwlarrCheck) -> Unit) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val deliver by androidx.compose.runtime.rememberUpdatedState(received)
+    androidx.compose.runtime.DisposableEffect(session, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) stop()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            session?.stop()
+        }
+    }
+    LaunchedEffect(session, review) {
+        if (session == null || session.owner !== review || !session.active) return@LaunchedEffect
+        kotlinx.coroutines.delay(15 * 60_000L)
+        val job = coroutineContext[kotlinx.coroutines.Job]!!
+        val response = withContext(Dispatchers.IO) {
+            try { review.refresh { job.isActive && session.active } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { ProwlarrCheck.Refused(ProwlarrClient.UNEXPECTED) }
+        }
+        deliver(session, response)
+    }
+    val running = session?.active == true
+    OutlinedButton(onClick = {
+        if (running) stop()
+        else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start()
+    }, enabled = running || available, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
+    }
+    Text("Reads status and indexers only while this review stays open. Selecting an indexer or leaving stops checks. New sources stay off.",
+        style = MaterialTheme.typography.bodySmall)
 }
