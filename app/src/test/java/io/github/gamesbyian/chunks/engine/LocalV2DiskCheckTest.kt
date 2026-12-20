@@ -1,12 +1,12 @@
 package io.github.gamesbyian.chunks.engine
 
-import io.github.gamesbyian.chunks.boundLocalDetailTarget
-import io.github.gamesbyian.chunks.restoreCombinedDetailTarget
-import io.github.gamesbyian.chunks.definitionRecoveryTarget
 import io.github.gamesbyian.chunks.AnnotationType
 import io.github.gamesbyian.chunks.TransferAnnotation
 import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.boundLocalDetailTarget
+import io.github.gamesbyian.chunks.restoreCombinedDetailTarget
+import io.github.gamesbyian.chunks.definitionRecoveryTarget
 import io.github.gamesbyian.chunks.belongsToStoppedTransfer
 import io.github.gamesbyian.chunks.LocalEngineService
 import io.github.gamesbyian.chunks.LocalServicePauseBudget
