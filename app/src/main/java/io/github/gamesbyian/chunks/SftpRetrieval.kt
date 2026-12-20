@@ -66,8 +66,7 @@ internal object SftpRetrieval {
         val planned = target.plan(reviews.map { DeliveryFolderCheck.Member(it.source.scope, it.source.size) })
         val results = mutableListOf<String>()
         fun summary(reason: String) = "${results.size} of ${rows.size} verified at the destination. $reason" +
-            results.joinToString("") { "
-$it" }
+            results.joinToString("") { "\n$it" }
         for ((index, member) in rows.withIndex()) {
             val prior = planned[index]
             val source = member.review.source
