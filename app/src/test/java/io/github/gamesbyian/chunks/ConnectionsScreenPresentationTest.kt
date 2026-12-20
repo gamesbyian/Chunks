@@ -27,6 +27,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -239,6 +240,36 @@ class ConnectionsScreenPresentationTest {
             block(remote, reads)
         } finally {
             fixture.stop(0)
+        }
+    }
+
+    @Test fun settingsAfterSignInRequireTheVerySameVerifiedSessionAndAnExplicitTap() {
+        withBandwidthFixture { remote, reads ->
+            val session = RemoteSessionOwner()
+            session.server.value = remote
+            session.aliasScope.value = remote.addAccountScope()
+            val notice = VerifiedConnectionNotice("Studio", null, remote).copy(saved = true)
+            val opened = mutableListOf<NativeClientSettingsTarget.RTorrent?>()
+            rule.setContent { ChunksTheme { VerifiedConnectionDialog(notice, session) { opened.add(it) } } }
+            val button = "Review client settings"
+            rule.onNodeWithText(button).assertExists()
+            assertEquals(0, reads.get())
+            assertTrue(opened.isEmpty())
+            rule.runOnIdle { session.stale.value = true }
+            rule.onNodeWithText(button).assertDoesNotExist()
+            rule.runOnIdle { session.stale.value = false; session.verifiedProtocolProfileId.value = "other" }
+            rule.onNodeWithText(button).assertDoesNotExist()
+            rule.runOnIdle { session.verifiedProtocolProfileId.value = null; session.aliasScope.value = "other" }
+            rule.onNodeWithText(button).assertDoesNotExist()
+            rule.runOnIdle { session.aliasScope.value = remote.addAccountScope() }
+            rule.onNodeWithText(button).performClick()
+            assertTrue(opened.single()?.remote === remote)
+            withBandwidthFixture { replacement, otherReads ->
+                rule.runOnIdle { session.server.value = replacement; session.aliasScope.value = replacement.addAccountScope() }
+                rule.onNodeWithText(button).assertDoesNotExist()
+                assertEquals(0, otherReads.get())
+            }
+            assertEquals(0, reads.get())
         }
     }
 
