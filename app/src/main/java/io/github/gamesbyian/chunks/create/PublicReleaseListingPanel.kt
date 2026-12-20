@@ -34,6 +34,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var matched by remember(entry) { mutableStateOf<Result?>(null) }
+    var remote by remember(entry) { mutableStateOf<PublicReleaseListing.Received?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     var expanded by remember { mutableStateOf(false) }
     var author by remember { mutableStateOf("") }
@@ -100,14 +101,21 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
         checking = true
         matched = null
+        remote = null
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && unchanged()
-                    PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag, current = ::active)
+                    var review: PublicReleaseListing.Received? = null
+                    val outcome = PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag,
+                        onPublic = { review = it }, current = ::active)
+                    outcome to review
                 }
-                if (unchanged()) matched = result
+                if (unchanged()) {
+                    remote = result.second
+                    matched = result.first
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -123,6 +131,14 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     }
     matched?.let { outcome ->
         Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (outcome == Result.BODY || outcome == Result.BOTH || outcome == Result.TITLE) {
+            val shown = remote
+            if (shown == null) Text("The listing’s torrent identity is unconfirmed. Review the release at the site.")
+            else PublicDifference(entry, shown) {
+                authorized() && expanded && !checking && latestEntry === entry && remote === shown &&
+                    matched == outcome && lifecycle.currentState == Lifecycle.State.RESUMED
+            }
+        }
         if (outcome == Result.MATCH && readable) {
             val verified = "$address/releases/tag/$tag"
             val login = author
@@ -152,7 +168,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         ReleasePublishControls(target, login, releaseTag, selectedPage, entry, matched, enabled && !checking, {
             authorized() && expanded && latestEntry === entry && address == target && author == login && tag == releaseTag &&
                 page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
-        }, onWorking = { checking = it }) { matched = it }
+        }, onWorking = { checking = it; remote = null }, reviewed = remote) { matched = it }
     }
 }
 
@@ -184,5 +200,22 @@ private fun ReleaseEditorHandoff(repo: String, tag: String, enabled: Boolean, cu
             Text(if (tag.isBlank()) "Open new release on GitHub" else "Open release editor on GitHub")
         }
         if (unavailable) Text("Could not open GitHub. Copy the editor URL instead.")
+    }
+}
+
+@Composable
+private fun PublicDifference(entry: PublicShareManifest, shown: PublicReleaseListing.Received, current: () -> Boolean) {
+    val changes = listOfNotNull("title".takeIf { shown.title != entry.title },
+        "description".takeIf { shown.description != entry.description },
+        "torrent topics".takeIf { shown.magnet != entry.magnet })
+    Text(if (shown.magnet == entry.magnet) "Same torrent topics as your draft."
+        else "Torrent topics differ. Editing this tag could replace the torrent recipients discover.")
+    if (changes.isNotEmpty()) Text("Different fields · " + changes.joinToString())
+    val clipboard = rememberInformationClipboard(shown, sensitive = true) { current() }
+    io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+        Text("Public listing at last check\n${shown.title}\n${shown.description}\n${shown.magnet}\nRelease SHA-256 · ${shown.revision}")
+    }
+    OutlinedButton({ clipboard.copy(shown.revision) }, Modifier.heightIn(min = 48.dp)) {
+        Text("Copy public revision SHA-256")
     }
 }

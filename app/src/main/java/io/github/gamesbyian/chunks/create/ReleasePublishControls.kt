@@ -40,24 +40,27 @@ import kotlinx.coroutines.withContext
 internal fun ReleasePublishControls(repo: String, author: String, tag: String, page: Int, entry: PublicShareManifest,
                                     checked: Result?, enabled: Boolean, current: () -> Boolean,
                                     onWorking: (Boolean) -> Unit, publishOnly: Boolean = false,
+                                    reviewed: PublicReleaseListing.Received? = null,
                                     onSettled: (Result) -> Unit) {
     // A withdrawn release is a hidden draft. Never offer to publish the same tag again from here.
     var withdrew by remember(repo, author, tag, entry) { mutableStateOf(false) }
     var outcomeConsumed by remember(repo, author, tag, entry) { mutableStateOf(false) }
     val action = if (publishOnly && (checked != Result.TAG_NOT_FOUND || outcomeConsumed)) null else when (checked) {
         Result.TAG_NOT_FOUND -> Action.PUBLISH.takeIf { !withdrew }
-        Result.TITLE, Result.BODY, Result.BOTH -> Action.REVISE
-        Result.MATCH -> Action.WITHDRAW
+        Result.TITLE, Result.BODY, Result.BOTH -> Action.REVISE.takeIf { reviewed != null }
+        Result.MATCH -> Action.WITHDRAW.takeIf { reviewed != null }
         else -> null
     }
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(current)
-    var token by remember(repo, author, tag, entry) { mutableStateOf("") }
+    var token by remember(repo, author, tag, entry, reviewed, checked) { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
-    var reviewing by remember(repo, author, tag, page, entry, checked) { mutableStateOf<Action?>(null) }
+    var reviewing by remember(repo, author, tag, page, entry, checked, reviewed) { mutableStateOf<Action?>(null) }
     var outcome by remember(repo, author, tag, entry) { mutableStateOf<Outcome?>(null) }
     outcome?.let { Text(it.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (action == null && !working) return
+    if (reviewed != null && action != Action.PUBLISH)
+        Text("Reviewed release #${reviewed.id}. Avoid simultaneous edits. A change can race the final check.")
     val github = repo.startsWith("https://github.com/")
     Text(if (github) "Optional: change this release with a GitHub token that can write releases in this repository. " +
             "The token goes only to api.github.com for this action and is not saved."
@@ -102,7 +105,7 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
                 try {
                     val report = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        PublicReleasePublisher().run(review, repo, author, tag, entry, page, key) { job.isActive && latest() }
+                        PublicReleasePublisher().run(review, repo, author, tag, entry, page, key, reviewed) { job.isActive && latest() }
                     }
                     outcome = report.outcome
                     if (review == Action.WITHDRAW && report.outcome != Outcome.REFUSED) withdrew = true

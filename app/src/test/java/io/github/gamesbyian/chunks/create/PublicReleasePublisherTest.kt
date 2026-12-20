@@ -36,12 +36,14 @@ class PublicReleasePublisherTest {
     /** A Gitea-shaped fake: one optional release, a signed-in login and a scripted write reply. */
     private inner class Site(var login: String = "me", var reply: (JSONObject) -> TorrentLinkHop) : TorrentLinkTransport {
         var release: JSONObject? = null
+        var signedIn: () -> Unit = {}
         val writes = mutableListOf<String>()
         val tokens = mutableListOf<String?>()
         fun json(item: JSONObject) = item.toString()
         override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop = error("unexpected")
         override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop {
             tokens += headers["Authorization"]
+            if (uri.path == "/api/v1/user") signedIn()
             if (uri.path == "/api/v1/user") return hop(200, JSONObject().put("login", login).toString())
             if (headers["Authorization"] != null && uri.rawQuery != null)
                 return hop(200, JSONArray().apply { release?.let { put(it) } }.toString())
@@ -117,11 +119,28 @@ class PublicReleasePublisherTest {
         siteRef = site
         site.release = JSONObject().put("id", 7).put("draft", false).put("tag_name", "v1")
             .put("author", JSONObject().put("login", "me")).put("html_url", "$repo/releases/tag/v1")
-            .put("name", "Old").put("body", "old")
+            .put("name", "Old").put("body", PublicReleaseListing.body(entry))
         val publisher = PublicReleasePublisher(pins, site)
         assertEquals(Outcome.NOT_READY, publisher.run(Action.WITHDRAW, repo, "me", "v1", entry, 1, token) { true }.outcome)
-        assertEquals(Outcome.REVISED, publisher.run(Action.REVISE, repo, "me", "v1", entry, 1, token) { true }.outcome)
-        assertEquals(Outcome.WITHDRAWN, publisher.run(Action.WITHDRAW, repo, "me", "v1", entry, 1, token) { true }.outcome)
+        fun read() = requireNotNull(PublicReleaseListing(pins, site).receive("$repo/releases/tag/v1", "me") { true })
+        val old = read()
+        fun change(action: Action, proof: PublicReleaseListing.Received?) =
+            publisher.run(action, repo, "me", "v1", entry, 1, token, proof) { true }.outcome
+        assertEquals(Outcome.NOT_READY, change(Action.REVISE, null))
+        site.release!!.put("id", 8)
+        assertEquals(Outcome.NOT_READY, change(Action.REVISE, old))
+        site.release!!.put("id", 7).put("name", "Another")
+        assertEquals(Outcome.NOT_READY, change(Action.REVISE, old))
+        assertTrue(site.tokens.all { it == null })
+        site.release!!.put("name", "Old")
+        site.signedIn = { site.release!!.put("name", "Concurrent edit") }
+        assertEquals(Outcome.NOT_READY, change(Action.REVISE, old))
+        assertTrue(site.writes.isEmpty())
+        site.signedIn = {}
+        site.release!!.put("name", "Old")
+        assertEquals(Outcome.REVISED, change(Action.REVISE, old))
+        assertEquals(Outcome.NOT_READY, change(Action.WITHDRAW, old))
+        assertEquals(Outcome.WITHDRAWN, change(Action.WITHDRAW, read()))
         assertEquals(listOf("/api/v1/repos/me/share/releases/7", "/api/v1/repos/me/share/releases/7"),
             site.writes.map { it.substringBefore(' ') })
         assertEquals("""{"draft":true}""", site.writes.last().substringAfter(' '))
@@ -163,8 +182,10 @@ class PublicReleasePublisherTest {
         val tag = "chunks-" + java.util.UUID.randomUUID().toString().take(8)
         val publisher = PublicReleasePublisher(pins, transport)
         val listing = PublicReleaseListing(pins, transport)
+        fun checked() = requireNotNull(listing.receive("$repo/releases/tag/$tag", "publisher") { true })
         fun run(action: Action, share: PublicShareManifest, key: String = token) =
-            publisher.run(action, repo, "publisher", tag, share, 1, key) { true }
+            publisher.run(action, repo, "publisher", tag, share, 1, key,
+                if (action == Action.PUBLISH) null else checked()) { true }
         val first = PublicPublisherProfile(repo, "publisher")
         val second = PublicPublisherProfile("https://git.example.test/otherfixture/share", "otherfixture")
         val selected = linkedMapOf(first to tag, second to "$tag-second")
@@ -185,7 +206,11 @@ class PublicReleasePublisherTest {
         ), trackerTiers = emptyList(), private = false)), false, "Release two", "Summary two", Instant.EPOCH)
         assertEquals(Result.BOTH, listing.inspect(repo, "publisher", tag, revised) { true })
         assertEquals(Outcome.WRONG_ACCOUNT, run(Action.REVISE, revised, other).outcome)
+        val previous = checked()
         assertEquals(Outcome.REVISED, run(Action.REVISE, revised).outcome)
+        assertEquals(Outcome.NOT_READY, publisher.run(Action.REVISE, repo, "publisher", tag,
+            entry, 1, token, previous) { true }.outcome)
+        assertEquals(Result.MATCH, listing.inspect(repo, "publisher", tag, revised) { true })
         assertEquals(Outcome.NOT_READY, run(Action.WITHDRAW, entry).outcome)
         assertEquals(Outcome.WITHDRAWN, run(Action.WITHDRAW, revised).outcome)
         assertEquals(Result.TAG_NOT_FOUND, listing.inspect(repo, "publisher", tag, revised, checkMissingTag = true) { true })
