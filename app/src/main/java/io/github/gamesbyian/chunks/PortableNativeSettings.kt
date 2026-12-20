@@ -116,7 +116,7 @@ internal object PortableNativeSettings {
             PortableQueueSettings.fields(client).associate { field ->
                 val key = field.name.lowercase()
                 key to if (field == io.github.gamesbyian.chunks.rpc.QueueField.QUEUEING)
-                    Field("Queueing (comparison only)", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
+                    Field("Queueing", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
                 else Field(queueFieldName(field), { it in -1L..Int.MAX_VALUE.toLong() },
                     { if (it == -1L) "Unlimited" else "$it slots" })
             }
@@ -216,12 +216,20 @@ internal object PortableNativeSettings {
         }
 }
 
+/** Keep only validated numeric settings while reviewing one field at a time.
+ * Never save the pasted text, a write target or a previous client's authority. */
+@Composable
+internal fun rememberSettingsComparison(owner: Any?, kind: String) =
+    remember(owner, kind, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision,
+        RemoteCredentialLock.capture()) { mutableStateOf<Map<String, Long>?>(null) }
+
 @Composable
 internal fun PortableNativeSettingsControls(
     client: PortableNativeSettings.Client,
     owner: Any,
     values: Map<String, Long>,
     transferLabel: String = "Transfer native settings",
+    comparison: MutableState<Map<String, Long>?>? = null,
     reviewable: (String, Long) -> Boolean = { _, _ -> false },
     onReview: (NativeSettingsDraft) -> Unit = {},
     current: () -> Boolean
@@ -235,17 +243,22 @@ internal fun PortableNativeSettingsControls(
 
     var open by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
     var input by remember(owner, policy, lifecycle, ticket) { mutableStateOf("") }
-    var saved by remember(owner, policy, lifecycle, ticket) { mutableStateOf<Map<String, Long>?>(null) }
+    val local = rememberSettingsComparison(owner, client.wire)
+    var saved by (comparison ?: local)
     var invalid by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     OutlinedButton(onClick = {
         if (authorized()) {
             open = !open
             input = ""
-            saved = null
+            if (!open) saved = null
             invalid = false
         }
-    }, modifier = target) { Text(if (open) "Hide settings transfer" else transferLabel) }
+    }, modifier = target) { Text(when {
+            open -> "Hide settings transfer"
+            saved != null -> "Continue settings transfer · ${client.title}"
+            else -> transferLabel
+        }) }
     if (!open) return
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -275,7 +288,7 @@ internal fun PortableNativeSettingsControls(
         if (invalid) Text("This is not a supported ${client.title} settings snapshot.",
             Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         saved?.let { report ->
-            Text("Comparison only. No settings have been applied.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text("Review each difference separately. Comparing settings makes no changes.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
             // A portable file never authorizes a write. The caller can open only its existing
             // exact-account single-setting confirmation form, using the current observed limits.
@@ -283,7 +296,7 @@ internal fun PortableNativeSettingsControls(
                 if (reviewable(key, value)) OutlinedButton(onClick = {
                     if (authorized() && saved === report && reviewable(key, value)) {
                         open = false
-                        saved = null
+                        if (comparison == null) saved = null
                         input = ""
                         onReview(NativeSettingsDraft(key, value))
                     }

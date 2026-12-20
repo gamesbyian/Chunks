@@ -27,7 +27,10 @@ class PortableQueueSettingsTest {
     @Test fun onlyChangedSupportedCountsCanOpenAReview() {
         val queue = NativeQueue(true, two, two, two, two)
         assertEquals(QueueField.DOWNLOADS to QueueTarget.Slots(0), PortableQueueSettings.review(queue, "downloads", 0))
-        assertNull(PortableQueueSettings.review(queue, "queueing", 0))
+        assertEquals(QueueField.QUEUEING to QueueTarget.Switch(false), PortableQueueSettings.review(queue, "queueing", 0))
+        assertNull(PortableQueueSettings.review(queue, "queueing", 1))
+        assertNull(PortableQueueSettings.review(queue, "queueing", -1))
+        assertNull(PortableQueueSettings.review(queue.copy(queueing = null), "queueing", 0))
         assertNull(PortableQueueSettings.review(queue, "total", 2))
         assertNull(PortableQueueSettings.review(queue, "total", 10001))
         assertNull(PortableQueueSettings.review(queue, "checking", -1))

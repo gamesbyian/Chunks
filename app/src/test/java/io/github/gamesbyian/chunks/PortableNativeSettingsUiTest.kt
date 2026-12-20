@@ -129,10 +129,10 @@ class PortableNativeSettingsUiTest {
         rule.onNode(hasText("Saved native settings text") and hasSetTextAction())
             .performScrollTo().performTextReplacement(PortableNativeSettings.export(client, mapOf("retry-wait" to 20L)))
         rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
-        rule.onNodeWithText("Comparison only. No settings have been applied.").assertExists()
+        rule.onNodeWithText("Review each difference separately. Comparing settings makes no changes.").assertExists()
         rule.onNodeWithText("Current: 10 seconds · Saved: 20 seconds · Different", substring = true).assertExists()
         rule.runOnIdle { authorized.value = false }
-        rule.onNodeWithText("Comparison only. No settings have been applied.").assertDoesNotExist()
+        rule.onNodeWithText("Review each difference separately. Comparing settings makes no changes.").assertDoesNotExist()
         rule.runOnIdle { authorized.value = true }
         rule.onNodeWithText("Transfer native settings").assertExists()
     }

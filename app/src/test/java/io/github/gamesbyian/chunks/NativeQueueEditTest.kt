@@ -90,6 +90,14 @@ class NativeQueueEditTest {
         waitForText("Active seeds · 4")
         assertEquals(listOf(QueueField.SEEDS to QueueTarget.Slots(4)), daemon.writes)
         assertEquals(3L, daemon.value.downloads.slots)
+        rule.onNodeWithText("Continue settings transfer · Deluge queue").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved active seed limit: 4 slots").assertDoesNotExist()
+        rule.onNodeWithText("Review saved active download limit: 2 slots").performScrollTo().performClick()
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
+        assertEquals(1, daemon.writes.size)
+        rule.onNodeWithText("Continue settings transfer · Deluge queue").performScrollTo().performClick()
+        rule.onNodeWithText("Hide settings transfer").performScrollTo().performClick()
+        rule.onNodeWithText("Transfer queue limits").assertExists()
     }
 
     @Test fun reviewedSeedLimitChangeIsSentOnceAndShownFromAFreshRead() {
@@ -145,7 +153,12 @@ class NativeQueueEditTest {
         assertEquals(2L, daemon.value.seeds.slots)
     }
 
-    @Test fun qbittorrentRequiresFreshRegistrationEvenWhenCountsAndNamesAreUnchanged() {
+    @Test fun qbittorrentRequiresFreshRegistrationEvenWhenCountsAndNamesAreUnchanged() =
+        staleRegistration(importSwitch = false)
+
+    @Test fun importedQueueSwitchAlsoRequiresFreshRegistration() = staleRegistration(importSwitch = true)
+
+    private fun staleRegistration(importSwitch: Boolean) {
         val limit = NativeQueue.Limit(true, 3)
         val daemon = Daemon(NativeQueue(true, limit, limit, limit))
         fun roster(added: Int) = QBittorrentQueueActivity.read(JSONArray("""[
@@ -161,9 +174,19 @@ class NativeQueueEditTest {
             }
         }
         waitForText("Active seeds · 3")
-        rule.onNodeWithText("Change active seed limit").performScrollTo().performClick()
-        rule.onNodeWithText("New active seed limit (transfers)").performScrollTo().performTextInput("1")
-        rule.onNodeWithText("Review limit").performScrollTo().performClick()
+        if (importSwitch) {
+            rule.onNodeWithText("Transfer queue limits").performScrollTo().performClick()
+            val saved = PortableNativeSettings.export(PortableNativeSettings.Client.QBITTORRENT_QUEUE,
+                mapOf("queueing" to 0L))
+            rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
+            rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+            rule.onNodeWithText("Review saved Queueing: Off").performScrollTo().performClick()
+            assertTrue(daemon.writes.isEmpty())
+        } else {
+            rule.onNodeWithText("Change active seed limit").performScrollTo().performClick()
+            rule.onNodeWithText("New active seed limit (transfers)").performScrollTo().performTextInput("1")
+            rule.onNodeWithText("Review limit").performScrollTo().performClick()
+        }
         waitForText("Seeding · Seed")
         daemon.onNextRead.set { current.set(roster(2)) }
         rule.onNodeWithText("Apply change").performScrollTo().performClick()
