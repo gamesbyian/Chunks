@@ -439,6 +439,23 @@ class FeedAutoIntakeTest {
         assertTrue(client.adds.isEmpty())
     }
 
+    @Test fun pausedFeedReceiptsStayIdleWhenAnotherRuleIsDue() {
+        val client = Client()
+        val id = hash(8)
+        val other = store.rules().getValue(feed.id).copy(feedId = "other")
+        assertTrue(store.setRule(other, "other"))
+        assertTrue(store.togglePause(other))
+        val record = FeedAutoIntake.Record(FeedAutoIntake.recordKey("other", id), "other",
+            "client-1", id, State.SUBMITTING, now, false)
+        assertTrue(store.begin(record))
+        var reads = 0
+        client.afterLookup = { reads++ }
+        tick(client)
+        assertEquals(1, fetches)
+        assertEquals(0, reads)
+        assertEquals(record, store.journal().single())
+    }
+
     @Test fun interruptedReceiptRejectsOtherIdentitiesAndRevokedOrStaleReadbacks() {
         val client = Client()
         val hash = hash(8)

@@ -455,10 +455,7 @@ internal object FeedAutoIntake {
             if (due.isEmpty() || !store.readable()) return 0
             val ops = operations()
             val ticket = gate.begin() ?: return 0
-            val open = store.journal().filter { record ->
-                record.state.open && (!background || rules.any { it.feedId == record.feedId })
-            }
-            reconcile(profileId, ops, open) { ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed }
+            val open = store.journal().filter { it.state.open && it.profileId == profileId }
             var sent = 0
             // Only receipts already pending before this pass can qualify. Never replay Add or Start.
             val full = store.fullHistories()
@@ -492,7 +489,7 @@ internal object FeedAutoIntake {
                 val guard = sourceGuard(sub)
                 fun authorized() = guard() && active() && ready(rule) && rule.inWindow(clock())
                 if (!authorized()) continue
-                val selected = followUp.filter { it.feedId == rule.feedId }
+                val selected = (open + followUp).filter { it.feedId == rule.feedId }
                 if (selected.isNotEmpty()) {
                     reconcile(profileId, ops, selected) {
                         authorized() && sources().singleOrNull { it.id == sub.id } == sub &&
