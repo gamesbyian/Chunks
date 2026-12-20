@@ -114,7 +114,7 @@ class InstalledAria2QueueTest {
 
         // Leave the form on the selected backend while the native checks run.
         // No credentials are entered and no profile exists until the explicit Connect below.
-        rule.openConnectionFormIfNeeded()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
         // Finish independent RPC edits before opening live Details.
         // Its normal adaptive inventory read retires the previous registration
