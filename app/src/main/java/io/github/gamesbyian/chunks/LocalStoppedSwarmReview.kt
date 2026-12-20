@@ -352,7 +352,7 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Hash the declared range, but select and open only its current, confirmed physical member. */
-    private fun memberPlans(engine: LocalTorrentEngine, bytes: ByteArray, job: Job,
+    internal fun memberPlans(engine: LocalTorrentEngine, bytes: ByteArray, job: Job,
                             files: List<LocalTransferFile>, metadataOnly: Boolean = false):
         Map<LocalTransferFile, StoppedPieceComparison>? {
         val owner = files.firstOrNull()?.registration ?: return null
