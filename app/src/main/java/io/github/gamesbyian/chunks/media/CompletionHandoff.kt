@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.MAX_DISPATCHES
+import io.github.gamesbyian.chunks.retainDispatches
+
 import android.content.Context
 import android.util.Base64
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
@@ -209,12 +212,13 @@ internal object CompletionHandoff {
         /** Commit the record and the sent hash before anything leaves the device. Open records are never trimmed. */
         fun begin(record: Record): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
-            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            val sent = retained(current) ?: return@synchronized false
+            if (sent[record.ruleId].orEmpty().size >= MAX_DISPATCHES) return@synchronized false
             if (current.any { it.key == record.key } || sent[record.ruleId].orEmpty().contains(record.hash)) return@synchronized false
             val open = current.filter { it.state.open }
             if (open.size >= MAX_OPEN) return@synchronized false
             val next = listOf(record) + open + current.filter { !it.state.open }.take(maxOf(0, MAX_JOURNAL - open.size - 1))
-            sent[record.ruleId] = (listOf(record.hash) + sent[record.ruleId].orEmpty()).take(MAX_SENT)
+            sent[record.ruleId] = listOf(record.hash) + sent[record.ruleId].orEmpty()
             write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) }
         }
 
@@ -245,7 +249,11 @@ internal object CompletionHandoff {
         /** Remove finished records, or with [includeUnconfirmed] all. Sent hashes stay, so nothing is resent. */
         fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
-            write { putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed })) }
+            val sent = retained(current) ?: return@synchronized false
+            write {
+                putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed }))
+                    .putString(K_SENT, encodeSent(sent))
+            }
         }
 
         /** For an unreadable store only: remaining rules start again from the client as it is. */
@@ -294,6 +302,15 @@ internal object CompletionHandoff {
             o.getString("hash").also { require(it.matches(HASH)) }, State.entries.single { it.wire == o.getString("state") },
             o.getLong("at"), if (o.has("command")) o.getLong("command") else null)
 
+        private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
+            retainDispatches(sent, records.map { it.ruleId to it.hash })
+        }
+
+        fun fullHistories(): Set<String> = synchronized(LOCK) {
+            val records = journalOrNull() ?: return@synchronized emptySet()
+            retained(records)?.filterValues { it.size >= MAX_DISPATCHES }?.keys.orEmpty()
+        }
+
         private fun encodeSent(sent: Map<String, List<String>>) = JSONObject().apply {
             sent.forEach { (id, hashes) -> if (hashes.isNotEmpty()) put(id, JSONArray(hashes)) }
         }.toString()
@@ -310,7 +327,6 @@ internal object CompletionHandoff {
             private const val PLEX = "PLEX"
             private const val MAX_RULES = 20
             private const val MAX_OPEN = 50
-            private const val MAX_SENT = 5000
         }
     }
 
@@ -334,12 +350,15 @@ internal object CompletionHandoff {
                 // A different server or account under the same saved name: nothing is sent until set up again.
                 store.advance(rule, rule.copy(lastIssue = CLIENT_CHANGED, nextDueMillis = clock() + MAX_RETRY_MS))
             }
+            val full = store.fullHistories()
+            val eligible = due.filter { it.clientBinding == binding && it.id !in full }
+            if (eligible.isEmpty()) return 0
             val torrentClient = client()
             val listed = torrentClient.torrents()
             if (!ownerCurrent()) return 0
             val completeNow = listed.filter { complete(it, torrentClient.kind) }
             var attempted = 0
-            for (rule in due.filter { it.clientBinding == binding }) {
+            for (rule in eligible) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
                 val known = rule.known
@@ -514,7 +533,7 @@ internal object CompletionHandoff {
     private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
     private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
     private const val CLIENT_CHANGED = "The saved client now points at a different server or account. Remove and set up this handoff again."
-    private const val OPEN_LIMIT = "Too many unconfirmed handoffs. Check the manager, then clear the records."
+    private const val OPEN_LIMIT = "Could not reserve a handoff. Check unconfirmed records and the history limit."
 
     fun runner(context: Context) = Runner(Store(context), { kind ->
         MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(context))

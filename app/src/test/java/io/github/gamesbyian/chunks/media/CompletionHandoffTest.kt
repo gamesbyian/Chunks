@@ -108,6 +108,27 @@ class CompletionHandoffTest {
 
     private fun tick(client: Client) = runBlocking { runner().tick("client-1", "binding-1", { true }) { client } }
 
+    @Test fun fullDispatchHistoryKeepsTheOldestHashAndRecoversEarlierUnconfirmedIds() {
+        val owner = rule.id
+        fun record(n: Int) = CompletionHandoff.Record(CompletionHandoff.recordKey(owner, hash(n)), owner,
+            hash(n), State.UNCERTAIN, now)
+        assertTrue(store.begin(record(6000)))
+        // Emulate the old rolling window: the receipt survived but the sent list lost its ID.
+        val hashes = org.json.JSONArray((1..5000).map { hash(it) })
+        val prefs = context.getSharedPreferences("chunks_completion_handoff_v1", 0)
+        assertTrue(prefs.edit().putString("sent", org.json.JSONObject().put(owner, hashes).toString()).commit())
+        assertEquals(setOf(owner), store.fullHistories())
+        assertFalse(store.begin(record(6001)))
+        assertTrue(store.clear(includeUnconfirmed = true))
+        val reopened = CompletionHandoff.Store(context, keys)
+        assertTrue(reopened.journal().isEmpty())
+        assertTrue(reopened.sent(owner, hash(1)))
+        assertTrue(reopened.sent(owner, hash(6000)))
+        assertFalse(reopened.begin(record(6001)))
+        assertEquals(0, runBlocking { runner().tick("client-1", "binding-1", { true }) { error("No client read") } })
+        assertTrue(manager.scans.isEmpty())
+    }
+
     @Test fun firstCheckRecordsCompleteJobsThenEachNewCompletionIsHandedOffOnce() {
         val client = Client()
         client.put(1)
