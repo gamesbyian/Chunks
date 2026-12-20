@@ -157,6 +157,7 @@ if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$
         'engine.LocalVerifiedRegistrationInstrumentedTest#hybridMagnetMetadataGainsTheVerifiedFullIdentityWithoutARestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#stoppedHybridBindsMultipleCopiesAcrossColdOpen'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#interruptedPendingDefinitionRetainsOriginalRequestUntilCommitted'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
         'engine.LocalVerifiedRegistrationInstrumentedTest#oversizedVerifiedSnapshotIsSavedWithoutLeafHashesAndRestoresBoundWithoutRecheck'

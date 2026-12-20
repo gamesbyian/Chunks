@@ -473,6 +473,67 @@ class LocalVerifiedRegistrationInstrumentedTest {
         assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
     }
 
+    @Test fun interruptedPendingDefinitionRetainsOriginalRequestUntilCommitted() =
+        withFixture(hybrid = true, multi = true) { fixture ->
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            val key = fixture.key
+            val magnet = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220${fixture.identity.v2}&so=0"
+            val original = File(fixture.state, "pending-magnets/$key.magnet")
+            val order = "a".repeat(32)
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertTrue(engine.addMagnet(magnet, fixture.place, orderId = order) is LocalAddResult.FetchingMetadata)
+            }
+            val request = original.readBytes()
+            fun proposal(engine: LocalTorrentEngine): LocalPendingDefinition {
+                val row = requireNotNull(engine.status(key))
+                assertTrue(row.stopped && !row.metadataKnown)
+                assertEquals("0", engine.pendingRequest(key, row.nativeReviewToken, row.savePath)?.indices)
+                return requireNotNull(LocalPendingDefinition.review(engine, key, row.nativeReviewToken,
+                    row.savePath, fixture.metainfo))
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val review = proposal(engine)
+                fixture.database().use { db ->
+                    db.execSQL("CREATE TRIGGER refuse_pending BEFORE INSERT ON resume_metainfo " +
+                        "BEGIN SELECT RAISE(ABORT, 'controlled failure after resume insert'); END")
+                }
+                assertEquals(LocalCommandOutcome.UNCERTAIN, engine.supplyPendingDocument(review) { true })
+                assertArrayEquals(request, original.readBytes())
+                assertNull(engine.status(key))
+            }
+            fixture.database().use { db -> db.execSQL("DROP TRIGGER refuse_pending") }
+            fixture.store().use { db ->
+                assertTrue(db.canRegister(key))
+                assertNull(db.boundIdentity(key))
+                assertNull(db.current(key))
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val review = proposal(engine)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.supplyPendingDocument(review) { true })
+                assertFalse(original.exists())
+                assertEquals(LocalCommandOutcome.REFUSED, engine.supplyPendingDocument(review) { true })
+                assertEquals(0L, requireNotNull(engine.exactStatus(fixture.identity)).payloadDownloadedBytes)
+            }
+            // Simulate death after the database commit and before retiring the witnessed intent.
+            original.writeBytes(request)
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                assertTrue(cold.restoreProblems.isEmpty())
+                assertFalse(original.exists())
+                val row = requireNotNull(cold.exactStatus(fixture.identity))
+                assertTrue(row.stopped && row.metadataKnown)
+                assertEquals(order, cold.confirmedOrderId(row))
+                assertEquals(listOf(0), requireNotNull(cold.files(key)).filter { it.wanted }.map { it.index })
+                assertEquals(LocalCommandOutcome.VERIFIED, cold.recheckRegistration(row).outcome)
+                assertEquals(0L, requireNotNull(cold.exactStatus(fixture.identity)).payloadDownloadedBytes)
+                assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+                assertArrayEquals(fixture.bytes.reversedArray(), requireNotNull(fixture.sibling).readBytes())
+            }
+        }
+
     @Test fun pendingHybridRestartsStoppedButDamagedSelectionCannotReenterNative() = withFixture(hybrid = true) { fixture ->
         val destination = File(fixture.place.parentFile, "waiting").apply { check(mkdir()) }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
