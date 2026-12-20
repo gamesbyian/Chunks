@@ -314,9 +314,12 @@ internal object FeedAutoIntake {
         }
     }
 
+    /** The exact job exists even if its current state cannot confirm either Start or Stop. */
+    data class ObservedJob(val started: Boolean?)
+
     interface Target {
         suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
-        suspend fun started(hash: String): Boolean?
+        suspend fun observe(hash: String): ObservedJob?
     }
 
     /** Dependencies of one check, replaceable in tests. */
@@ -341,8 +344,8 @@ internal object FeedAutoIntake {
                 object : Target {
                     override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?) =
                         ops.add(request, beforeAdd = beforeAdd)
-                    override suspend fun started(hash: String): Boolean? = ops.client.torrent(hash)
-                        ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.runState?.started
+                    override suspend fun observe(hash: String): ObservedJob? = ops.client.torrent(hash)
+                        ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.let { ObservedJob(it.runState.started) }
                 }
             }
         }
@@ -517,7 +520,7 @@ internal object FeedAutoIntake {
                 if (!ownerCurrent()) return
                 if (store.journalOrNull()?.singleOrNull { it.key == record.key } != record) continue
                 val observed = try {
-                    ops.started(record.hash)
+                    ops.observe(record.hash)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -527,7 +530,7 @@ internal object FeedAutoIntake {
                 // This single later observation cannot prove which operation created the job.
                 val next = when {
                     observed == null -> if (record.state == State.SUBMITTING) State.UNCERTAIN else continue
-                    observed == record.started -> State.OBSERVED
+                    observed.started == record.started -> State.OBSERVED
                     else -> State.PENDING
                 }
                 if (next != record.state) store.settleObserved(record, next, clock())
