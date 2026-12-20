@@ -69,9 +69,9 @@ internal object FeedAutoIntake {
     )
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
-        SUBMITTING("submitting", "Sending", open = true),
+        SUBMITTING("submitting", "Submission recorded, awaiting confirmation", open = true),
         ADDED("added", "Added and confirmed"),
-        PENDING("pending", "Added, final state not confirmed"),
+        PENDING("pending", "Requested state not confirmed"),
         PRESENT("present", "Already in this client"),
         REFUSED("refused", "Refused before sending"),
         UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the client", open = true)
@@ -197,6 +197,11 @@ internal object FeedAutoIntake {
                 journalOrNull()?.any { it.key == record.key } == true
         }
 
+        fun settleObserved(record: Record, state: State, at: Long): Boolean = synchronized(LOCK) {
+            if (!record.state.open || journalOrNull()?.singleOrNull { it.key == record.key } != record) return false
+            settle(record.key, state, at)
+        }
+
         fun settle(key: String, state: State, at: Long): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
             if (current.none { it.key == key }) return@synchronized false
@@ -300,8 +305,8 @@ internal object FeedAutoIntake {
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty() || !store.readable()) return 0
             val ops = operations()
-            reconcile(profileId, ops, ownerCurrent)
             val ticket = gate.begin() ?: return 0
+            reconcile(profileId, ops) { ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed }
             var sent = 0
             for (rule in due) {
                 val now = clock()
@@ -419,16 +424,20 @@ internal object FeedAutoIntake {
             for (record in store.journal()) {
                 if (record.profileId != profileId || (record.state != State.SUBMITTING && record.state != State.UNCERTAIN)) continue
                 if (!ownerCurrent()) return
+                if (store.journalOrNull()?.singleOrNull { it.key == record.key } != record) continue
                 val present = try {
-                    ops.client.torrent(record.hash) != null
+                    val observed = ops.client.torrent(record.hash)
+                    observed != null && observed.hash.equals(record.hash, ignoreCase = true) &&
+                        observed.reportedBep52 == null
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
                     null
                 }
+                if (!ownerCurrent()) return
                 when (present) {
-                    true -> store.settle(record.key, State.PENDING, clock())
-                    false -> if (record.state == State.SUBMITTING) store.settle(record.key, State.UNCERTAIN, clock())
+                    true -> store.settleObserved(record, State.PENDING, clock())
+                    false -> if (record.state == State.SUBMITTING) store.settleObserved(record, State.UNCERTAIN, clock())
                     null -> Unit
                 }
             }
