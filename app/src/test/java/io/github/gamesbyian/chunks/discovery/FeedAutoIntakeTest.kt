@@ -43,10 +43,12 @@ class FeedAutoIntakeTest {
         override suspend fun session() = if (sessionDown) throw IOException("down") else ClientSessionInfo(kind, "test", "/dl",
             setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED))
         override suspend fun torrents() = listed.values.toList()
+        var challenge: suspend () -> Unit = {}
         var afterLookup: () -> Unit = {}
         override suspend fun torrent(hash: String) = listed[hash].also { afterLookup() }
         override suspend fun files(hash: String) = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
         override suspend fun add(request: ClientAddRequest) {
+            challenge()
             adds += request
             val hash = request.source.infoHash
             if (!loseReply || registerOnLoss) listed[hash] = ClientTorrent(hash, "x",
@@ -91,6 +93,29 @@ class FeedAutoIntakeTest {
     }
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
+
+    @Test fun windowClosingOnAProtocolChallengeBlocksDispatchAndNeverReplays() {
+        val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))
+        assertTrue(store.setRule(store.rules().getValue(feed.id).copy(window = window), feed.id))
+        val client = Client()
+        val hour = FeedAutoIntake.INTERVAL_MS
+        now = 22 * hour
+        entries = listOf(entry(1))
+        tick(client)
+        now += hour
+        entries = entries + entry(2)
+        client.challenge = {
+            now = 28 * hour
+            io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence.check()
+        }
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertEquals(State.UNCERTAIN, store.journal().single().state)
+        client.challenge = {}
+        now = 46 * hour
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+    }
 
     @Test fun overnightWindowSurvivesRestartAndClosesBeforeAnAddCanBeSubmitted() {
         val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))

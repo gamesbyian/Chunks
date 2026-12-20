@@ -12,6 +12,9 @@ import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -349,14 +352,31 @@ internal object FeedAutoIntake {
             fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
         }
     ) {
+        private class IntakeRevoked : CancellationException("Intake authorization ended")
+
         /** One pass for [profileId]. Returns the number of Add requests sent. */
         suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, operations: () -> ClientOperations): Int {
             if (profileId == "local") return 0
             return pass(profileId, ownerCurrent) {
                 val ops = operations()
                 object : Target {
-                    override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?) =
-                        ops.add(request, beforeAdd = beforeAdd)
+                    override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome {
+                        val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
+                        var approved = false
+                        // Keep the account fence and check the rule on every protocol challenge, too.
+                        return try {
+                            withContext(RemoteWriteOwnerFence {
+                                owner?.ensureCurrent()
+                                if (!eligible()) throw IntakeRevoked()
+                                true
+                            }) {
+                                ops.add(request, beforeAdd = { beforeAdd().also { approved = it == null } })
+                            }
+                        } catch (_: IntakeRevoked) {
+                            if (approved) ClientOperationOutcome.Uncertain(request.source.infoHash, "Authorization ended during Add")
+                            else ClientOperationOutcome.Refused(request.source.infoHash, STOPPED)
+                        }
+                    }
                     override suspend fun observe(hash: String): ObservedJob? = ops.client.torrent(hash)
                         ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.let { ObservedJob(it.runState.started) }
                 }
