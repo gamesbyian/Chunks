@@ -447,6 +447,23 @@ internal object LocalDetailsRuns {
     }
 }
 
+/** Resolve the same Local job before and after locator-only diagnostic reads. */
+internal fun LocalDetailsPort.reviewedStatus(hash: String, expected: UnifiedTransferObservation?): LocalTransferStatus? {
+    if (expected == null) return status(hash)
+    val identity = expected.key.identity
+    if (hash != expected.key.infoHash) return null
+    val row = if (identity.v2 == null) status(hash) else exactV2Status(identity)
+    return row?.takeIf { expected.matchesLocalLifecycle(it) }
+}
+
+internal inline fun <T> LocalDetailsPort.readForDetails(hash: String, expected: UnifiedTransferObservation?,
+                                                       read: LocalDetailsPort.() -> T?): T? {
+    if (expected == null) return read()
+    reviewedStatus(hash, expected) ?: return null
+    val result = read()
+    return result.takeIf { reviewedStatus(hash, expected) != null }
+}
+
 /**
  * Full-Details parity for a Local Device job (NEXT-PUSH-UX-RECONCILIATION "one
  * full Details experience"): files & priorities, episode focus, Finish in Order and
@@ -527,10 +544,10 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
                 LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change)
+                LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked, expected = reviewedRegistration)
+                if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
+                LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
             }
-            LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
-            if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
-            LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             if (reviewedRegistration == null && !locked) LocalDetailsPeers(infoHash)
             if (!locked) {
                 if (reviewedRegistration != null) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
@@ -554,16 +571,19 @@ internal fun LocalDetailsOperations(
                     LocalDetailsSslCertificate(infoHash, locked, engine, ::change, reviewedRegistration)
                 }
             }
-            LocalDetailsCounters(infoHash, engine)
-            LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
+            androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
+                reviewedRegistration?.reportedSaveFolder) {
+                LocalDetailsCounters(infoHash, engine, reviewedRegistration)
+                LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
+            }
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
             if (!locked) androidx.compose.runtime.key(infoHash, reviewedRegistration?.key, reviewedRegistration?.localRegistration, reviewedRegistration?.reportedSaveFolder) {
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
                 if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource)
             }
-            val hybrid = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
-            androidx.compose.runtime.key(hybrid?.key, hybrid?.localRegistration, hybrid?.reportedSaveFolder) {
-                LocalDetailsRemove(infoHash, locked, engine, ::change, hybrid)
+            androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
+                reviewedRegistration?.reportedSaveFolder) {
+                LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
         }
         outcome?.let {
@@ -697,13 +717,13 @@ private fun LocalDetailsFiles(
  */
 @Composable
 private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: () -> LocalDetailsPort?,
-                                     allowPieceMap: Boolean) {
+                                     allowPieceMap: Boolean, expected: UnifiedTransferObservation?) {
     var status by remember(infoHash) { mutableStateOf<LocalTransferStatus?>(null) }
     var dht by remember(infoHash) { mutableStateOf(false) }
-    LaunchedEffect(infoHash) {
+    LaunchedEffect(infoHash, expected?.started, expected?.metadataPending, expected?.localIdentityUnresolved) {
         while (true) {
             val port = withContext(Dispatchers.IO) { engine() }
-            status = withContext(Dispatchers.IO) { runCatching { port?.status(infoHash) }.getOrNull() }
+            status = withContext(Dispatchers.IO) { runCatching { port?.reviewedStatus(infoHash, expected) }.getOrNull() }
             dht = withContext(Dispatchers.IO) { runCatching { port?.dhtEnabled() }.getOrNull() } == true
             delay(2_000)
         }
@@ -743,8 +763,9 @@ private fun LocalDetailsRemove(
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
     change: ((LocalDetailsPort) -> String?) -> Unit,
-    fullReview: UnifiedTransferObservation? = null
+    expected: UnifiedTransferObservation? = null
 ) {
+    val fullReview = expected?.takeIf { it.key.identity.v2 != null }
     // The exact identity shown in the confirmation is the identity removed.
     var reviewed by remember(infoHash) { mutableStateOf<LocalTransferStatus?>(null) }
     var dataReview by remember(infoHash) { mutableStateOf<LocalDeleteDataPreview?>(null) }
@@ -762,12 +783,7 @@ private fun LocalDetailsRemove(
                     val status = if (port == null) null
                         else withContext(Dispatchers.IO) {
                             runCatching {
-                                if (fullReview == null) port.status(infoHash)
-                                else port.exactV2Status(fullReview.key.identity)?.takeIf {
-                                    it.verifiedV2Identity == fullReview.key.identity &&
-                                        it.nativeReviewToken == fullReview.localRegistration &&
-                                        it.savePath == fullReview.reportedSaveFolder
-                                }
+                                port.reviewedStatus(infoHash, expected)
                             }.getOrNull()
                         }
                     val v1Route = fullReview == null || fullReview.key.identity.v1 != null
