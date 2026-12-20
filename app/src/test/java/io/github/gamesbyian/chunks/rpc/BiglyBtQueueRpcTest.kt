@@ -170,6 +170,19 @@ class BiglyBtQueueRpcTest {
         assertEquals(listOf("Stop ratio · Off (read-only)"), client.limits().readOnlyDetails)
     }
 
+    @Test fun zeroActiveLimitKeepsSlotsBlockedButAllowsIndependentDefaults() = runBlocking {
+        val fixture = Fixture()
+        fixture.active = 0L
+        val client = fixture.client()
+        val before = client.limits()
+        val edit = client.limitEditor { true }
+        assertTrue(edit.apply(before, BiglyLimit.DOWNLOADS, 1) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(before, BiglyLimit.TOTAL, 5) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(before, BiglyLimit.SUFFIX, 1) is SettingEditOutcome.Verified)
+        assertEquals(listOf("rename-partial-files" to 1L), fixture.writes)
+        assertEquals(0L, client.limits().total)
+    }
+
     @Test fun defaultsRequireBooleanProofAndSendOneNativeSwitchAtATime() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()

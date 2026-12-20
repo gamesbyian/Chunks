@@ -16,6 +16,9 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     TIMEOUT("timeout", "New download timeout", 1L..600L, true),
     TRACKER_CONNECT("bt-tracker-connect-timeout", "New torrent tracker connection timeout", 1L..600L, true),
     TRACKER_TIMEOUT("bt-tracker-timeout", "New torrent tracker timeout", 1L..600L, true),
+    STOP_TIMEOUT("bt-stop-timeout", "New torrent download inactivity timeout", 0L..604800L, true),
+    KEEP_ALIVE("enable-http-keep-alive", "New HTTP download keep-alive", 0L..1L, true),
+    FTP_REUSE("ftp-reuse-connection", "New FTP download connection reuse", 0L..1L, true),
     HOST("max-connection-per-server", "New download connections per host", 1L..16L, true),
     PEER_SPEED("bt-request-peer-speed-limit", "New torrent peer search threshold", 0L..Int.MAX_VALUE.toLong(), true),
     OPEN_FILES("bt-max-open-files", "Open files across multi-file jobs", 1L..1024L),
@@ -27,14 +30,19 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     /** Whole minutes. Offered only when reported: aria2 cannot unset it again. 0 means no seeding. */
     SEED_TIME("seed-time", "New torrent seed time", 0L..525_600L, true);
 
+    val isSwitch get() = this == KEEP_ALIVE || this == FTP_REUSE
     val requiresIdle get() = this == CONCURRENT || this == OPEN_FILES
 
     /** The exact native text for one value Chunks can write. */
-    fun wire(value: Long): String = if (this == SEED_RATIO)
-        java.math.BigDecimal.valueOf(value, 2).stripTrailingZeros().toPlainString() else value.toString()
+    fun wire(value: Long): String = when {
+        isSwitch -> { require(value in range); (value == 1L).toString() }
+        this == SEED_RATIO -> java.math.BigDecimal.valueOf(value, 2).stripTrailingZeros().toPlainString()
+        else -> value.toString()
+    }
 
     /** Null when aria2 reports text Chunks cannot represent exactly. */
     fun parse(raw: String): Long? = when (this) {
+        KEEP_ALIVE, FTP_REUSE -> raw.toBooleanStrictOrNull()?.let { if (it) 1L else 0L }
         SEED_RATIO -> raw.takeIf { RATIO.matches(it) }?.let {
             try { java.math.BigDecimal(it).movePointRight(2).longValueExact() } catch (_: ArithmeticException) { null }
         }
@@ -43,12 +51,14 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
 
     // Native configurations can exceed the conservative ranges offered for new edits.
     fun acceptsReading(value: Long) = when (this) {
-        SPLIT, TRIES, PEERS, NOT_FOUND, OPEN_FILES -> value in range.first..Int.MAX_VALUE.toLong()
+        STOP_TIMEOUT, SPLIT, TRIES, PEERS, NOT_FOUND, OPEN_FILES -> value in range.first..Int.MAX_VALUE.toLong()
         JOB_DOWNLOAD, JOB_UPLOAD, PEER_SPEED, LOW_SPEED -> value >= 0
         else -> value in range
     }
 
     fun display(value: Long) = when {
+        isSwitch -> if (value == 1L) "On" else "Off"
+        this == STOP_TIMEOUT -> if (value == 0L) "Disabled" else "$value seconds"
         this == RETRY || this == CONNECT || this == TIMEOUT || this == TRACKER_CONNECT || this == TRACKER_TIMEOUT -> "$value seconds"
         this == CONCURRENT || this == SPLIT || this == HOST -> value.toString()
         this == OPEN_FILES -> "$value files"

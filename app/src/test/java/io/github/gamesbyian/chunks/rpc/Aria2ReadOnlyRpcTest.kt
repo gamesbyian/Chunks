@@ -929,14 +929,14 @@ class Aria2ReadOnlyRpcTest {
         val defaults = Aria2Limit.entries.filter { it.forNewJobs }
         for (field in defaults) {
             assertTrue(edit.apply(original, field, 7) is SettingEditOutcome.Refused)
-            options.put(field.key, if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
+            options.put(field.key, if (field.isSwitch) "false" else if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
         }
         assertTrue(edit.apply(original, Aria2Limit.UPLOAD, 7) is SettingEditOutcome.ChangedSinceReview)
         assertTrue(fixture.writes.isEmpty())
         for (field in defaults) {
             val before = read.limits()
             assertTrue(edit.apply(before, field, field.range.last + 1) is SettingEditOutcome.Refused)
-            val target = if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
+            val target = if (field.isSwitch) 1L else if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
             assertTrue(edit.apply(before, field, target) is SettingEditOutcome.Verified)
             assertEquals(target, read.limits()[field])
         }
@@ -949,6 +949,7 @@ class Aria2ReadOnlyRpcTest {
         assertEquals("0 bytes/s", Aria2Limit.PEER_SPEED.display(0))
         assertEquals(defaults.map { it.key to when (it) {
             Aria2Limit.MIN_SPLIT -> "3145728"
+            Aria2Limit.KEEP_ALIVE, Aria2Limit.FTP_REUSE -> "true"
             Aria2Limit.SEED_RATIO -> "0.07"
             else -> "7"
         } }, fixture.writes)
