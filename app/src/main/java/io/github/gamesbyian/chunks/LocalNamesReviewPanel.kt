@@ -113,7 +113,7 @@ private fun LocalNamesReview(
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Clean up transfer names", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Proposals use identified media first, then the filename. Names stay on this device; no torrent, file or seeding data changes.",
+        Text("Proposals use identified media first, then the filename. Chunks saves names locally; no torrent, file or seeding data changes.",
             style = MaterialTheme.typography.bodySmall)
         feedback?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (undoable.isNotEmpty()) OutlinedButton(enabled = !working, onClick = {
@@ -167,8 +167,18 @@ private fun LocalNamesReview(
                 }
                 if (stale) Text("Waiting for a current list from this device before names can be saved.",
                     style = MaterialTheme.typography.bodySmall)
-                list.forEach { item -> LocalNameProposalRow(item, selected[item.hash] == true, edits[item.hash],
-                    onSelect = { selected[item.hash] = it; feedback = null }, onEdit = { edits[item.hash] = it }) }
+                val blocked = LocalMutationFence.revision.blockingState.value
+                val fence = LocalMutationFence.revision.snapshot()
+                val names = remember(shown) { shown.associate { localTransferKey(it)?.storedIdentity() to it.name } }
+                list.forEach { item ->
+                    val proposal = edits[item.hash] ?: item.suggestedName
+                    LocalNameProposalRow(item, selected[item.hash] == true, edits[item.hash],
+                        onSelect = { selected[item.hash] = it; feedback = null }, onEdit = { edits[item.hash] = it })
+                    NameProposalSelection(item, proposal, fence) {
+                        !blocked && !stale && !working && awaiting.isEmpty() && LocalMutationFence.revision.isCurrent(fence) &&
+                            names[item.hash] == item.originalName && (edits[item.hash] ?: item.suggestedName) == proposal
+                    }
+                }
             }
         }
     }

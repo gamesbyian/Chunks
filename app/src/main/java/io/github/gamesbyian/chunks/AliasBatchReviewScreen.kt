@@ -45,6 +45,8 @@ internal fun AliasBatchReviewScreen(
     aliasScope: String,
     aliasRevision: Int,
     onAliasesChanged: () -> Unit,
+    generation: Long = 0L,
+    canCopy: () -> Boolean = { false },
     onBack: () -> Unit
 ) {
     // Confirmed media identity (automatic or chosen) for this exact account, never filename guesses.
@@ -76,7 +78,7 @@ internal fun AliasBatchReviewScreen(
         item {
             Text("Clean up queue names", style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold)
-            Text("Review identified titles and filename suggestions in this client view. Display names stay on this device. No torrent metadata, remote filename or seeding data changes.")
+            Text("Review identified titles and filename suggestions in this client view. Chunks saves display names locally. No torrent metadata, remote filename or seeding data changes.")
             OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Back to transfers")
             }
@@ -211,6 +213,10 @@ internal fun AliasBatchReviewScreen(
                                 Text(item.explanation,
                                     style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                        val proposal = edits[item.hash] ?: item.suggestedName
+                        NameProposalSelection(item, proposal, generation) {
+                            canCopy() && awaitingApproval.isEmpty() && (edits[item.hash] ?: item.suggestedName) == proposal
                         }
                         if (selected[item.hash] == true) {
                             for (suggestion in item.alternatives) {

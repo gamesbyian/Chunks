@@ -3220,12 +3220,21 @@ internal fun ChunksApp(
                         .takeUnless { it.alreadyAttempted }?.destination = path
                     selectAuthenticatedAddTarget()
                 }
-                Section.NAMES -> AliasBatchReviewScreen(
-                    transfers = transfers, aliasStore = aliasStore,
-                    aliasScope = aliasScope, aliasRevision = aliasRevision,
-                    onAliasesChanged = { aliasRevision++ },
-                    onBack = { section = Section.TRANSFERS }
-                )
+                Section.NAMES -> {
+                    val nameScope = aliasScope
+                    val nameGeneration = snapshotRevision
+                    AliasBatchReviewScreen(
+                        transfers = transfers, aliasStore = aliasStore,
+                        aliasScope = aliasScope, aliasRevision = aliasRevision,
+                        onAliasesChanged = { aliasRevision++ },
+                        generation = nameGeneration,
+                        canCopy = {
+                            section == Section.NAMES && server === connectedRemote && aliasScope == nameScope &&
+                                snapshotRevision == nameGeneration && !loading && !stale
+                        },
+                        onBack = { section = Section.TRANSFERS }
+                    )
+                }
                 Section.ORGANIZE -> OrganizeScreen(transfers, aliasScope, aliasStore, aliasRevision)
                 Section.SERVER -> ServerScreen(
                     version = version, displayedView = currentView,
