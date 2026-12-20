@@ -215,9 +215,25 @@ private fun ScopedSelectedFileSearch(
                     Text("${label.clientLabel}: ${label.transferName}: ${coverageLabel(source.coverage)}",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                key(current, page) {
+                var order by remember(current.identity) { mutableStateOf(SelectedFileSearch.Order.SOURCE) }
+                if (current.matches.size > 1) FileResultOrder(order, query.isNotBlank()) {
+                    order = it
+                    page = 0
+                }
+                val ordered = key(current.identity, order) {
+                    androidx.compose.runtime.produceState<List<SelectedFileSearch.Match>?>(null) {
+                        value = current.ordered(order)
+                    }
+                }.value
+                if (ordered == null) {
+                    Text("Ordering files…")
+                    return@Column
+                }
+                val displayedOrder = order
+                key(current.identity, displayedOrder, page) {
                     var selecting by remember { mutableStateOf(false) }
-                    val matches = current.page(page)
+                    val start = page * SelectedFileSearch.PAGE_SIZE
+                    val matches = ordered.subList(start, minOf(start + SelectedFileSearch.PAGE_SIZE, ordered.size))
                     if (matches.isNotEmpty()) {
                         BackHandler(enabled = selecting) { selecting = false }
                         OutlinedButton(
@@ -229,7 +245,7 @@ private fun ScopedSelectedFileSearch(
                     }
                     matches.forEach { match ->
                         val stillCurrent = {
-                            result === current && latestView.value() && latestTargets.value.any {
+                            result === current && order == displayedOrder && latestView.value() && latestTargets.value.any {
                                 it.key == match.key && it.authorized()
                             }
                         }
@@ -382,4 +398,23 @@ private fun FileSearchFilters(
     OutlinedButton({ change(SelectedFileSearch.Filters()) }, control, enabled = enabled && filters.active) {
         Text("Clear file filters")
     }
+}
+
+@Composable
+private fun FileResultOrder(order: SelectedFileSearch.Order, hasQuery: Boolean, choose: (SelectedFileSearch.Order) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("Sort files · ${order.label}") }
+        DropdownMenu(open, { open = false }) {
+            SelectedFileSearch.Order.entries.forEach { option ->
+                if (hasQuery || option != SelectedFileSearch.Order.RELEVANCE) {
+                    DropdownMenuItem(text = { Text(option.label) }, onClick = {
+                        choose(option)
+                        open = false
+                    })
+                }
+            }
+        }
+    }
+    if (order == SelectedFileSearch.Order.REMAINING) Text("Files without reported progress appear last.")
 }

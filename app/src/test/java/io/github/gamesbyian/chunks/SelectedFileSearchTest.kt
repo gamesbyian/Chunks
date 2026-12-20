@@ -28,6 +28,25 @@ class SelectedFileSearchTest {
     private fun result(outcome: SelectedFileSearch.Outcome) =
         (outcome as SelectedFileSearch.Outcome.Observed).result
 
+    @Test fun sortingUsesObservedRowsWithoutRequeryOrIndexChanges() = runBlocking {
+        var reads = 0
+        val first = target("first", emptyList()).copy(read = {
+            reads++
+            listOf(file(70, "z/clip.mkv"), file(19, "clip.mkv", 99))
+        })
+        val second = target("second", listOf(file(19, "clip.mkv", 0).copy(sizeBytes = Long.MAX_VALUE)))
+        val found = result(SelectedFileSearch.scan("clip.mkv", listOf(first, second), { true }))
+        val original = found.matches
+        assertEquals(3, original.size)
+        assertEquals(listOf(70, 19, 19), original.map { it.index })
+        assertEquals(listOf(original[1], original[2], original[0]), found.ordered(SelectedFileSearch.Order.PATH))
+        assertEquals(listOf(original[2], original[1], original[0]), found.ordered(SelectedFileSearch.Order.REMAINING))
+        assertEquals(second.key, found.ordered(SelectedFileSearch.Order.SIZE).first().key)
+        assertEquals(original.map { it.cost }.sortedBy { it }, found.ordered(SelectedFileSearch.Order.RELEVANCE).map { it.cost })
+        assertTrue(found.ordered(SelectedFileSearch.Order.SOURCE) === original)
+        assertEquals(1, reads)
+    }
+
     @Test fun privateDefinitionReadsRequireFreshConsentAndExactScope() = runBlocking {
         var reads = 0
         val protectedJob = target("remote", emptyList()).copy(requiresDefinition = true,
