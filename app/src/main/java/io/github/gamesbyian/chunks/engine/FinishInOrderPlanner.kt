@@ -127,6 +127,45 @@ internal object FinishInOrderPlanner {
                 .map { it.index })
     }
 
+    /** Explicit draft edits only. Never bring an unwanted file into a managed order. */
+    fun withCompanions(files: List<LocalTransferFile>, order: List<Int>, includeExtras: Boolean): List<Int> {
+        if (files.size !in 2..MAX_FILES || files.distinctBy { it.index }.size != files.size) return order
+        val byIndex = files.associateBy { it.index }
+        if (order.any { it !in byIndex } || order.distinct() != order) return order
+        val added = files.filter { it.wanted && it.sizeBytes > 0 && it.index !in order }
+            .sortedWith { a, b -> naturalCompare(a.path, b.path) }
+        if (includeExtras) return order + added.filter { extras.containsMatchIn(it.path) }.map { it.index }
+
+        // Same directory and exact stem only. A language suffix is allowed for subtitles.
+        // Ambiguous sidecars (e.g. two encodes with the same stem) stay unmanaged.
+        val videos = order.map { byIndex.getValue(it) }.filter {
+            it.wanted && it.path.substringAfterLast('.').lowercase(Locale.ROOT) in
+                setOf("mkv", "mp4", "avi", "mov", "m4v", "webm", "ts")
+        }
+        val companions = mutableMapOf<Int, MutableList<Int>>()
+        val language = Regex("[a-zA-Z]{2,3}")
+        for (candidate in added) {
+            val extension = candidate.path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (extension !in setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "nfo")) continue
+            val stem = candidate.path.substringBeforeLast('.')
+            val match = videos.singleOrNull { video ->
+                val base = video.path.substringBeforeLast('.')
+                stem == base || (extension != "nfo" && stem.startsWith("$base.") &&
+                    language.matches(stem.removePrefix("$base.")))
+            } ?: continue
+            companions.getOrPut(match.index) { mutableListOf() }.add(candidate.index)
+        }
+        return order.flatMap { companions[it].orEmpty() + it }
+    }
+
+    fun folderFirst(files: List<LocalTransferFile>, order: List<Int>, index: Int): List<Int> {
+        val folders = files.associate { it.index to it.path.substringBeforeLast('/', "") }
+        val folder = folders[index] ?: return order
+        if (index !in order || folder.isEmpty() || folders.size != files.size || order.any { it !in folders }) return order
+        val (group, rest) = order.partition { folders[it] == folder }
+        return group + rest
+    }
+
     fun policyFor(mode: Mode, files: List<LocalTransferFile>, order: List<Int>, lookahead: Int = 1): Policy {
         val byIndex = files.associateBy { it.index }
         return Policy(mode, order.map { index ->
