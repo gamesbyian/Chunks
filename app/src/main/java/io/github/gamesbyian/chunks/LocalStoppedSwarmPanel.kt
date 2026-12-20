@@ -89,15 +89,14 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             val receipt = mergeReceipt(observation.key, observation.localRegistration)
             val canStop = observation.started == true && (observation.sizeBytes ?: 0L) in
                 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT.toLong()
-            MetadataSourceSearch(observation, engine, stop = if (!canStop) null else { match ->
-                val source = match.source
+            MetadataSourceSearch(observation, engine, stop = if (!canStop) null else { matches ->
                 if (allowed() && prefs.getBoolean(ENABLED, false)) {
                     handoff.value = null
                     LocalDetailsRuns.run(receipt) {
-                        val result = engine.stopForSwarmReview(observation, source, match) {
+                        val result = engine.stopForSwarmReview(observation, matches) {
                             allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
                         }
-                        if (result == LocalSwarmHandoff.READY) handoff.value = source
+                        if (result == LocalSwarmHandoff.READY) handoff.value = matches.singleOrNull()?.source
                         result.message
                     }
                 }
@@ -453,7 +452,7 @@ private fun MetadataSourceSearch(
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     choose: ((LocalStoppedSwarmReview.Job) -> Unit)? = null,
     chooseGroup: ((List<LocalStoppedSwarmReview.Job>) -> Unit)? = null,
-    stop: ((LocalStoppedSwarmReview.Suggestion) -> Unit)? = null,
+    stop: ((List<LocalStoppedSwarmReview.Suggestion>) -> Unit)? = null,
     current: () -> Boolean
 ) {
     var source by remember { mutableStateOf("") }
@@ -563,7 +562,7 @@ private fun SourceByteChecks(
     target: LocalTransferFile?,
     choose: ((LocalStoppedSwarmReview.Job) -> Unit)?,
     chooseGroup: ((List<LocalStoppedSwarmReview.Job>) -> Unit)?,
-    stop: ((LocalStoppedSwarmReview.Suggestion) -> Unit)?,
+    stop: ((List<LocalStoppedSwarmReview.Suggestion>) -> Unit)?,
     current: () -> Boolean
 ) {
     val touch = Modifier.heightIn(min = 48.dp)
@@ -603,10 +602,18 @@ private fun SourceByteChecks(
         }
     }
     report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (chooseGroup != null && report != null && selected == null && verified.size > 1 &&
+    val fullGroup = report != null && selected == null && verified.size > 1 &&
+        verified.keys.none { it.seeding } &&
         verified.values.all { it.additional > 0 && it.coverage.matched == it.coverage.missing } &&
         verified.keys.distinctBy { it.key }.size == verified.size &&
-        verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+        verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT
+    if (stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
+        val checked = verified.values.toList()
+        Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
+            "Together these files cover every missing piece. Stop and save this download only. Refresh and select the files again before copying. Resume manually.")
+        OutlinedButton({ if (allowed()) stop(checked) }, touch) { Text("Stop destination for group comparison") }
+    }
+    if (chooseGroup != null && fullGroup) {
         val sources = verified.keys.toList()
         Text("Read these ${sources.size} files and the stopped destination twice to confirm full coverage. Overlapping pieces count once.")
         OutlinedButton({
@@ -645,7 +652,7 @@ private fun SourceByteChecks(
                 Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
                     "This stops the download and saves its pieces. Comparing and copying require separate approval. Resume manually.")
                 OutlinedButton({
-                    if (allowed()) stop(match)
+                    if (allowed()) stop(listOf(match))
                 }, touch, enabled = selected == null) { Text("Stop destination for comparison") }
             }
             if (choose != null && report != null && source in verified) {

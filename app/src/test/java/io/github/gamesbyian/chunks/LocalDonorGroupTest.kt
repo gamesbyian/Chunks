@@ -610,7 +610,10 @@ class LocalDonorGroupTest {
 
     @Test fun emptyHybridNeedsBothPartialDonorsAndRetainsTheGroupReceiptCold() = recoverGroup(true)
 
-    private fun recoverGroup(empty: Boolean) {
+    @Test fun runningEmptyHybridRefusesMixedChecksThenStopsAndRequiresNewGroupApproval() =
+        recoverGroup(true, running = true)
+
+    private fun recoverGroup(empty: Boolean, running: Boolean = false) {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(88).nextBytes(65536)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
@@ -641,13 +644,29 @@ class LocalDonorGroupTest {
             }
             val (left, a) = register("left", 0, 32768, 1)
             val (right, b) = register("right", 16384, needed, 2)
-            val (target, c) = register("target", needed, 65536, 3)
+            val (initial, c) = register("target", needed, 65536, 3)
             val (_, duplicate) = register("duplicate", 0, 32768, 1)
             val duplicateBytes = duplicate.readBytes()
             val originals = listOf(a, b, c).map { file -> file.readBytes() }
-            val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
             val first = requireNotNull(LocalStoppedSwarmReview.job(left))
             val second = requireNotNull(LocalStoppedSwarmReview.job(right))
+            val target = if (!running) initial else {
+                val started = requireNotNull(engine.toggleReviewed(initial).status)
+                val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, started)
+                fun proof() = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
+                    verify = listOf(first, second)) { true })
+                val group = proof()
+                assertEquals(2, group.size)
+                assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, group.take(1)) { true })
+                assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, listOf(group.first(), proof().last())) { true })
+                assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, group) { false })
+                assertFalse(requireNotNull(engine.status(started.infoHash)).stopped)
+                assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, group) { true })
+                assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, group) { true })
+                assertFalse(destination.exists())
+                requireNotNull(engine.status(started.infoHash)).also { assertTrue(it.stopped) }
+            }
+            val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
             owner = requireNotNull(target.verifiedV2Identity)
             donors = listOf(first.key.identity, second.key.identity)
             val hints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })

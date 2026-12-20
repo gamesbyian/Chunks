@@ -54,6 +54,14 @@ internal object LocalStoppedSwarmReview {
     ) {
         private val checked = pieces.clone() as java.util.BitSet
 
+        // The exact same native snapshot must have supplied all these proofs.
+        // Never combine results of separate searches even for identical bitmaps.
+        fun covers(plan: StoppedPieceComparison, proofs: List<StopEvidence>): Boolean {
+            if (proofs.any { it.before !== before || it.destination != destination || it.registration != registration }) return false
+            val coverage = plan.coverage(before, proofs.map { it.checked }, null) ?: return false
+            return coverage.matched == coverage.missing && coverage.missing > 0
+        }
+
         fun current(engine: LocalTorrentEngine, row: LocalTransferStatus, job: Job): Boolean {
             if (row.nativeReviewToken != registration || source.job != job ||
                 UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
