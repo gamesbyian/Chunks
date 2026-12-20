@@ -14,10 +14,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Only the last hop is replaced. A separate host process observes the real WebDAV object and request count. */
-internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean = false): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
+internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean = false, batch: Boolean = false): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
     val key = File(context.dataDir, "dav-fixture").readText().trim()
     val host = if (mirror) "mirror.interop.example" else "dav.interop.example"
-    val folder = if (mirror) "mirror" else "collection"
+    val folder = if (batch) "batch" else if (mirror) "mirror" else "collection"
     val place = requireNotNull(WebDavPlace.review("https://$host/$folder/",
         if (mirror) "receiver" else "fixture", if (mirror) "second-$key" else key))
     val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
@@ -41,7 +41,7 @@ internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean
                 check(response.header("Content-Range")?.startsWith(headers.getValue("Range").replace("=", " ")) == true)
             }
             if (method == "GET") lastTag = response.header("ETag")
-            if (method == "PUT") {
+            if (method == "PUT" && !batch) {
                 response.use { check(it.code == 201) }
                 throw IOException("Lost the committed fixture response")
             }
