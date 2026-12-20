@@ -86,6 +86,31 @@ export async function parse(bytes) {
   }
 }
 
+// Both sources start at file offset zero. Never invent missing bytes or write to either source.
+export async function recoverPieces(plan, first, second, active) {
+  requireValid([first, second].every(file => file?.size > 0 && file.size <= plan.length))
+  const data = new Uint8Array(plan.length)
+  let replaced = 0
+  for (let i = 0, offset = 0; i < data.length; i += plan.chunk, offset += 20) {
+    const end = Math.min(data.length, i + plan.chunk)
+    let found = false
+    for (const file of [first, second]) {
+      requireValid(active())
+      if (file.size < end) continue
+      const piece = new Uint8Array(await file.slice(i, end).arrayBuffer())
+      requireValid(piece.length === end - i && active())
+      const digest = await sha1(piece)
+      if (!digest.every((b, j) => b === plan.pieces[offset + j])) continue
+      data.set(piece, i)
+      if (file === second) replaced++
+      found = true
+      break
+    }
+    requireValid(found && active())
+  }
+  return { data, replaced }
+}
+
 export async function verify(plan, data) {
   requireValid(data.length === plan.length)
   for (let i = 0, offset = 0; i < data.length; i += plan.chunk, offset += 20) {
