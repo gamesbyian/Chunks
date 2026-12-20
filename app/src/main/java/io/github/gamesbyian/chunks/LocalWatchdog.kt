@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -205,6 +206,11 @@ internal object LocalWatchdog {
         cm?.getNetworkCapabilities(cm.activeNetwork)
     } catch (_: Exception) { null }
 
+    fun validated(context: Context): Boolean = activeNetwork(context)?.let {
+        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } == true
+
     fun online(context: Context): Boolean =
         activeNetwork(context)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
@@ -380,6 +386,7 @@ internal fun ReviewedLocalWatchdog(row: UnifiedTransferObservation, access: Deta
     val owner = LocalFolderOwner(row.key.identity, token, place)
     androidx.compose.runtime.key(owner) {
         val latest by androidx.compose.runtime.rememberUpdatedState(access)
+        StallRecoveryControl(owner, row.started == true, access)
         LocalDetailsWatchdog(row.key.storedIdentity(), portFactory = { context ->
             StoreLocalWatchdogPort(context, owner) { latest.current() && !LocalMutationFence.revision.blocksMutations() }
         }, copyOwner = access)
@@ -529,3 +536,39 @@ internal fun watchdogReceipt(watch: LocalWatchdogPolicy.Watch, displayedState: S
 }.joinToString("\n")
 
 internal const val WATCHDOG_TAG = "chunks.details.local.watchdog"
+
+@Composable
+private fun StallRecoveryControl(owner: LocalFolderOwner, running: Boolean, access: DetailCopyOwner) {
+    val recovery = LocalStallRecovery.session
+    val records by recovery.watches.collectAsState()
+    val watch = records[owner]
+    if (!running && watch == null) return
+    var ready by remember(watch) { mutableStateOf(watch == null) }
+    LaunchedEffect(watch) {
+        if (watch?.outcome != null) {
+            delay((watch.last + LocalStallRecovery.COOLDOWN - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            ready = true
+        }
+    }
+    Text("Pause once if stalled", style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.semantics { heading() })
+    Text("This session only. After 5 minutes with connected peers, outstanding requests and no download progress, pause and leave the automatic queue. Start again manually. Each attempt has a 10-minute cooldown.")
+    val message = when {
+        watch == null -> "Off"
+        watch.pending -> "Checking pause"
+        watch.outcome == LocalCommandOutcome.VERIFIED -> "Stall pause verified"
+        watch.outcome == LocalCommandOutcome.UNCERTAIN -> "Pause unconfirmed. Check the transfer."
+        watch.outcome != null -> "Pause refused. Review the transfer."
+        watch.sample == null -> "Watching. Waiting for active requests without progress."
+        else -> "Watching. No progress for ${(watch.last - watch.since) / 60_000} minutes."
+    }
+    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val cancel = watch != null && !watch.pending && watch.outcome == null
+    OutlinedButton(enabled = cancel || running && ready, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (access.current() && recovery.watches.value[owner] === watch) {
+            if (cancel) recovery.cancel(owner)
+            else if (!LocalMutationFence.revision.blocksMutations())
+                recovery.arm(owner, android.os.SystemClock.elapsedRealtime())
+        }
+    }) { Text(if (cancel) "Cancel stall watch" else "Allow one stall pause") }
+}

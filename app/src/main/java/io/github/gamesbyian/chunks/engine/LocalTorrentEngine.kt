@@ -7847,6 +7847,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun swarmSearchPieces(identity: TorrentIdentity, registration: String, place: String): List<Boolean>? =
         swarmSearchSample(identity, registration, place, false)?.have
 
+    @Synchronized
+    internal fun requestingPayload(owner: LocalFolderOwner): Boolean {
+        val key = owner.identity.legacyLocator()
+        val handle = handles[key] ?: return false
+        if (!started || session.isPaused || fileRegistration(key, handle) != owner ||
+            checkedPayloadReservations.isRebinding(key)) return false
+        val status = handle.status(TorrentHandle.QUERY_NAME)
+        val blocks = LocalNativePieceEvidence.blocks(handle, status) ?: return false
+        return blocks.any { it.requested > 0 } && blocks.none { it.writing != 0 }
+    }
+
     /** One native bitfield per job. Optional block evidence is advisory and can change immediately. */
     @Synchronized
     internal fun swarmSearchSample(identity: TorrentIdentity, registration: String, place: String,
