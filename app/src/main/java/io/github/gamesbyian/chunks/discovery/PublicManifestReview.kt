@@ -84,10 +84,19 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
         }
     }
     var expected by remember(ticket) { mutableStateOf("") }
+    var baseline by remember(ticket) { mutableStateOf<PublicShareManifest.CollectionPreview?>(null) }
     val entries = rows
     AlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (entries == null) {
+                baseline?.let {
+                    Text("Comparing with ${it.size} earlier items · SHA-256 ${it.digest}")
+                    Text("Read another collection. Only the new collection can supply items to Add.")
+                    if (expected.isNotEmpty()) Text("The earlier checksum stays in place. Check the new checksum with the sender.")
+                    TextButton(onClick = { baseline = null }, enabled = !choosing && !reading, modifier = button) {
+                        Text("Forget earlier collection")
+                    }
+                }
                 if (picked == null && text.isEmpty()) OutlinedButton(
                     enabled = !reading && !choosing, modifier = button,
                     onClick = { hosted = !hosted; error = null }
@@ -156,7 +165,17 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                         }
                     }
                 }
-                SharedCollectionItems(entries, expected, { current() && rows === entries && entries.accepts(expected) }) { item ->
+                OutlinedButton(modifier = button, enabled = entries.accepts(expected), onClick = {
+                    if (current() && rows === entries && entries.accepts(expected)) {
+                        baseline = entries
+                        rows = null
+                        picked = null
+                        if (!hosted) text = ""
+                        error = null
+                    }
+                }) { Text("Compare this with another collection…") }
+                SharedCollectionItems(entries, expected, { current() && rows === entries && entries.accepts(expected) },
+                    baseline) { item ->
                     gate.publishIfAllowed(ticket) {
                         if (current() && rows === entries && entries.accepts(expected)) {
                             permission = null
@@ -228,9 +247,40 @@ private fun PublicFeedSubscription(address: String, watch: DiscoveryWatchStore.S
     TextButton(modifier = button, onClick = { reviewing = false }) { Text("Keep one-time preview") }
 }
 
+/** Both parsers reconstruct a canonical tracker-free magnet containing the full topic set. */
+internal class SharedChanges(before: PublicShareManifest.CollectionPreview, after: PublicShareManifest.CollectionPreview) {
+    private val earlier = before.associateBy { it.magnet }
+    private val now = after.associateBy { it.magnet }
+    val removed = before.filter { it.magnet !in now }
+    val added = after.count { it.magnet !in earlier }
+    val revised = after.count { entry -> earlier[entry.magnet]?.let { !sameText(it, entry) } == true }
+    private fun sameText(a: PublicShareManifest.Preview, b: PublicShareManifest.Preview) =
+        a.title == b.title && a.description == b.description
+
+    fun label(item: PublicShareManifest.Preview): String {
+        val old = earlier[item.magnet] ?: return "New torrent identity"
+        return if (sameText(old, item)) "Same torrent and text" else "Same torrent · revised text"
+    }
+}
+
 @Composable
 internal fun SharedCollectionItems(entries: PublicShareManifest.CollectionPreview, expected: String,
-                                   current: () -> Boolean, review: (PublicShareManifest.Preview) -> Unit) {
+                                   current: () -> Boolean, baseline: PublicShareManifest.CollectionPreview? = null,
+                                   review: (PublicShareManifest.Preview) -> Unit) {
+    val changes = remember(baseline, entries) { baseline?.let { SharedChanges(it, entries) } }
+    if (changes != null && baseline != null) {
+        Text("Compared with SHA-256 ${baseline.digest}")
+        Text("New · ${changes.added}   Revised text · ${changes.revised}   No longer listed · ${changes.removed.size}",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text("Compares all torrent topics, titles and descriptions. Dates and order are ignored. Items absent here may still be available elsewhere.")
+        if (changes.removed.isNotEmpty()) {
+            var show by remember(changes) { mutableStateOf(false) }
+            TextButton(onClick = { show = !show }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (show) "Hide earlier titles" else "Show titles no longer listed")
+            }
+            if (show) for (item in changes.removed) Text("Earlier item · ${item.title}")
+        }
+    }
     var query by remember(entries) { mutableStateOf("") }
     var start by remember(entries, query) { mutableStateOf(0) }
     val matches = remember(entries, query) {
@@ -255,6 +305,7 @@ internal fun SharedCollectionItems(entries: PublicShareManifest.CollectionPrevie
             val clipboard = rememberInformationClipboard(item, sensitive = true) { accepted && current() }
             HorizontalDivider()
             Text("Item ${index + 1} of ${entries.size}")
+            changes?.let { Text(it.label(item)) }
             Text(item.title, style = MaterialTheme.typography.titleMedium)
             if (item.description.isNotEmpty()) Text(item.description)
             Text(item.magnet)

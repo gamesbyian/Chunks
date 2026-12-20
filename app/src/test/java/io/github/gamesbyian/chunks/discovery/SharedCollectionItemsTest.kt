@@ -18,6 +18,31 @@ import org.robolectric.annotation.Config
 class SharedCollectionItemsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun comparisonUsesFullTopicsAndOnlyOffersNewCollectionForAdd() {
+        val v1 = "magnet:?xt=urn:btih:" + "b".repeat(40)
+        val hybrid = v1 + "&xt=urn:btmh:1220" + "c".repeat(64)
+        val other = "magnet:?xt=urn:btih:" + "a".repeat(40)
+        val old = PublicShareManifest.CollectionPreview(listOf(
+            PublicShareManifest.Preview("First", "description", other),
+            PublicShareManifest.Preview("Removed", "", v1)), "1".repeat(64))
+        val fresh = PublicShareManifest.Preview("First", "description", hybrid)
+        val next = PublicShareManifest.CollectionPreview(listOf(fresh,
+            PublicShareManifest.Preview("First", "updated", other)), "2".repeat(64))
+        var chosen: PublicShareManifest.Preview? = null
+        val expected = mutableStateOf(old.digest)
+        rule.setContent { Column { SharedCollectionItems(next, expected.value, { true }, old) { chosen = it } } }
+        rule.onNodeWithText("New torrent identity").assertExists()
+        rule.onNodeWithText("Same torrent · revised text").assertExists()
+        rule.onNodeWithText("Show titles no longer listed").performClick()
+        rule.onNodeWithText("Earlier item · Removed").assertExists()
+        rule.onNodeWithText(v1).assertDoesNotExist()
+        val add = rule.onNodeWithText("Review item 1 in Add")
+        add.assertIsNotEnabled()
+        rule.runOnIdle { expected.value = next.digest }
+        add.performClick()
+        rule.runOnIdle { assertSame(fresh, chosen) }
+    }
+
     @Test fun searchKeepsOriginalOrdinalAndRespectsChecksumAndWithdrawal() {
         val rows = (1..12).map { n ->
             PublicShareManifest.Preview("Series $n", if (n == 7) "Finale" else "",
