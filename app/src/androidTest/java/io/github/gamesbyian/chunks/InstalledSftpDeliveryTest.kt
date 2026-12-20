@@ -337,6 +337,21 @@ class InstalledSftpDeliveryTest {
             assertFalse(relaySibling(proof = receipt.copy(digest = "0".repeat(64))))
             assertTrue(relaySibling())
             assertFalse(relaySibling())
+            fun siblingPlan() = requireNotNull(LocalSftpDelivery.folder(context, complete.map {
+                LocalSftpDelivery.review(context, it.review.source, sibling)
+            }))
+            val targets = siblingPlan()
+            fun syncSiblings(to: List<LocalSftpDelivery.Member>, sole: Boolean = true,
+                             current: () -> Boolean = { true }) =
+                LocalSftpDelivery.siblingSync(context, complete, to, password, sole, {}, current)
+            assertEquals(0, syncSiblings(complete))
+            assertEquals(0, syncSiblings(targets.reversed()))
+            assertEquals(0, syncSiblings(targets, false))
+            assertEquals(0, syncSiblings(targets) { false })
+            assertEquals(1, targets.count { it.verified != null })
+            assertEquals(2, syncSiblings(targets))
+            assertEquals(0, syncSiblings(targets))
+            assertEquals(2, syncSiblings(siblingPlan()))
             val copies = mutableListOf<SftpRetrieval.Copy>()
             assertEquals(0, SftpRetrieval.copyFolder(context, afterStop, password, { fail() }) { true })
             assertEquals(0, SftpRetrieval.copyFolder(context, complete.reversed(), password, { fail() }) { true })

@@ -148,7 +148,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     }
                 }) { Text(if (from == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && rows != null) {
-                SftpFolderApproval(rows, "$user · $address\n$pin", busy, approve = { secret, download ->
+                SftpFolderApproval(rows, "$user · $address\n$pin", busy, destination = { sftpDestination(it, user, pin, route) },
+                    approve = { secret, download, sibling ->
                     if (!busy && !finished && current() && rows === batch) {
                         busy = true
                         status = "Checking folder…"
@@ -162,7 +163,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                     fun report(count: Int) {
                                         if (active()) status = "Verified $count of ${rows.size} files"
                                     }
-                                    if (download) SftpRetrieval.copyFolder(context, rows, secret, { report(++verified) }, ::active)
+                                    if (sibling != null) LocalSftpDelivery.siblingSync(context, rows, sibling, secret, true, ::report, ::active)
+                                    else if (download) SftpRetrieval.copyFolder(context, rows, secret, { report(++verified) }, ::active)
                                     else LocalSftpDelivery.sync(context, rows, secret, true, ::report, ::active)
                                 }
                                 status = "$count of ${rows.size} copies verified" + (if (download) " in Downloads." else " on SFTP.") +
@@ -402,10 +404,18 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
 
 @Composable
 private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
-                               approve: (String, Boolean) -> Unit, back: () -> Unit, current: () -> Boolean) {
+                               destination: (String) -> SftpDelivery,
+                               approve: (String, Boolean, List<LocalSftpDelivery.Member>?) -> Unit, back: () -> Unit, current: () -> Boolean) {
     var secret by remember(rows) { mutableStateOf("") }
     var dedicated by remember(rows) { mutableStateOf(false) }
+    var sibling by remember(rows) { mutableStateOf(false) }
     Text(target)
+    if (sibling) {
+        SiblingApproval(rows, busy, destination, current, { sibling = false }) { password, targets ->
+            approve(password, false, targets)
+        }
+        return
+    }
     Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
     Text("Each file uses this password for separate connections to the same account. New uploads require another sign-in for verification. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
     rows.forEach {
@@ -419,14 +429,19 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
             Modifier.padding(12.dp))
     }
     OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false)
+        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false, null)
     }) { Text("Sync these files once") }
     if (rows.all { it.verified != null }) {
         Text("Or copy all listed files from SFTP to shared Downloads as separate SFTP.bin files with unique names. " +
             "Other apps may see them. Already published copies are verified in place. Interrupted reads can resume while the private cache remains.")
         OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true)
+            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null)
         }) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
+        OutlinedButton(enabled = !busy, onClick = {
+            secret = ""
+            dedicated = false
+            sibling = true
+        }) { Text("Review another SFTP folder on this account…") }
         val files = rows.map { it.review.source to requireNotNull(it.verified) }
         Text("For WebDAV, sign in separately. Chunks uses this SFTP password for each missing file. Existing destination files are checked against the saved SFTP receipts.")
         CopyToDav(files.first().first, target, files.first().second,
@@ -446,3 +461,58 @@ internal fun sftpProgress(phase: SftpDelivery.Phase, count: Int, prefix: Int, to
         SftpDelivery.Phase.STAGE_CHECK -> "Checking partial file · $count of $total bytes"
         SftpDelivery.Phase.FINAL_CHECK -> "Checking published copy over a new connection · $count of $total bytes"
     }
+
+@Composable
+private fun SiblingApproval(rows: List<LocalSftpDelivery.Member>, busy: Boolean, destination: (String) -> SftpDelivery,
+                            current: () -> Boolean, back: () -> Unit,
+                            approve: (String, List<LocalSftpDelivery.Member>) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf(false) }
+    var plan by remember { mutableStateOf<List<LocalSftpDelivery.Member>?>(null) }
+    val targets = plan
+    OutlinedButton({ if (!loading && !busy) back() }, enabled = !loading && !busy) { Text("Back to source folder") }
+    if (targets == null) {
+        Text("Choose a different private folder under the same parent, host, account and fingerprint.")
+        OutlinedTextField(address, { address = it; problem = false }, singleLine = true, enabled = !loading,
+            label = { Text("sftp://host:22/absolute/folder") })
+        if (problem) Text("Check the destination address and resolve any pending or conflicting copies individually.")
+        OutlinedButton(enabled = !loading && address.isNotBlank(), onClick = {
+            if (!current() || loading) return@OutlinedButton
+            val input = address
+            loading = true
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val place = destination(input)
+                        require(place.siblingOf(rows.first().review.destination))
+                        LocalSftpDelivery.folder(context, rows.map { LocalSftpDelivery.review(context, it.review.source, place) })
+                    }
+                    if (current() && address == input) plan = result
+                    problem = plan == null
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { problem = true }
+                finally { loading = false }
+            }
+        }) { Text("Review destination names") }
+        return
+    }
+    Text("Destination · $address")
+    Text("Missing copies pass through private cache and are checked against Local. Existing destination files are read back. Each read, upload and verification can use a separate sign-in. Interrupted copies require individual review.")
+    for ((source, target) in rows.zip(targets)) {
+        Text("${source.review.source.memberPath} · ${source.review.source.size} bytes\n${source.name} → " +
+            (if (target.verified == null) "Create " else "Recheck ") + target.name)
+    }
+    var secret by remember(targets) { mutableStateOf("") }
+    var sole by remember(targets) { mutableStateOf(false) }
+    SecurePasswordInput(secret, { secret = it }, enabled = !busy, label = "SFTP password for both folders")
+    OutlinedCard(Modifier.toggleable(sole, enabled = !busy, role = Role.Checkbox) { sole = it }) {
+        Text((if (sole) "Confirmed" else "Tap to confirm") +
+            " · This account and both private folders are dedicated to this installation. No other writer can change either folder or its parents. Neither folder aliases the other.", Modifier.padding(12.dp))
+    }
+    OutlinedButton(enabled = !busy && sole && secret.length in 1..512, onClick = {
+        if (sole && secret.length in 1..512 && current() && plan === targets) approve(secret.also { secret = "" }, targets)
+    }) { Text("Copy or recheck ${rows.size} files on this account") }
+}
