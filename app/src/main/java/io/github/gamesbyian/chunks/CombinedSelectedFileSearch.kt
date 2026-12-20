@@ -122,6 +122,10 @@ internal fun CombinedSelectedFileSearch(
             metadataPending = row.metadataPending,
             read = read,
             requiresDefinition = registration != null,
+            routeRow = row.takeIf { ordered.size == 1 },
+            routeLabels = if (ordered.size != 1) emptyMap() else labels.entries
+                .filter { sources[it.key]?.canClaimCompleteLiveInventory == true }
+                .associate { it.key.value to it.value },
             authorized = {
                 viewNow.value() && exact in visibleNow.value &&
                     sourceNow.value[env]?.canClaimCompleteLiveInventory == true && ownerCheck()
@@ -130,7 +134,7 @@ internal fun CombinedSelectedFileSearch(
     }
     // A live source becoming stale, an engine replacement or an owner change
     // drops the completed result even if the selected hash remains identical.
-    val readWitness = listOf(viewWitness, localEngine, remote, ordered.map { it.qbittorrentRegistration }, targets.map {
+    val readWitness = listOf(viewWitness, ordered.map { it.localRegistration }, localEngine, remote, ordered.map { it.qbittorrentRegistration }, targets.map {
         Triple(it.key, it.read != null, it.metadataPending)
     })
     SelectedFileSearchSection(

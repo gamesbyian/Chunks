@@ -36,7 +36,9 @@ internal object SelectedFileSearch {
         val read: (suspend () -> List<ClientFile>)?,
         /** Must check exact current session and authorization before and after each read. */
         val authorized: () -> Boolean,
-        val requiresDefinition: Boolean = false
+        val requiresDefinition: Boolean = false,
+        val routeRow: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
+        val routeLabels: Map<String, String> = emptyMap()
     )
 
     enum class Progress(val label: String) {

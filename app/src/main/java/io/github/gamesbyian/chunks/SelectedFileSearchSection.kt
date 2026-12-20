@@ -216,6 +216,12 @@ private fun ScopedSelectedFileSearch(
                     Text("${label.clientLabel}: ${label.transferName}: ${coverageLabel(source.coverage)}",
                         style = MaterialTheme.typography.bodySmall)
                 }
+                val only = targets.singleOrNull()
+                only?.routeRow?.let { row ->
+                    FileRoutingReview(current, row, only.routeLabels) {
+                        result === current && latestView.value() && only.authorized()
+                    }
+                }
                 var order by remember(current.identity) { mutableStateOf(SelectedFileSearch.Order.SOURCE) }
                 if (current.matches.size > 1) FileResultOrder(order, query.isNotBlank()) {
                     order = it
