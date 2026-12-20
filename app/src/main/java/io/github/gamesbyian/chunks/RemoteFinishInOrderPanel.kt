@@ -129,6 +129,7 @@ internal fun RemoteFinishInOrderPanel(
     val asLocal = remember(files) { remoteFilesAsLocal(files) }
     ServerFinishInOrderPanel(
         hash = transfer.hash, scope = scope, asLocal = asLocal, stale = stale,
+        supportsCategoryAdds = true,
         intro = "On rTorrent the current file gets High and the rest stay Normal. The remote client " +
             "only moves on while Chunks is open and connected to this account.",
         isActive = { index -> files.getOrNull(index)?.priority == 2 },
@@ -158,6 +159,7 @@ internal fun ServerFinishInOrderPanel(
     step: suspend (FinishInOrderStore) -> FinishInOrderRunner.Step?,
     onMutationStarted: () -> Boolean,
     mutationCurrent: () -> Boolean = { true },
+    supportsCategoryAdds: Boolean = false,
     onSettled: () -> Unit
 ) {
     if (asLocal.size < 2) return
@@ -218,6 +220,9 @@ internal fun ServerFinishInOrderPanel(
                 val suggestion = remember(asLocal) { FinishInOrderPlanner.suggest(asLocal) }
                 val initial = suggestion?.order ?: asLocal.filter { it.wanted }
                     .sortedWith { a, b -> FinishInOrderPlanner.naturalCompare(a.path, b.path) }.map { it.index }
+                if (supportsCategoryAdds) FinishCategoryChoice(store, remember(asLocal) {
+                    FinishOrderCategory.classify(asLocal.filter { it.sizeBytes > 0 }.map { it.path })
+                }, !stale && !working)
                 Text(intro, style = MaterialTheme.typography.bodySmall)
                 if (initial.size >= 2) FinishInOrderReview(asLocal, initial, suggestion?.source, stale || working,
                     twoBands = twoBands,

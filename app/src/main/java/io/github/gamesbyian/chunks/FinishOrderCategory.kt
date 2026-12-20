@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.MediaNameCategory
@@ -48,12 +51,18 @@ internal enum class FinishOrderCategory(val label: String) {
 @Composable
 internal fun FinishCategoryChoice(store: FinishInOrderStore, category: FinishOrderCategory?, enabled: Boolean) {
     if (category == null) return
-    var saved by remember(store, category) { mutableStateOf(store.categoryDefault(category)) }
+    val scope = rememberCoroutineScope()
+    var saved by remember(store, category) { mutableStateOf<Boolean?>(null) }
+    var pending by remember(store, category) { mutableStateOf(true) }
+    LaunchedEffect(store, category) {
+        saved = withContext(Dispatchers.IO) { store.categoryDefault(category) }
+        pending = false
+    }
     var editing by remember(store, category) { mutableStateOf(false) }
     var failed by remember(store, category) { mutableStateOf(false) }
     val button = Modifier.heightIn(min = 48.dp)
-    OutlinedButton({ editing = !editing }, button, enabled = enabled) {
-        Text("${category.label} · " + when (saved) {
+    OutlinedButton({ editing = !editing }, button, enabled = enabled && !pending) {
+        if (pending) Text("Checking ${category.label} default…") else Text("${category.label} · " + when (saved) {
             true -> "Tick for future Adds"
             false -> "Leave unticked for future Adds"
             null -> "Use general default"
@@ -62,14 +71,20 @@ internal fun FinishCategoryChoice(store: FinishInOrderStore, category: FinishOrd
     if (!editing) return
     Text("For future multi-file .torrent reviews in this account, use filenames to suggest Finish in Order. This choice leaves the current review and all existing jobs unchanged.")
     fun save(value: Boolean?) {
-        failed = !store.saveCategoryDefault(category, saved, value)
-        if (!failed) {
-            saved = value
-            editing = false
+        if (pending || !enabled) return
+        pending = true
+        val expected = saved
+        scope.launch {
+            failed = !withContext(Dispatchers.IO) { store.saveCategoryDefault(category, expected, value) }
+            if (!failed) {
+                saved = value
+                editing = false
+            }
+            pending = false
         }
     }
-    OutlinedButton({ save(true) }, button, enabled = enabled) { Text("Tick for ${category.label}") }
-    OutlinedButton({ save(false) }, button, enabled = enabled) { Text("Leave unticked for ${category.label}") }
-    if (saved != null) OutlinedButton({ save(null) }, button, enabled = enabled) { Text("Use general default again") }
+    OutlinedButton({ save(true) }, button, enabled = enabled && !pending) { Text("Tick for ${category.label}") }
+    OutlinedButton({ save(false) }, button, enabled = enabled && !pending) { Text("Leave unticked for ${category.label}") }
+    if (saved != null) OutlinedButton({ save(null) }, button, enabled = enabled && !pending) { Text("Use general default again") }
     if (failed) Text("Could not confirm the change. Reopen to check the saved default.")
 }
