@@ -14,6 +14,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.gamesbyian.chunks.verifiedMediaSnapshot
+import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
+import io.github.gamesbyian.chunks.storage.sha256
 import kotlin.random.Random
 
 /** Real ffmpeg (Lavf60.16.100) multi-track fixtures; expected values cross-checked with ffprobe. */
@@ -54,6 +57,22 @@ class MediaTrackInspectorTest {
         assertEquals(listOf(2, 6), i.audio.map { it.channels }); assertEquals("Japanese 5.1", i.audio[1].name)
         assertEquals(listOf("eng", "spa"), i.subtitles.map { it.language }); assertEquals("SRT", i.subtitles[0].codec)
         assertEquals("H.264 320×180 · AAC 2.0 (eng), AC-3 5.1 (jpn) · Subtitles: eng, spa", MediaTrackInspector.summary(i))
+    }
+
+    @Test fun deliverySnapshotUsesOneReadAndRefusesSameSizeChangesOrLostPermission() {
+        val data = bytes("tracks.mp4")
+        val record = LocalWebDavReceiptJournal.Pending("a".repeat(32), "b".repeat(64), "c".repeat(64),
+            "fixture.bin", data.size.toLong(), sha256(data), null)
+        var reads = 0
+        val snapshot = requireNotNull(verifiedMediaSnapshot(record, { true }) { reads++; data })
+        assertEquals(9427L, MediaTrackInspector.inspect(snapshot)?.video?.single()?.sampleTableBytes)
+        assertEquals(155L, MediaTrackInspector.inspect(snapshot)?.audio?.single()?.sampleTableBytes)
+        assertEquals(1, reads)
+        assertNull(verifiedMediaSnapshot(record, { true }) { data.reversedArray() })
+        assertNull(verifiedMediaSnapshot(record, { false }) { error("Revoked") })
+        assertNull(verifiedMediaSnapshot(record.copy(size = 8388609), { true }) { error("Oversize") })
+        var active = true
+        assertNull(verifiedMediaSnapshot(record, { active }) { active = false; data })
     }
 
     @Test fun mp4SampleTablesAndDeclaredRatesRemainTrackSpecific() {

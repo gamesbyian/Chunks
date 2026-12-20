@@ -92,6 +92,23 @@ internal object SftpRetrieval {
         return bytes
     }
 
+    fun inspect(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
+                password: String, current: () -> Boolean): ByteArray? {
+        fun saved() = current() && record in LocalSftpDelivery.history(context, review) && current()
+        if (!saved()) return null
+        val owner = LocalSftpDelivery.owner(record) ?: return null
+        val local = LocalWebDavDelivery.read(review.source, current) ?: return null
+        if (local.sha256 != record.digest || local.captured.size.toLong() != record.size || !saved()) return null
+        val bytes = ByteArray(local.captured.size)
+        var received = 0
+        review.destination.forOwner(owner).retrieve(password, record.id, local.captured, 0, current) { offset, block, count ->
+            check(current() && offset == received)
+            block.copyInto(bytes, offset, 0, count)
+            received += count
+        }
+        return bytes.takeIf { received == it.size && saved() }
+    }
+
     private fun receive(review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending, password: String,
                         owner: Int, stage: File, progress: (Long) -> Unit, active: () -> Boolean): Pair<ByteArray, Long>? {
         val source = review.source

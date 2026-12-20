@@ -316,6 +316,12 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     sibling?.let { grant ->
                         SftpDialog(transfer, engine, revision, grant) { sibling = null }
                     }
+                    DeliveryMediaReview(review.source, record, "$user · $address\n$pin", WebTraffic.SFTP, ready,
+                        current = { !busy && !finished && current() && selected === review && checking === record &&
+                            engine() === review.source.engine },
+                        consume = { password.also { password = "" } }) { secret, active ->
+                        SftpRetrieval.inspect(context, review, record, secret, active)
+                    }
                     CopyToDav(review.source, "$user · $address\n$pin", record,
                         "Copy or resume SFTP file to WebDAV…", !busy, {
                             current() && selected === review && checking === record && engine() === review.source.engine
