@@ -76,6 +76,7 @@ internal fun LocalLayerSourcePicker(
     if (!expanded) return
     Text("Enter one public source hash at a time. Finding files checks names, sizes and native piece records only. " +
         "Selected files stay on the list when you search another source. Rebuilding reads up to 32 selected files (8 MiB total). All transfers stay stopped.")
+    Text("For a missing file, select partial copies from different stopped transfers. Chunks combines partial files of the same size in memory. Their verified pieces must cover the whole file and agree with every source. Nothing is written to them.")
     OutlinedTextField(input, { value ->
         input = value.takeIf { it.length <= 110 && !it.contains('?') }.orEmpty()
         files = emptyList()
@@ -94,13 +95,13 @@ internal fun LocalLayerSourcePicker(
                             isActive && LocalEngineHolder.current() === engine
                         }
                     }
-                    if (files.isEmpty()) problem = "No independent complete file of a matching size was found."
+                    if (files.isEmpty()) problem = "No independent file with verified pieces of a matching size was found."
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { problem = "Could not verify this source." }
                 finally { busy(false) }
             }
         }
-    }) { Text("Find complete Local files") }
+    }) { Text("Find Local files with verified pieces") }
     if (problem.isNotEmpty()) Text(problem)
     val total = selected.sumOf { it.job.readSize }
     files.firstOrNull()?.job?.let { job -> Text("${job.key.storedIdentity()}\n${job.place}") }
@@ -113,7 +114,7 @@ internal fun LocalLayerSourcePicker(
                 selected = selected + file
                 problem = ""
             }) {
-            Text((if (included) "Already selected · " else "Include ") + file.file.path + " · ${file.job.readSize} bytes")
+            Text((if (included) "Already selected · " else "Include ") + file.file.path + " · ${file.file.doneBytes} of ${file.job.readSize} bytes verified")
         }
     }
     if (selected.isNotEmpty()) {
@@ -127,5 +128,12 @@ internal fun LocalLayerSourcePicker(
         }
     }
     if (selected.isEmpty()) return
+    val partial = selected.filter { sample -> sample.have.any { !it } }
+    if (partial.groupBy { it.job.readSize }.any { (_, files) ->
+        files.size < 2 || files.distinctBy { it.job.key }.size != files.size
+    }) {
+        Text("Choose partial copies of each size from at least two different transfers, one per transfer.")
+        return
+    }
     action(selected, total) { problem = it }
 }
