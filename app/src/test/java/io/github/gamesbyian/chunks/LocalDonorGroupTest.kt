@@ -255,8 +255,8 @@ class LocalDonorGroupTest {
                 val review = requireNotNull(LocalStoppedSwarmReview.review(engine, donor,
                     requireNotNull(LocalStoppedSwarmReview.job(live())), { true }, fence) {})
                 val id = LocalStoppedReconstruction.newId()
+                val kept = File(swap.parentFile, "kept-before-switch")
                 val result = LocalStoppedReconstruction.run(engine, review, refusals, id, { false }, switching = {
-                    val kept = File(swap.parentFile, "kept-before-switch")
                     java.nio.file.Files.move(swap.toPath(), kept.toPath())
                     kept.copyTo(swap)
                 }) {}
@@ -266,6 +266,8 @@ class LocalDonorGroupTest {
                 assertArrayEquals(partial, File(LocalStoppedReconstruction.destination(refusals, id), "target.bin").readBytes())
                 assertTrue(LocalStoppedReconstruction.history(refusals, engine, running.key.identity,
                     target.nativeReviewToken, target.savePath).all { it.contains("switch refused") })
+                java.nio.file.Files.move(swap.toPath(), File(swap.parentFile, "replacement").toPath())
+                java.nio.file.Files.move(kept.toPath(), swap.toPath())
             }
             originals[recover(engine, first, live(), partial, 32768)] = partial
             requireNotNull(target.verifiedV2Identity) to requireNotNull(second.verifiedV2Identity)
