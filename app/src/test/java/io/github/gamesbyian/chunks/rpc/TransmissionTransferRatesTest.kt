@@ -58,6 +58,20 @@ class TransmissionTransferRatesTest {
             assertEquals("""{"peer-limit":17}""", writes.last().toString())
             row.put("peer-limit", "17")
             assertTrue(change("peers", 50) is ClientOperationOutcome.Refused)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Refused)
+            row.put("totalSize", 32768).put("pieceCount", 2).put("leftUntilDone", 32768)
+                .put("sequential_download_from_piece", 0).put("sequential_download", false)
+            val start = client.stoppedRates(hash)
+            row.put("sequential_download_from_piece", 1)
+            assertTrue(client.changeStoppedRate(start, "sequential", 1) is ClientOperationOutcome.Refused)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Refused)
+            row.put("sequential_download_from_piece", 0)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Verified)
+            assertEquals("""{"sequential_download":true}""", writes.last().toString())
+            assertTrue(change("sequential", 0) is ClientOperationOutcome.Verified)
+            row.put("leftUntilDone", 0)
+            assertTrue(change("sequential", 1) is ClientOperationOutcome.Refused)
+            assertEquals(6, writes.size)
         }
     }
 }

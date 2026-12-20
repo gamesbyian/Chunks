@@ -393,7 +393,8 @@ internal class DelugeClientCore(
         val generation = admissionGeneration
         suspend fun read(): StoppedTransferRates {
             val fields = listOf("hash", "state", "total_size", "time_added", "save_path",
-                "max_download_speed", "max_upload_speed", "max_connections", "max_upload_slots")
+                "max_download_speed", "max_upload_speed", "max_connections", "max_upload_slots",
+                "is_finished", "num_pieces", "total_wanted", "prioritize_first_last_pieces", "sequential_download")
             val row = readFileRow(exact, fields, searchBounded = true)
             require(row.opt("hash") == exact && row.opt("state") == "Paused")
             val values = listOf("download", "upload").associateWith { direction ->
@@ -408,6 +409,11 @@ internal class DelugeClientCore(
                     fun count(key: String) = row.exactFileInteger(key)?.takeIf { it == -1L || it in 1..ClientNetworkEditor.MAX_PEERS }
                     count("max_connections")?.let { put("peers", it) }
                     count("max_upload_slots")?.let { put("upload-slots", it) }
+                },
+                sequential = (row.opt("sequential_download") as? Boolean)?.takeIf {
+                    row.opt("is_finished") == false && row.opt("prioritize_first_last_pieces") == false &&
+                        (row.exactFileInteger("num_pieces") ?: 0L) > 1L &&
+                        (row.exactFileInteger("total_wanted") ?: 0L) in 1..requireNotNull(row.exactFileInteger("total_size"))
                 })
         }
         val before = read()
@@ -421,6 +427,7 @@ internal class DelugeClientCore(
     suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
         before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
             val option = when (field) {
+                "sequential" -> JSONObject().put("sequential_download", target == 1L)
                 "peers" -> JSONObject().put("max_connections", target)
                 "upload-slots" -> JSONObject().put("max_upload_slots", target)
                 else -> JSONObject().put("max_${field}_speed", if (target == 0L) -1.0 else (target / 1024).toDouble())

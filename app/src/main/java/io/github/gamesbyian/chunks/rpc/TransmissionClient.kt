@@ -678,7 +678,8 @@ internal class TransmissionClient(
         require(session.opt("version") == NON_REMOVAL_ADMISSION_VERSION && speedUnit(session) == 1000L)
         val generation = requireNotNull(csrfSession).generation
         val fields = listOf("hashString", "id", "magnetLink", "status", "downloadDir", "addedDate", "totalSize",
-            "honorsSessionLimits", "peer-limit", "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited")
+            "honorsSessionLimits", "peer-limit", "pieceCount", "leftUntilDone",
+            "sequential_download", "sequential_download_from_piece", "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited")
         val rows = call("torrent-get", ids(exact).put("fields", JSONArray(fields)), mutating = false,
             exactResponse = true, allowNegotiation = false).getJSONArray("torrents")
         require(rows.length() == 1 && csrfSession?.generation === generation)
@@ -699,13 +700,19 @@ internal class TransmissionClient(
         return StoppedTransferRates(generation, exact, number("addedDate"), row.opt("downloadDir") as String,
             number("totalSize"), values, number("id"), row.opt("honorsSessionLimits") as Boolean,
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
-                ?.let { mapOf("peers" to it) }.orEmpty())
+                ?.let { mapOf("peers" to it) }.orEmpty(),
+            sequential = (row.opt("sequential_download") as? Boolean)?.takeIf {
+                (row.exactFileInteger("pieceCount") ?: 0L) > 1L &&
+                    (row.exactFileInteger("leftUntilDone") ?: 0L) in 1..number("totalSize") &&
+                    row.exactFileInteger("sequential_download_from_piece") == 0L
+            })
     }
 
     suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
         before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
             val args = ids(before.hash)
-            if (field == "peers") args.put("peer-limit", target)
+            if (field == "sequential") args.put("sequential_download", target == 1L)
+            else if (field == "peers") args.put("peer-limit", target)
             else {
                 val direction = field.removePrefix("stored-")
                 if (field == direction) args.put(direction + "Limited", target > 0)

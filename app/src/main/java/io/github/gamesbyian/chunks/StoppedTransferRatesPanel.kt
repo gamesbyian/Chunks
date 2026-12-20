@@ -59,14 +59,17 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                         if (current()) failed = true
                     } finally { reading = false }
                 }
-            }) { Text(if (reading) "Checking transfer limits…" else "Review stopped transfer limits") }
+            }) { Text(if (reading) "Checking transfer settings…" else "Review stopped transfer settings") }
             if (failed) Text("Couldn’t verify both limits. Check that this v1 transfer is stopped on $label." +
                 if (client is DelugeClient) " Deluge needs a dedicated Web UI and whole KiB/s rates." else "")
         } else {
             StoppedRateForm(shown, format, label, { current() && review === shown }, { review = null }) { field, target ->
                 if (current() && review === shown) {
                     review = null
-                    run("Transfer limit · ${field.replace('-', ' ')}", ProtocolOperationKind.TRANSFER_LIMIT) {
+                    val sequence = field == "sequential"
+                    val action = if (sequence) "Turn sequential download " + if (target == 1L) "on" else "off"
+                        else "Transfer limit · ${field.replace('-', ' ')}"
+                    run(action, if (sequence) ProtocolOperationKind.TRANSFER_SEQUENTIAL else ProtocolOperationKind.TRANSFER_LIMIT) {
                         when (client) {
                             is TransmissionClient -> client.changeStoppedRate(shown, field, target)
                             is DelugeClient -> client.changeStoppedRate(shown, field, target)
@@ -89,21 +92,39 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     var draft by remember(shown) { mutableStateOf<NativeSettingsDraft?>(null) }
     Text("Limits for this transfer on $label. An active Smart Seeding rule may reapply its upload limit.")
     shown.honorsSession?.let { Text(if (it) "Session limits also apply." else "This job ignores session limits.") }
+    val settings = buildMap {
+        putAll(shown.values)
+        putAll(shown.counts)
+        shown.sequential?.let { put("sequential", if (it) 1L else 0L) }
+    }
+    if (shown.sequential != null) {
+        Text("Sequential download · " + if (shown.sequential) "On" else "Off")
+        Text("Requests pieces in order when you start. This can reduce speed and does not set file order.")
+    }
     val saved = draft
     if (saved != null) {
         val value = when {
+            saved.key == "sequential" -> if (saved.value == 1L) "On" else "Off"
             saved.key in shown.counts -> if (saved.value == -1L) "Unlimited" else saved.value.toString()
             saved.value == 0L && !saved.key.startsWith("stored-") -> "Unlimited"
             else -> display(saved.value)
         }
         OutlinedButton(modifier = touch, onClick = {
             if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
-        }) { Text("Apply saved ${saved.key.replace('-', ' ')} · $value") }
-        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved limit") }
+        }) {
+            val name = if (saved.key == "sequential") "sequential download" else saved.key.replace('-', ' ')
+            Text("Apply saved $name · $value")
+        }
+        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved change") }
         return
     }
-    PortableNativeSettingsControls(format, shown, shown.values + shown.counts, "Copy or compare transfer limits",
+    PortableNativeSettingsControls(format, shown, settings, "Copy or compare transfer settings",
         reviewable = { field, target -> shown.proposed(field, target) != null }, onReview = { draft = it }, current = current)
+    shown.sequential?.let { on ->
+        OutlinedButton(modifier = touch, onClick = { if (current()) submit("sequential", if (on) 0L else 1L) }) {
+            Text(if (on) "Turn off sequential download" else "Turn on sequential download")
+        }
+    }
     for (field in listOf("download", "upload")) {
         val rate = shown.values.getValue(field)
         val stored = shown.values["stored-$field"]
@@ -125,7 +146,7 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
             if (current() && shown.proposed(field, target) != null) submit(field, target)
         }
     }
-    OutlinedButton(modifier = touch, onClick = close) { Text("Close transfer limits") }
+    OutlinedButton(modifier = touch, onClick = close) { Text("Close transfer settings") }
 }
 
 @Composable
