@@ -21,8 +21,8 @@ class RoutingHistoryTest {
         assertNull(RoutingHistory(root, "two", "one", hash).read().getOrThrow())
         assertNull(RoutingHistory(root, "one", "other", hash).read().getOrThrow())
         val next = requireNotNull(reopened.begin(RoutingHistory.Match.OVERRIDE))
-        assertFalse(history.update(first, seen = RoutingHistory.Seen.BOTH))
-        assertTrue(history.update(next, seen = RoutingHistory.Seen.TARGET_ONLY))
+        assertFalse(history.update(first, RoutingHistory.Check(row.runState, row.runState, RoutingHistory.Directory.UNKNOWN)))
+        assertTrue(history.update(next, RoutingHistory.Check(null, row.runState, RoutingHistory.Directory.UNKNOWN)))
         val saved = requireNotNull(reopened.read().getOrThrow())
         assertEquals(RoutingHistory.Seen.TARGET_ONLY, saved.seen)
         assertEquals(RoutingHistory.Copy.REQUESTED, saved.copy)
@@ -32,10 +32,36 @@ class RoutingHistoryTest {
         var active = true
         assertNull(RoutingHistory.inspect(hash, { active }, { active = false; row }, { error("Withdrawn") }))
         assertNull(RoutingHistory.inspect(hash, { true }, { row.copy(hash = "b".repeat(40)) }, { error("Wrong owner") }))
-        assertEquals(RoutingHistory.Seen.BOTH, RoutingHistory.inspect(hash, { true }, { row }, { row }))
-        assertEquals(RoutingHistory.Seen.SOURCE_ONLY, RoutingHistory.inspect(hash, { true }, { row }, { null }))
-        assertEquals(RoutingHistory.Seen.TARGET_ONLY, RoutingHistory.inspect(hash, { true }, { null }, { row }))
-        assertEquals(RoutingHistory.Seen.NEITHER, RoutingHistory.inspect(hash, { true }, { null }, { null }))
+        assertEquals(RoutingHistory.Seen.BOTH, RoutingHistory.inspect(hash, { true }, { row }, { row })?.seen)
+        assertEquals(RoutingHistory.Seen.SOURCE_ONLY, RoutingHistory.inspect(hash, { true }, { row }, { null })?.seen)
+        assertEquals(RoutingHistory.Seen.TARGET_ONLY, RoutingHistory.inspect(hash, { true }, { null }, { row })?.seen)
+        assertEquals(RoutingHistory.Seen.NEITHER, RoutingHistory.inspect(hash, { true }, { null }, { null })?.seen)
+    }
+
+    @Test fun compareReportedPathWithoutSavingItOrGrantingReplay() = runBlocking {
+        val path = "/private/downloads"
+        val proof = io.github.gamesbyian.chunks.rpc.LateRoute.Evidence(5,
+            io.github.gamesbyian.chunks.model.SmartRoutingPreview.Kind.MUSIC, 93, "1".repeat(64),
+            io.github.gamesbyian.chunks.storage.sha256("$hash:$path".encodeToByteArray()))
+        suspend fun sample(place: String?) = requireNotNull(RoutingHistory.inspect(hash, { true }, { row },
+            { row.copy(runState = ClientRunState.DOWNLOADING, downloadDirectory = place) }, proof))
+        assertEquals(RoutingHistory.Directory.DIFFERENT, sample("$path/").directory)
+        assertEquals(RoutingHistory.Directory.UNKNOWN, sample(null).directory)
+        val observed = sample(path)
+        assertEquals(RoutingHistory.Directory.SAME, observed.directory)
+        val history = RoutingHistory(root, "one", "two", hash)
+        val requested = requireNotNull(history.begin(RoutingHistory.Match.AUTOMATIC))
+        assertTrue(history.record(requested, proof))
+        val v2 = history.read().getOrThrow()!!
+        assertTrue(history.update(v2, observed))
+        val saved = history.read().getOrThrow()!!
+        assertEquals(observed, saved.check)
+        assertFalse(saved.encode().contains(path))
+        assertEquals(ClientRunState.DOWNLOADING, saved.check?.destination)
+        assertEquals(RoutingHistory.Copy.REQUESTED, saved.copy)
+        assertNull(history.begin(RoutingHistory.Match.AUTOMATIC))
+        assertThrows(IllegalArgumentException::class.java) { RoutingHistory.decode(saved.encode().replace("|BOTH|", "|NEITHER|")) }
+        Unit
     }
 
     @Test fun automaticEvidencePrecedesSettlementAndAnUnknownResultBlocksAnotherGrant() {
@@ -50,7 +76,7 @@ class RoutingHistoryTest {
         val reopened = RoutingHistory(root, "one", "two", hash)
         val observed = reopened.read().getOrThrow()!!
         assertEquals(proof, observed.evidence)
-        assertTrue(reopened.update(observed, seen = RoutingHistory.Seen.BOTH))
+        assertTrue(reopened.update(observed, RoutingHistory.Check(row.runState, row.runState, RoutingHistory.Directory.UNKNOWN)))
         assertTrue(history.settle(first, RoutingHistory.Copy.VERIFIED, TransferAliasStore.MoveAliasCarry.TARGET_ALREADY_SET))
         assertFalse(history.settle(first, RoutingHistory.Copy.REFUSED, null))
         val done = reopened.read().getOrThrow()!!

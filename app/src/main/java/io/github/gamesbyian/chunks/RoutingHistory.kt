@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.storage.sha256
 import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
@@ -14,17 +15,31 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     enum class Copy { REQUESTED, VERIFIED, REFUSED, UNCONFIRMED }
     enum class Match { SUGGESTED, OVERRIDE, MANUAL, AUTOMATIC }
     enum class Seen { UNCHECKED, BOTH, SOURCE_ONLY, TARGET_ONLY, NEITHER }
+    enum class Directory { UNKNOWN, SAME, DIFFERENT }
+    data class Check(val source: ClientRunState?, val destination: ClientRunState?, val directory: Directory) {
+        val seen get() = when {
+            source != null && destination != null -> Seen.BOTH
+            source != null -> Seen.SOURCE_ONLY
+            destination != null -> Seen.TARGET_ONLY
+            else -> Seen.NEITHER
+        }
+    }
     data class Entry(val id: UUID, val at: Long, val match: Match, val copy: Copy,
                      val seen: Seen = Seen.UNCHECKED, val checkedAt: Long = 0,
                      val evidence: LateRoute.Evidence? = null,
-                     val alias: TransferAliasStore.MoveAliasCarry? = null) {
+                     val alias: TransferAliasStore.MoveAliasCarry? = null, val check: Check? = null) {
+        init {
+            require(check == null || check.seen == seen)
+            if (check != null && check.directory != Directory.UNKNOWN) require(check.destination != null && evidence != null)
+        }
         init {
             require(evidence == null || match == Match.AUTOMATIC)
             require(match != Match.AUTOMATIC || copy != Copy.VERIFIED || evidence != null)
             require(alias == null || copy == Copy.VERIFIED)
         }
-        fun encode() = "2|$id|$at|$match|$copy|$seen|$checkedAt|${alias ?: "-"}" +
-            (evidence?.run { "|$revision|$kind|$confidence|$ruleDigest|$placeDigest" } ?: "")
+        fun encode() = "${if (check == null) 2 else 3}|$id|$at|$match|$copy|$seen|$checkedAt|${alias ?: "-"}" +
+            (evidence?.run { "|$revision|$kind|$confidence|$ruleDigest|$placeDigest" } ?: "") +
+            (check?.run { "|${source ?: "-"}|${destination ?: "-"}|$directory" } ?: "")
     }
 
     companion object {
@@ -32,31 +47,39 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
         val revision = MutableStateFlow(0L)
 
         fun decode(raw: String): Entry {
-            val fields = raw.split('|')
+            val parts = raw.split('|')
+            val check = if (parts.first() == "3") {
+                require(parts.size == 11 || parts.size == 16)
+                fun state(field: String) = if (field == "-") null else ClientRunState.valueOf(field)
+                Check(state(parts[parts.size - 3]), state(parts[parts.size - 2]), Directory.valueOf(parts.last()))
+            } else null
+            val fields = if (check == null) parts else parts.dropLast(3)
             require((fields.size == 7 && fields[0] == "1") ||
-                (fields.size in setOf(8, 13) && fields[0] == "2"))
+                (fields.size in setOf(8, 13) && fields[0] in setOf("2", "3")))
             val proof = if (fields.size == 13) LateRoute.Evidence(fields[8].toLong(),
                 SmartRoutingPreview.Kind.valueOf(fields[9]), fields[10].toInt(), fields[11], fields[12]) else null
             val alias = fields.getOrNull(7)?.takeUnless { it == "-" }?.let { TransferAliasStore.MoveAliasCarry.valueOf(it) }
             return Entry(UUID.fromString(fields[1]), fields[2].toLong(), Match.valueOf(fields[3]),
-                Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias).also {
+                Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias, check).also {
                 require(it.at > 0 && it.checkedAt >= 0 && (it.seen == Seen.UNCHECKED) == (it.checkedAt == 0L))
             }
         }
 
         suspend fun inspect(hash: String, current: () -> Boolean,
-                            from: suspend () -> ClientTorrent?, to: suspend () -> ClientTorrent?): Seen? {
+                            from: suspend () -> ClientTorrent?, to: suspend () -> ClientTorrent?,
+                            evidence: LateRoute.Evidence? = null): Check? {
             if (!current()) return null
             val a = from()
             if (!current() || a != null && (a.hash != hash || a.reportedBep52 != null)) return null
             val b = to()
             if (!current() || b != null && (b.hash != hash || b.reportedBep52 != null)) return null
-            return when {
-                a != null && b != null -> Seen.BOTH
-                a != null -> Seen.SOURCE_ONLY
-                b != null -> Seen.TARGET_ONLY
-                else -> Seen.NEITHER
+            val folder = b?.downloadDirectory
+            val directory = when {
+                evidence == null || folder.isNullOrBlank() -> Directory.UNKNOWN
+                sha256("$hash:$folder".encodeToByteArray()) == evidence.placeDigest -> Directory.SAME
+                else -> Directory.DIFFERENT
             }
+            return Check(a?.runState, b?.runState, directory)
         }
     }
 
@@ -116,11 +139,10 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
         }.isSuccess
     }
 
-    fun update(expected: Entry, copy: Copy = expected.copy, seen: Seen = expected.seen): Boolean = synchronized(lock) {
+    fun update(expected: Entry, observed: Check): Boolean = synchronized(lock) {
         runCatching {
             check(load() == expected)
-            save(expected.copy(copy = copy, seen = seen,
-                checkedAt = if (seen == Seen.UNCHECKED) 0 else System.currentTimeMillis()))
+            save(expected.copy(seen = observed.seen, check = observed, checkedAt = System.currentTimeMillis()))
         }.isSuccess
     }
 }
