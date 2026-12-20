@@ -107,6 +107,20 @@ done
             self.assertEqual([build, *attempted, "sleep 30", build], calls)
             self.assertNotIn("Using verified", result.stdout)
 
+    def test_sshj_transitive_throttle_requires_exact_versions_and_pinned_parent_chain(self):
+        for path in ("com/hierynomus/asn-one/0.8.0/asn-one-0.8.0.pom",
+                     "org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.pom"):
+            failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar", path)
+            result, calls = self.invoke(20, failure, simulate_valid_pins=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(7, calls.count("mirror"))
+            for name in ("asn-one", "slf4j-api", "slf4j-parent", "slf4j-bom"):
+                self.assertIn(f"/{name}.gradle", calls[-1])
+            _, corrupt = self.invoke(20, failure)
+            self.assertNotIn("--init-script", corrupt[-1])
+            _, other = self.invoke(20, failure.replace("2.0.17", "2.0.18").replace("0.8.0", "0.8.1"))
+            self.assertNotIn("mirror", other)
+
     def test_roborazzi_family_stops_on_bad_bytes_and_ignores_other_versions(self):
         for module in ("roborazzi", "roborazzi-core-android", "roborazzi-compose"):
             for version in ("1.77.0", "1.77.1"):
