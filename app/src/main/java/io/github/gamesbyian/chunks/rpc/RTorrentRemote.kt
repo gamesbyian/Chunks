@@ -1912,10 +1912,17 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val row = pagedRows(listOf(job.hash), fields + keys.map { it.method }).single()
         if (!(row[0] as? String).equals(job.hash, ignoreCase = true) ||
             row.subList(1, 5) != listOf(job.name, job.directory, job.sizeBytes, job.completedBytes) ||
-            row.subList(5, 13) != listOf(0L, 0L, 1L, 1L, 0L, 0L, 0L, 0L)) return null
+            row.subList(5, 7) != listOf(0L, 0L) || row.subList(9, 13) != listOf(0L, 0L, 0L, 0L)) return null
+        // Chunks Stop closes the registration. Completed bytes then become a rounded
+        // inventory witness only. Bind this state separately, never infer a piece map.
+        val open = when (row.subList(7, 9)) {
+            listOf(1L, 1L) -> true
+            listOf(0L, 0L) -> false
+            else -> return null
+        }
         val loaded = (row[13] as? Long)?.takeIf { it > 0 } ?: return null
         val values = keys.associateWith { row[fields.size + it.ordinal] as? Long ?: return null }
-        return RTorrentTransferLimits(this, job, build, loaded, values).takeIf { it.valid() && version() == build }
+        return RTorrentTransferLimits(this, job, build, loaded, open, values).takeIf { it.valid() && version() == build }
     }
 
     /** Read only the bitfield of an already checked, stopped v1 registration. */

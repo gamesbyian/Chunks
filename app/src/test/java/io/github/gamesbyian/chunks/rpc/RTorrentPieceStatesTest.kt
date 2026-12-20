@@ -80,12 +80,29 @@ class RTorrentPieceStatesTest {
         withServer(checked = 0L) { remote, _ -> assertNull(remote.transferLimits(job)) }
     }
 
+    @Test fun closedJobLimitsSurviveEditsButOpeningInvalidatesTheReview() {
+        var open = 0L
+        withServer(open = { open }, checkedFlag = { open }) { remote, seen ->
+            val editor = RTorrentTransferEditor(remote, job)
+            val before = requireNotNull(editor.read())
+            assertEquals(false, before.open)
+            val field = RTorrentTransferField.DOWN_MAX
+            assertEquals(SettingEditOutcome.Verified(before.proposed(field, 23L)), editor.edit.apply(before, field, 23L))
+            val changed = requireNotNull(editor.read())
+            open = 1L
+            assertTrue(editor.edit.apply(changed, field, 50L) is SettingEditOutcome.ChangedSinceReview)
+            assertEquals(1, seen.count { it.endsWith(".set") })
+        }
+    }
+
     private fun withServer(
         checked: Long = 1L,
         afterBitmap: String = "A0",
         afterPlace: String = "/fixture",
         afterHash: String = hash,
         version: String = "0.9.8",
+        open: () -> Long = { 1L },
+        checkedFlag: () -> Long = { checked },
         loaded: () -> Long = { 1L },
         reported: () -> String = { version },
         test: suspend (RTorrentRemote, List<String>) -> Unit
@@ -125,7 +142,7 @@ class RTorrentPieceStatesTest {
                     val facts = listOf(if (after) afterHash else hash, 0L, 0L, 1L, checked, 0L, 0L,
                         if (after) afterPlace else "/fixture", 3L, 2L)
                     val values = if ("d.load_date" in getters) listOf(hash, "test", "/fixture", 90L, 60L,
-                        0L, 0L, 1L, checked, 0L, 0L, 0L, 0L, loaded()) + limits.values
+                        0L, 0L, open(), checkedFlag(), 0L, 0L, 0L, 0L, loaded()) + limits.values
                     else if (after) facts + afterBitmap else facts
                     values.joinToString("", "<value><array><data>", "</data></array></value>") {
                         "<value><array><data>${xmlValue(it)}</data></array></value>"

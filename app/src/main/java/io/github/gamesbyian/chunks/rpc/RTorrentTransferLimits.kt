@@ -15,7 +15,7 @@ internal enum class RTorrentTransferField(val method: String, val label: String,
 
 internal data class RTorrentTransferLimits(
     private val source: RTorrentRemote, private val job: RemoteTransfer,
-    private val build: String, private val loaded: Long,
+    private val build: String, private val loaded: Long, val open: Boolean,
     val values: Map<RTorrentTransferField, Long>
 ) {
     fun valid() = RTorrentTransferField.entries.all { values.getValue(it) in it.range } &&

@@ -47,7 +47,7 @@ internal fun RTorrentJobSettings(
                         val fresh = withTimeoutOrNull(30_000) { editor.read() }
                         if (owned() && allowed) {
                             limits = fresh
-                            if (fresh == null) message = "Check that this transfer is open, checked and stopped on rTorrent 0.9.8 or 0.16.17."
+                            if (fresh == null) message = "Check that this transfer is stopped and either closed or fully checked on rTorrent 0.9.8 or 0.16.17."
                         }
                     } finally { busy = false }
                 }
@@ -59,7 +59,8 @@ internal fun RTorrentJobSettings(
             if (message.isNotEmpty()) Text(message)
             val before = limits ?: return@Column
             fun current() = available() && limits === before
-            Text("These limits apply to this download only. Starting, seeding or reloading may replace them with client defaults.")
+            if (!before.open) Text("Closed transfer · progress may be rounded until rTorrent opens the files again.")
+            Text("These limits apply to this download only. Seeding or reloading may replace them with client defaults.")
             RTorrentLimitDraft(before, lifecycle, comparison, { current() }) { field, value ->
                 if (current() && acquire()) {
                     // Acquiring the exclusive session marks the main inventory stale until settlement.
