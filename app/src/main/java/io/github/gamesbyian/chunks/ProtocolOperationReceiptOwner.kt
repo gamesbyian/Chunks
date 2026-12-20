@@ -19,7 +19,8 @@ internal enum class ProtocolOperationKind(val label: String) {
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
-    RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit")
+    RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
+    BIGLY_SEQUENTIAL("Sequential download")
 }
 
 internal val ProtocolOperationKind.ariaMagnet: Boolean

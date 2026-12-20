@@ -473,6 +473,14 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
+        val bigly = operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+        if (!moveOnly && enabled && bigly != null) {
+            BiglySequentialPanel(bigly, hash, sourceGeneration) { desired ->
+                run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
+                    bigly.changeSequential(hash, desired)
+                }
+            }
+        }
         val reviewAria = aria?.needsQueueReview == true
         var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
         if (current && aria != null) pauseResults.forEach { Text(it) }
@@ -1031,4 +1039,20 @@ internal fun Aria2AdmissionReview(
     OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Keep paused")
     }
+}
+
+@Composable
+private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient,
+    hash: String, generation: String, apply: (Boolean) -> Unit) {
+    val current = client.sequential(hash) ?: return
+    var reviewing by remember(client, hash, generation, TransferPrivacyPolicyStore.revision,
+        TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }
+    val action = if (current) "Turn off sequential download" else "Turn on sequential download"
+    Text("Sequential download · " + if (current) "On" else "Off")
+    if (reviewing) {
+        Text("BiglyBT will " + (if (current) "resume normal piece selection" else "prefer pieces in order") +
+            " when this transfer starts. It stays stopped. File priorities stay the same.")
+        Button(onClick = { reviewing = false; apply(!current) }) { Text(action) }
+        OutlinedButton(onClick = { reviewing = false }) { Text("Cancel") }
+    } else OutlinedButton(onClick = { reviewing = true }) { Text(action + "…") }
 }

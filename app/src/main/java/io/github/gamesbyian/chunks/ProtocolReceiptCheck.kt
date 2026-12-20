@@ -53,7 +53,8 @@ internal suspend fun checkRetainedProtocolReceipt(
             }
         } else if (bigly != null) {
             if (operations != null || aria != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,
-                    ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
+                    ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES,
+                    ProtocolOperationKind.BIGLY_SEQUENTIAL))
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             bigly.containsTransfer(hash)
         } else if (hash.length != 40 && receipt.ticket.key.profileId ==
