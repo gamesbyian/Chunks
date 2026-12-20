@@ -139,11 +139,11 @@ internal interface LocalDetailsPort {
     fun installSslCertificate(infoHash: String, registration: String?, root: String,
                               credential: io.github.gamesbyian.chunks.engine.LocalSslCredential):
         io.github.gamesbyian.chunks.engine.LocalSslOutcome = io.github.gamesbyian.chunks.engine.LocalSslOutcome.NOT_FOUND
-    fun enterShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+    fun enterShareMode(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
         io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
-    fun exitShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+    fun exitShareMode(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
         io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
-    fun clearShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+    fun clearShareMode(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
         io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
     /** O108: browser (WebTorrent) sharing as read back; null when not shared. */
     fun browserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus? = null
@@ -314,12 +314,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
             ?: io.github.gamesbyian.chunks.engine.LocalSslOutcome.CHANGED
     private fun reviewedRow(infoHash: String, registration: String?) =
         engine.status(infoHash)?.takeIf { registration == null || it.nativeReviewToken == registration }
-    override fun enterShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
-        ?.let { engine.enterShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
-    override fun exitShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
-        ?.let { engine.exitShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
-    override fun clearShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
-        ?.let { engine.clearUnrecordedShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
+    override fun enterShareMode(reviewed: LocalTransferStatus) = engine.enterShareMode(reviewed)
+    override fun exitShareMode(reviewed: LocalTransferStatus) = engine.exitShareMode(reviewed)
+    override fun clearShareMode(reviewed: LocalTransferStatus) = engine.clearUnrecordedShareMode(reviewed)
     override fun startBrowserSharing(infoHash: String, registration: String?, url: String):
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome {
         val row = engine.status(infoHash) ?: return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
