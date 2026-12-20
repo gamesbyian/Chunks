@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.SwarmHealthFacts
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Base64
@@ -27,7 +28,11 @@ internal class BiglyBtRpc(
         "biglybt-queue:" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>, internal val instance: String? = null) {
+    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>,
+        internal val instance: String? = null,
+        // Volatile observations are not registration or command witnesses.
+        val swarms: Map<Long, SwarmHealthFacts> = emptyMap()
+    ) {
         override fun toString() = "BiglyBT snapshot (redacted)"
     }
 
@@ -121,7 +126,7 @@ internal class BiglyBtRpc(
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
         val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced", "sequential",
-            "speedLimitDownload", "speedLimitUpload")
+            "speedLimitDownload", "speedLimitUpload", "peersConnected", "seeders", "leechers")
             else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
@@ -182,12 +187,29 @@ internal class BiglyBtRpc(
                 queuePosition = row.exactFileInteger("queuePosition")?.takeIf { it in 1..rows.length().toLong() }?.toInt()
             )
         }
+        val swarms = buildMap {
+            jobs.forEachIndexed { index, job ->
+                if (job.reportedStatus == 4 && job.nativeState == 50) {
+                    connectedPeers(rows.getJSONObject(index))?.let { put(job.nativeId, it) }
+                }
+            }
+        }
         val completeQueue = jobs.mapNotNull(Job::queuePosition).sorted() == (1..jobs.size).toList()
-        if (completeQueue) return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs)
+        if (completeQueue) return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs, swarms = swarms)
         val split = catalog && hasSeparateBiglyQueues(jobs)
         return Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs.map {
             it.copy(queuePosition = null, splitPosition = if (split) it.queuePosition else null)
-        })
+        }, swarms = swarms)
+    }
+
+    // XMWebUI 1.3.3 exposes connected counts here. Without a peer manager
+    // it reports peersConnected=0 and seeders=-1, which is not evidence of zero.
+    private fun connectedPeers(row: JSONObject): SwarmHealthFacts? {
+        val total = SwarmHealthFacts.count(row.opt("peersConnected")) ?: return null
+        val seeds = SwarmHealthFacts.count(row.opt("seeders")) ?: return null
+        val others = SwarmHealthFacts.count(row.opt("leechers")) ?: return null
+        if (total != seeds + others) return null
+        return SwarmHealthFacts.remote("BiglyBT", total, seeds, null, null, null)
     }
 
     private suspend fun limits(session: Session, splitStart: Snapshot? = null): BiglyBtLimits {

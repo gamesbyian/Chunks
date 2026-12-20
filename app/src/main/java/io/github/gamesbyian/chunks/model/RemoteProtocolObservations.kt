@@ -30,7 +30,8 @@ internal object RemoteProtocolObservations {
                 waitingToDownload = row.reportedStatus == 3 && row.nativeState == 75,
                 checkingExistingData = row.reportedStatus == 2,
                 downloadBytesPerSecond = row.downloadBytesPerSecond, uploadBytesPerSecond = row.uploadBytesPerSecond,
-                peers = null, addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,
+                peers = snapshot.swarms[row.nativeId]?.connectedPeers, swarm = snapshot.swarms[row.nativeId],
+                addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,
                 hasError = requireNotNull(row.hasError), metadataPending = false,
                 reportedSaveFolder = row.reportedDirectory, completedPayloadBytes = validCompletedBytes(row.totalBytes, done)
             )
@@ -80,7 +81,7 @@ internal object RemoteProtocolObservations {
             },
             downloadBytesPerSecond = transfer.downloadBytesPerSecond,
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
-            peers = null,
+            peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
             metadataPending = false.takeIf { transfer.totalBytes > 0 },
             // The server's directory is presentation evidence, never Place
@@ -118,7 +119,7 @@ internal object RemoteProtocolObservations {
             },
             downloadBytesPerSecond = transfer.downloadBytesPerSecond,
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
-            peers = null,
+            peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
             hasError = transfer.state in setOf("error", "missingFiles"),
             metadataPending = when {
@@ -150,7 +151,7 @@ internal object RemoteProtocolObservations {
             },
             downloadBytesPerSecond = transfer.downloadBytesPerSecond,
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
-            peers = null,
+            peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
             hasError = transfer.state == "Error",
             metadataPending = false.takeIf { (transfer.totalSizeBytes ?: 0) > 0 },
