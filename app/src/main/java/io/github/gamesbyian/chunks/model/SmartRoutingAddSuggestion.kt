@@ -59,7 +59,8 @@ internal object SmartRoutingAddSuggestion {
         candidates: List<Candidate>,
         trackerHosts: List<String>? = null,
         sizeBytes: Long? = null,
-        sourcePresent: Boolean = !sourceTitle.isNullOrBlank()
+        sourcePresent: Boolean = !sourceTitle.isNullOrBlank(),
+        displayName: String? = null
     ): Result {
         if (policy == null || !policy.enabled || (policy.rules.isEmpty() && policy.fallback == RoutingFallback.Ask)) return Result.Disabled
         if (!sourcePresent) return Result.NoSource
@@ -67,7 +68,8 @@ internal object SmartRoutingAddSuggestion {
         val evidence = SmartRoutingPreview.Evidence(title,
             fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) },
             trackerHosts?.mapNotNull(::canonicalHost)?.toSet(), sizeBytes?.takeIf { it >= 0 },
-            completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 })
+            completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 },
+            displayName = displayName?.let { runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() })
         val byId = candidates.groupBy { it.environmentId }
         val destinations = candidates.map {
             SmartRoutingPreview.Destination(it.environmentId, it.live, it.acceptsAdd, it.placeKnown)
@@ -166,7 +168,7 @@ internal object SmartRoutingAddSuggestion {
      * connected right now. Every configured target counts as available.
      */
     fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>,
-        trackerHosts: List<String>? = null, sizeBytes: Long? = null): String? {
+        trackerHosts: List<String>? = null, sizeBytes: Long? = null, displayName: String? = null): String? {
         val lines = text.lineSequence().map { it.trim().filterNot(Char::isISOControl) }
             .filter { it.isNotEmpty() }.take(2000).map { it.take(4096) }.toList()
         if (lines.isEmpty()) return null
@@ -180,7 +182,7 @@ internal object SmartRoutingAddSuggestion {
         }
         fun ruleNumber(id: String?) = (policy?.rules?.indexOfFirst { it.id == id } ?: -1) + 1
         val candidates = targets.map { (id, label) -> Candidate(id, label, live = true, acceptsAdd = true, placeKnown = true) }
-        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates, trackerHosts, sizeBytes)) {
+        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates, trackerHosts, sizeBytes, displayName = displayName)) {
             Result.Disabled -> if (policy?.enabled == true) "There are no rules yet, so Add asks."
                 else "Smart Routing is off, so Add asks."
             Result.NoSource -> "Add asks."

@@ -77,6 +77,7 @@ internal fun SmartRoutingSettingsScreen(
     var editingRuleId by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var tryText by remember { mutableStateOf("") }
+    var tryAlias by remember { mutableStateOf("") }
     var tryTracker by remember { mutableStateOf("") }
     var trySize by remember { mutableStateOf("") }
 
@@ -233,6 +234,12 @@ internal fun SmartRoutingSettingsScreen(
                 OutlinedTextField(value = tryText, onValueChange = { tryText = it.take(20_000) },
                     label = { Text("Torrent name, then file names (one per line)") },
                     minLines = 2, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.try"))
+                if (conditions.any { it is RoutingCondition.DisplayName } ||
+                    policy.rules.any { it.conditions.any { c -> c is RoutingCondition.DisplayName } }) {
+                    OutlinedTextField(value = tryAlias, onValueChange = { tryAlias = it }, singleLine = true,
+                        label = { Text("Add display name for preview (case-sensitive)") }, modifier = Modifier.fillMaxWidth(),
+                        isError = !validUniversalAddAlias(tryAlias))
+                }
                 if (conditions.any { it is RoutingCondition.TrackerHost } || policy.rules.any { it.conditions.any { c -> c is RoutingCondition.TrackerHost } }) {
                     OutlinedTextField(value = tryTracker, onValueChange = { tryTracker = it.take(253) }, singleLine = true,
                         label = { Text("Tracker hostname for preview") }, modifier = Modifier.fillMaxWidth(),
@@ -245,7 +252,8 @@ internal fun SmartRoutingSettingsScreen(
                         isError = trySize.isNotBlank() && trySize.toLongOrNull() == null)
                 }
                 SmartRoutingAddSuggestion.explain(policy, tryText, targets.map { it.environmentId to it.label },
-                    trackerHosts = canonicalHost(tryTracker.trim())?.let(::listOf), sizeBytes = trySize.toLongOrNull())?.let {
+                    trackerHosts = canonicalHost(tryTracker.trim())?.let(::listOf), sizeBytes = trySize.toLongOrNull(),
+                    displayName = tryAlias)?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("chunks.smart_routing.try_result"))
                 }
@@ -324,11 +332,11 @@ internal fun SmartRoutingSettingsScreen(
                     }
                 }
                 if (draftRules != null && tryText.isNotBlank()) {
-                    val comparison = remember(policy, draftRules, targets, tryText, tryTracker, trySize) {
+                    val comparison = remember(policy, draftRules, targets, tryText, tryTracker, trySize, tryAlias) {
                         val destinations = targets.map { it.environmentId to it.label }
                         val hosts = canonicalHost(tryTracker.trim())?.let(::listOf)
                         fun result(rules: List<SmartRoutingPreview.Rule>) = SmartRoutingAddSuggestion.explain(
-                            policy.copy(enabled = true, rules = rules), tryText, destinations, hosts, trySize.toLongOrNull())
+                            policy.copy(enabled = true, rules = rules), tryText, destinations, hosts, trySize.toLongOrNull(), tryAlias)
                         result(policy.rules) to result(draftRules)
                     }
                     Text("Test before saving", style = MaterialTheme.typography.titleSmall)
