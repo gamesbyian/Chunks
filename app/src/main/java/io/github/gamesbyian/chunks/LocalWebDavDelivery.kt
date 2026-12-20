@@ -164,7 +164,7 @@ internal object LocalWebDavDelivery {
               current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
-        if (from.place.scope == to.place.scope || from.place.collection == to.place.collection ||
+        if (from.place.sameFolder(to.place) ||
             source.size != record.size || !current()) return refused
         fun active() = current() && matches(source) &&
             record in journal.verified(source.scope, from.place.scope) && current()

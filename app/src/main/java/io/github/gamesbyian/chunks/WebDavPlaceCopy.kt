@@ -41,7 +41,7 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
     fun submit() {
         if (busy || finished || !active() || checked !== destination) return
         val place = checked?.place ?: WebDavPlace.review(address, username, secret)
-        if (place == null || place.collection == from.place.collection || place.scope == from.place.scope) {
+        if (place == null || place.sameFolder(from.place)) {
             message = "Use a different HTTPS folder ending in / and enter its sign-in."
             return
         }
