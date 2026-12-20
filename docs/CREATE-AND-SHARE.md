@@ -101,6 +101,8 @@ Choose **Inspect a public definition offline** in the browser to read a QR or co
 
 In Seed and Verify, you can enter the sender’s file SHA-256 before checking locally. A mismatch prevents export and connection. In Receive you can require a trusted file SHA-256 before saving. A mismatch blocks both downloads, although peers may already have received pieces.
 
+A browser recipient with a partial or damaged copy can choose **Receive missing pieces from peers**. Confirm the number of checked bytes before connecting. Those pieces can be shared even before the whole file arrives. During receipt, **Disconnect and keep checked pieces on this page** rechecks progress in memory. Connecting again requires confirmation. Leaving the page, clearing it or reaching the original 15-minute limit discards progress.
+
 After the transfer, compare the receiver’s file SHA-256 with the original over a trusted channel. Android shows the file SHA-256 from creation in browser compatibility. The V1 info hash identifies the torrent definition and cannot substitute for the file checksum. Upload progress alone cannot confirm receipt. In Android Local Add, choose **Paste browser peer code or link** or scan the QR to review the definition without opening the site. Native peers are still required.
 
 ### Acceptance for advanced sharing

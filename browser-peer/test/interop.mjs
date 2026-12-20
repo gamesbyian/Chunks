@@ -574,9 +574,39 @@ async function exercise() {
   assert.match(await empty.textContent('#status'), /No complete pieces match/)
   assert.deepEqual(await empty.evaluate(() => window.ice), [])
   await empty.close()
-  const resumed = await page('resume', damaged, null, sums)
-  assert.match(await resumed.textContent('#details'), /114689 verified bytes. Request 16384 missing bytes/)
+  // Review does not renew the original sharing window.
+  const expiry = await page('resume', damaged, null, sums)
+  await expiry.click('#start')
+  await expiry.click('#pause', { timeout: 15000 })
+  await expiry.waitForSelector('#start')
+  const attempts = await expiry.evaluate(() => {
+    const later = performance.now() + 901000
+    Object.defineProperty(performance, 'now', { value: () => later })
+    return window.ice.length
+  })
+  await expiry.click('#start')
+  assert.match(await expiry.textContent('#status'), /Session expired/)
+  assert.equal(await expiry.evaluate(() => window.ice.length), attempts)
+  assert.equal(await expiry.inputValue('#payload'), '')
+  await expiry.close()
+  // Neither partial peer can provide piece zero. Collect pieces 1–7 from a peer,
+  // disconnect, then get only the missing piece from a different full seed.
+  const donor = await page('resume', damaged.subarray(0, 131072))
+  await donor.click('#start')
+  await donor.waitForTimeout(1200)
+  const resumed = await page('resume', Buffer.alloc(data.length), null, sums)
+  assert.match(await resumed.textContent('#details'), /Reuse and share 1 verified byte. Request 131072 missing bytes/)
   assert.deepEqual(await resumed.evaluate(() => window.ice), [])
+  await resumed.click('#start')
+  await resumed.waitForFunction(() => document.querySelector('#status').textContent.includes('87% received'), null, { timeout: 20000 })
+  await resumed.click('#pause', { timeout: 15000 })
+  await donor.click('#stop')
+  await donor.close()
+  await resumed.waitForSelector('#start', { timeout: 10000 })
+  assert.match(await resumed.textContent('#status'), /Disconnected. 114689 verified bytes/)
+  await resumed.waitForFunction(() => window.connections.every(pc => pc.signalingState === 'closed'))
+  assert.equal(await resumed.getAttribute('#save', 'href'), null)
+  assert((await resumed.textContent('#details')).includes(expected))
   const sender = await page('seed', data)
   // Observe the sender's BitTorrent frames independently of the receiving page's progress.
   await sender.evaluate(() => {
