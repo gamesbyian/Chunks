@@ -19,6 +19,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.model.MediaRelationEvidence
 import io.github.gamesbyian.chunks.model.MediaRelationKind
 import io.github.gamesbyian.chunks.model.RelatedTransferCandidate
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -51,8 +53,15 @@ data class SimilarTransferDisplay(
 
 /** Specific, evidence-derived wording (SHARED-MEDIA-IDENTITY "relationship labels"). */
 fun similarRelationLabel(c: RelatedTransferCandidate, targetEnvironmentName: String): String {
-    val first = c.evidence.first()
-    return when (c.strongestRelation) {
+    return relationLabel(c.evidence.first(), targetEnvironmentName) + memberCoverage(c)
+}
+
+private fun memberCoverage(c: RelatedTransferCandidate): String =
+    if (c.observedMembers > 1 && c.matchedMembers < c.observedMembers && c.matchedMembers > 0)
+        " (${c.matchedMembers} of ${c.observedMembers})" else ""
+
+private fun relationLabel(first: MediaRelationEvidence, targetEnvironmentName: String): String =
+    when (first.kind) {
         MediaRelationKind.SAME_TORRENT -> "Also on $targetEnvironmentName"
         MediaRelationKind.SAME_WORK -> "Same work"
         MediaRelationKind.ADJACENT_EPISODE -> "Nearby episode"
@@ -65,10 +74,27 @@ fun similarRelationLabel(c: RelatedTransferCandidate, targetEnvironmentName: Str
         MediaRelationKind.SAME_ARTIST -> first.name?.let { "Same artist: $it" } ?: "Same artist"
         MediaRelationKind.SHARED_ACTOR -> first.name?.let { "Featuring $it" } ?: "Shared cast"
         MediaRelationKind.SHARED_TOPIC -> first.name?.let { "Also about $it" } ?: "Related topic"
-    }.let { label ->
-        // A partial collection match is disclosed, never presented as the whole transfer.
-        if (c.observedMembers > 1 && c.matchedMembers < c.observedMembers) "$label (${c.matchedMembers} of ${c.observedMembers})" else label
     }
+
+@Composable
+private fun RelationReasons(candidate: RelatedTransferCandidate, display: SimilarTransferDisplay) {
+    val reasons = remember(candidate, display.environmentName) {
+        candidate.evidence.map { relationLabel(it, display.environmentName) }.distinct().drop(1)
+    }
+    if (reasons.isEmpty()) return
+    var shown by remember(candidate, display) { mutableStateOf(0) }
+    val button = Modifier.heightIn(min = 48.dp)
+    TextButton(onClick = { shown = if (shown == 0) 5 else 0 }, modifier = button.semantics {
+        contentDescription = (if (shown == 0) "Show" else "Hide") + " other matches for ${display.name} on ${display.environmentName}"
+    }) {
+        Text(if (shown == 0) "More reasons (${reasons.size})" else "Hide other reasons")
+    }
+    if (shown == 0) return
+    if (candidate.observedMembers > 1 && candidate.matchedMembers > 0)
+        Text("Across all reasons, ${candidate.matchedMembers} of ${candidate.observedMembers} items match.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    for (reason in reasons.take(shown)) Text(reason, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+    if (shown < reasons.size) TextButton(onClick = { shown += 5 }, modifier = button) { Text("Show more reasons") }
 }
 
 /**
@@ -108,6 +134,7 @@ fun SimilarTransfersSection(
                         style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            RelationReasons(c, d)
         }
         if (rows.size > defaultLimit) TextButton(onClick = { showAll = !showAll }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (showAll) "Show fewer" else "Show all ${rows.size}")

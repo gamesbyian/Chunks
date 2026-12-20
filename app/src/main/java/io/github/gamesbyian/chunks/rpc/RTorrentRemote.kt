@@ -292,6 +292,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
     }
 
+    /** Global throttle bytes include protocol traffic. Never feed these into payload history. */
+    internal suspend fun throttleCounters(): ClientTrafficTotals? {
+        val rows = call("system.multicall", listOf(TRAFFIC_GETTERS)) as? List<*> ?: return null
+        if (rows.size != TRAFFIC_GETTERS.size) return null
+        fun counter(index: Int) = ((rows[index] as? List<*>)?.singleOrNull() as? Long)?.takeIf { it >= 0 }
+        return ClientTrafficTotals(counter(0) ?: return null, counter(1) ?: return null, ClientTrafficTotals.Scope.SESSION)
+    }
+
     internal suspend fun nativeBandwidth(): NativeBandwidth? {
         val reply = call("system.multicall", listOf(BANDWIDTH_GETTERS)) as? List<*> ?: return null
         if (reply.size != BANDWIDTH_GETTERS.size) return null
@@ -2893,6 +2901,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
 
     private companion object {
+        private val TRAFFIC_GETTERS = listOf("throttle.global_down.total", "throttle.global_up.total")
+            .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val BANDWIDTH_GETTERS = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         /** rTorrent 0.9.8 has getters for these; DHT mode and encryption have setters only, so they are not offered. */
@@ -2955,7 +2965,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
-                if (nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS) return true
+                if (nested == TRAFFIC_GETTERS || nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * (EXTENDED_FIELDS.size + 1) &&

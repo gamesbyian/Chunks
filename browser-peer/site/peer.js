@@ -60,7 +60,9 @@ ui.role.onchange = () => {
   const creating = ui.role.value === 'create'
   ui.resumeHint.hidden = ui.role.value !== 'resume'
   ui.payload.value = ''
-  ui.repairRow.hidden = ui.role.value !== 'repair'
+  ui.repairRow.hidden = !['repair', 'resume'].includes(ui.role.value)
+  ui.repairHint.hidden = ui.role.value !== 'repair'
+  ui.additionalLabel.textContent = ui.role.value === 'resume' ? 'Additional copies (optional, up to 3)' : 'Additional copies (1–3)'
   ui.secondCopy.value = ''
   ui.expectedRow.hidden = !['receive', 'resume', 'verify', 'seed', 'repair'].includes(ui.role.value)
   if (ui.expectedRow.hidden) ui.expected.value = ''
@@ -173,6 +175,7 @@ function showReview(s) {
     length + ' bytes',
     ...(s.partial ? ['Reuse and share ' + byteCount(s.partial.reused, 'verified') + '. Request ' +
       byteCount(length - s.partial.reused, 'missing') + '.'] : []),
+    ...(s.partial?.used?.length > 1 ? ['Pieces used per copy in selection order · ' + s.partial.used.join(', ')] : []),
     'V1 · ' + hash,
     'Signaling · ' + s.tracker,
     ...(s.expected ? ['Required file SHA-256 · ' + s.expected] : []),
@@ -317,9 +320,11 @@ ui.review.onclick = async () => {
     }
     let original = ui.payload.files[0]
     if (ui.role.value === 'resume') {
-      const partial = await resumePieces(s.plan, original, () => session === s && !document.hidden)
+      const partial = await resumePieces(s.plan, original, () => session === s && !document.hidden, ui.secondCopy.files)
       if (session !== s) return
       if (!partial.reused) return stop('No complete pieces match. Choose another copy or Receive a file.')
+      if (partial.reused === length && partial.used.length > 1)
+        return stop('All pieces match across these copies. Choose offline repair with the same files. No connection started.')
       if (partial.reused === length) return stop('All pieces match. Choose Verify a file offline to check the full SHA-256.')
       s.partial = partial
     }
