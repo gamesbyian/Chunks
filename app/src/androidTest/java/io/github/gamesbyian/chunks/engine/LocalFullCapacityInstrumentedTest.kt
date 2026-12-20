@@ -74,7 +74,7 @@ class LocalFullCapacityInstrumentedTest {
             assertFalse(requireNotNull(engine.status(automatic.infoHash)).automaticallyManaged)
             for (action in listOf(Action.REMOVE, Action.DELETE)) {
                 assertEquals(LocalCommandOutcome.REFUSED, review.start { request ->
-                    assertTrue(request.deletionScopes.isEmpty())
+                    assertFalse(hold.infoHash in request.deletionScopes)
                     LocalCapacityStartReview.Approval(mapOf(hold.infoHash to action),
                         setOf(hold.infoHash), false)
                 })
@@ -107,7 +107,11 @@ class LocalFullCapacityInstrumentedTest {
         }
     }
 
-    @Test fun reviewedRemovalRetainsBothV2AndHybridFilesBeforeStartingTheTarget() = runBlocking {
+    @Test fun reviewedRemovalRetainsBothV2AndHybridFilesBeforeStartingTheTarget() = removeJobs(false)
+
+    @Test fun onlyTheConsentedHybridPayloadIsDeletedBeforeStartingTheTarget() = removeJobs(true)
+
+    private fun removeJobs(deleteHybrid: Boolean) = runBlocking {
         val folder = temp.newFolder("payload")
         val source = temp.newFolder("source")
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
@@ -144,20 +148,38 @@ class LocalFullCapacityInstrumentedTest {
             val evidence = mutableListOf<String>()
             val review = LocalCapacityStartReview(engine, target.infoHash, setOf(target.infoHash), { true },
                 { true }, evidence, owner, key(target), target.nativeReviewToken)
-            val choices = victims.associate { it.infoHash to Action.REMOVE }
+            val hybrid = victims.last()
+            val choices = victims.associate {
+                it.infoHash to if (deleteHybrid && it == hybrid) Action.DELETE else Action.REMOVE
+            }
+            val extra = File(folder, "unrelated").apply { writeText("keep") }
+            if (deleteHybrid) {
+                assertEquals(LocalCommandOutcome.REFUSED, review.start {
+                    LocalCapacityStartReview.Approval(choices, emptySet(), false)
+                })
+                assertTrue(victims.all { engine.status(it.infoHash) != null })
+                assertTrue(history.flatten().isEmpty())
+            }
             val outcome = review.start { request ->
-                assertTrue(request.deletionScopes.isEmpty())
+                assertEquals(setOf(hybrid.infoHash), request.deletionScopes.keys)
+                val scope = request.deletionScopes.getValue(hybrid.infoHash)
+                assertEquals(hybrid.verifiedV2Identity, scope.owner)
+                assertEquals(hybrid.nativeReviewToken, scope.registration)
+                assertEquals(33_000L, scope.bytes)
                 assertEquals(choices.keys, request.plan.eligible.map { it.infoHash }.toSet())
-                LocalCapacityStartReview.Approval(choices, emptySet(), false)
+                LocalCapacityStartReview.Approval(choices, if (deleteHybrid) setOf(hybrid.infoHash) else emptySet(), false)
             }
             assertEquals(evidence.toString(), LocalCommandOutcome.VERIFIED, outcome)
-            assertEquals(victims.map { key(it).storedIdentity() }.toSet(),
-                history.flatten().filter { it.kind == ProtocolOperationKind.REMOVE.name }.map { it.hash }.toSet())
             assertTrue(history.last().isEmpty())
             for (row in victims) {
+                val deleted = deleteHybrid && row == hybrid
+                val kind = if (deleted) ProtocolOperationKind.REMOVE_DATA else ProtocolOperationKind.REMOVE
+                assertTrue(history.flatten().any { it.kind == kind.name && it.hash == key(row).storedIdentity() })
                 assertFalse(readLocalQueueMembership(engine, key(row).storedIdentity()))
-                assertArrayEquals(File(source, row.name).readBytes(), File(folder, row.name).readBytes())
+                if (deleted) assertFalse(File(folder, row.name).exists())
+                else assertArrayEquals(File(source, row.name).readBytes(), File(folder, row.name).readBytes())
             }
+            assertEquals("keep", extra.readText())
             assertFalse(requireNotNull(engine.status(target.infoHash)).stopped)
         }
     }
