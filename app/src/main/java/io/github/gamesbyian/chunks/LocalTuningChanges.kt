@@ -57,4 +57,9 @@ internal fun LocalPeerTuning.changesTo(proposed: LocalPeerTuning) = LocalTuningC
     field(SettingsRegistry.bufferFactor) { bufferFactor }
     field(SettingsRegistry.reconnectSeconds) { reconnectSeconds }
     field(SettingsRegistry.failureLimit) { failureLimit }
+    field(SettingsRegistry.portFirst) { portFirst }
+    field(SettingsRegistry.portLast) { portLast }
+    field(SettingsRegistry.dscp) { dscp }
+    field(SettingsRegistry.dhtBytes) { dhtBytes }
+    field(SettingsRegistry.countOverhead) { countOverhead }
 }.report()

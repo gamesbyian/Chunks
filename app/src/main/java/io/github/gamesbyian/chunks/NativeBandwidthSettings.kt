@@ -86,6 +86,7 @@ internal fun RTorrentBandwidthSettingsEntry(
                 NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                     remote.nativeBandwidth()?.let(BandwidthReading::Configured)
                 }
+                ForegroundTrafficPanel(adapter, "rTorrent", { latestIdentity.value == boundIdentity }, remote::throttleCounters)
                 NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
                     ownerCurrent = { latestIdentity.value == boundIdentity },
                     presetJournalKey = "rtorrent:" + boundIdentity.value) {
@@ -193,6 +194,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     ownerCurrent = { latestWitness.value == boundWitness },
                     presetJournalKey = boundWitness) { client.nativeNetwork() }
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
+                ForegroundTrafficPanel(client, kind, { latestWitness.value == boundWitness }, client::trafficTotals)
                 NativeScheduleSettings(profile.label, kind, scheduleEditor,
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
                 NativeDownloadsSettings(profile.label, kind, downloadsEditor,

@@ -591,7 +591,16 @@ async function exercise() {
   await expiry.close()
   // Neither partial peer can provide piece zero. Collect pieces 1–7 from a peer,
   // disconnect, then get only the missing piece from a different full seed.
-  const donor = await page('resume', damaged.subarray(0, 131072))
+  const localOnly = await page('resume', damaged, null, sums, prefix)
+  assert.match(await localOnly.textContent('#status'), /All pieces match across these copies/)
+  assert.deepEqual(await localOnly.evaluate(() => window.ice), [])
+  assert.equal(await localOnly.getAttribute('#save', 'href'), null)
+  await localOnly.close()
+  const complement = Buffer.from(damaged.subarray(0, 131072))
+  complement.fill(0, 16384, 32768)
+  const donor = await page('resume', damaged.subarray(0, 32768), null, null, complement)
+  assert.match(await donor.textContent('#details'), /Pieces used per copy in selection order · 1, 6/)
+  assert.deepEqual(await donor.evaluate(() => window.ice), [])
   await donor.click('#start')
   await donor.waitForTimeout(1200)
   const resumed = await page('resume', Buffer.alloc(data.length), null, sums)

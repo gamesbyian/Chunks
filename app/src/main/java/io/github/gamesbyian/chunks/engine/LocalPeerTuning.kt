@@ -40,9 +40,15 @@ data class LocalPeerTuning(
     val maximumKiB: Int = 500,
     val bufferFactor: Int = 50,
     val reconnectSeconds: Int = 60,
-    val failureLimit: Int = 3
+    val failureLimit: Int = 3,
+    val portFirst: Int = 0,
+    val portLast: Int = 0,
+    val dscp: Int = 1,
+    val dhtBytes: Int = 8000,
+    val countOverhead: Boolean = true
 ) {
     init {
+        require(validPorts(portFirst, portLast) && dscp in dscpRange && dhtBytes in dhtRange)
         require(reconnectSeconds in 1..reconnectRange.last && failureLimit in failureRange)
         require(minimumKiB in minimumKiBRange)
         require(maximumKiB in maximumKiBRange)
@@ -62,6 +68,12 @@ data class LocalPeerTuning(
     }
 
     fun applyTo(pack: SettingsPack) {
+        // session_impl::next_port() uses an inclusive end at start + num.
+        pack.setInteger(int_types.outgoing_port.swigValue(), portFirst)
+        pack.setInteger(int_types.num_outgoing_ports.swigValue(), portLast - portFirst)
+        pack.setInteger(int_types.peer_dscp.swigValue(), dscp)
+        pack.setInteger(int_types.dht_upload_rate_limit.swigValue(), dhtBytes)
+        pack.setBoolean(bool_types.rate_limit_ip_overhead.swigValue(), countOverhead)
         pack.setInteger(int_types.min_reconnect_time.swigValue(), reconnectSeconds)
         pack.setInteger(int_types.max_failcount.swigValue(), failureLimit)
         pack.setInteger(int_types.handshake_timeout.swigValue(), handshakeSeconds)
@@ -91,6 +103,11 @@ data class LocalPeerTuning(
     }
 
     companion object {
+        val portRange = 0..65535
+        fun validPorts(first: Int, last: Int) = first == 0 && last == 0 ||
+            first in 1024..65520 && last in first + 15..65535
+        val dscpRange = 0..63
+        val dhtRange = 1024..1048576
         // Loopback fixtures can override the delay to one second. Keep normal edits conservative.
         val reconnectRange = 10..600
         val failureRange = 1..10
@@ -156,7 +173,13 @@ data class LocalPeerTuning(
             pack.getInteger(int_types.send_buffer_watermark.swigValue()).exactKiB(),
             pack.getInteger(int_types.send_buffer_watermark_factor.swigValue()),
             pack.getInteger(int_types.min_reconnect_time.swigValue()),
-            pack.getInteger(int_types.max_failcount.swigValue())
+            pack.getInteger(int_types.max_failcount.swigValue()),
+            pack.getInteger(int_types.outgoing_port.swigValue()),
+            Math.addExact(pack.getInteger(int_types.outgoing_port.swigValue()),
+                pack.getInteger(int_types.num_outgoing_ports.swigValue())),
+            pack.getInteger(int_types.peer_dscp.swigValue()),
+            pack.getInteger(int_types.dht_upload_rate_limit.swigValue()),
+            pack.getBoolean(bool_types.rate_limit_ip_overhead.swigValue())
         )
     }
 }
