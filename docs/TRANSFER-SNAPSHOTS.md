@@ -34,7 +34,13 @@ carries that topic alone.
 Review the name and hash before sharing. **Tracker addresses can include
 passkeys.** The app checks the public source again before opening the
 share sheet. There is no folder, payload or original metainfo in this
-schema 1 file. In Inspect backup, choose **Review magnet in Add** and
+schema 1 file. Transmission, Deluge and BiglyBT also offer a separate
+schema 2 review that includes the saved Chunks display name from this
+account. The confirmation shows the name before sharing. The ordinary Add
+action ignores it. Choose the display-name option to edit it in Add.
+Neither action renames payload files.
+
+In Inspect backup, choose **Review magnet in Add** and
 check the destination, place and start choice. Stopped registration does
 not recover metadata. Starting can contact trackers and peers.
 
