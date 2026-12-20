@@ -121,6 +121,7 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
             if (enabled && !busy) BrowserReceiptReview(plan) { authorized() && export === plan }
         }
         if (enabled && !busy) BrowserDefinitionQr(peerCode) { authorized() && export === plan }
+        if (enabled && !busy) BrowserReceiver(plan) { authorized() && export === plan && !busy }
     } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
     OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(plan.hash) }) {
         Text("Copy V1 hash for receiver setup")

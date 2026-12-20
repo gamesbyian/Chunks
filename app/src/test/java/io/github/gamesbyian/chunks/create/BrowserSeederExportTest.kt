@@ -35,6 +35,16 @@ class BrowserSeederExportTest {
         assertNull(compare(report + " ".repeat(2048)))
     }
 
+    @Test fun setupLinkUsesOnlyTheTrustedRootAndStrippedCode() {
+        val plan = requireNotNull(BrowserSeederExport.prepare(TorrentMetainfoBuilder.build(request), request))
+        val root = "https://peer.example/"
+        assertEquals(root + "#" + plan.peerCode(), plan.receiverLink(root))
+        for (bad in listOf("http://peer.example/", "https://user@peer.example/", "https://peer.example:443/",
+            "https://PEER.example/", root + "#other/", root + "?token/", root + "peer/", root + "/",
+            "https://127.0.0.1/", "https://xn--peer.example/", "https://peer.example", root + "\n/"))
+            assertNull(bad, plan.receiverLink(bad))
+    }
+
     @Test fun compactCreationMatchesBrowserQrAndNativeReader() {
         val name = "shared.bin"
         val bytes = ByteArray(1_048_577) { 37 }
