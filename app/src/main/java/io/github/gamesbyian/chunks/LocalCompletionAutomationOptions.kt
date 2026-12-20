@@ -422,7 +422,8 @@ private fun CompletionHandoffDialog(
 private fun DurableNoticeList(context: android.content.Context) {
     val revision by DurableDownloadNotices.revision.collectAsState()
     val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf(emptyList<DurableDownloadNotices.Entry>()) }
+    val reviewedRevision = revision
+    var entries by remember(reviewedRevision) { mutableStateOf(emptyList<DurableDownloadNotices.Entry>()) }
     var issue by remember { mutableStateOf(false) }
     LaunchedEffect(revision) {
         val loaded = withContext(Dispatchers.IO) { DurableDownloadNotices.read(context) }
@@ -438,6 +439,21 @@ private fun DurableNoticeList(context: android.content.Context) {
         val id = entry.id.toString().take(8)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription(entry.fileCount))
+        entry.trigger?.let { trigger ->
+            var expanded by remember(entry) { mutableStateOf(false) }
+            OutlinedButton({ expanded = !expanded }, Modifier.heightIn(min = 48.dp)) {
+                Text(if (expanded) "Hide observation" else "Review observation $id")
+            }
+            if (expanded) {
+                val summary = trigger.summary() + "\nNotice · ${entry.state.label}"
+                val clipboard = rememberInformationClipboard(entry, sensitive = true) {
+                    expanded && reviewedRevision == DurableDownloadNotices.revision.value &&
+                        LocalCompletionNotices.activityVisible(context)
+                }
+                SelectableInformation(clipboard) { Text(summary) }
+                TextButton({ clipboard.copy(summary) }) { Text("Copy observation") }
+            }
+        }
         entry.uploadedMiB?.let { Text("At least $it MiB uploaded over the completed job’s lifetime required") }
         entry.ratioPercent?.let { Text("Completed with upload ratio of at least $it% required") }
         entry.collection?.let { Text("Also requires exact Local Collection · $it") }

@@ -61,7 +61,11 @@ class DurableDownloadNoticesTest {
         sample(partial)
         sample(partial)
         assertEquals(1, notices)
-        assertEquals(DurableDownloadNotices.State.POSTED, store.read(context)!!.single { it.fileCount == 1 }.state)
+        val posted = store.read(context)!!.single { it.fileCount == 1 }
+        assertEquals(DurableDownloadNotices.State.POSTED, posted.state)
+        assertEquals(1, posted.trigger?.verified)
+        assertEquals(3, posted.trigger?.selected)
+        assertNull(store.read(context)!!.single { it.fileCount == null }.trigger)
         assertEquals(DurableDownloadNotices.State.WAITING, store.read(context)!!.single { it.fileCount == null }.state)
     }
 
@@ -169,7 +173,14 @@ class DurableDownloadNoticesTest {
         fun checkEvent(row: LocalTransferStatus) {
             store.observe(context, listOf(row), { true }, { LocalCompletionObservation(row, listOf(0), true) },
                 { error("Wrong event") }) { _, _ ->
-                assertEquals(DurableDownloadNotices.State.CLAIMED, store.read(context)!!.single().state)
+                val claimed = store.read(context)!!.single()
+                assertEquals(DurableDownloadNotices.State.CLAIMED, claimed.state)
+                val trigger = requireNotNull(claimed.trigger)
+                assertEquals(DurableDownloadNotices.Event.COMPLETE, trigger.event)
+                assertEquals(1, trigger.selected)
+                assertFalse(trigger.summary().contains("after-restart"))
+                assertFalse(java.io.File(context.noBackupFilesDir, "download-notices.bin")
+                    .readBytes().decodeToString().contains("after-restart"))
                 throw IllegalStateException("Lost post response")
             }
         }
