@@ -31,7 +31,7 @@ class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun sameNameSnapshotSelectionsStayExactAcrossPagesAndSearch() {
-        val rows = ('a'..'i').map { letter ->
+        val rows = ('1'..'9').map { letter ->
             SnapshotManifestV1.Item(letter.toString().repeat(40), "Pack", SnapshotManifestV1.Recovery.INVENTORY)
         }
         val selected = mutableStateOf(emptyMap<String, String>())
@@ -46,7 +46,7 @@ class PortableNativeSettingsUiTest {
         rule.onNodeWithText("Next").performScrollTo().performClick()
         rule.onNodeWithText("Pack · $last").performScrollTo().performClick()
         assertEquals(setOf(first, last), selected.value.keys)
-        rule.onNodeWithText("Find a transfer by name or v1 hash").performScrollTo().performTextReplacement("AAAA")
+        rule.onNodeWithText("Find a transfer by name or v1 hash").performScrollTo().performTextReplacement("1111")
         rule.onNodeWithText("Pack · $last").assertDoesNotExist()
         rule.onNodeWithText("Pack · $first").performScrollTo().performClick()
         assertEquals(setOf(last), selected.value.keys)
