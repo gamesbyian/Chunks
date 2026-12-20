@@ -130,7 +130,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
     val field = selected
     if (field == null) {
         if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {
-            QueueBlockers(remember(before) { before.queue.rows.map { it.blockers() } })
+            QueueBlockers(remember(before) { before.queue.rows.map { it.blockers() } }, before.queue::positionLabel)
             Text("All edits require a stopped, identified queue. Slot changes also require positive limits with downloads within the total.")
         }
         before.reported.filter { !before.available(it).isEmpty() }.forEach {
