@@ -78,10 +78,34 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
             Check.Unconfirmed -> "Could not confirm the public file. Check the URL and access before retrying."
             Check.Different -> "The public file differs. Could not compare all entries. Upload the unchanged export."
             is Check.Changes -> "The public file differs. Comparing complete Chunks entries, " +
-                "${check.missing} selected torrents are missing, ${check.additional} are extra and " +
-                "${check.revised} have a different title, description or date. Entry order can also differ."
+                "${check.missing.size} selected torrents are missing, ${check.additional.size} are extra and " +
+                "${check.revised.size} have a different title, description or date. Entry order can also differ."
         }
         Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (check is Check.Changes) {
+            val rows = remember(check) {
+                buildList {
+                    check.missing.forEach { add(it to "Missing from public feed") }
+                    check.additional.forEach { add(it to "Only on public feed") }
+                    check.revised.forEach { (id, fields) ->
+                        add(id to ("Same torrent · different " + fields.joinToString()))
+                    }
+                }
+            }
+            if (rows.isNotEmpty()) {
+                var index by remember(outcome) { mutableIntStateOf(0) }
+                val (id, status) = rows[index]
+                val copy = rememberInformationClipboard(id, sensitive = true) {
+                    authorized() && matched === outcome && address == input && rows[index].first == id &&
+                        lifecycle.currentState == Lifecycle.State.RESUMED
+                }
+                Text("Difference ${index + 1} of ${rows.size} · $status")
+                Text(id)
+                OutlinedButton({ copy.copy(id) }, button, enabled = enabled && !checking) { Text("Copy share ID") }
+                if (index > 0) OutlinedButton({ index-- }, button) { Text("Previous difference") }
+                if (index < rows.lastIndex) OutlinedButton({ index++ }, button) { Text("Next difference") }
+            }
+        }
         if (check == Check.Exact && digest != null) {
             val stillChecked: () -> Boolean = {
                 authorized() && matched === outcome && address == input
