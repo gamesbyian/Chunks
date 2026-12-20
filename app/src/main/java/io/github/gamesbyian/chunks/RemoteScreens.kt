@@ -286,7 +286,11 @@ internal fun ConnectionScreen(
     var settingsOpenFor by remember { mutableStateOf<NativeClientSettingsTarget?>(null) }
     LaunchedEffect(readOnlyConnectedProfileId, managedProtocolIds, managedProfileId, activeCardId,
         connectedSessionName, savedProfiles) {
-        val managed = managedProfileId ?: return@LaunchedEffect
+        val managed = managedProfileId
+        if (managed == null) {
+            settingsOpenFor = null
+            return@LaunchedEffect
+        }
         val target = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId
         val currentConnection = managed == activeCardId && connectedSessionName != null
         val savedConnection = savedProfiles.count { it.id == managed } == 1
@@ -316,11 +320,12 @@ internal fun ConnectionScreen(
             showNewConnectionForm = false
             pendingForget = null
             managedProfileId = target
-            // A saved profile opens its own Manage panel. Its settings section opens only when
-            // that exact profile is the current verified connection; nothing connects here.
+            // A disconnected typed account opens only its gated manual reconnect prompt.
+            // A Saved request never stands in for a verified Protocol connection.
             settingsOpenFor = when (request) {
                 is NativeClientSettingsTarget.Saved -> when {
                     readOnlyConnectedProfileId == target -> NativeClientSettingsTarget.Protocol(target)
+                    target in managedProtocolIds -> request
                     readOnlyConnectedProfileId == null && activeCardId == target && connectedSessionName != null &&
                         connectedSessionVerified && remoteForDefaultFolder?.readAuthenticationEvidence() ==
                         RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED ->
@@ -678,7 +683,9 @@ internal fun ConnectionScreen(
                     }
                     if (!inventoryOnly && pendingForget != profile.id && !loading)
                         ProtocolBandwidthSettingsEntry(profile,
-                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id,
+                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id ||
+                                (readOnlyConnectedProfileId != profile.id &&
+                                    (settingsOpenFor as? NativeClientSettingsTarget.Saved)?.profileId == profile.id),
                             reconnect = readOnlyConnectedProfileId != profile.id)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
