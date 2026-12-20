@@ -134,16 +134,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val available = choices
             if (review == null && available != null) {
-                Text("Choose one completed file. Only eligible direct files up to 8 MiB are shown. No file has been uploaded.")
-                available.first.forEach { member ->
-                    OutlinedButton(onClick = {
-                        if (startCurrent() && choices === available && engine() === member.engine && review == null) {
-                            review = member to available.second
-                            choices = null
-                        }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("${member.memberPath} · ${member.size} bytes")
-                    }
+                DeliveryFolderPanel(available.first, available.second, {
+                    startCurrent() && choices === available && engine() === available.first.first().engine && review == null
+                }) { member ->
+                    review = member to available.second
+                    choices = null
                 }
             } else if (review == null) {
                 Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file up to 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
