@@ -192,15 +192,22 @@ transfer in Details and choose **Find sources for this download** while it
 runs, or **Compare stopped swarms** → **Find stopped sources** when stopped.
 Search checks metadata and piece records for up to 32 stopped jobs and
 shows up to 32 matching files. A single source can offer several choices.
-The search covers public torrents up to 8 MiB with a single-file destination.
-A source can have up to 32 files. A v1 source file must have independent
-piece boundaries. Virtual padding cannot stand in for file data.
+Metadata search supports public jobs up to 1 GiB, 8,192 pieces and 32
+wanted files. Multi-file destinations support search only. A v1 member
+needs independent piece boundaries. Virtual padding cannot stand in for
+file data. A possible byte count is an estimate.
 
-A possible byte count is an estimate. Stop the destination and review the
-exact source file, both jobs and both folders before checking compatible
-pieces. File comparison reads the selected payloads. Creating an independent
-copy and switching the destination requires a separate decision. Active
-piece injection and automatic copying remain disabled.
+To select a running source, enter its full hash or magnet. For two running
+single-file downloads up to 8 MiB each with complementary verified pieces,
+choose **Stop source for byte check**. Refresh and search again. A complete
+single-file seed up to 8 MiB can stay active during comparison.
+
+Check the selected source bytes before choosing **Stop destination for
+comparison**. Review both jobs and folders again after stopping. Comparison
+and recovery require a single-file destination and a source file no larger
+than 8 MiB each. Creating an independent copy and switching the destination
+requires a separate decision. Resume stopped jobs manually. Active piece
+injection and automatic copying remain disabled.
 
 ### Checking a saved Local record
 
