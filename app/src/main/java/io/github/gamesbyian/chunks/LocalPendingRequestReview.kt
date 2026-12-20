@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.LocalPendingDefinition
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -97,6 +98,8 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
     val locked by LocalMutationFence.revision.blockingState
     var choosing by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
+    var donors by remember { mutableStateOf(emptyList<LocalStoppedSwarmReview.Sample>()) }
     var choosingCopies by remember { mutableStateOf(false) }
     var copies by remember { mutableStateOf(emptyList<android.net.Uri>()) }
     var proposal by remember { mutableStateOf<LocalPendingDefinition?>(null) }
@@ -112,6 +115,8 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (!choosing) return@rememberLauncherForActivityResult
         choosing = false
+        val selected = donors
+        donors = emptyList()
         if (uri == null || !allowed()) return@rememberLauncherForActivityResult
         val sources = copies
         reading = true
@@ -121,7 +126,9 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
                     try {
                         val bytes = SharedTorrentDocument.readCandidate(resolver, uri)
                         if (!allowed() || uri in sources) return@withContext null
-                        val payload = if (sources.isEmpty()) null else resolver.readLayerCopies(sources) ?: return@withContext null
+                        val payload = if (sources.isEmpty()) null else resolver.readLayerCopies(sources, selected) ?: return@withContext null
+                        if (selected.isNotEmpty()) return@withContext LocalStoppedSwarmReview.pendingLayers(
+                            engine, hash, token, place, bytes, selected, payload.orEmpty()) { isActive && allowed() }
                         if (allowed()) LocalPendingDefinition.review(engine, hash, token, place, bytes, payload) else null
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { null }
@@ -134,20 +141,22 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
             } finally { reading = false }
         }
     }
-    val enabled = !choosing && !choosingCopies && !reading && !locked && LocalDetailsRuns.running[hash] != true
+    val enabled = !finding && !choosing && !choosingCopies && !reading && !locked && LocalDetailsRuns.running[hash] != true
     val touch = Modifier.heightIn(min = 48.dp)
-    OutlinedButton(onClick = {
-        if (allowed()) {
-            proposal = null
-            problem = ""
-            choosing = true
-            try { picker.launch(arrayOf("*/*")) }
-            catch (_: android.content.ActivityNotFoundException) {
-                choosing = false
-                problem = "No document picker is available."
-            }
+    fun choose(selected: List<LocalStoppedSwarmReview.Sample>) {
+        if (!enabled || !allowed()) return
+        donors = selected.toList()
+        proposal = null
+        problem = ""
+        choosing = true
+        try { picker.launch(arrayOf("*/*")) }
+        catch (_: android.content.ActivityNotFoundException) {
+            choosing = false
+            donors = emptyList()
+            problem = "No document picker is available."
         }
-    }, enabled = enabled, modifier = touch) {
+    }
+    OutlinedButton(onClick = { choose(emptyList()) }, enabled = enabled, modifier = touch) {
         Text(if (reading) "Checking definition…" else "Check a matching .torrent offline")
     }
     if (proposal == null) {
@@ -164,6 +173,13 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
             }
         }, enabled = enabled && copies.size < 32, modifier = touch) {
             Text(if (copies.isEmpty()) "Choose files for missing layers" else "Add matching files")
+        }
+        LocalLayerSourcePicker(engine, null, enabled, { finding = it }) { chosen, total, _ ->
+            val extra = if (copies.isEmpty()) "" else " and ${copies.size} selected documents"
+            OutlinedButton(enabled = enabled && chosen.size + copies.size <= 32,
+                modifier = touch, onClick = { choose(chosen) }) {
+                Text("Choose a hybrid .torrent and check $total bytes$extra offline")
+            }
         }
         if (copies.isNotEmpty()) OutlinedButton(onClick = { copies = emptyList(); problem = "" },
             enabled = enabled, modifier = touch) { Text("Clear ${copies.size} selected files") }

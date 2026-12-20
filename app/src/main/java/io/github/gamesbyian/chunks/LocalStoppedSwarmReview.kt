@@ -485,6 +485,24 @@ internal object LocalStoppedSwarmReview {
             request.matchDocument(document, copies)
         }
 
+    /** The saved request remains the only source of registration authority. Donors
+     * provide detached layer bytes after the document and stopped request agree. */
+    fun pendingLayers(engine: LocalTorrentEngine, key: String, token: String, place: String,
+                      document: ByteArray, selected: List<Sample>, documents: List<ByteArray>,
+                      current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalPendingDefinition? {
+        if (!current() || selected.any { it.job.key.identity.legacyLocator() == key }) return null
+        val witness = engine.stoppedRequestDigest(key, token, place) ?: return null
+        val request = engine.pendingRequest(key, token, place) ?: return null
+        val identity = try { io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.layerInput(document).identity }
+            catch (_: IllegalArgumentException) { return null }
+            catch (_: ClassCastException) { return null }
+        if (identity.v1 != key || request.proposedV2 != null && identity.v2 != request.proposedV2) return null
+        return withLayerCopies(engine, null, selected, documents, current) { copies, cancelled ->
+            if (cancelled()) null else io.github.gamesbyian.chunks.engine.LocalPendingDefinition.review(
+                engine, key, token, place, document, copies)?.takeIf { it.matches(witness) }
+        }
+    }
+
     /** A v1-only source cannot select between two different BEP 52 roots of equal size. */
     fun partialGroups(partial: List<Sample>): List<List<Sample>>? {
         val groups = partial.groupBy { it.plan.size }.values.flatMap { sameLength ->

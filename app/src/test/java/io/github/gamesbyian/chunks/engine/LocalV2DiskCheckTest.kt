@@ -577,6 +577,25 @@ class LocalV2DiskCheckTest {
         assertEquals(id, reader.inspectV2(result).identity)
         assertEquals(2, receiver.list().size)
         all.forEachIndexed { i, sample -> assertArrayEquals(saved[i], sample.backing.readBytes()) }
+        val place = temp.newFolder("pending-target")
+        val key = requireNotNull(id.v1)
+        val magnet = io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.topics(id) + "&so=0"
+        assertTrue(receiver.addMagnet(magnet, place) is LocalAddResult.FetchingMetadata)
+        assertEquals(LocalCommandOutcome.VERIFIED, receiver.pause(key).outcome)
+        val token = requireNotNull(receiver.status(key)).nativeReviewToken
+        fun pending(selected: List<LocalStoppedSwarmReview.Sample>, current: Boolean = true) =
+            LocalStoppedSwarmReview.pendingLayers(receiver, key, token, place.path, incomplete, selected, emptyList()) { current }
+        assertNull(pending(all, false))
+        assertNull(pending(all.dropLast(1)))
+        val savedRequest = requireNotNull(pending(all))
+        assertEquals(id, savedRequest.identity)
+        assertTrue(!requireNotNull(receiver.status(key)).metadataKnown)
+        assertTrue(place.list().orEmpty().isEmpty())
+        assertEquals(LocalCommandOutcome.VERIFIED, receiver.supplyPendingDocument(savedRequest) { true })
+        assertNull(pending(all))
+        assertEquals(listOf(0), requireNotNull(receiver.files(key)).filter { it.wanted }.map { it.index })
+        assertTrue(requireNotNull(receiver.exactStatus(id)).stopped)
+        all.forEachIndexed { i, sample -> assertArrayEquals(saved[i], sample.backing.readBytes()) }
         right.first().backing.writeBytes(ByteArray(65536))
         assertNull(repair(all))
     }
