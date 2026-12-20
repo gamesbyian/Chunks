@@ -204,8 +204,15 @@ class InstalledSftpDeliveryTest {
             assertNull(WebDavRetrieval.copy(context, member, destination, confirmed, { saved = it }) { saved == 0L })
             assertTrue(saved in 1 until member.size)
             assertEquals(6, verbs.size)
+            val davCache = RetrievalCheckpoint.dav(context, member, destination, confirmed)
+            assertNull(davCache.review { false })
+            val checkedCache = requireNotNull(davCache.review { true })
+            assertTrue(checkedCache.size > saved)
+            assertFalse(davCache.discard(checkedCache) { false })
+            assertFalse(RetrievalCheckpoint.dav(context, member, destination, pending.last()).discard(checkedCache) { true })
             val downloaded = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
             try {
+                assertFalse(davCache.discard(checkedCache) { true })
                 assertFalse(downloaded.recovered)
                 assertEquals(saved, downloaded.priorBytes)
                 assertArrayEquals(originals.getValue(member.name),
@@ -614,6 +621,22 @@ class InstalledSftpDeliveryTest {
             assertTrue(saved in 1L until bytes.size.toLong())
             val refreshed = LocalSftpDelivery.review(context, source(), destination)
             assertNull(SftpRetrieval.copy(context, refreshed, verified.copy(digest = "f".repeat(64)), password) { true })
+            val cache = requireNotNull(RetrievalCheckpoint.sftp(context, refreshed, verified))
+            val offered = requireNotNull(cache.review { true })
+            assertEquals(saved, offered.size)
+            assertFalse(cache.discard(offered) { false })
+            val stage = java.io.File(context.cacheDir,
+                "sftp-${RetrievalCheckpoint.sftpId(verified, requireNotNull(LocalSftpDelivery.owner(verified)))}.part")
+            java.io.RandomAccessFile(stage, "rw").use { val changed = it.read() xor 255; it.seek(0); it.write(changed) }
+            assertFalse(cache.discard(offered) { true })
+            assertTrue(cache.discard(requireNotNull(cache.review { true })) { true })
+            assertFalse(stage.exists())
+            assertNull(cache.review { true })
+            saved = 0L
+            assertThrows(IOException::class.java) {
+                SftpRetrieval.copy(context, refreshed, verified, password, { saved = it }) { saved == 0L }
+            }
+            assertTrue(saved in 1L until bytes.size.toLong())
             val copy = requireNotNull(SftpRetrieval.copy(context, refreshed, verified, password) { true })
             try {
                 assertEquals(saved, copy.resumedAt)

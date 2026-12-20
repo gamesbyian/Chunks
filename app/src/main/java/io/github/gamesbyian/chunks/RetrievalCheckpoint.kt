@@ -1,0 +1,108 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.system.Os
+import android.system.OsConstants
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.sha256
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Only the private Downloads read cache. Never resolves a path from a remote filename or caller input. */
+internal class RetrievalCheckpoint private constructor(
+    private val owner: Any, private val file: File, private val valid: () -> Boolean
+) {
+    class Review internal constructor(internal val checkpoint: RetrievalCheckpoint, val size: Long,
+                                      internal val device: Long, internal val inode: Long,
+                                      internal val modified: Long, internal val digest: String)
+
+    private fun read(current: () -> Boolean): Review? {
+        if (!current() || !valid() || !current() || !file.exists()) return null
+        val st = Os.lstat(file.path)
+        if (!OsConstants.S_ISREG(st.st_mode) || st.st_nlink != 1L ||
+            st.st_uid != android.os.Process.myUid() || st.st_size !in 0L..(8388608L + 65537)) return null
+        val bytes = file.readBytes()
+        if (bytes.size.toLong() != st.st_size || !current()) return null
+        return Review(this, st.st_size, st.st_dev, st.st_ino, st.st_mtime, sha256(bytes))
+    }
+
+    fun review(current: () -> Boolean) = synchronized(owner) { read(current) }
+    fun discard(expected: Review, current: () -> Boolean): Boolean = synchronized(owner) {
+        if (expected.checkpoint !== this) return@synchronized false
+        val fresh = read(current) ?: return@synchronized false
+        if (expected.size != fresh.size || expected.inode != fresh.inode || expected.device != fresh.device ||
+            expected.modified != fresh.modified || expected.digest != fresh.digest || !current()) return@synchronized false
+        file.delete() && !file.exists()
+    }
+
+    companion object {
+        fun davId(record: LocalWebDavReceiptJournal.Pending) =
+            sha256("retrieve-v1:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray()).take(32)
+        fun sftpId(record: LocalWebDavReceiptJournal.Pending, uid: Int) =
+            sha256("sftp-get-v1:${record.place}:${record.source}:${record.id}:$uid:${record.digest}".encodeToByteArray()).take(32)
+
+        fun dav(context: Context, source: LocalWebDavDelivery.Source, destination: WebDavDelivery.ReviewedPlace,
+                record: LocalWebDavReceiptJournal.Pending) =
+            RetrievalCheckpoint(WebDavRetrieval, File(context.cacheDir, "dav-${davId(record)}.part")) {
+                LocalWebDavDelivery.matches(source) &&
+                    record in LocalWebDavReceiptJournal(context).verified(source.scope, destination.place.scope)
+            }
+
+        fun sftp(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending): RetrievalCheckpoint? {
+            val uid = LocalSftpDelivery.owner(record) ?: return null
+            return RetrievalCheckpoint(SftpRetrieval, File(context.cacheDir, "sftp-${sftpId(record, uid)}.part")) {
+                LocalWebDavDelivery.matches(review.source) && record in LocalSftpDelivery.history(context, review)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReviewReadCache(record: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean,
+                             checkpoint: () -> RetrievalCheckpoint?) {
+    val scope = rememberCoroutineScope()
+    var review by remember(record) { mutableStateOf<RetrievalCheckpoint.Review?>(null) }
+    var busy by remember(record) { mutableStateOf(false) }
+    var message by remember(record) { mutableStateOf("") }
+    val expected = review
+    fun run(remove: Boolean) {
+        if (busy || !enabled || !current() || review !== expected) return
+        busy = true
+        scope.launch {
+            try {
+                var removed = false
+                val found = withContext(Dispatchers.IO) {
+                    val job = kotlinx.coroutines.currentCoroutineContext()
+                    fun active() = job.isActive && current() && review === expected
+                    if (remove && expected != null) {
+                        removed = expected.checkpoint.discard(expected, ::active)
+                        null
+                    } else checkpoint()?.review(::active)
+                }
+                if (current()) {
+                    review = found
+                    message = when {
+                        removed -> "Private checkpoint discarded."
+                        remove -> "Could not confirm removal. Check the cache again."
+                        found == null -> "No private Downloads checkpoint confirmed."
+                        else -> ""
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { review = null; message = "Could not confirm this checkpoint." }
+            finally { busy = false }
+        }
+    }
+    OutlinedButton({ run(false) }, enabled = enabled && !busy) { Text("Check Downloads cache for ${record.name}") }
+    if (expected != null) {
+        Text("${expected.size} bytes in private cache, including any resume metadata. Discarding loses this checkpoint. " +
+            "Local, published and remote files and receipts stay unchanged. A new read may need the entire file.")
+        OutlinedButton({ run(true) }, enabled = enabled && !busy) { Text("Discard only this private checkpoint") }
+    }
+    if (message.isNotEmpty()) Text(message)
+}

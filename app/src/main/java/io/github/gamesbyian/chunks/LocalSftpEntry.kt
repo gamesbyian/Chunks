@@ -333,6 +333,10 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     sibling?.let { grant ->
                         SftpDialog(transfer, engine, revision, grant) { sibling = null }
                     }
+                    ReviewReadCache(record, !busy && !finished, {
+                        !busy && !finished && current() && selected === review && checking === record &&
+                            engine() === review.source.engine
+                    }) { RetrievalCheckpoint.sftp(context, review, record) }
                     DeliveryMediaReview(review.source, record, "$user · $address\n$pin", WebTraffic.SFTP, ready,
                         current = { !busy && !finished && current() && selected === review && checking === record &&
                             engine() === review.source.engine },

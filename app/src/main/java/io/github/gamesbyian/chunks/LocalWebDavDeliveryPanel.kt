@@ -319,6 +319,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Retrieve ${record.name} to Downloads…")
                         }
+                        ReviewReadCache(record, enabled && !busy, {
+                            !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
+                        }) { RetrievalCheckpoint.dav(context, source, destination, record) }
                         DeliveryMediaReview(source, record, "${destination.place.collection} · ${destination.place.principal}",
                             WebTraffic.DELIVERY, enabled && !busy, current = {
                                 !busy && startCurrent() && review?.first === source && review?.second === destination &&
@@ -339,9 +343,9 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         OutlinedButton(onClick = { run(source, false, listOf(record)) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }
                     }
-                    if (page > 0) OutlinedButton(onClick = { page-- }, enabled = !busy,
+                    if (page > 0) OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous copies") }
-                    if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }, enabled = !busy,
+                    if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page = (page + 1).coerceAtMost(records.lastIndex / 5) }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("More copies") }
                 }
             }
