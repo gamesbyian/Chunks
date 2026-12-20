@@ -44,7 +44,7 @@ internal data class LocalVolumeFolders(val id: UUID, val roots: List<File>) {
     }
 }
 
-private data class VolumeReading(val folders: LocalVolumeFolders, val cap: Long?, val report: String)
+private data class VolumeReading(val folders: LocalVolumeFolders, val cap: Long?, val percent: Int?, val report: String)
 
 private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
     val folders = LocalVolumeFolders.read(context, selected) ?: return null
@@ -53,6 +53,7 @@ private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
     if (folders != LocalVolumeFolders.read(context, selected)) return null
     val store = LocalCapPreferenceStore(context)
     val cap = store.volume(folders.id)
+    val percent = store.volumePercent(folders.id)
     val used = measured.allocatedBytes.takeIf { measured.complete }
     val assessment = StorageBudgetAdvisor.assess(StorageBudget(folders.id.toString(), cap, used, free))
     val notice = used?.let { store.observeVolume(folders.id, cap, it, free) }
@@ -68,6 +69,7 @@ private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
             assessment.remainingWithinCapBytes?.let { add("Remaining within limit · $it bytes") }
             assessment.estimatedHeadroomBytes?.let { add("Estimated headroom · $it bytes") }
         }
+        LocalCapInput.warningStatus(cap, used, percent)?.let { add(it) }
         when (assessment.warning) {
             StorageWarning.SEVENTY -> add("At least 70% of the volume limit used")
             StorageWarning.EIGHTY_FIVE -> add("At least 85% of the volume limit used")
@@ -77,7 +79,7 @@ private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
         }
         if (notice != null) add("New warning level reached")
     }.joinToString("\n")
-    return VolumeReading(folders, cap, report)
+    return VolumeReading(folders, cap, percent, report)
 }
 
 @Composable
@@ -112,6 +114,9 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
     var draft by remember(reading) { mutableStateOf(reading.cap?.let(LocalCapInput::formatGiB).orEmpty()) }
     OutlinedTextField(draft, { draft = it }, enabled = !saving, singleLine = true,
         label = { Text("Combined volume warning limit (GiB)") })
+    var warning by remember(reading) { mutableStateOf(reading.percent?.toString().orEmpty()) }
+    CustomStorageWarning("Volume", warning, !saving) { warning = it }
+    val percent = LocalCapInput.warningPercent(warning)
     fun save(bytes: Long?) {
         if (saving || result !== reading) return
         saving = true
@@ -122,7 +127,8 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
                         val store = LocalCapPreferenceStore(context)
                         val id = reading.folders.id
                         LocalVolumeFolders.read(context, selected) == reading.folders &&
-                            store.volume(id) == reading.cap && store.setVolume(id, bytes)
+                            store.volume(id) == reading.cap && store.volumePercent(id) == reading.percent &&
+                            store.setVolume(id, bytes, percent.takeIf { bytes != null })
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { false }
                 }
                 message = if (!ok) "Could not confirm the change. Review the volume again."
@@ -132,8 +138,19 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
         }
     }
     val candidate = LocalCapInput.parseGiB(draft)
-    OutlinedButton({ candidate?.let { save(it) } }, touch, enabled = !saving && candidate != null) {
+    OutlinedButton({ candidate?.let { save(it) } }, touch, enabled = !saving && candidate != null && (warning.isBlank() || percent != null)) {
         Text("Save combined volume limit")
     }
     if (reading.cap != null) OutlinedButton({ save(null) }, touch, enabled = !saving) { Text("Clear volume limit") }
+}
+
+@Composable
+internal fun CustomStorageWarning(scope: String, value: String, enabled: Boolean, change: (String) -> Unit) {
+    val invalid = value.isNotBlank() && LocalCapInput.warningPercent(value) == null
+    OutlinedTextField(value, change, enabled = enabled, singleLine = true, isError = invalid,
+        label = { Text("$scope warning (%)") },
+        supportingText = {
+            Text(if (invalid) "Enter a whole number from 1 to 99 or clear this field."
+                else "Optional extra warning on review. Clear and save to keep only the standard warnings.")
+        })
 }

@@ -10,6 +10,18 @@ object LocalCapInput {
     private val decimal = Regex("(?:[1-9][0-9]{0,10}|0)(?:\\.[0-9]{1,3})?")
     private val gib = BigDecimal(1024L * 1024 * 1024)
 
+    fun warningPercent(text: String): Int? =
+        text.trim().takeIf { it.matches(Regex("[1-9][0-9]?")) }?.toInt()
+
+    fun warningStatus(cap: Long?, used: Long?, percent: Int?): String? {
+        if (cap == null || cap <= 0 || percent == null || percent !in 1..99) return null
+        if (used == null || used < 0) return "Custom warning at $percent% · usage unknown"
+        // Round upward to the first whole byte at or above the threshold.
+        val threshold = cap / 100 * percent + (cap % 100 * percent + 99) / 100
+        return if (used >= threshold) "Custom warning reached · at least $percent% used ($threshold bytes or more)"
+            else "Below custom warning · $percent% ($threshold bytes)"
+    }
+
     fun parseGiB(text: String): Long? {
         val trimmed = text.trim()
         if (!decimal.matches(trimmed)) return null

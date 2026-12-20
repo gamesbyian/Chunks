@@ -32,6 +32,12 @@ internal class LocalCapPreferenceStore(context: Context) {
 
     fun volume(id: java.util.UUID) = readCap("volume_$id")
 
+    fun percent(root: File?) = root?.let(::key)?.let(::readPercent)
+    fun volumePercent(id: java.util.UUID) = readPercent("volume_$id")
+    private fun readPercent(id: String) = try {
+        preferences.getInt("percent_$id", 0).takeIf { it in 1..99 }
+    } catch (_: ClassCastException) { null }
+
     private fun readCap(id: String): Long? {
         val raw = try { preferences.getLong("cap_" + id, 0L) }
             catch (_: ClassCastException) { 0L }
@@ -39,15 +45,18 @@ internal class LocalCapPreferenceStore(context: Context) {
     }
 
     /** Commit failure must be shown as a failed setting save. */
-    fun set(root: File?, bytes: Long?): Boolean {
-        return saveCap(root?.let(::key) ?: return false, bytes)
+    fun set(root: File?, bytes: Long?, percent: Int? = null): Boolean {
+        return saveCap(root?.let(::key) ?: return false, bytes, percent)
     }
 
-    fun setVolume(id: java.util.UUID, bytes: Long?) = saveCap("volume_$id", bytes)
+    fun setVolume(id: java.util.UUID, bytes: Long?, percent: Int? = null) = saveCap("volume_$id", bytes, percent)
 
-    private fun saveCap(id: String, bytes: Long?): Boolean {
+    private fun saveCap(id: String, bytes: Long?, percent: Int?): Boolean {
         if (bytes != null && bytes <= 0L) return false
+        if (percent != null && percent !in 1..99) return false
         val edit = preferences.edit()
+        if (bytes == null || percent == null) edit.remove("percent_$id")
+        else edit.putInt("percent_$id", percent)
         if (bytes == null) edit.remove("cap_" + id)
         else edit.putLong("cap_" + id, bytes)
         // Threshold history belongs to this cap and resets on explicit edit.

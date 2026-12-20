@@ -155,15 +155,17 @@ private fun LocalStorageReadings(
     val context = LocalContext.current
     var capacity by remember { mutableStateOf<Pair<DeviceSpaceSnapshot, LocalVolumeSpace?>?>(null) }
     var store by remember { mutableStateOf<LocalCapPreferenceStore?>(null) }
+    var savedPercent by remember { mutableStateOf<Int?>(null) }
     var savedCap by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(context, readSpace, readVolume, revision) {
         if (store == null) {
             val initial = withContext(Dispatchers.IO) {
                 val caps = LocalCapPreferenceStore(context)
-                caps to caps.get(downloadRoot)
+                Triple(caps, caps.get(downloadRoot), caps.percent(downloadRoot))
             }
             store = initial.first
             savedCap = initial.second
+            savedPercent = initial.third
         }
         capacity = withContext(Dispatchers.IO) {
             val internal = readSpace?.invoke(context) ?: DeviceSpaceProbe.read(context)
@@ -176,6 +178,7 @@ private fun LocalStorageReadings(
     var capDraft by remember(context, downloadRoot) {
         mutableStateOf(savedCap?.let(LocalCapInput::formatGiB) ?: "")
     }
+    var warningDraft by remember(context, downloadRoot) { mutableStateOf(savedPercent?.toString().orEmpty()) }
     var capMessage by remember(context, downloadRoot) { mutableStateOf<String?>(null) }
     var advancedStorageOpen by rememberSaveable { mutableStateOf(false) }
     var storageReviewOpen by remember { mutableStateOf(false) }
@@ -304,17 +307,20 @@ private fun LocalStorageReadings(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("local-advisory-cap-input")
             )
+            CustomStorageWarning("Folder", warningDraft, true) { warningDraft = it; capMessage = null }
+            val percent = LocalCapInput.warningPercent(warningDraft)
             val capCandidate = LocalCapInput.parseGiB(capDraft)
             OutlinedButton(
                 onClick = {
                     val chosen = capCandidate
-                    if (chosen != null && capStore.set(downloadRoot, chosen)) {
+                    if (chosen != null && capStore.set(downloadRoot, chosen, percent)) {
                         storageReviewOpen = false
                         savedCap = chosen
+                        savedPercent = percent
                         capMessage = "Advisory limit saved on this device. Downloading and sharing continue unchanged."
                     } else capMessage = "Could not save that limit. Nothing changed."
                 },
-                enabled = capCandidate != null && downloadRoot != null,
+                enabled = capCandidate != null && downloadRoot != null && (warningDraft.isBlank() || percent != null),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("Save advisory limit") }
             if (savedCap != null) {
@@ -323,6 +329,8 @@ private fun LocalStorageReadings(
                         if (capStore.set(downloadRoot, null)) {
                             storageReviewOpen = false
                             savedCap = null
+                            savedPercent = null
+                            warningDraft = ""
                             capDraft = ""
                             newNotice = null
                             capMessage = "Advisory limit cleared. Existing files are untouched."
@@ -338,6 +346,8 @@ private fun LocalStorageReadings(
             val currentCap = savedCap
             if (currentCap != null) {
                 Text("Current advisory limit: " + Units.bytes(currentCap))
+                val logical = folderUsage?.takeIf { it.complete }?.logicalBytes
+                LocalCapInput.warningStatus(currentCap, logical, savedPercent)?.let { Text(it) }
                 val warning = assessment.warning
                 when (warning) {
                     StorageWarning.NONE ->
