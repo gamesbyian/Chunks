@@ -18,7 +18,8 @@ internal class LanSeedTracker private constructor(
     private val invitation: Invitation,
     private val listener: ServerSocket,
     private val allowed: () -> Boolean,
-    private val elapsedMillis: () -> Long
+    private val elapsedMillis: () -> Long,
+    val singleReply: Boolean
 ) : Closeable {
     class Invitation internal constructor(
         val address: Inet4Address,
@@ -86,6 +87,9 @@ internal class LanSeedTracker private constructor(
     @Volatile var peerAnnounced = false
         private set
 
+    @Volatile var spent = false
+        private set
+
     fun isRunning(): Boolean = !closed.get()
 
     fun remainingMillis(): Long = if (isRunning()) (expiresAt - elapsedMillis()).coerceAtLeast(0L) else 0L
@@ -129,10 +133,16 @@ internal class LanSeedTracker private constructor(
         out.write(("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n" +
             "Connection: close\r\nContent-Length: ${body?.size ?: 0}\r\n\r\n").toByteArray(Charsets.US_ASCII))
         if (reply != null && authorized()) {
-            out.write(reply.body)
-            if (reply.offersSeed) peerAnnounced = true
-        }
-        out.flush()
+            // The accept loop is serial. Even a partial write may disclose the endpoint.
+            if (reply.offersSeed && singleReply) spent = true
+            try {
+                out.write(reply.body)
+                out.flush()
+                if (reply.offersSeed) peerAnnounced = true
+            } finally {
+                if (spent) close()
+            }
+        } else out.flush()
     }
 
     private fun readRequest(socket: Socket): String? {
@@ -184,14 +194,15 @@ internal class LanSeedTracker private constructor(
             return Invitation(address, prefixLength, trackerPort, seedPort, hash, token)
         }
 
-        fun start(invitation: Invitation, allowed: () -> Boolean, elapsedMillis: () -> Long): LanSeedTracker? {
+        fun start(invitation: Invitation, allowed: () -> Boolean, elapsedMillis: () -> Long,
+                  singleReply: Boolean = false): LanSeedTracker? {
             if (!runCatching(allowed).getOrDefault(false)) return null
             val listener = try { ServerSocket() } catch (_: IOException) { return null }
             return try {
                 listener.soTimeout = 500
                 listener.bind(InetSocketAddress(invitation.address, invitation.trackerPort), 8)
                 check(allowed())
-                LanSeedTracker(invitation, listener, allowed, elapsedMillis).also { tracker ->
+                LanSeedTracker(invitation, listener, allowed, elapsedMillis, singleReply).also { tracker ->
                     Thread(tracker::serve, "Chunks LAN tracker").apply { isDaemon = true }.start()
                 }
             } catch (_: Exception) {

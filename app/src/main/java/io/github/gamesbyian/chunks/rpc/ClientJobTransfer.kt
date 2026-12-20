@@ -53,6 +53,7 @@ internal class ClientJobTransfer(
         targetDirectory: String?,
         startOnTarget: Boolean,
         late: LateRoute? = null,
+        recordMatch: suspend (LateRoute.Evidence) -> Boolean = { false },
         stillAuthorized: () -> Boolean = { true }
     ): CopyResult = attemptLock.withLock {
         // A newer attempt supersedes any earlier authority, even if refused or uncertain.
@@ -82,8 +83,12 @@ internal class ClientJobTransfer(
         val approved = if (late == null) recreate else {
             if (startOnTarget || targetDirectory != late.directory || !stillAuthorized() || !late.current())
                 return@withLock CopyResult.Refused(exact, changed)
-            late.prepare(present, recreate, targetClientId, target.session(refresh = true))
+            val match = late.prepare(present, recreate, targetClientId, target.session(refresh = true))
                 ?: return@withLock CopyResult.Refused(exact, "No eligible stopped public job matched the approved rule")
+            if (!stillAuthorized() || !late.current() || !recordMatch(match.evidence) ||
+                !stillAuthorized() || !late.current())
+                return@withLock CopyResult.Refused(exact, "The routing decision could not be recorded or changed")
+            match.source
         }
         val outcome = target.add(ClientAddRequest(approved, targetDirectory, startOnTarget),
             beforeAdd = {

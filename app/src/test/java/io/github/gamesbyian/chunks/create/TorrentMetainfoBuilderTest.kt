@@ -281,4 +281,26 @@ class TorrentMetainfoBuilderTest {
         assertEquals(1024 * 1024, TorrentMetainfoBuilder.autoPieceLength(2_000_000_000))
         assertEquals(16 * 1024 * 1024, TorrentMetainfoBuilder.autoPieceLength(1L shl 40))
     }
+
+    @Test fun excludedFolderMembersAreNeverOpenedOrAdvertised() {
+        val catalog = listOf(
+            Entry(listOf("A.mp3"), 12) { ByteArrayInputStream(ByteArray(12)) },
+            Entry(listOf("secret.txt"), 31) { error("Excluded content opened") },
+            Entry(listOf("Disc", "B.mp3"), 10) { ByteArrayInputStream(ByteArray(10)) })
+        val picked = CreateTorrentSource("Album", catalog)
+        val subset = picked.withFile(1, false)
+        assertEquals(22L, subset.totalBytes)
+        assertEquals(listOf(catalog[0], catalog[2]), subset.entries)
+        assertEquals(catalog, subset.withFile(1, true).entries)
+        assertThrows(IllegalArgumentException::class.java) { subset.only(2).withFile(2, false) }
+        val request = Request(subset.name, subset.entries)
+        for (result in listOf(TorrentMetainfoBuilder.build(request),
+            TorrentMetainfoBuilder.build(request.copy(hybrid = true)),
+            TorrentMetainfoBuilder.buildForShare(request, true))) {
+            assertFalse(result.torrent.decodeToString().contains("secret.txt"))
+            val preview = TorrentMetainfoReader.reviewLocalFile(result.torrent)
+            assertEquals(listOf("Album/A.mp3", "Album/Disc/B.mp3"), preview.files.filterNot { it.padding }.map { it.path })
+            assertEquals(22L, result.totalBytes)
+        }
+    }
 }

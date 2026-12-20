@@ -371,14 +371,25 @@ class LocalTorrentClientTest {
         assertTrue(source.client.stoppedRouteOwner(hash, owner))
         assertEquals(0L, source.engine.status(hash)?.payloadDownloadedBytes)
         val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local", "other")
+        var recorded = 0
         suspend fun copy(approval: LateRoute, start: Boolean = false) =
-            move.copy(hash, target.place.path, start, late = approval)
+            move.copy(hash, target.place.path, start, late = approval, recordMatch = {
+                assertEquals(SmartRoutingPreview.Kind.MUSIC, it.kind)
+                assertEquals(1L, it.revision)
+                assertTrue(it.confidence >= 90)
+                recorded++
+                true
+            })
         for (result in listOf(copy(grant(false)), copy(grant(), true), copy(grant(token = "replaced")),
                 copy(grant(selected = rule.copy(kind = SmartRoutingPreview.Kind.TV))))) {
             assertTrue("$result", result is ClientJobTransfer.CopyResult.Refused)
         }
+        assertTrue(move.copy(hash, target.place.path, false, late = grant(),
+            recordMatch = { false }) is ClientJobTransfer.CopyResult.Refused)
         assertNull(target.client.torrent(hash))
+        assertEquals(0, recorded)
         val result = copy(once)
+        assertEquals(1, recorded)
         assertTrue("$result", result is ClientJobTransfer.CopyResult.Copied)
         assertEquals(ClientRunState.STOPPED, target.client.torrent(hash)?.runState)
         val exported = target.client.transferSource(hash) as ClientAddSource.TorrentFile

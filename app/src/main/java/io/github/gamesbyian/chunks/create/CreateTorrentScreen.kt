@@ -203,6 +203,14 @@ internal fun CreateTorrentScreen(
                 isSourceCurrent() && sourceHolder.value === picked
             }
             CreateReview(picked, sourceClipboard)
+            if (created == null) CreationFileReview(picked, !busy) { replacement ->
+                if (sourceHolder.value === picked && isSourceCurrent() && buildSignal == null &&
+                    created == null && copying == null && !scanning) {
+                    source = replacement
+                    seedReview = null
+                    message = null
+                }
+            }
             OutlinedTextField(value = trackers, onValueChange = { trackers = it; created = null },
                 label = { Text("Trackers (optional, one per line)") }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), minLines = 2)
@@ -334,7 +342,8 @@ internal fun CreateTorrentScreen(
                 OutlinedButton(onClick = { buildSignal?.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Cancel")
                 }
-            } else if (created?.source !== picked) ActionTile("Create torrent", ChunksColors.Green, {
+            } else if (created?.source !== picked) ActionTile("Create torrent", ChunksColors.Green, build@{
+                if (sourceHolder.value !== picked || !isSourceCurrent() || buildSignal != null) return@build
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; unconfirmed = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
