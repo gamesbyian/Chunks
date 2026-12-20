@@ -480,12 +480,12 @@ class LocalV2DiskCheckTest {
             assertNull(receiver.definitionRecoveryTarget(detail))
             val bound = requireNotNull(receiver.exactStatus(identity))
             assertEquals(row.nativeReviewToken, bound.nativeReviewToken)
-            val destination = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key
-            assertEquals(identity, destination.identity)
+            val boundKey = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key
+            assertEquals(identity, boundKey.identity)
             val saved = listOf(detail.key.environment.value, detail.key.storedIdentity())
             fun follow(next: LocalTransferStatus) =
                 restoreCombinedDetailTarget(boundLocalDetailTarget(saved, listOf(row), listOf(next)))
-            assertEquals(destination, follow(bound))
+            assertEquals(boundKey, follow(bound))
             assertNull(follow(bound.copy(nativeReviewToken = "replacement")))
             assertNull(follow(bound.copy(savePath = place.path)))
             assertNull(follow(bound.copy(identityUnresolved = true)))
