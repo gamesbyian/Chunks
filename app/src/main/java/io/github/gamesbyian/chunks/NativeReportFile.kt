@@ -32,10 +32,9 @@ internal fun NativeReportFile(
     client: Client, open: Boolean, values: Map<String, Long>, lifecycle: Int, current: () -> Boolean,
     compared: (Map<String, Long>?) -> Unit
 ) {
-    var awaiting by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Uri?>(null) }
+    val request = remember { ReportRequest() }
     val visible by rememberUpdatedState(open)
-    if (!open && !awaiting && selected == null) return
+    if (!open && !request.pending) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(current)
@@ -62,22 +61,33 @@ internal fun NativeReportFile(
                     } finally { sharing = false }
                 }
             }
-        }, enabled = !sharing && !awaiting && selected == null, modifier = target) {
+        }, enabled = !sharing && !request.pending, modifier = target) {
             Text("Share report · ${client.title}")
         }
         if (notice.isNotEmpty()) Text(notice)
     }
     // The dedicated BiglyBT connection closes on STOP, including a trip to the picker.
     if (client == Client.BIGLYBT) {
-        Text("Leaving this screen closes the BiglyBT connection. Copy the saved file’s text before connecting, then paste it below.")
+        Text("Leaving this screen closes the BiglyBT connection. Paste a report below or open a file from Manage before connecting to a saved account.")
         return
     }
+    ReportPicker(client, lifecycle, current, open, !sharing, request, { notice = it }, compared)
+}
+
+@Composable
+private fun ReportPicker(
+    client: Client, lifecycle: Int, current: () -> Boolean, open: Boolean, enabled: Boolean,
+    request: ReportRequest,
+    notice: (String) -> Unit, compared: (Map<String, Long>?) -> Unit
+) {
+    val context = LocalContext.current
+    val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val contract = remember { LocalSettingsDocument() }
     val picker = rememberLauncherForActivityResult(contract) { uri ->
-        if (awaiting) selected = uri
-        awaiting = false
+        if (request.awaiting) request.selected = uri
+        request.awaiting = false
     }
-    val uri = selected
+    val uri = request.selected
     if (uri != null) LaunchedEffect(uri, lifecycle) {
         try {
             if (!current()) return@LaunchedEffect
@@ -91,19 +101,57 @@ internal fun NativeReportFile(
             throw cancel
         } catch (_: Exception) {
             if (current() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) compared(null)
-        } finally { selected = null }
+        } finally { request.selected = null }
     }
     if (open) OutlinedButton(onClick = {
-        if (!sharing && !awaiting && selected == null && unchanged()) {
-            awaiting = true
-            notice = ""
+        if (enabled && !request.pending && current() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) {
+            request.awaiting = true
+            notice("")
             try { picker.launch(arrayOf("text/plain", "application/octet-stream")) }
             catch (_: android.content.ActivityNotFoundException) {
-                awaiting = false
-                notice = "No document picker available."
+                request.awaiting = false
+                notice("No document picker available.")
             }
         }
-    }, enabled = !sharing && !awaiting && selected == null, modifier = target) {
+    }, enabled = enabled && !request.pending, modifier = target) {
         Text(if (uri != null) "Reading settings…" else "Open report · ${client.title}")
+    }
+}
+
+private class ReportRequest {
+    var awaiting by mutableStateOf(false)
+    var selected by mutableStateOf<Uri?>(null)
+    val pending get() = awaiting || selected != null
+}
+
+/** The authenticated screen closes on STOP. Pick first and require an explicit reconnect afterward. */
+@Composable
+internal fun BiglyReportImport(owner: Any, enabled: Boolean, open: (BiglyAccount.Panel) -> Unit) {
+    key(owner, RemoteCredentialLock.capture(), io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision) {
+        val request = remember { ReportRequest() }
+        val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+        var notice by remember(lifecycle) { mutableStateOf("") }
+        val active by rememberUpdatedState(enabled)
+        var report by remember(lifecycle) { mutableStateOf<Map<String, Long>?>(null) }
+        ReportPicker(Client.BIGLYBT, lifecycle, { active }, true, enabled, request, {
+            report = null
+            notice = it
+        }) {
+            report = it
+            notice = if (it == null) "Choose a valid BiglyBT settings report."
+                else "Report ready. Connect to compare these settings, then review each change separately."
+        }
+        if (notice.isNotEmpty()) Text(notice)
+        report?.let { values ->
+            OutlinedButton(onClick = {
+                if (active && !request.pending && lifecycle == TransferPrivacyRuntime.lifecycleRevision && report === values) {
+                    report = null
+                    notice = ""
+                    open(BiglyAccount.Panel.Compare(values))
+                }
+            }, enabled = enabled && !request.pending, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Connect and compare BiglyBT settings")
+            }
+        }
     }
 }

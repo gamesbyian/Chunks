@@ -680,6 +680,7 @@ internal fun ConnectionScreen(
                     }
                     if (inventoryOnly && pendingForget != profile.id) {
                         BiglyManageActions(!loading) { panel -> onViewReadOnlyProfile(profile, panel) }
+                        BiglyReportImport(profile, !loading) { panel -> onViewReadOnlyProfile(profile, panel) }
                     }
                     if (!inventoryOnly && pendingForget != profile.id && !loading)
                         ProtocolBandwidthSettingsEntry(profile,
