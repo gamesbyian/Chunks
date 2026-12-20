@@ -151,7 +151,8 @@ class InstalledSftpDeliveryTest {
             ui.waitUntil(30000) { engine.status(added.infoHash)?.state == LocalTransferState.SEEDING }
             val members = LocalWebDavDelivery.reviewSources(engine, requireNotNull(engine.status(added.infoHash)))
             assertEquals(originals.keys, members.map { it.name }.toSet())
-            val (destination, verbs) = installedDav(context, false)
+            val reports = listOf(49151L, 49152L, 32768L).iterator()
+            val (destination, verbs) = installedDav(context, false, quotaReports = reports)
             val journal = LocalWebDavReceiptJournal(context)
             val place = destination.place.scope
             val check = DeliveryFolderCheck(journal, place)
@@ -167,6 +168,12 @@ class InstalledSftpDeliveryTest {
             tap("Find saved receipts for these files")
             for (member in members) tap("Include ${member.memberPath} in sync")
             assertEquals(listOf("PROPFIND"), verbs)
+            tap("Require enough reported space before upload")
+            tap("Sync 2 missing files to WebDAV")
+            waitText("0 of 2 new copies verified. WebDAV reported 49151 bytes available for 49152 bytes. No upload started.")
+            assertEquals(listOf("PROPFIND"), verbs)
+            tap("Find saved receipts for these files")
+            for (member in members) tap("Include ${member.memberPath} in sync")
             tap("Sync 2 missing files to WebDAV")
             ui.waitUntil(30000) { journal.findPending(members.first().scope, place) != null }
             val first = requireNotNull(journal.findPending(members.first().scope, place))
@@ -181,6 +188,7 @@ class InstalledSftpDeliveryTest {
             waitText("Remove ${members.last().memberPath} from sync")
             tap("Sync 1 missing file to WebDAV")
             ui.waitUntil(30000) { journal.findPending(members.last().scope, place) != null }
+            assertFalse(reports.hasNext())
             val pending = members.map { requireNotNull(journal.findPending(it.scope, place)) }
             waitText("0 of 1 new copies verified. Check ${pending.last().name} before continuing.")
             tap("Find saved receipts for these files")

@@ -151,7 +151,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         }
     }
 
-    fun sync(rows: List<DeliveryFolderCheck.Plan>, approved: Set<String>) {
+    var requireSpace by remember(shown, foreground, destination) { mutableStateOf(false) }
+    fun sync(rows: List<DeliveryFolderCheck.Plan>, approved: Set<String>, quota: Boolean) {
+        if (quota != requireSpace) return
         if (busy || !active() || rows !== plan || approved.isEmpty() || approved != selected) return
         val guard = requirements.guard(context)
         syncing = true
@@ -162,10 +164,25 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         scope.launch {
             val outcomes = mutableMapOf<String, LocalWebDavDelivery.Outcome>()
             var verified = 0
+            var quotaPending = quota
             var detail = "Review receipts before continuing."
             try {
                 withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
+                    if (quota) {
+                        checking = "available space"
+                        detail = "Could not confirm available space. No upload started."
+                        val needed = shown.filter { it.scope in approved }.sumOf { it.size }
+                        val available = destination.owner.quota(destination.place) {
+                            job.isActive && !stopping && active() && guard.permits() && active()
+                        }.available ?: return@withContext
+                        if (available < needed) {
+                            detail = "WebDAV reported $available bytes available for $needed bytes. No upload started."
+                            return@withContext
+                        }
+                        quotaPending = false
+                        detail = "Review receipts before continuing."
+                    }
                     DeliveryFolderSync(context, shown, destination).copy(rows, approved,
                         { job.isActive && !stopping && active() && guard.permits() && active() }, { checking = it }) { id, result ->
                         when (result) {
@@ -180,7 +197,8 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                detail = "Stopped. Find receipts again before continuing."
+                detail = if (quotaPending) "Could not confirm available space. No upload started."
+                    else "Stopped. Find receipts again before continuing."
             } finally {
                 if (active()) {
                     outcomes.forEach { (id, result) -> delivered(id, result) }
@@ -273,7 +291,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 Text("Upload and read back up to ${uploads.sumOf { it.size }} bytes each way. " +
                     "Keep Local files and existing copies. Stop at the first unverified copy. " +
                     "Unsynced choices are saved for review when you reopen this selection.")
-                OutlinedButton({ sync(rows, displayed) }, button) { Text(if (uploads.size == 1) "Sync 1 missing file to WebDAV" else "Sync ${uploads.size} missing files to WebDAV") }
+                val quota = requireSpace
+                androidx.compose.material3.FilterChip(quota, { requireSpace = !quota },
+                    label = { Text("Require enough reported space before upload") }, modifier = button)
+                if (quota) Text("Check the folder once using this WebDAV delivery connection and sign-in. " +
+                    "Missing or insufficient space stops this batch. This check does not reserve space.")
+                OutlinedButton({ sync(rows, displayed, quota) }, button) { Text(if (uploads.size == 1) "Sync 1 missing file to WebDAV" else "Sync ${uploads.size} missing files to WebDAV") }
             }
             val eligible = rows.mapNotNull { it.receipt }
             if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
