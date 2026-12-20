@@ -759,7 +759,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     var task by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf("") }
     val ready = task == null && LocalDetailsRuns.running[receipt] != true
-    Text("Check ${member.path} for complete recovery in its private download folder. The original must still exist.")
+    Text("Check ${member.path} for complete recovery in its private download folder. The parent folder must still exist.")
     OutlinedButton({
         if (allowed() && ready) {
             review = null
@@ -784,7 +784,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     val approved = review ?: return
     Text("Recover ${approved.review.evidence.compatible} missing bytes for ${row.key.storedIdentity()}.")
     for (source in sources) Text("From ${source.key.storedIdentity()} · ${source.member?.path ?: source.name} in ${source.place}")
-    Text("Create an independent ${member.sizeBytes}-byte copy at ${approved.copy}. Keep the original, use the new file for this transfer and recheck the entire stopped transfer. An interrupted copy may remain in this folder.")
+    Text("Create an independent ${member.sizeBytes}-byte copy at ${approved.copy}. Keep existing files, use the new file for this transfer and recheck the entire stopped transfer. An interrupted copy may remain in this folder.")
     OutlinedButton({
         if (ready && allowed() && review === approved) {
             review = null

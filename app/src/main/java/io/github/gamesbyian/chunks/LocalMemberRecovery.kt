@@ -30,7 +30,7 @@ internal object LocalMemberRecovery {
         val file = review.b.file
         val relative = folder.name + "/" + file.path.substringAfterLast('/')
         val copy = File(place.root, relative)
-        fun originalsCurrent() = place.current() && pins.all { (path, pin) ->
+        fun originalsCurrent() = place.current() && (!review.b.absent || review.b.absentCurrent()) && pins.all { (path, pin) ->
             LocalReattachmentBackingProof.stillCurrent(place, path, pin)
         }
     }
@@ -43,14 +43,15 @@ internal object LocalMemberRecovery {
         val hash = job.key.identity.legacyLocator()
         val files = engine.files(hash) ?: return null
         if (member !in files || files.any { !it.belongsTo(row) }) return null
-        val pins = files.associate {
+        val review = LocalStoppedSwarmReview.reviewSources(engine, sources, job, current) {} ?: return null
+        if (!review.completeTarget) return null
+        val pins = files.filterNot { it == member && review.b.absent }.associate {
             val pin = LocalPinnedReadIdentity.from(Os.lstat(File(root.root, it.path).path))
             if (it != member && pin.size != it.sizeBytes ||
                 !LocalReattachmentBackingProof.stillCurrent(root, it.path, pin)) return null
             it.path to pin
         }
-        val review = LocalStoppedSwarmReview.reviewSources(engine, sources, job, current) {} ?: return null
-        if (!review.completeTarget || review.b.absent || review.b.physical != pins[member.path]) return null
+        if (!review.b.absent && review.b.physical != pins[member.path]) return null
         val folder = LocalStoppedReconstruction.destination(root.root, LocalStoppedReconstruction.newId())
         return Plan(review, root, files, pins, folder).takeIf {
             current() && it.originalsCurrent() && engine.files(hash) == files &&
@@ -229,7 +230,7 @@ internal object LocalMemberRecovery {
                     !matches() || !review.originalsIntact()) return stopped()
                 journal.append("VERIFIED")
                 LocalStoppedReconstruction.Result(review.evidence.compatible.toLong(),
-                    "Recovered ${review.evidence.compatible} bytes in ${plan.relative}. All files verified. Transfer stopped. The original was kept.")
+                    "Recovered ${review.evidence.compatible} bytes in ${plan.relative}. All files verified. Transfer stopped. Existing files were kept.")
             }
         } catch (_: Exception) { stopped() }
     }

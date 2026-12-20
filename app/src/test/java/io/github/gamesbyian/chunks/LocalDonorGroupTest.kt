@@ -932,6 +932,15 @@ class LocalDonorGroupTest {
         StoppedMemberFixture.run(temp, 2)
     }
 
+    @Test fun recoverAbsentV1MemberFromRunningSeed() = missingMember(1)
+    @Test fun recoverAbsentPureV2MemberFromRunningSeed() = missingMember(2)
+    @Test fun recoverAbsentHybridMemberFromRunningSeed() = missingMember(3)
+
+    private fun missingMember(family: Int) {
+        DesktopLibtorrent.ensureLoaded()
+        StoppedMemberFixture.run(temp, family, activeSeed = true, missing = true)
+    }
+
     private fun memberRecovery(hybrid: Boolean) {
         DesktopLibtorrent.ensureLoaded()
         StoppedMemberFixture.run(temp, if (hybrid) 3 else 1)

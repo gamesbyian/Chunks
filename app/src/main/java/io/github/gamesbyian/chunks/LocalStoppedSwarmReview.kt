@@ -434,12 +434,18 @@ internal object LocalStoppedSwarmReview {
 
         /** For a never-started destination the pin belongs to its immediate parent.
          * No file is opened or created there, even if one appears after review. */
+        fun absentCurrent(): Boolean {
+            if (!absent || file.doneBytes != 0L || have.any { it }) return false
+            val parent = LocalExclusiveRename.exactFolder(root.toPath(), file.path.substringBeforeLast('/', ""))
+                ?: return false
+            return parent == backing.toPath().parent && LocalPinnedReadIdentity.from(Os.lstat(parent.toString())) == physical &&
+                LocalExclusiveRename.absent(backing.toPath()) &&
+                LocalPinnedReadIdentity.from(Os.lstat(parent.toString())) == physical
+        }
+
         fun readOriginal(cancelled: () -> Boolean, progress: (Long) -> Unit): ByteArray {
             if (!absent) return LocalPinnedPayloadRead.captureForReview(root, backing, physical, cancelled, progress)
-            check(!cancelled() && backing.parentFile == root && file.doneBytes == 0L && have.none { it })
-            val parent = Os.lstat(root.absolutePath)
-            check(OsConstants.S_ISDIR(parent.st_mode) && LocalPinnedReadIdentity.from(parent) == physical &&
-                LocalExclusiveRename.absent(backing.toPath()) && LocalPinnedReadIdentity.from(Os.lstat(root.absolutePath)) == physical)
+            check(!cancelled() && absentCurrent())
             return byteArrayOf()
         }
     }
@@ -500,8 +506,10 @@ internal object LocalStoppedSwarmReview {
         val absent = destination && disk.status == LocalFileDiskCheck.Status.NOT_STARTED
         val backing = File(root, file.path)
         val physical = if (absent) {
-            val parent = Os.lstat(root.absolutePath)
-            if (file.doneBytes != 0L || backing.parentFile != root || !OsConstants.S_ISDIR(parent.st_mode) ||
+            val folder = LocalExclusiveRename.exactFolder(root.toPath(), file.path.substringBeforeLast('/', ""))
+                ?: return null
+            val parent = Os.lstat(folder.toString())
+            if (file.doneBytes != 0L || backing.toPath().parent != folder || !OsConstants.S_ISDIR(parent.st_mode) ||
                 !LocalExclusiveRename.absent(backing.toPath())) return null
             LocalPinnedReadIdentity.from(parent)
         } else {

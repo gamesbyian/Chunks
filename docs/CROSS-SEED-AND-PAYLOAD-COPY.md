@@ -22,7 +22,7 @@ For a complete public source up to 1 GiB with a member up to 8 MiB, enter its fu
 
 ### Recover the last incomplete file in a group
 
-Choose an incomplete file in **Find sources for this download**. This path accepts public v1, pure v2 and hybrid transfers with 2–32 wanted files, up to 1 GiB and 8,192 pieces, inside one approved private Place. All other files must be complete. The selected original must still exist at its declared name and have independent piece boundaries. Its maximum size is 8 MiB. Select up to four files totaling at most 8 MiB from stopped sources or one explicitly named complete seed. Check the bytes for every missing piece.
+Choose an incomplete file in **Find sources for this download**. This path accepts public v1, pure v2 and hybrid transfers with 2–32 wanted files, up to 1 GiB and 8,192 pieces, inside one approved private Place. All other files must be complete. The selected file must have independent piece boundaries. If its name is missing, the parent folder must exist and the file must have zero verified pieces. Chunks pins the parent and checks that the original name stays empty through the switch. An intervening file blocks the change. Its maximum size is 8 MiB. Select up to four files totaling at most 8 MiB from stopped sources or one explicitly named complete seed. Check the bytes for every missing piece.
 
 If the source is also downloading, enter its full identity and choose the incomplete destination file. When one source file covers every gap, **Stop source for byte check** can save just the source. The destination continues in its existing state. Refresh and check the source bytes before requesting a destination Stop.
 
