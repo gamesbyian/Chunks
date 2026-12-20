@@ -146,6 +146,13 @@ PINS
 PINS
     fi
   fi
+  if [[ ! -e "$work/bc-jdk18on-bom.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/bouncycastle/bc-jdk18on-bom/1\.85/bc-jdk18on-bom-1\.85\.(pom|module)'\. Received status code 429 " "$build_log"; then
+    stage_fixture org.bouncycastle bc-jdk18on-bom 1.85 pom module <<'PINS' || :
+d9628899e9fcb11a0751e7f2f0d42785ab729d1bb69831b9c63c3b1d05c3357b  bc-jdk18on-bom-1.85.pom
+e875dd54bcaf36f38c0e9442b413e2ffd309ba1cde028c36e65aa0ef8c89158b  bc-jdk18on-bom-1.85.module
+PINS
+  fi
   echo "::warning::Maven Central rate-limited the Android dependency download. Retrying the same Gradle build in $delay seconds."
   sleep "$delay"
 done
