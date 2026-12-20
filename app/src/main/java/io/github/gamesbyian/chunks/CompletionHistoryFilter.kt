@@ -15,7 +15,8 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome
 
 internal enum class CompletionHistoryFilter(val label: String) {
     ALL("All activity"), OFFERS("Awaiting review"), WEBHOOKS("Webhooks"),
-    APPS("App handoffs"), UNCERTAIN("Delivery unconfirmed");
+    APPS("App handoffs"), COLLECTIONS("Collections"),
+    ERRORS("Download error rules"), UNCERTAIN("Delivery unconfirmed");
 
     fun accepts(receipt: Receipt): Boolean = when (this) {
         ALL -> true
@@ -24,8 +25,12 @@ internal enum class CompletionHistoryFilter(val label: String) {
             Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_REVOKED)
         APPS -> receipt.outcome in setOf(Outcome.HANDOFF_SUBMITTED, Outcome.HANDOFF_BLOCKED,
             Outcome.HANDOFF_UNCERTAIN, Outcome.HANDOFF_REVOKED)
+        COLLECTIONS -> receipt.outcome in setOf(Outcome.COLLECTION_UNCONFIRMED, Outcome.COLLECTION_CONFIRMED,
+            Outcome.COLLECTION_SKIPPED)
+        ERRORS -> receipt.outcome in setOf(Outcome.FAILURE_UNVERIFIED, Outcome.FAILURE_DELIVERED,
+            Outcome.FAILURE_DELIVERY_BLOCKED, Outcome.FAILURE_CONDITION_UNMET, Outcome.FINISHED_WITHOUT_FAILURE)
         UNCERTAIN -> receipt.outcome in setOf(Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_UNACKNOWLEDGED,
-            Outcome.HANDOFF_UNCERTAIN)
+            Outcome.HANDOFF_UNCERTAIN, Outcome.HANDOFF_SUBMITTED, Outcome.COLLECTION_UNCONFIRMED)
     }
 }
 
