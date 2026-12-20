@@ -43,6 +43,7 @@ class CompletionHandoffTest {
     /** A Sonarr that accepts copy-only scans and reports them completed. */
     private class Manager : ServiceHttp {
         val scans = mutableListOf<String>()
+        var onHealth: () -> Unit = {}
         var unreachable = false
         var loseReply = false
         var rejectPath: String? = null
@@ -54,7 +55,7 @@ class CompletionHandoffTest {
             return when {
                 uri.rawPath == "/api/v3/system/status" -> if (headers["X-Api-Key"] == null) 401 to ByteArray(0)
                     else 200 to JSONObject().put("appName", "Sonarr").put("version", "4.0.20.3014").toString().toByteArray()
-                uri.rawPath == "/api/v3/health" -> 200 to "[]".toByteArray()
+                uri.rawPath == "/api/v3/health" -> { onHealth(); 200 to "[]".toByteArray() }
                 uri.rawPath.startsWith("/api/v3/command/") -> 200 to command(uri.rawPath.substringAfterLast('/').toInt())
                 else -> 404 to ByteArray(0)
             }
@@ -127,6 +128,30 @@ class CompletionHandoffTest {
         assertFalse(reopened.begin(record(6001)))
         assertEquals(0, runBlocking { runner().tick("client-1", "binding-1", { true }) { error("No client read") } })
         assertTrue(manager.scans.isEmpty())
+    }
+
+    @Test fun losingClientOwnershipDuringManagerChecksReleasesOnlyTheUnsentClaim() = runBlocking {
+        val client = Client()
+        val receipts = MediaManagerImport.Receipts()
+        val handoff = CompletionHandoff.Runner(store, { kind ->
+            MediaManagerImport(kind, manager, receipts, pollDelayMs = 0, polls = 2)
+        }, clock = { now })
+        var current = true
+        suspend fun checkClient() = handoff.tick("client-1", "binding-1", { current }) { client }
+        checkClient()
+        client.put(6)
+        manager.onHealth = { current = false }
+        checkClient()
+        assertFalse(current)
+        assertTrue(manager.scans.isEmpty())
+        assertTrue(store.journal().isEmpty())
+        assertFalse(store.sent(rule.id, hash(6)))
+        manager.onHealth = {}
+        current = true
+        checkClient()
+        checkClient()
+        assertEquals(listOf("/data/complete/Show 6"), manager.scans)
+        assertEquals(State.COMPLETED, store.journal().single().state)
     }
 
     @Test fun firstCheckRecordsCompleteJobsThenEachNewCompletionIsHandedOffOnce() {

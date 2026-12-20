@@ -391,7 +391,7 @@ internal object CompletionHandoff {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
                         issue = when {
-                            rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path)
+                            rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
                                 plexFolder(torrentClient, rule, t, path), ::current)
                             else -> deliver(rule, t, record, apiKey, ::current)
@@ -416,10 +416,10 @@ internal object CompletionHandoff {
 
         /** Sends one scan. Returns a rule-level issue that pauses the rule, or null. */
         private suspend fun dispatch(rule: Rule, kind: MediaManagerKind, t: ClientTorrent, record: Record, apiKey: String,
-                                     path: String): String? {
+                                     path: String, current: () -> Boolean): String? {
             var dispatched = false
             val outcome = try {
-                importer(kind).request(rule.address, apiKey, path, t.hash.takeIf { t.reportedBep52 == null }) {
+                importer(kind).request(rule.address, apiKey, path, t.hash.takeIf { t.reportedBep52 == null }, current) {
                     dispatched = true
                 }
             } catch (cancel: CancellationException) {
@@ -438,7 +438,7 @@ internal object CompletionHandoff {
                         return null
                     }
                     store.withdraw(record)
-                    return outcome.reason
+                    return if (current()) outcome.reason else STOPPED
                 }
                 is MediaManagerImport.Outcome.Observed -> store.settle(record.key, when (outcome.state) {
                     MediaManagerImport.CommandState.COMPLETED -> State.COMPLETED
