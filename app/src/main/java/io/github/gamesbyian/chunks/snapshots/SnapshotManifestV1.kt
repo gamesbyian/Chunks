@@ -197,7 +197,7 @@ internal object SnapshotManifestV1 {
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
         require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
-        require(source != Source.QBITTORRENT || version <= 2L || version == 4L) { "Unsupported qBittorrent schema" }
+        require(source != Source.QBITTORRENT || version <= 2L || version == 4L || version == 6L) { "Unsupported qBittorrent schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
         require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
@@ -297,7 +297,9 @@ internal object SnapshotManifestV1 {
             val identifiers = mutableSetOf<String>()
             if (manifest.bep52.isNotEmpty()) require(manifest.items.isEmpty() && manifest.bep52.all {
                 it.hasDefinition && it.displayAlias == null && it.sourceDirectoryHint == null &&
-                    it.filePriorities == null && identifiers.add(requireNotNull(it.identity.v2).take(40)) &&
+                    it.filePriorities?.let { levels -> levels.size < 2 || SnapshotFilePriorities.Level.LOW in levels ||
+                        levels.all { level -> level == SnapshotFilePriorities.Level.SKIP } } != true &&
+                    identifiers.add(requireNotNull(it.identity.v2).take(40)) &&
                     it.identity.v1?.let(identifiers::add) != false
             }) { "Expected distinct verified qBittorrent definitions" }
             require(manifest.items.all {

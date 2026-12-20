@@ -22,6 +22,38 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class QBittorrentSnapshotTest {
+    @Test fun bep52ChoicesRequirePayloadOrderExactLevelsAndAtLeastOneWanted() = runBlocking {
+        for (hybrid in listOf(false, true)) {
+            val names = listOf("x", "y", "z")
+            val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("Pack", names.map {
+                TorrentMetainfoBuilder.Entry(listOf(it), 16384) { ByteArray(16384) { 1 }.inputStream() }
+            }, pieceLength = 16384, hybrid = hybrid), v2Only = !hybrid).torrent
+            val identity = TorrentMetainfoReader.reviewLocalFile(bytes).identity
+            val key = requireNotNull(identity.v2)
+            val native = key.take(40)
+            val jobs = listOf(row(native, "Pack", QBittorrentReportedIdentity(native, identity, 1, "/private")))
+            val files = names.mapIndexed { i, name ->
+                QBittorrentClient.SnapshotFile(i, "Pack/$name", 16384, listOf(1, 0, 6)[i])
+            }
+            suspend fun capture(observed: List<QBittorrentClient.SnapshotFile>): SnapshotAddChoices? {
+                val (archive, _) = captureQBittorrentBep52(jobs, { jobs }, { bytes }, { true },
+                    files = { assertEquals(native, it); observed }) { _, _ -> }
+                val checked = SnapshotManifestV1.decode(archive)
+                val draft = SnapshotAddDraft.Definition.prepare(checked, key, checked.manifest.bep52.single(), false)
+                assertArrayEquals(bytes, draft.reviewed.bytes)
+                return draft.reviewed.snapshotChoices
+            }
+            val layout = files.map { DeclaredAddFile(it.index, it.path, it.size) }
+            val match = requireNotNull(requireNotNull(capture(files)).match(layout, setOf(ClientFilePriority.HIGH)))
+            assertEquals(setOf(1), match.skipped)
+            assertEquals(mapOf(2 to ClientFilePriority.HIGH), match.priorities)
+            assertNull(capture(files.reversed()))
+            assertNull(capture(files.map { it.copy(priority = 0) }))
+            assertNull(capture(files.take(2) + files.last().copy(priority = 7)))
+            assertNull(capture(files.take(2) + files.last().copy(path = "Pack/moved")))
+        }
+    }
+
     @Test fun fullBep52OriginalsReachAddOnlyAfterFreshRegistrationChecks() = runBlocking {
         val originals = listOf(false, true).associate { hybrid ->
             val bytes = ByteArray(40000) { 7 }
@@ -36,6 +68,15 @@ class QBittorrentSnapshotTest {
         val definitions = originals.entries.associate { it.key.hash to it.value }
         suspend fun capture(before: List<ClientTorrent>, after: List<ClientTorrent> = before) =
             captureQBittorrentBep52(before, { after }, { definitions[it] }, { true }) { _, _ -> }
+        val selected = jobs.last()
+        val label = requireNotNull(selected.reportedBep52).identity.snapshotLabel()
+        val reads = mutableListOf<String>()
+        suspend fun subset(name: String) = captureQBittorrentBep52(jobs, { jobs },
+            { reads.add(it); definitions[it] }, { true }, selected = mapOf(label to name)) { _, _ -> }
+        assertTrue(runCatching { subset("stale") }.isFailure)
+        assertTrue(reads.isEmpty())
+        assertEquals(label, subset(selected.name).second.single().identity.snapshotLabel())
+        assertEquals(listOf(selected.hash), reads)
         val verified = SnapshotManifestV1.decode(capture(jobs).first)
         assertEquals(2, verified.manifest.bep52.size)
         for (entry in verified.manifest.bep52) {
