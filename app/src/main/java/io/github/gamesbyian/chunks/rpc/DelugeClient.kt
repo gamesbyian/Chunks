@@ -83,7 +83,7 @@ internal class DelugeClient(
     override val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_DELUGE_ROWS
 
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = routed {
-        if (sessionVersion == DelugePieceStates.VERSION) core.readPieceMap(hash) else null
+        if (sessionVersion in DelugePieceStates.versions) core.readPieceMap(hash, sessionVersion) else null
     }
 
     override suspend fun queueRoster(): ReviewedQueueRoster = routed { core.queueRoster(this) }
@@ -836,18 +836,19 @@ internal class DelugeClientCore(
         }
     }
 
-    suspend fun readPieceMap(hash: String): ReportedPieceMap? {
+    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
         val exact = ClientHashes.requireHash(hash)
         connect()
         suspend fun exactDaemonIsCurrent(): Boolean {
             val hosts = call("web.get_hosts", JSONArray()) as? JSONArray ?: return false
             val selected = selectedHostStatus()
             return hosts.length() == 1 && hosts.optJSONArray(0)?.opt(0) == daemonHostId &&
-                isConnected(selected) && selected.opt(2) == DelugePieceStates.VERSION
+                isConnected(selected) && selected.opt(2) == sessionVersion && daemonVersion == sessionVersion
         }
         if (!exactDaemonIsCurrent() || "core.get_magnet_uri" !in daemonMethods.orEmpty()) return null
         val before = DelugePieceStates.read(readFileRow(exact, DelugePieceStates.fields, searchBounded = true), exact)
             ?: return null
+        if (sessionVersion != DelugePieceStates.VERSION && before.state != "Paused") return null
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as? String ?: return null
         if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
         val report = readFileRow(exact, DelugePieceStates.fields + listOf("pieces", "total_done"), searchBounded = true)
