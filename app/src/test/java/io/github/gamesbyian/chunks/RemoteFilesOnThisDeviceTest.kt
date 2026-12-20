@@ -134,6 +134,13 @@ class RemoteFilesOnThisDeviceTest {
         }
         fun click(text: String) { waitFor(text); rule.onNodeWithText(text).performClick() }
         val review = "Review media · Show/tracks.mkv"
+        click("Find on this device")
+        click("Verify all bytes of Show/other.txt")
+        waitFor("Review text · Show/other.txt")
+        rule.onNodeWithText(review).assertDoesNotExist()
+        click("Compare or copy checksums for this mapped file")
+        waitFor("Copy SHA256SUMS for this mapped file")
+        tree.opened.clear()
         click("Check every v1 piece")
         click(review)
         assertEquals(2, tree.opened.size)
