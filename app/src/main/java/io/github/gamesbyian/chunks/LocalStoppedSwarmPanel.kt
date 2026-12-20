@@ -88,7 +88,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         key(observation.key, observation.localRegistration, observation.reportedSaveFolder, engine, owner.generation) {
             val receipt = mergeReceipt(observation.key, observation.localRegistration)
             val canStop = observation.started == true && (observation.sizeBytes ?: 0L) in
-                1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT.toLong()
+                1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT.toLong()
             MetadataSourceSearch(observation, engine, stop = if (!canStop) null else { matches ->
                 if (allowed() && prefs.getBoolean(ENABLED, false)) {
                     handoff.value = null
@@ -96,7 +96,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                         val result = engine.stopForSwarmReview(observation, matches) {
                             allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
                         }
-                        if (result == LocalSwarmHandoff.READY) handoff.value = matches.singleOrNull()?.source
+                        if (result == LocalSwarmHandoff.READY && matches.first().stopEvidence?.member == null) handoff.value = matches.singleOrNull()?.source
                         result.message
                     }
                 }
@@ -538,7 +538,7 @@ private fun MetadataSourceSearch(
     }
     if (!matches.isNullOrEmpty()) key(matches, request, member) {
         SourceByteChecks(matches, observation, engine, target, if (target == null) choose else null,
-            if (target == null) chooseGroup else null, if (target == null) stop else null, current)
+            if (target == null) chooseGroup else null, if (target != null || (observation.sizeBytes ?: 0L) <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) stop else null, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }
@@ -616,7 +616,16 @@ private fun SourceByteChecks(
         }
     }
     val fullGroup = usefulGroup && verified.values.all { it.coverage.matched == it.coverage.missing }
-    if (stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
+    if (target != null && stop != null && report != null && selected == null && verified.isNotEmpty() &&
+        target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT.toLong() &&
+        verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT &&
+        verified.values.all { it.stopEvidence?.member == target && it.additional > 0 && it.coverage.matched == it.coverage.missing }) {
+        val checked = verified.values.toList()
+        Text("Stop the whole download · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
+            "Save every file’s progress to review ${target.path}. All other files must be complete. Refresh and check the files again before copying. Resume manually.")
+        OutlinedButton({ if (allowed()) stop(checked) }, touch) { Text("Stop destination for file recovery") }
+    }
+    if (target == null && stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
         val checked = verified.values.toList()
         Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
             "Together these files cover every missing piece. Stop and save this download only. Refresh and select the files again before copying. Resume manually.")
@@ -656,7 +665,7 @@ private fun SourceByteChecks(
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
             val match = verified[source]
-            if (stop != null && report != null && match != null &&
+            if (target == null && stop != null && report != null && match != null &&
                 ((observation.completedPayloadBytes ?: 0L) > 0 || match.bytes.toLong() == observation.sizeBytes)) {
                 Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
                     "This stops the download and saves its pieces. Comparing and copying require separate approval. Resume manually.")

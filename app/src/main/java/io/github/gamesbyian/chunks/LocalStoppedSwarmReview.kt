@@ -62,14 +62,15 @@ internal object LocalStoppedSwarmReview {
      * contain every earlier verified piece and leave some checked donor work outstanding. */
     class StopEvidence(
         private val source: Sample, private val destination: UnifiedTransferKey, private val registration: String,
-        private val before: List<Boolean>, pieces: java.util.BitSet
+        private val before: List<Boolean>, pieces: java.util.BitSet,
+        val member: LocalTransferFile? = null, private val offset: Int = 0
     ) {
         private val checked = pieces.clone() as java.util.BitSet
 
         // The exact same native snapshot must have supplied all these proofs.
         // Never combine results of separate searches even for identical bitmaps.
         fun covers(plan: StoppedPieceComparison, proofs: List<StopEvidence>): Boolean {
-            if (proofs.any { it.before !== before || it.destination != destination || it.registration != registration }) return false
+            if (proofs.any { it.member != member || it.offset != offset || it.before !== before || it.destination != destination || it.registration != registration }) return false
             val coverage = plan.coverage(before, proofs.map { it.checked }, null) ?: return false
             return coverage.matched == coverage.missing && coverage.missing > 0
         }
@@ -78,7 +79,10 @@ internal object LocalStoppedSwarmReview {
             if (row.nativeReviewToken != registration || source.job != job ||
                 UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
                 !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
-            val after = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
+            val all = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
+            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size ||
+                all.indices.any { it !in offset until offset + before.size && !all[it] }) return false
+            val after = all.subList(offset, offset + before.size)
             return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
         }
     }
@@ -270,8 +274,8 @@ internal object LocalStoppedSwarmReview {
                     bits.and(it)
                     bits.cardinality()
                 }
-                val evidence = if (running && member == null && bytes > 0) {
-                    samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job)) }
+                val evidence = if (running && bytes > 0) {
+                    samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job), member, destination.firstNativePiece) }
                 } else null
                 Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence)
             }
