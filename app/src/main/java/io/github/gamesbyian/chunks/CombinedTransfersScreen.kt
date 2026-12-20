@@ -2237,6 +2237,12 @@ internal fun CombinedTransfersScreen(
                     !LocalMutationFence.revision.blocksMutations()
             })
         } else null
+        if (localReceiptSource != null && localReceiptEngine != null &&
+            result.sources.any { it.environment == EnvironmentSnapshots.LOCAL }) {
+            item(key = "local-returned-magnets") {
+                CombinedMagnetRecovery(localReceiptEngine, mayRestoreLocal)
+            }
+        }
         val receiptSources = listOfNotNull(localReceiptSource) + protocolProfiles.mapNotNull { profile ->
             if (profile.environment !in protocolAllowed) return@mapNotNull null
             val listing = protocolSources.listings[profile.environment]
