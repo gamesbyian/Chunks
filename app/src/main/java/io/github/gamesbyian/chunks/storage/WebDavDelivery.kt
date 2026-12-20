@@ -126,14 +126,16 @@ internal class WebDavDelivery(
     }
 
     internal fun resume(review: ReviewedPlace, objectName: String, expected: String, etag: String?,
-                        bytes: ByteArray, prefix: Int, checkpoint: (Long) -> Unit, current: () -> Boolean): Boolean {
-        require(prefix in bytes.indices)
+                        bytes: ByteArray, prefix: Int, version: (String) -> Unit,
+                        checkpoint: (Long) -> Unit, current: () -> Boolean): Boolean {
+        require(prefix in bytes.indices && (prefix == 0 || etag != null))
         return checkBody(review, objectName, bytes.size.toLong(), expected, etag, checkpoint, current, bytes,
-            prefix.toLong()) == Readback.MATCH && current()
+            prefix.toLong(), version) == Readback.MATCH && current()
     }
 
     private fun checkBody(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
-                          progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?, prefix: Long = 0): Readback {
+                          progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?, prefix: Long = 0,
+                          version: (String) -> Unit = {}): Readback {
         require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
@@ -160,6 +162,7 @@ internal class WebDavDelivery(
             val offset = if (response.status == 206) prefix else 0L
             if (response.contentLength >= 0 && response.contentLength != size - offset) return Readback.LENGTH
             val digest = MessageDigest.getInstance("SHA-256")
+            version(observed)
             if (offset > 0) digest.update(requireNotNull(capture), 0, offset.toInt())
             val buffer = ByteArray(if (capture == null) 64 * 1024 else 8192)
             response.body().use { stream ->

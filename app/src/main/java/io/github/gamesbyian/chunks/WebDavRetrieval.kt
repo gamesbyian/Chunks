@@ -33,13 +33,28 @@ internal object WebDavRetrieval {
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
         val bytes = ByteArray(local.captured.size)
         val priorBytes = RandomAccessFile(stage, "rw").use { cache ->
-            val prefix = cache.length()
+            // Recovery after a lost PUT can leave the original receipt without a validator.
+            // Keep the first GET's strong tag in the same file, before any reusable bytes.
+            val tag = if (cache.length() == 0L) record.etag else {
+                val saved = WebDavDelivery.strongEtag(cache.readUTF()) ?: return null
+                if (record.etag != null && saved != record.etag) return null
+                saved
+            }
+            var header = cache.filePointer
+            val prefix = cache.length() - header
             if (prefix !in 0 until record.size) return null
             cache.readFully(bytes, 0, prefix.toInt())
             for (i in 0 until prefix.toInt()) if (bytes[i] != local.captured[i]) return null
-            val ok = place.owner.resume(place, record.name, record.digest, record.etag, bytes, prefix.toInt(), { end ->
+            val ok = place.owner.resume(place, record.name, record.digest, tag, bytes, prefix.toInt(), { observed ->
+                if (header == 0L) {
+                    check(current())
+                    cache.writeUTF(observed)
+                    cache.fd.sync()
+                    header = cache.filePointer
+                }
+            }, { end ->
                 // Never keep the last block. A retry must still check the remote object and exact EOF.
-                val start = cache.filePointer
+                val start = cache.filePointer - header
                 if (start < end && end < record.size) {
                     check(current())
                     for (i in start.toInt() until end.toInt()) check(bytes[i] == local.captured[i])
