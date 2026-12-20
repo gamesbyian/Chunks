@@ -297,7 +297,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Other matches wait for a later check if still listed. All feeds share a limit of three Add attempts per client. " +
                     "This feed’s .torrent downloads have the same separate limit as its Add attempts.")
                 IntakeInterval(hours) { hours = it }
-                IntakeDays(days) { days = it }
+                IntakeDays(days) { bit, on -> days = if (on) days or bit else days and bit.inv() }
                 OutlinedTextField(window, { window = it.take(12) }, singleLine = true, isError = !validHours,
                     label = { Text("Daily intake hours in UTC (optional)") })
                 Text("For example, 22:30-06:00 includes the start and excludes the end. Leave blank for any time. " +
@@ -441,12 +441,12 @@ private fun IntakeConditions(current: LocalTransferConditions, update: (LocalTra
 
 
 @Composable
-private fun IntakeDays(mask: Int, change: (Int) -> Unit) {
+private fun IntakeDays(mask: Int, change: (Int, Boolean) -> Unit) {
     Text("Automatic intake days in UTC")
     for (day in java.time.DayOfWeek.values()) {
         val bit = 1 shl day.ordinal
         SwitchRow(day.name.lowercase().replaceFirstChar { it.titlecase() }, mask and bit != 0) {
-            change(if (it) mask or bit else mask and bit.inv())
+            change(bit, it)
         }
     }
     Text(if (mask == 0) "Choose at least one day."
