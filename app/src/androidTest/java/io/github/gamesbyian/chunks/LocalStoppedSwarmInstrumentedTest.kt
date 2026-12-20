@@ -36,6 +36,34 @@ class LocalStoppedSwarmInstrumentedTest {
         assertFalse(fence.blocksMutations())
     }
 
+    /** Only the manual emulator runner sets the disposable process and family arguments. */
+    @Test fun activeNativePieceDeath() {
+        val args = InstrumentationRegistry.getArguments()
+        val phase = args.getString("chunksActivePhase")
+        org.junit.Assume.assumeTrue(phase == "dispatch" || phase == "recover")
+        val family = requireNotNull(args.getString("chunksActiveFamily")).toInt()
+        require(family in 1..3)
+        val nonce = requireNotNull(args.getString("chunksActiveRun"))
+        require(nonce.matches(Regex("[0-9a-f-]{36}")))
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = File(parent, "active-$nonce-$family")
+        val witness = File(root, "dispatched")
+        val pid = android.os.Process.myPid()
+        if (phase == "dispatch") {
+            check(root.mkdir())
+            io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(root, family) {
+                witness.writeText(pid.toString())
+                android.os.Process.killProcess(pid)
+                error("Expected process termination")
+            }
+            fail("No active dispatch")
+        } else {
+            assertNotEquals(pid, witness.readText().toInt())
+            io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(root, family, recovering = true)
+            check(root.deleteRecursively())
+        }
+    }
+
     @Test fun activeNativePiecePause() {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
