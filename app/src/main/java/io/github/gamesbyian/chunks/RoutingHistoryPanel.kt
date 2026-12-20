@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -50,6 +51,7 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
         Text("Metadata match · $kind · ${proof.confidence}% confidence")
         Text("Policy revision ${proof.revision} · rule reference ${proof.ruleDigest.take(12)} · folder reference ${proof.placeDigest.take(12)}")
     }
+    entry.art?.let { Text(it.routingResult()) }
     entry.alias?.let { carry ->
         Text(when (carry) {
             TransferAliasStore.MoveAliasCarry.COPIED -> "Display name copied"
@@ -98,4 +100,14 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
             }
         }
     }) { Text("Check both clients without retrying") }
+}
+
+internal fun CarriedArt.routingResult() = when (this) {
+    CarriedArt.MATCH -> "Chosen title and identity copied."
+    CarriedArt.MATCH_WITH_IMPORT -> "Chosen title and identity copied. Imported image linked."
+    CarriedArt.IMPORT -> "Imported image linked."
+    CarriedArt.CATEGORY -> "Category tile copied."
+    CarriedArt.ALREADY_SET -> "Destination artwork settings kept."
+    CarriedArt.UNCONFIRMED -> "Artwork or identification copy unconfirmed."
+    CarriedArt.NONE -> "No portable artwork or identification on the source."
 }

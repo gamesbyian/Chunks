@@ -13,6 +13,22 @@ class RoutingHistoryTest {
     private val hash = "a".repeat(40)
     private val row = ClientTorrent(hash, "example", ClientRunState.STOPPED, null, null, null, null, null)
 
+    @Test fun presentationOutcomeRemainsDirectionalAfterRecheckingAndRequiresVerifiedCopy() {
+        val history = RoutingHistory(root, "one", "two", hash)
+        for (art in io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt.values()) {
+            val first = requireNotNull(history.begin(RoutingHistory.Match.MANUAL))
+            assertFalse(history.settle(first, RoutingHistory.Copy.UNCONFIRMED, null, art))
+            assertTrue(history.settle(first, RoutingHistory.Copy.VERIFIED, null, art))
+            val reopened = RoutingHistory(root, "one", "two", hash)
+            val saved = requireNotNull(reopened.read().getOrThrow())
+            assertEquals(art, saved.art)
+            assertTrue(reopened.update(saved, RoutingHistory.Check(row.runState, null, RoutingHistory.Directory.UNKNOWN)))
+            assertEquals(art, history.read().getOrThrow()?.art)
+            assertFalse(history.settle(first, RoutingHistory.Copy.VERIFIED, null, null))
+            assertNull(RoutingHistory(root, "two", "one", hash).read().getOrThrow())
+        }
+    }
+
     @Test fun exactDirectionAndLateReadsCannotOverwriteNewAttempts() {
         val history = RoutingHistory(root, "one", "two", hash)
         val first = requireNotNull(history.begin(RoutingHistory.Match.SUGGESTED))
