@@ -148,6 +148,35 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 OutlinedTextField(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy, singleLine = true,
                     label = { Text("SFTP password for this delivery") }, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                if (record == null && review.prior != null) {
+                    OutlinedButton(enabled = !busy && password.length in 1..512, onClick = {
+                        if (!busy && !finished) {
+                            busy = true
+                            val credential = password
+                            password = ""
+                            status = "Comparing saved bytes…"
+                            scope.launch {
+                                try {
+                                    val progress = withContext(Dispatchers.IO) {
+                                        val job = currentCoroutineContext()
+                                        LocalSftpDelivery.progress(context, review, credential) {
+                                            job.isActive && current() && engine() === review.source.engine
+                                        }
+                                    }
+                                    if (current()) status = when {
+                                        progress == null -> "Review changed. Reopen to check the pending delivery."
+                                        progress.published -> "Final file matches. The receipt is still pending. Check again to confirm delivery."
+                                        else -> "Partial file matches · ${progress.matched} of ${review.source.size} bytes. No upload."
+                                    }
+                                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    status = "Could not verify the pending copy. No upload."
+                                } finally { busy = false }
+                            }
+                        }
+                    }) { Text("Check progress without uploading") }
+                }
                 OutlinedButton(enabled = !busy && password.length in 1..512, onClick = {
                     if (!busy && !finished) {
                         busy = true
