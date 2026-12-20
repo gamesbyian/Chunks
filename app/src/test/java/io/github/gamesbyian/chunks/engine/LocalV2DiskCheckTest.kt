@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.localRecordIdentity
 import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
+import io.github.gamesbyian.chunks.LocalRenamedFileCheck
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -49,6 +50,43 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun confirmedBep52MappingUsesDeclaredPieceRootsAndCurrentPathsForAnotherReview() {
+        for (pure in listOf(true, false)) {
+            val device = engine(temp.newFolder())
+            val place = temp.newFolder()
+            val folder = File(place, "set").apply { mkdir() }
+            val first = File(folder, "a.bin").apply { writeBytes(ByteArray(35001) { 3 }) }
+            File(folder, "b.bin").writeBytes(ByteArray(42000) { 4 })
+            val bytes = TorrentBuilder().path(folder).pieceSize(16384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val row = (device.addStoppedChecked(bytes, place, id) as LocalAddResult.AddedStopped).status
+            val hash = row.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, device.toggleReviewed(row).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline) { "Waiting for seed" }
+                Thread.sleep(50)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+            val port = EngineLocalDetailsPort(device)
+            fun reviews() = requireNotNull(LocalRenamedFileCheck.capture(port, hash))
+            val old = reviews().single { it.window.path == "set/a.bin" }
+            val name = "set/moved.bin"
+            val moved = java.nio.file.Files.move(first.toPath(), File(place, name).toPath())
+            val index = old.window.index
+            val result = device.relinkFiles(hash, row.nativeReviewToken, row.savePath,
+                mapOf(index to name), mapOf(index to requireNotNull(LocalBackingIdentity.of(moved))))
+            assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+            assertTrue(!old.current(port))
+            val fresh = reviews()
+            assertEquals(setOf(name, "set/b.bin"), fresh.map { it.window.path }.toSet())
+            val mapped = fresh.single { it.window.index == index }
+            assertEquals(first, requireNotNull(mapped.bep52).second)
+            assertTrue(mapped.current(port))
+        }
+    }
 
     @Test fun interactiveFileEditsReadBackTheWholeCheckpointBeforeRestart() {
         for (kind in 1..3) {
