@@ -62,8 +62,11 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
             roster.files.sumOf { it.sizeBytes } != target.sizeBytes ||
             declaredRelinkRoster(owner, roster.files) != roster.files) return refused
         val disk = LocalFileDiskCheck.check(java.io.File(owner.place), roster.files).results
-        if (disk.size != roster.files.size || disk.any { it.status != LocalFileDiskCheck.Status.PRESENT &&
-                it.status != LocalFileDiskCheck.Status.PARTIAL }) return refused
+        if (disk.size != roster.files.size || disk.zip(roster.files).any { (entry, file) ->
+                entry.status != LocalFileDiskCheck.Status.PRESENT && (file != member ||
+                    entry.status != LocalFileDiskCheck.Status.PARTIAL &&
+                    !(entry.status == LocalFileDiskCheck.Status.NOT_STARTED && member.doneBytes == 0L))
+            }) return refused
         StoppedPieceComparison.donors(definition, target.key.identity, roster.files,
             metadataOnly = true, destination = true)?.get(member)
     } ?: return refused

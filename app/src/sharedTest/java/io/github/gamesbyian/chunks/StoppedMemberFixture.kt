@@ -9,7 +9,7 @@ import org.junit.Assert.*
 import org.libtorrent4j.TorrentBuilder
 
 internal object StoppedMemberFixture {
-    fun run(temp: org.junit.rules.TemporaryFolder, family: Int, activeSeed: Boolean = false) {
+    fun run(temp: org.junit.rules.TemporaryFolder, family: Int, activeSeed: Boolean = false, missing: Boolean = false) {
         val bep52 = family != 1
         val root = temp.newFolder("destination").canonicalFile
         val source = temp.newFolder("source").canonicalFile
@@ -26,7 +26,14 @@ internal object StoppedMemberFixture {
         val target = definition(folder)
         val owner = TorrentMetainfoReader.reviewLocalFile(target).identity
         val gap = bytes.copyOf().apply { fill(0, 16384, 32768) }
-        original.writeBytes(gap)
+        val gain = if (missing) bytes.size else 16384
+        if (missing) {
+            check(activeSeed)
+            assertTrue(original.delete())
+        } else original.writeBytes(gap)
+        fun originalUnchanged() {
+            if (missing) assertFalse(original.exists()) else assertArrayEquals(gap, original.readBytes())
+        }
         val partial = if (activeSeed) bytes else bytes.copyOf().apply { fill(0, 0, 16384); fill(0, 32768) }
         donor.writeBytes(partial)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"),
@@ -72,7 +79,7 @@ internal object StoppedMemberFixture {
                     Thread.sleep(40)
                 }
                 assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active, runningFile) { true }).isEmpty())
-                requireNotNull(TorrentMetainfoReader.reviewLocalFile(seed).identity.v2)
+                TorrentMetainfoReader.reviewLocalFile(seed).identity.let { it.v2 ?: requireNotNull(it.v1) }
             } else null
             val metadata = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active, runningFile,
                 sourceHash = filter) { true }).single()
@@ -86,16 +93,25 @@ internal object StoppedMemberFixture {
             assertFalse(requireNotNull(engine.status(initial.infoHash)).stopped)
             assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, sourceJob, checked) { true })
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, sourceJob, checked) { true })
-            assertArrayEquals(gap, original.readBytes())
+            originalUnchanged()
             val to = requireNotNull(engine.status(initial.infoHash))
             val row = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, to)
             val member = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, row) { true }).single()
             val job = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member, sourceHash = filter) { true }).single().source
             val verified = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member,
                 verify = listOf(job)) { true }).single()
-            assertEquals(16384, verified.additional)
+            assertEquals(gain, verified.additional)
             assertEquals(verified.coverage.missing, verified.coverage.matched)
             fun checkFile() = requireNotNull(LocalMemberRecovery.check(engine, row, member, listOf(job)) { true })
+            if (missing) {
+                val absent = checkFile()
+                assertTrue(absent.review.b.absent)
+                original.writeText("prior occupant")
+                assertEquals(0L, LocalMemberRecovery.run(engine, absent, logs) { false }.recovered)
+                assertEquals("prior occupant", original.readText())
+                assertFalse(absent.folder.exists())
+                assertTrue(original.delete())
+            }
             val stale = checkFile()
             assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { true }.recovered)
             assertFalse(stale.folder.exists())
@@ -111,7 +127,7 @@ internal object StoppedMemberFixture {
             assertEquals("untouched", occupied.copy.readText())
             val plan = checkFile()
             val result = LocalMemberRecovery.run(engine, plan, logs) { false }
-            assertEquals(result.message, 16384L, result.recovered)
+            assertEquals(result.message, gain.toLong(), result.recovered)
             assertEquals(0L, LocalMemberRecovery.run(engine, plan, logs) { false }.recovered)
             mapped = plan.relative
             assertArrayEquals(bytes, plan.copy.readBytes())
@@ -128,10 +144,10 @@ internal object StoppedMemberFixture {
             assertEquals(setOf(mapped, "set/other.bin"), cold.files(row.infoHash)?.map { it.path }?.toSet())
             assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
             val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(row.infoHash)))
-            assertTrue(LocalMemberRecovery.history(logs, cold, observation).single().contains("16384 recovered bytes"))
+            assertTrue(LocalMemberRecovery.history(logs, cold, observation).single().contains("$gain recovered bytes"))
             assertArrayEquals(bytes, File(root, mapped).readBytes())
             assertArrayEquals(other, sibling.readBytes())
-            assertArrayEquals(gap, original.readBytes())
+            originalUnchanged()
             assertArrayEquals(partial, donor.readBytes())
             val id = mapped.substringBefore('/').removePrefix("merged-")
             val log = File(logs, "member-recovery-receipts/$id.log")
@@ -142,7 +158,7 @@ internal object StoppedMemberFixture {
             val offer = offers.single()
             assertFalse(LocalMemberRecovery.checkpoint(logs, cold, observation, offer) { false })
             assertFalse(LocalMemberRecovery.checkpoint(logs, cold, observation.copy(localRegistration = "stale"), offer) { true })
-            log.writeText(history.replace(" 16384\n", " 16383\n"))
+            log.writeText(history.replace(" $gain\n", " ${gain - 1}\n"))
             assertFalse(LocalMemberRecovery.checkpoint(logs, cold, observation, offer) { true })
             log.writeText(history.removeSuffix("VERIFIED\n"))
             assertTrue(LocalMemberRecovery.checkpoint(logs, cold, observation, offer) { true })
@@ -150,7 +166,7 @@ internal object StoppedMemberFixture {
             assertEquals(history.removeSuffix("VERIFIED\n"), log.readText())
             assertTrue(LocalMemberRecovery.history(logs, cold, observation) { fail() }.single().contains("separate recheck"))
             assertTrue(requireNotNull(cold.status(row.infoHash)).stopped)
-            log.writeText(history.replace(" 16384\n", " 16383\n"))
+            log.writeText(history.replace(" $gain\n", " ${gain - 1}\n"))
             assertTrue(LocalMemberRecovery.history(logs, cold, observation).isEmpty())
             assertEquals(0L, cold.status(row.infoHash)?.payloadDownloadedBytes)
             assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(row.infoHash).outcome)
@@ -172,7 +188,7 @@ internal object StoppedMemberFixture {
                 assertArrayEquals(bytes, File(receive, "set/part.bin").readBytes())
                 assertArrayEquals(other, File(receive, "set/other.bin").readBytes())
             }
-            assertArrayEquals(gap, original.readBytes())
+            originalUnchanged()
         }
     }
 }
