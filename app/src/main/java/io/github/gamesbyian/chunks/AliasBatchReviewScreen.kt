@@ -52,8 +52,12 @@ internal fun AliasBatchReviewScreen(
     val serverEnvironment = remember(aliasScope) {
         io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
     }
-    val proposals = remember(transfers, aliasScope, aliasRevision, confirmed) {
-        AliasReviewPlanner.discover(transfers, { aliasStore.get(aliasScope, it.hash) != null },
+    val pages = remember(aliasScope) { NameReviewPages() }
+    val (total, shown) = remember(transfers, pages.query, pages.page) {
+        AliasReviewPlanner.page(transfers, pages.query, pages.page) { it.name }
+    }
+    val proposals = remember(shown, aliasScope, aliasRevision, confirmed) {
+        AliasReviewPlanner.discover(shown, { aliasStore.get(aliasScope, it.hash) != null },
             identified = { t -> identifiedMediaNameSuggestions(remoteTransferKey(serverEnvironment, t.hash)
                 ?.let { confirmed[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] }, t.name) })
     }
@@ -72,7 +76,7 @@ internal fun AliasBatchReviewScreen(
         item {
             Text("Clean up queue names", style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold)
-            Text("Review filename-only proposals in this client view. Display names stay on this device. No torrent metadata, remote filename or seeding data changes.")
+            Text("Review identified titles and filename suggestions in this client view. Display names stay on this device. No torrent metadata, remote filename or seeding data changes.")
             OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Back to transfers")
             }
@@ -149,9 +153,8 @@ internal fun AliasBatchReviewScreen(
             }
         } else {
             item {
-                Text(proposals.size.toString() + " suggestions ready for review" +
-                    if (proposals.size == AliasReviewPlanner.MAX_REVIEW_ITEMS)
-                        " (first 100 in this client view)" else "")
+                pages.Controls(total, true) { selected.clear(); edits.clear(); feedback = null }
+                Text(proposals.size.toString() + " suggestions ready for review")
                 Text("Existing custom names and filenames without a safe suggestion are skipped. Nothing is selected or saved automatically.",
                     style = MaterialTheme.typography.bodySmall)
                 if (proposals.isNotEmpty()) {
@@ -187,7 +190,7 @@ internal fun AliasBatchReviewScreen(
                 }
             }
             if (proposals.isEmpty()) item {
-                Text("No eligible names in this client view. Existing custom labels will never be overwritten.")
+                Text("No eligible names on this page. Existing custom labels will never be overwritten.")
             }
             items(proposals, key = { it.hash }) { item ->
                 Card {
