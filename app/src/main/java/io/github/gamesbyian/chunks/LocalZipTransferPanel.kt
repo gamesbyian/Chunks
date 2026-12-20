@@ -209,11 +209,12 @@ internal fun LocalArchiveAutomaticApproval(
 ) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
-    var approved by remember { mutableStateOf<Boolean?>(null) }
+    val epoch = settings.revocation
+    var approved by remember(epoch, hash, place, token, full) { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(settings, hash, place, token, full) {
+    androidx.compose.runtime.LaunchedEffect(settings, hash, place, token, full, epoch) {
         approved = kotlinx.coroutines.withContext(Dispatchers.IO) {
             settings.approved(hash, place, token, full)
         }
@@ -229,7 +230,7 @@ internal fun LocalArchiveAutomaticApproval(
                     val status = engine()?.status(hash)
                     (!next || (status?.nativeReviewToken == token && status.savePath == place &&
                         status.verifiedV2Identity == full)) &&
-                        settings.setApproved(hash, place, token, next, full)
+                        settings.setApproved(hash, place, token, next, full, epoch)
                 }
                 if (saved) approved = next else failed = true
             } finally { busy = false }

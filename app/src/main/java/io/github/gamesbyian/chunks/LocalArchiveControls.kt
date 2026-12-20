@@ -83,6 +83,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         Text(if (!packaged) "This build does not include the Local RAR worker."
             else "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
             style = MaterialTheme.typography.bodySmall)
+        if (visible && !reviewing) RevokeArchiveApprovals(settings, reviewVisible)
         if (failed) Text("Could not confirm the archive settings.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (reviewing) {
@@ -103,6 +104,33 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
                 Text("Review archive timing settings")
             }
         }
+    }
+}
+
+@Composable
+private fun RevokeArchiveApprovals(settings: LocalArchiveAutomaticSettings, visible: () -> Boolean) {
+    var confirm by remember { mutableStateOf(false) }
+    var revoked by remember { mutableStateOf(false) }
+    BackHandler(confirm) { confirm = false }
+    if (confirm) {
+        Text("Clear automatic extraction approvals for all Local transfers in this process, including hidden transfers. " +
+            "This leaves timing settings and existing outputs in place. Work already publishing may finish.")
+        OutlinedButton(onClick = {
+            if (visible() && confirm) {
+                settings.revokeAll()
+                confirm = false
+                revoked = true
+            }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear all Local extraction approvals") }
+        OutlinedButton(onClick = { confirm = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Keep approvals")
+        }
+    } else {
+        OutlinedButton(onClick = { confirm = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Review clearing automatic extraction approvals")
+        }
+        if (revoked) Text("Previous approvals cleared. Approve transfers again in Details to allow automatic extraction.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -139,11 +167,12 @@ internal fun LocalArchiveTransferActions(
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
     var available by remember { mutableStateOf(false) }
-    var approved by remember { mutableStateOf(false) }
+    val epoch = settings.revocation
+    var approved by remember(epoch, review) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(settings, review) {
+    LaunchedEffect(settings, review, epoch) {
         withContext(Dispatchers.IO) {
             LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath, review.nativeToken, review.full)
         }.let { (capability, approval) -> available = capability; approved = approval }
@@ -293,7 +322,7 @@ internal fun LocalArchiveTransferActions(
                 val saved = runInterruptible(Dispatchers.IO) {
                     val current = engine()?.status(review.infoHash)
                     (!next || (current?.nativeReviewToken == review.nativeToken && current.savePath == review.savePath && current.verifiedV2Identity == review.full)) &&
-                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next, review.full)
+                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next, review.full, epoch)
                 }
                 if (saved) approved = next
                 else message = "Could not confirm the extraction approval."
