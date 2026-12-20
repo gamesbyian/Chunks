@@ -410,28 +410,12 @@ internal fun PortableSetupPanel(
                         }
                     }
                     result.entries.forEach { entry ->
-                        val conflict = PortableSetup.conflict(entry, saved)
-                        val available = additionalProtocols || entry.client == RemoteBackendKind.RTORRENT
-                        Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}",
-                            style = MaterialTheme.typography.bodySmall)
-                        val explanation = when {
-                            !available -> "This client is not available in this version."
-                            conflict == PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE ->
-                                "The same nonsecret template is already saved here. Use Add connection for another account."
-                            conflict == PortableSetup.TemplateConflict.SAME_ADDRESS ->
-                                "This address is already saved for another template. Sign in to confirm the account."
-                            conflict == PortableSetup.TemplateConflict.SAME_NAME ->
-                                "This name is already used. Choose a unique name before saving."
-                            else -> null
-                        }
-                        explanation?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        OutlinedButton(onClick = {
-                            if (keep) review?.templates = result
-                            onUse(entry)
-                        },
-                            enabled = canUse && available && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.use")) {
-                            Text("Set up ${entry.label}…")
+                        SetupTemplateChoice(entry, result, saved, canUse,
+                            additionalProtocols || entry.client == RemoteBackendKind.RTORRENT) { chosen ->
+                            if (keep || retained == result) {
+                                review?.templates = result.copy(entries = result.entries.map { if (it == entry) chosen else it })
+                            }
+                            onUse(chosen)
                         }
                     }
                 }
@@ -439,6 +423,52 @@ internal fun PortableSetupPanel(
         }
         notice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    }
+}
+
+/** A different account can share an address and imported display name. Only
+ * the unsaved draft is relabelled. Identity is established by explicit login. */
+@Composable
+private fun SetupTemplateChoice(entry: PortableSetup.Entry, result: PortableSetup.Parsed.Ok,
+    saved: List<PortableSetup.Entry>, canUse: Boolean, available: Boolean, onUse: (PortableSetup.Entry) -> Unit) {
+    val conflict = PortableSetup.conflict(entry, saved)
+    val duplicateName = saved.any { it.label.equals(entry.label, true) } ||
+        result.entries.any { it != entry && it.label.equals(entry.label, true) }
+    var alternative by remember(result, entry) { mutableStateOf<String?>(null) }
+    val draft = alternative
+    val label = draft?.trim() ?: entry.label
+    val valid = if (draft == null) conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE
+        else RememberedRemoteProtocolProfiles.validLabel(label) &&
+            saved.none { it.label.equals(label, true) } && result.entries.none { it.label.equals(label, true) }
+    val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}",
+        style = MaterialTheme.typography.bodySmall)
+    val explanation = when {
+        !available -> "This client is unavailable in this version."
+        conflict == PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE ->
+            "This template is already saved. To sign in to another account here, choose a different name."
+        conflict == PortableSetup.TemplateConflict.SAME_ADDRESS ->
+            "This address is already saved for another template. Sign in to confirm the account."
+        duplicateName -> "Another connection uses this name. You can choose a different name before signing in."
+        else -> null
+    }
+    explanation?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (available && (duplicateName || draft != null)) {
+        OutlinedButton(onClick = { alternative = if (draft == null) "" else null },
+            enabled = canUse, modifier = target) {
+            Text(if (draft == null) "Choose another name for ${entry.label}" else "Use original name")
+        }
+        if (draft != null) {
+            OutlinedTextField(value = draft, onValueChange = { if (it.length <= 100) alternative = it },
+                label = { Text("New connection name") }, singleLine = true, isError = draft.isNotEmpty() && !valid,
+                modifier = Modifier.fillMaxWidth().testTag("$TAG.new_name"))
+            Text("Use a unique name of up to 100 characters. This only changes the setup template.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    OutlinedButton(onClick = { if (canUse && available && valid) onUse(entry.copy(label = label)) },
+        enabled = canUse && available && valid, modifier = target.testTag("$TAG.use")) {
+        Text(if (draft == null) "Set up ${entry.label}…" else "Set up with new name…")
     }
 }
 
