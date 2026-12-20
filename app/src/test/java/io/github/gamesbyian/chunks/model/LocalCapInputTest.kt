@@ -40,4 +40,22 @@ class LocalCapInputTest {
         assertEquals(StorageWarning.NONE, result.warning)
         assertFalse(result.capEnforced)
     }
+
+    @Test fun customWarningUsesWholePercentAndCompleteObservations() {
+        for (bad in listOf("", "-1", "0", "01", "1.5", "100", "2e3", "+7"))
+            assertNull(LocalCapInput.warningPercent(bad))
+        assertEquals(99, LocalCapInput.warningPercent(" 99 "))
+        assertEquals(1, LocalCapInput.warningPercent("1"))
+        assertNull(LocalCapInput.warningStatus(null, 1, 50))
+        assertNull(LocalCapInput.warningStatus(10, 2, null))
+        assertTrue(LocalCapInput.warningStatus(10, null, 50)!!.contains("unknown"))
+        assertTrue(LocalCapInput.warningStatus(11, 5, 50)!!.startsWith("Below"))
+        assertTrue(LocalCapInput.warningStatus(11, 6, 50)!!.contains("reached"))
+    }
+
+    @Test fun maximumCapacityRoundsUpWithoutOverflow() {
+        val half = Long.MAX_VALUE / 2
+        assertTrue(LocalCapInput.warningStatus(Long.MAX_VALUE, half, 50)!!.startsWith("Below"))
+        assertTrue(LocalCapInput.warningStatus(Long.MAX_VALUE, half + 1, 50)!!.contains("reached"))
+    }
 }

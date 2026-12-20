@@ -16,9 +16,25 @@ data class LocalAddStoragePreflight(
     val availableVolumeBytes: Long?,
     val projectedCapExceeded: Boolean?,
     val additionalBytesExceedFree: Boolean?,
-    val volumeLimit: VolumeProjection? = null
+    val volumeLimit: VolumeProjection? = null,
+    val folderPercent: Int? = null
 ) {
-    data class VolumeProjection(val limit: Long, val allocated: Long?) {
+    fun customWarnings(additional: Long, payload: String): List<String> = buildList {
+        fun checkLimit(name: String, limit: Long?, used: Long?, percent: Int?) {
+            if (limit == null || limit <= 0 || percent == null || percent !in 1..99) return
+            val threshold = LocalCapInput.thresholdBytes(limit, percent)
+            val label = "$name warning at $percent% ($threshold bytes)"
+            when {
+                used == null || used < 0 || additional < 0 -> add("$label · cannot estimate usage")
+                used >= threshold -> add("$label · already reached")
+                additional >= threshold - used -> add("$label · would be reached if $payload needs new space")
+            }
+        }
+        checkLimit("Folder", folderCapBytes, existingLogicalBytes, folderPercent)
+        volumeLimit?.let { checkLimit("Volume", it.limit, it.allocated, it.percent) }
+    }
+
+    data class VolumeProjection(val limit: Long, val allocated: Long?, val percent: Int? = null) {
         init { require(limit > 0 && (allocated == null || allocated >= 0)) }
 
         fun wouldExceed(additional: Long): Boolean? {
