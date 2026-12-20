@@ -250,6 +250,34 @@ internal data class CombinedSavedProfile(
     val listOnly: (suspend () -> List<RemoteTransfer>)? = null
 )
 
+private fun displayKey(id: EnvironmentId, label: String) =
+    environmentToggleName(id, label).trim().lowercase(java.util.Locale.ROOT)
+
+/** Only disambiguate presentation. Keep the full environment keys for every action. */
+internal fun distinctAccountLabels(labels: Map<EnvironmentId, String>): Map<EnvironmentId, String> {
+    val keys = labels.mapValues { (id, label) -> displayKey(id, label) }
+    val counts = keys.values.groupingBy { it }.eachCount()
+    val reserved = keys.values.toMutableSet()
+    val result = LinkedHashMap(labels)
+    for (id in labels.keys.sortedBy { it.value }) {
+        if (id == EnvironmentSnapshots.LOCAL || counts.getValue(keys.getValue(id)) == 1) continue
+        val original = labels.getValue(id)
+        val prefix = if (original.startsWith("Remote · ")) "Remote · " else ""
+        val reference = protocolAccountReference(id.value)?.let { "Account $it" } ?: "Account"
+        var ordinal = 1
+        while (true) {
+            val suffix = if (reference == "Account" || ordinal > 1) " ($ordinal)" else ""
+            val name = "$prefix$reference$suffix · " + original.removePrefix(prefix)
+            if (reserved.add(displayKey(id, name))) {
+                result[id] = name
+                break
+            }
+            ordinal++
+        }
+    }
+    return result
+}
+
 /**
  * Compact visible origin labels for rows and view chips. The exact label
  * (which includes the server address) remains in headings, confirmations,
@@ -261,12 +289,15 @@ internal fun compactEnvironmentLabels(
     exact: Map<EnvironmentId, String>,
     compact: Map<EnvironmentId, String>
 ): Map<EnvironmentId, String> {
-    val counts = exact.keys.mapNotNull { compact[it]?.trim()?.takeIf(String::isNotEmpty) }
+    val counts = exact.keys.mapNotNull { id ->
+        compact[id]?.trim()?.takeIf(String::isNotEmpty)?.let { displayKey(id, it) }
+    }
         .groupingBy { it }.eachCount()
     return exact.mapValues { (id, full) ->
         val short = compact[id]?.trim()?.takeIf(String::isNotEmpty)
-        if (short != null && counts[short] == 1 &&
-            exact.none { (other, label) -> other != id && label == short }) short else full
+        val candidate = short?.let { displayKey(id, it) }
+        if (short != null && candidate != null && counts[candidate] == 1 &&
+            exact.none { (other, label) -> other != id && displayKey(other, label) == candidate }) short else full
     }
 }
 
@@ -422,7 +453,7 @@ private fun rememberCombinedEnvironmentPresentation(
     savedProfiles: List<CombinedSavedProfile>,
     protocolProfiles: List<CombinedReadOnlyProtocolProfile>
 ): CombinedEnvironmentPresentation {
-    val labels = LinkedHashMap<EnvironmentId, String>().apply {
+    val labels = distinctAccountLabels(LinkedHashMap<EnvironmentId, String>().apply {
         put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
         if (server != null && serverId != null)
             put(serverId, connectedServerFriendlyLabel(server.aliasScope, serverId, savedProfiles))
@@ -431,7 +462,7 @@ private fun rememberCombinedEnvironmentPresentation(
             putIfAbsent(profile.environment,
                 profile.backend.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + profile.label)
         }
-    }
+    })
     val rowLabels = remember(labels, savedProfiles, server?.aliasScope) {
         compactEnvironmentLabels(labels, buildMap {
             put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
