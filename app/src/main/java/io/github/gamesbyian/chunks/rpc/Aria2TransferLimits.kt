@@ -21,11 +21,16 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
     STOP_TIMEOUT("Download inactivity timeout", Aria2Limit.STOP_TIMEOUT),
     TRACKER_CONNECT("Tracker connection timeout", Aria2Limit.TRACKER_CONNECT),
     TRACKER_TIMEOUT("Tracker timeout", Aria2Limit.TRACKER_TIMEOUT),
+    WEB_TRIES("Web seed attempts", Aria2Limit.TRIES),
+    WEB_RETRY("Web seed retry delay", Aria2Limit.RETRY),
+    WEB_CONNECT("Web seed connection timeout", Aria2Limit.CONNECT),
+    WEB_TIMEOUT("Web seed response timeout", Aria2Limit.TIMEOUT),
     // One-way, per-job only. An enabled reading (1) can never be a target.
     REMOVE_SKIPPED("bt-remove-unselected-file", "Removal of skipped files", 0L);
 
     constructor(label: String, option: Aria2Limit) : this(option.key, label, option.range.last, option)
 
+    val webSeed get() = this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
     val range get() = pausedOption?.range ?: 0L..maximum
     fun wire(value: Long): String {
         if (this == REMOVE_SKIPPED) {
@@ -36,7 +41,7 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
     }
     fun parse(text: String) = if (pausedOption != null) pausedOption.parse(text) else text.toLongOrNull()
 
-    fun display(value: Long) = pausedOption?.display(value) ?: when {
+    fun display(value: Long) = if (this == WEB_TRIES && value == 0L) "Unlimited attempts" else pausedOption?.display(value) ?: when {
         this == REMOVE_SKIPPED -> if (value == 0L) "Off" else "On"
         this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
@@ -55,6 +60,7 @@ internal class Aria2TransferLimits private constructor(
 ) {
     val available get() = values.keys.toList()
     operator fun get(field: Aria2TransferLimit) = values.getValue(field)
+    fun withoutWebSeeds() = Aria2TransferLimits(owner, binding, values.filterKeys { !it.webSeed }, overallDownload, overallUpload)
     fun belongsTo(row: Aria2Rpc.Torrent, registration: Any) = owner === row && binding === registration
     fun unchangedExcept(other: Aria2TransferLimits, field: Aria2TransferLimit?) =
         other.belongsTo(owner, binding) && overallDownload == other.overallDownload && overallUpload == other.overallUpload &&
@@ -88,6 +94,8 @@ internal class Aria2TransferLimits private constructor(
                         put(field, number(job, field.key, field.maximum))
                     }
                 }
+                val web = Aria2TransferLimit.entries.filter { it.webSeed }
+                if (!keys.containsAll(web)) web.forEach { remove(it) }
                 // Either seed condition can end seeding. Never edit one around a malformed companion.
                 val ratio = Aria2TransferLimit.SEED_RATIO
                 val time = Aria2TransferLimit.SEED_TIME

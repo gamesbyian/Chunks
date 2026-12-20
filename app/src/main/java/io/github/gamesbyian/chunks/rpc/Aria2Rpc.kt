@@ -298,7 +298,13 @@ internal class Aria2Rpc(
             // Bracket the multi-call parent/child inventory with both option samples.
             if (linked != null || policyParents != null) confirmed()
             if (before != sample()) changed()
-            val (state, status) = selectedStatus(row, keys)
+            val checkWeb = before.available.any { it.webSeed }
+            val (state, status) = if (!checkWeb) selectedStatus(row, keys) else try {
+                selectedStatus(row, fileStatusKeys)
+            } catch (_: OversizedReply) {
+                // Keep ordinary controls available for jobs too large to inspect individual files.
+                selectedStatus(row, keys)
+            }
             if (torrent(status, row.gid, state).ruleHosts != row.ruleHosts) changed()
             if (linked != null && !linked.matchesPayload(row, status)) changed()
             if (linked == null) {
@@ -306,7 +312,7 @@ internal class Aria2Rpc(
                 if (status.has("followedBy") || status.opt("following") != parent) changed()
             }
             if (state != row.state || status.exactCounter("totalLength") != (row.totalBytes ?: 0L)) changed()
-            before
+            if (checkWeb && !hasWantedWebSeed(status)) before.withoutWebSeeds() else before
         }
 
         suspend fun changeTransferLimit(
@@ -1297,6 +1303,24 @@ internal class Aria2Rpc(
             throw IOException("Select an exact aria2 torrent")
     }
 
+    // Only the availability bit survives this read. A web seed URI may contain credentials.
+    private fun hasWantedWebSeed(status: JSONObject): Boolean {
+        val files = status.optJSONArray("files") ?: return false
+        if (files.length() !in 1..MAX_FILES) return false
+        for (i in 0 until files.length()) {
+            val file = files.optJSONObject(i) ?: continue
+            if (file.opt("selected") != "true") continue
+            val sources = file.optJSONArray("uris") ?: continue
+            for (j in 0 until sources.length()) {
+                val uri = sources.optJSONObject(j)?.opt("uri") as? String ?: continue
+                if (uri.startsWith("http://") || uri.startsWith("https://")) return true
+            }
+        }
+        return false
+    }
+
+    private class OversizedReply : IOException("aria2 response exceeded its byte limit")
+
     private suspend fun selectedStatus(reviewed: Torrent, statusKeys: JSONArray): Pair<State, JSONObject> {
         val status = result(Method.STATUS, reviewed.gid, statusKeys) as? JSONObject
             ?: throw IOException("The selected aria2 status is unavailable")
@@ -1455,10 +1479,12 @@ internal class Aria2Rpc(
                 val status = connection.responseCode
                 val stream = if (status == 200) connection.inputStream else connection.errorStream
                 val bytes = stream?.use { it.readAtMost(MAX_BODY + 1) } ?: ByteArray(0)
-                if (bytes.size > MAX_BODY) throw IOException("aria2 response exceeded its byte limit")
+                if (bytes.size > MAX_BODY) throw OversizedReply()
                 Reply(status, bytes.decodeToString(throwOnInvalidSequence = true))
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (large: OversizedReply) {
+                throw large
             } catch (failure: Exception) {
                 throw TransportFailure.wrap("aria2 connection or response could not be verified", failure)
             } finally {

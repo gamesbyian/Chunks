@@ -118,6 +118,9 @@ internal fun Aria2TransferLimitForm(
                     Text("Seeding ends when either limit is met. The transfer stays paused until started.")
                 } else if (field == Aria2TransferLimit.STOP_TIMEOUT)
                     Text("After Start, aria2 can end this transfer with an error if its download speed stays at zero this long. Zero disables the timeout.")
+                else if (field.webSeed) Text("This affects HTTP and HTTPS web seed requests after Start. " +
+                    "A positive retry delay allows another attempt after HTTP 503. Zero attempts means unlimited retries. " +
+                    "Exhausting web seed attempts can leave the torrent waiting for peers.")
                 else if (field == Aria2TransferLimit.PEER_SPEED)
                     Text("Below this speed aria2 may seek more peers for this transfer. Zero disables this threshold.")
                 else Text("Chunks will request only this limit for this transfer. Shared caps still apply.")
@@ -134,6 +137,9 @@ internal fun Aria2TransferLimitForm(
                     Aria2TransferLimit.SEED_RATIO -> "Enter 0 to 1000 with up to two decimals. Zero removes the ratio limit."
                     Aria2TransferLimit.SEED_TIME -> "Enter 0 to 525,600 minutes. Zero stops seeding after completion."
                     Aria2TransferLimit.STOP_TIMEOUT -> "Enter 0 to 604,800 seconds. Zero disables the timeout."
+                    Aria2TransferLimit.WEB_TRIES -> "Enter 0 to 1000 attempts. Zero is unlimited."
+                    Aria2TransferLimit.WEB_RETRY -> "Enter 0 to 600 seconds. Zero disables retries after HTTP 503."
+                    Aria2TransferLimit.WEB_CONNECT, Aria2TransferLimit.WEB_TIMEOUT,
                     Aria2TransferLimit.TRACKER_CONNECT, Aria2TransferLimit.TRACKER_TIMEOUT -> "Enter 1 to 600 seconds."
                     Aria2TransferLimit.PEER_SPEED -> "Enter 0 to ${field.maximum} bytes/s."
                     else -> "Enter 1 to ${field.maximum} $units or 0 for unlimited on this transfer."
