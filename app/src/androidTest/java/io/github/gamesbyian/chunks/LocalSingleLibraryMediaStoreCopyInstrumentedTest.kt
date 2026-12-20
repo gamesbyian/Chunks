@@ -344,7 +344,19 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             val denied = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review, setOf(names.first())) { false }
             assertEquals(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, denied.state)
             assertEquals(before, ownRows(marker, includePending = true))
-            val response = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review, emptySet()) { false }
+            val result = AtomicReference<LocalMultiLibraryMediaStoreCopy.Result?>()
+            compose.setContent {
+                MaterialTheme {
+                    LocalLibraryCopyPanel(status, engineProvider = { engine }, onBatchResult = { result.set(it) })
+                }
+            }
+            compose.onNodeWithText("Copy multiple files to Downloads").performClick()
+            awaitReview()
+            compose.onNodeWithText("Use Plex names", substring = true).performClick()
+            compose.onNodeWithText("Copy as $marker.Show.s01e05.720p.HDTV.srt", substring = true).assertExists()
+            compose.onNodeWithText("Copy selected (2)").performClick()
+            compose.waitUntil(90_000) { result.get() != null }
+            val response = requireNotNull(result.get())
             try {
                 assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
                 assertEquals(names.toSet(), response.published.map { it.originalName }.toSet())
