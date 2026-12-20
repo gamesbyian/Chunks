@@ -315,6 +315,12 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
         val label = if (event != null && record.state == CompletionHandoff.State.UNCERTAIN)
             "Not confirmed. Check the receiver log. Chunks will not send again." else record.state.description
         Text("$label · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+        if (record.state == CompletionHandoff.State.ACCEPTED && record.scanBinding != null && record.commandId != null) {
+            val rule = view.rules.singleOrNull { it.id == record.ruleId && it.kind != null }
+            if (view.readable && rule != null && view.clients.any { it.id == rule.profileId && it.binding == rule.clientBinding }) {
+                key(record, policy, foreground) { CheckAcceptedScan(rule, record, current, refresh) }
+            }
+        }
         if (event != null) {
             val clipboard = rememberInformationClipboard(event, sensitive = true) {
                 current() && policy == TransferPrivacyPolicyStore.revision &&
@@ -327,4 +333,47 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
         }
     }
     if (end < filtered.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text("More handoffs") }
+}
+
+@Composable
+private fun CheckAcceptedScan(rule: CompletionHandoff.Rule, record: CompletionHandoff.Record,
+                              current: () -> Boolean, refresh: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    var reading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun visible() = current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+        policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision
+    Text("${rule.kind?.title} · ${rule.address} · Command ${record.commandId}")
+    Text("Read this command once with the saved key. A finished scan cannot confirm import. No scan will be sent.")
+    OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (reading || !visible()) return@OutlinedButton
+        reading = true
+        message = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                    CompletionHandoff.runner(context).recheck(rule, record) {
+                        job?.isActive == true && visible() &&
+                            RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == rule.profileId }
+                                ?.let { CompletionHandoff.clientBinding(it) } == rule.clientBinding
+                    }
+                }
+                if (visible()) when (result) {
+                    CompletionHandoff.State.COMPLETED, CompletionHandoff.State.FAILED -> refresh()
+                    CompletionHandoff.State.ACCEPTED -> message = "Scan still queued or running."
+                    else -> message = "Could not confirm this command. Refresh handoff history."
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (visible()) message = "Could not check this command."
+            } finally { reading = false }
+        }
+    }) { Text(if (reading) "Checking scan…" else "Check scan ${record.commandId}") }
+    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

@@ -221,6 +221,24 @@ internal class MediaManagerImport(
         return follow(base, key, receipt, path, accepted.first)
     }
 
+    /** Read one previously acknowledged automatic scan. Never settle or release the import claim here. */
+    suspend fun observedScan(address: String, apiKey: String, id: Long,
+                             expectedPath: (String) -> Boolean, current: () -> Boolean): CommandState? {
+        val base = ProwlarrClient.normalBase(address) ?: return null
+        val key = apiKey.trim().takeIf(API_KEY::matches) ?: return null
+        if (id <= 0 || !current()) return null
+        return try {
+            val (status, bytes) = runInterruptible(Dispatchers.IO) {
+                http.get(URI("$base/api/v3/command/$id"), signed(key), current)
+            }
+            if (status != 200 || !current()) return null
+            val row = ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true))
+            val path = row.optJSONObject("body")?.opt("path") as? String ?: return null
+            if (normalPath(path) != path || !expectedPath(path)) return null
+            command(row, path)?.takeIf { it.first == id && current() }?.second
+        } catch (_: IOException) { null }
+    }
+
     /** Read-only: this command's current state, or the matching command after an uncertain request. */
     suspend fun check(address: String, apiKey: String, managerPath: String): Outcome {
         val base = ProwlarrClient.normalBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
@@ -285,6 +303,10 @@ internal class MediaManagerImport(
     private fun command(bytes: ByteArray, path: String): Triple<Long, CommandState, String?>? {
         val row = try { ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true)) }
             catch (_: IOException) { return null }
+        return command(row, path)
+    }
+
+    private fun command(row: JSONObject, path: String): Triple<Long, CommandState, String?>? {
         val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: return null
         val body = row.optJSONObject("body") ?: return null
         if (row.opt("name") != kind.scanCommand || body.opt("name") != kind.scanCommand ||
