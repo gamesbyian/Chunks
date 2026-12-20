@@ -25,9 +25,10 @@ internal object LocalSwarmSourceStop {
     private class Inventory(val owner: Owner, val plans: Map<String, StoppedPieceComparison>, val multiple: Boolean)
 
     private fun inspect(engine: LocalTorrentEngine, row: LocalTransferStatus, source: Boolean): Inventory? {
+        val limit = if (source) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         if (row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
             row.error != null || !row.metadataKnown || row.identityUnresolved || row.state != LocalTransferState.DOWNLOADING ||
-            row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || row.doneBytes !in 1L until row.wantedBytes) return null
+            row.wantedBytes !in 1L..limit.toLong() || row.doneBytes !in 1L until row.wantedBytes) return null
         val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
         val inventory = engine.readVerifiedFileInventory(row.infoHash,
             if (source) StoppedPieceComparison.MAX_MEMBERS else 1) ?: return null
@@ -37,7 +38,7 @@ internal object LocalSwarmSourceStop {
         val bytes = engine.comparisonMetainfo(row.infoHash) ?: return null
         val have = engine.swarmSearchPieces(key.identity, row.nativeReviewToken, row.savePath) ?: return null
         // The checkpoint covers the whole source including padded members.
-        if (have.size > StoppedPieceComparison.LIMIT / 16_384 || have.none { it } || have.all { it }) return null
+        if (have.none { it } || have.all { it }) return null
         val plans = if (files.size == 1) {
             val plan = StoppedPieceComparison.review(bytes, key.identity) ?: return null
             val file = files.single()
