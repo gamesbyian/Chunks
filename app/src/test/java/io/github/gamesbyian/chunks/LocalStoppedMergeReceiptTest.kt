@@ -40,6 +40,18 @@ class LocalStoppedMergeReceiptTest {
         }
     }
 
+    @Test fun completeGroupRequiresDistinctCanonicalOwnersAndAllPins() {
+        val second = TorrentIdentity("e".repeat(40), null)
+        val group = "G1 ${source.encode()}/${second.encode()} ${owner.encode()} 65536 65536 $digest:$digest:$digest"
+        fun read(line: String) = LocalStoppedMergeReceipt.parse(listOf(line, "SWITCH"))
+        assertEquals(listOf(source, second), requireNotNull(read(group)).sources)
+        assertNull(read(group.replace(second.encode(), source.encode())))
+        assertNull(read(group.replace(second.encode(), owner.encode())))
+        assertNull(read(group.replace("/${second.encode()}", "")))
+        assertNull(read(group.replace("G1", "V1")))
+        assertNull(read(group.substringBeforeLast(":")))
+    }
+
     @Test fun missingByteCountUsesExactShortTailLength() {
         DesktopLibtorrent.ensureLoaded()
         val file = Files.createTempFile("merge-tail", ".bin").toFile()

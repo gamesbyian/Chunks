@@ -175,6 +175,35 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         if (expanded) {
             if (work == null) MetadataSourceSearch(observation, engine, choose = {
                 reviewPair(it.key.storedIdentity(), it)
+            }, chooseGroup = { sources ->
+                if (current() && work == null) {
+                    pair = null
+                    choices = emptyList()
+                    suggestions = emptyList()
+                    approval = null
+                    selectedHint = null
+                    id = ""
+                    message = "Checking all selected sources and the destination…"
+                    work = scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                val task = currentCoroutineContext()
+                                val target = engine.status(observation.key.identity.legacyLocator())
+                                    ?.takeIf(observation::matchesLocalLifecycle)?.let(LocalStoppedSwarmReview::job)
+                                target?.let {
+                                    LocalStoppedSwarmReview.reviewSources(engine, sources, it, { task.isActive && current() }) {}
+                                }
+                            }
+                            root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
+                            if (current()) {
+                                approval = result
+                                message = if (result == null) "Could not confirm complete coverage. Check the sources and destination again."
+                                    else "All missing pieces verified across the selected files. No bytes copied yet."
+                            }
+                        } finally { work = null }
+                    }
+                    work?.start()
+                }
             }, current = ::current)
             Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination can be a single file that has not started yet. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
@@ -287,6 +316,14 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (approved != null && storage != null && work == null) {
                 val target = approved.b.job
                 val folder = LocalStoppedReconstruction.destination(storage, operation)
+                if (approved.donors.size > 1) {
+                    Text("Recover ${approved.evidence.compatible} bytes from these stopped files")
+                    for (donor in approved.donors) {
+                        val job = donor.sample.job
+                        Text("${donor.sample.file.path} · ${job.key.storedIdentity()}\n${job.place}")
+                    }
+                    Text("Destination · ${target.name}\n${target.key.storedIdentity()}\n${target.place}")
+                }
                 if (approved.b.absent) Text("The destination file is absent. Its original folder will stay untouched. If a file appears there, check again.")
                 if (approved.evidence.shiftedOffsets.isNotEmpty()) {
                     Text("Pieces matched at a different position: ${approved.evidence.shiftedOffsets.size}. " +
@@ -415,6 +452,7 @@ private fun MetadataSourceSearch(
     observation: UnifiedTransferObservation,
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     choose: ((LocalStoppedSwarmReview.Job) -> Unit)? = null,
+    chooseGroup: ((List<LocalStoppedSwarmReview.Job>) -> Unit)? = null,
     stop: ((LocalStoppedSwarmReview.Suggestion) -> Unit)? = null,
     current: () -> Boolean
 ) {
@@ -499,7 +537,7 @@ private fun MetadataSourceSearch(
     }
     if (!matches.isNullOrEmpty()) key(matches, request, member) {
         SourceByteChecks(matches, observation, engine, target, if (target == null) choose else null,
-            if (target == null) stop else null, current)
+            if (target == null) chooseGroup else null, if (target == null) stop else null, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }
@@ -524,6 +562,7 @@ private fun SourceByteChecks(
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     target: LocalTransferFile?,
     choose: ((LocalStoppedSwarmReview.Job) -> Unit)?,
+    chooseGroup: ((List<LocalStoppedSwarmReview.Job>) -> Unit)?,
     stop: ((LocalStoppedSwarmReview.Suggestion) -> Unit)?,
     current: () -> Boolean
 ) {
@@ -564,6 +603,16 @@ private fun SourceByteChecks(
         }
     }
     report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    if (chooseGroup != null && report != null && selected == null && verified.size > 1 &&
+        verified.values.all { it.additional > 0 && it.coverage.matched == it.coverage.missing } &&
+        verified.keys.distinctBy { it.key }.size == verified.size &&
+        verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+        val sources = verified.keys.toList()
+        Text("Read these ${sources.size} files and the stopped destination twice to confirm full coverage. Overlapping pieces count once.")
+        OutlinedButton({
+            if (allowed()) chooseGroup(sources)
+        }, touch) { Text("Check sources together with destination") }
+    }
     if (canCombine) {
         Text("Choose up to $limit source files to check together. Each missing destination piece counts once.")
         val suggested = matches.filter { it.suggestedGain > 0 }

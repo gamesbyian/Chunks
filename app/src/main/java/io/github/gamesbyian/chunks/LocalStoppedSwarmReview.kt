@@ -609,26 +609,47 @@ internal object LocalStoppedSwarmReview {
         return review.takeUnless { cancelled() }
     }
 
+    class Contribution(val sample: Sample, val digest: String, val evidence: StoppedPieceComparison.Evidence) {
+        fun same(other: Contribution) = sample.unchanged(other.sample) && digest == other.digest && evidence == other.evidence
+    }
+
     class Review internal constructor(
-        val evidence: StoppedPieceComparison.Evidence,
-        internal val a: Sample, internal val b: Sample, private val sourceDigest: String, internal val targetDigest: String
+        val evidence: StoppedPieceComparison.Evidence, val donors: List<Contribution>,
+        internal val b: Sample, internal val targetDigest: String
     ) {
-        /** Reopen both original files after the switch and compare the entire pinned contents. */
+        val a get() = donors.first().sample
         fun originalsIntact(): Boolean {
             fun matches(sample: Sample, expected: String): Boolean {
                 val bytes = sample.readOriginal({ false }) {}
                 return java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString() == expected
             }
-            return matches(a, sourceDigest) && matches(b, targetDigest)
+            return donors.all { matches(it.sample, it.digest) } && matches(b, targetDigest)
         }
 
         val recoverable get() = evidence.recoverable
         val expected = b.have.mapIndexed { index, present -> present || index in evidence.pieces }
         val remaining get() = evidence.missing - evidence.compatible
-        val completeTarget: Boolean get() =
-            recoverable && remaining == 0
-        fun same(other: Review) = a.unchanged(other.a) && b.unchanged(other.b) && evidence == other.evidence &&
-            sourceDigest == other.sourceDigest && targetDigest == other.targetDigest
+        val completeTarget: Boolean get() = recoverable && remaining == 0
+        fun same(other: Review) = b.unchanged(other.b) && evidence == other.evidence && targetDigest == other.targetDigest &&
+            donors.size == other.donors.size && donors.indices.all { donors[it].same(other.donors[it]) }
+    }
+
+    /** Use the first reviewed match for each piece, including its own shifted offset.
+     * Groups require full coverage and every selected file must contribute. */
+    private fun combine(donors: List<Contribution>, target: Sample): StoppedPieceComparison.Evidence? {
+        val first = donors.first().evidence
+        if (donors.size == 1) return first
+        val pieces = linkedSetOf<Int>()
+        val shifted = mutableMapOf<Int, Int>()
+        for (entry in donors) {
+            val before = pieces.size
+            for (piece in entry.evidence.pieces) {
+                if (pieces.add(piece)) entry.evidence.shiftedOffsets[piece]?.let { shifted[piece] = it }
+            }
+            if (pieces.size == before) return null
+        }
+        if (target.have.indices.any { target.have[it] == (it in pieces) }) return null
+        return first.copy(compatible = first.missing, pieces = pieces.toList(), shiftedOffsets = shifted)
     }
 
     fun check(engine: LocalTorrentEngine, source: Job, target: Job, current: () -> Boolean,
@@ -638,8 +659,14 @@ internal object LocalStoppedSwarmReview {
     fun review(engine: LocalTorrentEngine, source: Job, target: Job, current: () -> Boolean,
                fence: LocalScreenObservationRevision = LocalMutationFence.revision,
                progress: (Long) -> Unit): Review? {
+        return reviewSources(engine, listOf(source), target, current, fence, progress)
+    }
+
+    fun reviewSources(engine: LocalTorrentEngine, sources: List<Job>, target: Job, current: () -> Boolean,
+                      fence: LocalScreenObservationRevision = LocalMutationFence.revision,
+                      progress: (Long) -> Unit): Review? {
         val revision = fence.snapshot()
-        return observe(engine, source, target, { !current() || !fence.isCurrent(revision) || fence.blocksMutations() },
+        return observe(engine, sources, target, { !current() || !fence.isCurrent(revision) || fence.blocksMutations() },
             progress) { result, _, _ -> result }
     }
 
@@ -647,8 +674,12 @@ internal object LocalStoppedSwarmReview {
     fun prepare(engine: LocalTorrentEngine, approved: Review, cancelled: () -> Boolean,
                 progress: (Long) -> Unit): ByteArray? {
         if (!approved.recoverable) return null
-        return observe(engine, approved.a.job, approved.b.job, cancelled, progress) { result, source, target ->
-            if (!approved.same(result)) null else result.b.plan.reconstruct(source, target, result.b.have, result.evidence, cancelled)
+        return observe(engine, approved.donors.map { it.sample.job }, approved.b.job, cancelled, progress) { result, sources, target ->
+            if (!approved.same(result)) return@observe null
+            result.b.plan.reconstructFrom({ piece ->
+                val index = result.donors.indexOfFirst { piece in it.evidence.pieces }
+                sources.getOrNull(index)
+            }, target, result.b.have, result.evidence, cancelled)
         }
     }
 
@@ -656,26 +687,36 @@ internal object LocalStoppedSwarmReview {
         job(row)?.let { sample(engine, it, destination = true) }
 
     fun unchanged(engine: LocalTorrentEngine, approved: Review): Boolean =
-        approved.a.unchanged(sample(engine, approved.a.job)) && approved.b.unchanged(sample(engine, approved.b.job, destination = true))
+        approved.donors.all { it.sample.unchanged(sample(engine, it.sample.job)) } &&
+            approved.b.unchanged(sample(engine, approved.b.job, destination = true))
 
     private fun <T> observe(
-        engine: LocalTorrentEngine, source: Job, target: Job, cancelled: () -> Boolean,
-        progress: (Long) -> Unit, accept: (Review, ByteArray, ByteArray) -> T?
+        engine: LocalTorrentEngine, sources: List<Job>, target: Job, cancelled: () -> Boolean,
+        progress: (Long) -> Unit, accept: (Review, List<ByteArray>, ByteArray) -> T?
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        if (target.complete || target.member != null || source.key == target.key || cancelled()) return null
+        if (target.complete || target.member != null || sources.size !in 1..MAX_BYTE_CHECKS ||
+            sources.distinctBy { it.key }.size != sources.size || sources.any { it.key == target.key } ||
+            sources.size > 1 && sources.any { it.seeding } ||
+            sources.sumOf { it.readSize } > StoppedPieceComparison.LIMIT || cancelled()) return null
         return try {
-            if (source.seeding && (!flushSeed(engine, source) || cancelled())) return null
-            val a = sample(engine, source) ?: return null
+            val samples = sources.map { source ->
+                if (cancelled() || source.seeding && !flushSeed(engine, source)) return null
+                sample(engine, source) ?: return null
+            }
             val b = sample(engine, target, destination = true) ?: return null
-            if (a.physical.dev == b.physical.dev && a.physical.inode == b.physical.inode) return null
-            fun read(sample: Sample, base: Long) = sample.readOriginal(cancelled) { progress(base + it) }
-            val sourceBytes = read(a, 0)
-            val targetBytes = read(b, a.physical.size * 2)
-            val evidence = b.plan.compare(a.plan, sourceBytes, a.have, targetBytes, b.have, cancelled) ?: return null
-            if (cancelled() || !a.unchanged(sample(engine, source)) || !b.unchanged(sample(engine, target, destination = true)) ||
-                cancelled()) null else accept(Review(evidence, a, b, digest(sourceBytes), digest(targetBytes)),
-                    sourceBytes, targetBytes)
+            if ((samples + b).distinctBy { it.physical.dev to it.physical.inode }.size != samples.size + 1) return null
+            var base = 0L
+            fun read(sample: Sample) = sample.readOriginal(cancelled) { progress(base + it) }
+                .also { base += it.size * 2L }
+            val copies = samples.map(::read)
+            val targetBytes = read(b)
+            val donors = samples.mapIndexed { i, a ->
+                val evidence = b.plan.compare(a.plan, copies[i], a.have, targetBytes, b.have, cancelled) ?: return null
+                Contribution(a, digest(copies[i]), evidence)
+            }
+            val review = Review(combine(donors, b) ?: return null, donors, b, digest(targetBytes))
+            if (cancelled() || !unchanged(engine, review) || cancelled()) null else accept(review, copies, targetBytes)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
