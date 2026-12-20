@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.os.Environment
 import android.system.Os
+import io.github.gamesbyian.chunks.engine.LocalRelocationCopy
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval
 
 /** Owned Downloads publications are limited to the primary external volume.
@@ -21,7 +22,16 @@ internal data class DownloadsSpaceChange(
     companion object {
         @Suppress("DEPRECATION")
         fun sample(): DownloadsSpaceChange? = try {
-            val path = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+            samplePath(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath)
+        } catch (_: Exception) { null }
+
+        fun originals(copy: LocalRelocationCopy): DownloadsSpaceChange? {
+            val first = copy.originals.firstOrNull()?.identity?.backing?.device ?: return null
+            if (copy.originals.any { it.identity.backing.device != first }) return null
+            return samplePath(copy.original.absolutePath)?.takeIf { it.device == first }
+        }
+
+        private fun samplePath(path: String): DownloadsSpaceChange? = try {
             val device = Os.stat(path).st_dev
             val fs = Os.statvfs(path)
             DownloadsSpaceChange(device, fs.f_frsize, fs.f_blocks, fs.f_bfree).takeIf { Os.stat(path).st_dev == device }
@@ -30,6 +40,10 @@ internal data class DownloadsSpaceChange(
         fun report(result: OwnedMediaStoreCopyRemoval.Result, before: DownloadsSpaceChange?,
                    after: DownloadsSpaceChange?): OwnedMediaStoreCopyRemoval.Result {
             if (result.outcome != OwnedMediaStoreCopyRemoval.Outcome.REMOVED) return result
+            return result.copy(message = result.message + "\n" + describe(before, after, "Downloads"))
+        }
+
+        fun describe(before: DownloadsSpaceChange?, after: DownloadsSpaceChange?, volume: String): String {
             val bytes = if (after == null) null else before?.delta(after)
             val text = when {
                 bytes == null || bytes == Long.MIN_VALUE -> "Free space change unavailable."
@@ -37,7 +51,7 @@ internal data class DownloadsSpaceChange(
                 bytes > 0 -> "Free space increased by $bytes bytes."
                 else -> "Free space decreased by ${-bytes} bytes."
             }
-            return result.copy(message = result.message + "\n$text This measures the whole Downloads volume. Other activity and delayed cleanup can affect it.")
+            return "$text This measures the whole $volume volume. Other activity and delayed cleanup can affect it."
         }
     }
 }
