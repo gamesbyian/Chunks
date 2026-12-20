@@ -126,8 +126,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
     if (field == null) {
         if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {
             QueueBlockers(remember(before) { before.queue.rows.map { it.blockers() } })
-            Text("Editing requires a fully stopped, identified queue and positive limits with downloads within the total.")
-            return
+            Text("All edits require a stopped, identified queue. Slot changes also require positive limits with downloads within the total.")
         }
         before.reported.filter { !before.available(it).isEmpty() }.forEach {
             OutlinedButton(onClick = { selected = it; text = before[it].toString() },

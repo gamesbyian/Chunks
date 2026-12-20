@@ -117,13 +117,17 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
     }
     // Portable reports carry native units; the ratio field shows its decimal text.
     var input by remember(before, draft) { mutableStateOf(proposed?.let { saved ->
-        before.available.singleOrNull { it.key == saved.key }?.wire(saved.value) }.orEmpty()) }
+        if (saved.key == Aria2Limit.SEED_RATIO.key) Aria2Limit.SEED_RATIO.wire(saved.value) else saved.value.toString() }.orEmpty()) }
     var reviewing by remember(before, draft) { mutableStateOf(proposed != null) }
     val field = editing
     if (field == null) {
         if (!before.idle) Text("Pause all active and waiting jobs to change concurrency or the open file limit.")
         before.available.forEach { choice ->
-            OutlinedButton(onClick = { input = ""; editing = choice }, modifier = Modifier.heightIn(min = 48.dp),
+            OutlinedButton(onClick = {
+                reviewing = choice.isSwitch
+                input = if (choice.isSwitch) (1L - before[choice]).toString() else ""
+                editing = choice
+            }, modifier = Modifier.heightIn(min = 48.dp),
                 enabled = !choice.requiresIdle || before.idle) { Text("Change ${choice.label}") }
         }
     } else {
@@ -137,6 +141,12 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                 Text("This shared limit affects multi-file BitTorrent and Metalink jobs. A high limit may exhaust system resources.")
             else if (field.forNewJobs) {
                 Text("This changes the default for future additions only. Existing jobs keep their settings. Individual overrides and overall caps still apply.")
+                if (field == Aria2Limit.STOP_TIMEOUT && target > 0)
+                    Text("aria2 stops a new torrent if its download speed stays at zero for this long. This can interrupt a stalled download.")
+                if (field == Aria2Limit.KEEP_ALIVE)
+                    Text("Keep-alive lets aria2 use the same HTTP connection for more than one request.")
+                if (field == Aria2Limit.FTP_REUSE)
+                    Text("Connection reuse lets aria2 keep the FTP control connection between requests.")
                 if (field == Aria2Limit.PEER_SPEED)
                     Text("Below this download speed aria2 may temporarily seek more peers. This is not a rate cap.")
                 if (field == Aria2Limit.LOW_SPEED && target > 0)
@@ -162,6 +172,7 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                         (field == Aria2Limit.SEED_RATIO && c == '.') }) input = text },
                 label = { Text(field.label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = if (field == Aria2Limit.SEED_RATIO) KeyboardType.Decimal else KeyboardType.Number))
             Text(when (field) {
+                Aria2Limit.STOP_TIMEOUT -> "Enter 1 to 604,800 seconds or 0 to disable."
                 Aria2Limit.CONCURRENT -> "Enter 1 to 10,000 downloads."
                 Aria2Limit.OPEN_FILES -> "Enter 1 to 1,024 open files for the daemon."
                 Aria2Limit.LOW_SPEED -> "Enter 0 to 2,147,483,647 bytes/s. Zero disables this threshold."

@@ -54,10 +54,10 @@ internal data class BiglyBtLimits private constructor(
     val reported get() = BiglyLimit.entries.filter { value(it) != null }
 
     fun available(field: BiglyLimit): LongRange = when {
-        queue.rows.any { !it.stoppedAndKnown } || downloads !in 1L..total || total > ClientQueueEditor.MAX_SLOTS ->
-            LongRange.EMPTY
+        queue.rows.any { !it.stoppedAndKnown } -> LongRange.EMPTY
         field.isSwitch -> if (value(field) != null) 0L..1L else LongRange.EMPTY
         field == BiglyLimit.RATE -> if (downloadRate != null && uploadRate != null) 0L..2_097_151L else LongRange.EMPTY
+        downloads !in 1L..total || total > ClientQueueEditor.MAX_SLOTS -> LongRange.EMPTY
         field == BiglyLimit.DOWNLOADS -> 1L..total
         else -> downloads..ClientQueueEditor.MAX_SLOTS
     }

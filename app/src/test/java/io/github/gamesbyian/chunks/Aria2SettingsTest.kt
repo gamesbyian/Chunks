@@ -26,7 +26,7 @@ class Aria2SettingsTest {
     private fun open(active: Int, draft: NativeSettingsDraft? = null) {
         val values = JSONObject().put("max-concurrent-downloads", "5")
             .put("max-overall-download-limit", "0").put("max-overall-upload-limit", "65537")
-            .put("bt-max-open-files", "100").put("seed-ratio", "1.0")
+            .put("bt-max-open-files", "100").put("seed-ratio", "1.0").put("enable-http-keep-alive", "true")
         val limits = Aria2GlobalLimits.from(Any(), values, Aria2WaitingQueue(active, 0, emptyList()))
         rule.setContent {
             ChunksTheme {
@@ -38,6 +38,16 @@ class Aria2SettingsTest {
     }
 
     private fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+
+    @Test fun reviewSwitchAndCancelBeforeManualChange() {
+        open(1, NativeSettingsDraft("enable-http-keep-alive", 0))
+        rule.onNodeWithText("New HTTP download keep-alive on Studio · On → Off").assertExists()
+        click("Cancel")
+        click("Change New HTTP download keep-alive")
+        assertTrue(sent.isEmpty())
+        click("Apply aria2 limit")
+        assertEquals(listOf(Aria2Limit.KEEP_ALIVE to 0L), sent)
+    }
 
     @Test fun portableDraftUsesOrdinaryConfirmationAndCannotWriteUntilApplied() {
         open(1, NativeSettingsDraft("max-overall-upload-limit", 0))
