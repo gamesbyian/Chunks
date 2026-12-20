@@ -278,7 +278,12 @@ class ProtocolClientOperationsPanelTest {
         }
         rule.onNodeWithText("Confirm pauses and start").assertDoesNotExist()
         rule.onNodeWithText("Queue when a slot opens").assertExists()
-        click(secondLabel)
+        click(firstLabel)
+        click("Exclude · first · ${active.infoHash}")
+        rule.onNodeWithText(firstLabel).assertDoesNotExist()
+        click("Select eligible matches for Pause")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("FIRST")
+        rule.onNodeWithText(secondLabel).assertExists()
         click("Review pauses and start")
         click("Confirm pauses and start")
         rule.runOnIdle { assertEquals(listOf(listOf(second)), submissions) }

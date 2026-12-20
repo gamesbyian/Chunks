@@ -165,7 +165,14 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
     val touch = Modifier.heightIn(min = 48.dp)
     val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
     val chosen = mode
-    val suggestion = remember(plan, selected, excluded) { plan.suggestStop(selected, excluded) }
+    var filter by remember(plan) { mutableStateOf("") }
+    val matches = remember(plan, filter) {
+        plan.active.filter { matchesCapacitySearch(filter, it.name, it.hash) }.mapTo(mutableSetOf()) { it.hash }
+    }
+    val available = matches - excluded
+    val suggestion = remember(plan, selected, excluded, matches) {
+        plan.suggestStop(selected, excluded + plan.active.map { it.hash }.filterNot { it in matches || it in selected })
+    }
     val predicted = plan.active.size - selected.size + if (chosen == Mode.WAIT) 0 else 1
     val afterSeeds = plan.active.count { it.seed && it.hash !in selected } +
         if (plan.target.seed && chosen != Mode.WAIT) 1 else 0
@@ -195,23 +202,32 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         Text("Pause and Stop both hold until resumed. These jobs are already managed." +
                             if (plan.stopOnly) "" else " Remove unregisters a job. Deleting data needs a separate Details review.")
                         Text("Exclude a transfer to keep it out of this review’s actions. The client’s queue rules still apply.")
+                        if (plan.active.size > 1) {
+                            ClearableTransferSearchField(filter, { filter = it.take(200) }, "Find active transfers by name or hash")
+                            if (filter.isNotBlank()) Text("${matches.size} matches. Selected transfers stay visible.")
+                        }
                         if (suggestion != null) {
                             OutlinedButton(onClick = { selected = selected + suggestion.hash }, modifier = touch) {
                                 Text("Select suggested Stop · ${suggestion.name} · ${suggestion.hash}")
                             }
                         } else if (!plan.permits(Mode.MAKE_ROOM, selected)) {
-                            Text("No eligible Stop can free this slot with the current exclusions.")
+                            Text("No matching Stop can free this slot. Check the filter and exclusions.")
                         }
                         OutlinedButton(onClick = {
-                            selected = plan.active.map { it.hash }.toSet() - excluded
-                            removals = emptySet()
-                        }, enabled = excluded.size < plan.active.size, modifier = touch) {
-                            Text(if (excluded.isEmpty()) "Select all for Stop" else "Select all except excluded for Stop")
+                            selected = selected + available
+                            removals = removals - available
+                        }, enabled = available.isNotEmpty(), modifier = touch) {
+                            Text(when {
+                                filter.isNotBlank() -> "Set eligible matches to Stop"
+                                excluded.isEmpty() -> "Select all for Stop"
+                                else -> "Select all except excluded for Stop"
+                            })
                         }
                         OutlinedButton(onClick = { selected = emptySet(); removals = emptySet() }, modifier = touch) { Text("Clear selection") }
                     }
                 }
-                items(plan.active, key = { it.hash }) { row ->
+                val visible = if (chosen != null) plan.active else plan.active.filter { it.hash in matches || it.hash in selected }
+                items(visible, key = { it.hash }) { row ->
                     val checked = row.hash in selected
                     Column {
                         Text(row.name, Modifier.semantics { heading() })
@@ -301,4 +317,9 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
             }
         }
     }
+}
+
+internal fun matchesCapacitySearch(filter: String, name: String, hash: String): Boolean {
+    val term = filter.trim()
+    return term.isEmpty() || name.contains(term, ignoreCase = true) || hash.contains(term, ignoreCase = true)
 }
