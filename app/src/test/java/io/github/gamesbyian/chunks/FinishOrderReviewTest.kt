@@ -24,6 +24,36 @@ import org.robolectric.annotation.Config
 class FinishOrderReviewTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun chooseOnlyWantedMembersWithoutChangingTheTorrentSelection() {
+        val files = listOf(LocalTransferFile(6, "song.flac", 100L, 0L, true),
+            LocalTransferFile(7, "second.flac", 100L, 0L, true),
+            LocalTransferFile(8, "notes.pdf", 100L, 0L, true),
+            LocalTransferFile(9, "skip.pdf", 100L, 0L, false))
+        var confirmed: List<Int>? = null
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FinishInOrderReview(files, listOf(6, 7), null, false,
+                        onConfirm = { _, order -> confirmed = order }, onCancel = {}, twoBands = true)
+                }
+            }
+        }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        click("Choose files for this order")
+        rule.onNodeWithText("Append file 9 to the order").assertDoesNotExist()
+        click("Leave file 6 out of the order")
+        click("Append file 8 to the order")
+        click("Close file choices")
+        rule.onNodeWithText("1. second.flac").assertExists()
+        rule.onNodeWithText("2. notes.pdf").assertExists()
+        rule.runOnIdle { assertNull(confirmed) }
+        click("Start Finish in Order")
+        rule.runOnIdle {
+            assertEquals(listOf(7, 8), confirmed)
+            assertEquals(listOf(true, true, true, false), files.map { it.wanted })
+        }
+    }
+
     @Test fun moveAcrossPagesIsDraftOnlyAndUsesExactPath() {
         val files = (0..12).map { LocalTransferFile(it, "Disc $it/song.flac", 100L, 0L, true) }
         var confirmed: List<Int>? = null

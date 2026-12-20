@@ -264,7 +264,7 @@ internal fun ServerFinishInOrderPanel(
                         Text("Edit paused order…")
                     } else {
                         FinishInOrderReview(asLocal, current.policy.order.map { it.index }, null, stale || working,
-                            initialMode = current.policy.mode, twoBands = twoBands, confirmLabel = "Save and stay paused",
+                            initialMode = current.policy.mode, twoBands = twoBands, fixedMembers = true, confirmLabel = "Save and stay paused",
                             onCancel = { reviewing = false }, onConfirm = { mode, order ->
                                 reviewing = false
                                 act {
