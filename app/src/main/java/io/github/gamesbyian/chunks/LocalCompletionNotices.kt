@@ -46,7 +46,9 @@ import java.util.UUID
 internal data class LocalCompletionObservation(
     val status: LocalTransferStatus,
     val selectedFiles: List<Int>,
-    val verifiedFilesComplete: Boolean
+    val verifiedFilesComplete: Boolean,
+    val nonemptyFiles: Int? = null,
+    val verifiedNonempty: Int? = null
 )
 
 /** Same bounded native wanted set and piece-granular file reads used by Local file tools. */
@@ -55,7 +57,9 @@ internal fun LocalTorrentEngine.observeCompletion(infoHash: String, token: Strin
     val inventory = readVerifiedFileInventory(infoHash)?.takeIf { it.status.nativeReviewToken == token } ?: return null
     val selected = inventory.files.filter { it.wanted }.takeIf { it.isNotEmpty() } ?: return null
     return LocalCompletionObservation(inventory.status, selected.map { it.index },
-        verifiedFilesComplete = selected.all { it.doneBytes == it.sizeBytes })
+        verifiedFilesComplete = selected.all { it.doneBytes == it.sizeBytes },
+        nonemptyFiles = selected.count { it.sizeBytes > 0 },
+        verifiedNonempty = selected.count { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes })
 }
 
 /** Fresh exact registration and priority read. Error evidence does not assert file completion. */
@@ -471,6 +475,9 @@ internal object LocalCompletionNotices {
     val watches = LocalCompletionWatches()
     private const val NOTICE_ID = 4129
     private const val ERROR_NOTICE_ID = 4130
+    private const val FILE_NOTICE_ID = 4131
+    // Service polls use a single lane. Do not walk a large incomplete file list on every tick.
+    private var nextPartialCheck = 0L
     private val historyLock = Any()
     private val sessionId = UUID.randomUUID().toString()
     private val historyChanges = MutableStateFlow(0L)
@@ -566,7 +573,7 @@ internal object LocalCompletionNotices {
     }
 
     fun withdraw(context: Context) {
-        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID))
+        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID, FILE_NOTICE_ID))
             try { context.getSystemService(NotificationManager::class.java).cancel(id) }
         catch (_: RuntimeException) { /* Withdrawal failure cannot prevent locking. */ }
     }
@@ -592,15 +599,15 @@ internal object LocalCompletionNotices {
         engineCurrent: () -> Boolean = { true },
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
-        fun post(count: Int, failure: Boolean): Boolean {
+        fun post(count: Int, failure: Boolean, files: Boolean = false): Boolean {
             if (!allowed(context)) return false
             return try {
                 val open = PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
-                        .setContentTitle(if (failure) "Chunks download error" else "Chunks download finished")
-                        .setContentText(if (failure) {
+                        .setContentTitle(if (files) "Chunks file milestone" else if (failure) "Chunks download error" else "Chunks download finished")
+                        .setContentText(if (files) "The selected file count reached its verification target." else if (failure) {
                             if (count == 1) "A watched download reported an engine error."
                             else "$count watched downloads reported engine errors."
                         } else if (count == 1) "The selected files finished downloading."
@@ -609,13 +616,16 @@ internal object LocalCompletionNotices {
                         .setVisibility(Notification.VISIBILITY_SECRET)
                         .setContentIntent(open).setAutoCancel(true).build()
                 TransferPrivacyPolicyStore(context).postIfLocalVisible {
-                    context.getSystemService(NotificationManager::class.java).notify(if (failure) ERROR_NOTICE_ID else NOTICE_ID, notification)
+                    context.getSystemService(NotificationManager::class.java).notify(if (files) FILE_NOTICE_ID else if (failure) ERROR_NOTICE_ID else NOTICE_ID, notification)
                 }
             } catch (_: RuntimeException) { false }
         }
         try {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val partial = now >= nextPartialCheck
+            if (partial) nextPartialCheck = now + 15_000L
             DurableDownloadNotices.observe(context, rows, engineCurrent, readCompletion, readFailure,
-                watches::offerPostedCompletion, ::post)
+                watches::offerPostedCompletion, samplePartial = partial, postFiles = { post(1, false, true) }) { count, error -> post(count, error) }
         } catch (_: Exception) {
             // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }

@@ -27,11 +27,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal fun Rule.templateDescription(): String {
+internal fun Rule.templateDescription(fileCount: Int? = null): String {
     val conditions = checks(DeviceTransferConditions(null, null, null, null)).map { it.label }
     val filter = if (conditions.isEmpty()) "No extra conditions" else
         match.label + " · " + conditions.joinToString(", ")
-    return (if (onError) "Engine error · " else "Completion · ") + filter + if (offerHandoff) "\nNotify and offer delivery review" else "\nNotify once"
+    return (if (fileCount != null) "At least $fileCount selected nonempty files verified · " else if (onError) "Engine error · " else "Completion · ") + filter + if (offerHandoff) "\nNotify and offer delivery review" else "\nNotify once"
 }
 
 @Composable

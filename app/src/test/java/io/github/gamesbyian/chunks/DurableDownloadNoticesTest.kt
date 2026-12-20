@@ -30,6 +30,41 @@ class DurableDownloadNoticesTest {
         assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { true })
     }
 
+    @Test fun fileMilestoneNeedsFreshPieceEvidenceButCanPrecedeWholeDownload() {
+        val key = LocalCompletionWatches.key(downloading)
+        val selection = LocalCompletionTemplates.Selection(key, 100, listOf(0, 1, 2))
+        val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
+            LocalCompletionWatches.Rule.DEFAULT, selection)).single()
+        val initial = LocalCompletionObservation(downloading, listOf(0, 1, 2), false, 2, 0)
+        assertFalse(store.enable(context, template, initial, fileCount = 3) { true })
+        assertFalse(store.enable(context, template, initial.copy(verifiedNonempty = 1), fileCount = 1) { true })
+        assertTrue(store.enable(context, template, initial, fileCount = 1) { true })
+        assertTrue(store.enable(context, template, initial) { true })
+        val entry = store.read(context)!!.single { it.fileCount == 1 }
+        assertFalse(store.revise(context, entry, entry.rule.copy(offerHandoff = true)) { true })
+        var notices = 0
+        fun sample(evidence: LocalCompletionObservation, partial: Boolean = true) {
+            store.observe(context, listOf(downloading), { true }, { check(partial); evidence }, { error("failure") },
+                offerReview = { error("delivery") }, samplePartial = partial,
+                postFiles = { notices++; true }) { _, _ -> error("Whole transfer unfinished") }
+        }
+        val partial = initial.copy(verifiedNonempty = 1)
+        sample(partial, false)
+        sample(initial)
+        sample(initial.copy(verifiedNonempty = null))
+        sample(partial.copy(status = downloading.copy(nativeReviewToken = "changed")))
+        assertEquals(0, notices)
+        assertTrue(store.pause(context, entry))
+        val paused = store.read(context)!!.single { it.fileCount == 1 }
+        assertFalse(store.resume(context, paused, partial) { true })
+        assertTrue(store.resume(context, paused, initial) { true })
+        sample(partial)
+        sample(partial)
+        assertEquals(1, notices)
+        assertEquals(DurableDownloadNotices.State.POSTED, store.read(context)!!.single { it.fileCount == 1 }.state)
+        assertEquals(DurableDownloadNotices.State.WAITING, store.read(context)!!.single { it.fileCount == null }.state)
+    }
+
     @Test fun uploadTargetNeedsBothFreshAndObservedCountersAndPreservesRatio() {
         enable(ratio = 100, upload = 4096)
         val restored = store.read(context)!!.single()
@@ -58,8 +93,11 @@ class DurableDownloadNoticesTest {
         assertTrue(restored.reached(complete.copy(payloadDownloadedBytes = 0, payloadUploadedBytes = 1048576)))
         val file = java.io.File(context.noBackupFilesDir, "download-notices.bin")
         val bytes = file.readBytes()
-        java.nio.ByteBuffer.wrap(bytes).putInt(4)
+        java.nio.ByteBuffer.wrap(bytes).putInt(5)
         file.writeBytes(bytes.copyOf(bytes.size - 4))
+        assertEquals(restored, store.read(context)!!.single())
+        java.nio.ByteBuffer.wrap(bytes).putInt(4)
+        file.writeBytes(bytes.copyOf(bytes.size - 8))
         assertEquals(restored.copy(uploadedMiB = null), store.read(context)!!.single())
     }
 

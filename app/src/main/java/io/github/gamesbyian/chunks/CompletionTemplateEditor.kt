@@ -17,7 +17,7 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, saved: List<Template>, enabled: Boolean,
                                      cancel: () -> Unit, test: ((Rule) -> Unit)?, save: (Rule) -> Unit,
                                      active: Rule? = null, selection: LocalCompletionTemplates.Selection? = null,
-                                     durable: Boolean = false) {
+                                     durable: Boolean = false, fileCount: Int? = null) {
     val base = active ?: original?.rule ?: imported ?: Rule.DEFAULT
     var charging by remember { mutableStateOf(base.requireCharging) }
     var wifi by remember { mutableStateOf(base.requireWifi) }
@@ -49,7 +49,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             upperText = preset.maximumSelectedMiB?.toString().orEmpty()
             sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
             battery = preset.minimumBatteryPercent?.toString().orEmpty()
-            offer = preset.offerHandoff
+            offer = fileCount == null && preset.offerHandoff
         })
     }
     else Text(if (original == null) "New download template" else "Editing this template leaves active rules unchanged.")
@@ -66,7 +66,8 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (conditions) Rule.Match.entries.forEach { choice ->
         FilterChip(group == choice, { group = choice }, { Text(choice.label) }, modifier = button, enabled = enabled)
     }
-    if (!base.onError) FilterChip(offer, { offer = !offer }, { Text("Offer delivery review") }, modifier = button, enabled = enabled)
+    if (fileCount != null) Text("Notify once when at least $fileCount selected nonempty files verify. No delivery review.")
+    else if (!base.onError) FilterChip(offer, { offer = !offer }, { Text("Offer delivery review") }, modifier = button, enabled = enabled)
     if (offer) Text("A separate confirmation is required to send to an app or webhook.")
     if (valid) {
         val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
