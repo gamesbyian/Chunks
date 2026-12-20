@@ -23,10 +23,23 @@ internal object LocalChecksumManifestDocument {
         uri: Uri,
         algorithm: LocalChecksumComparison.Algorithm,
         inventory: List<LocalTransferFile>
-    ): LocalChecksumManifest.ReviewResult = withTimeoutOrNull(TIMEOUT_MILLIS) {
-        suspendCancellableCoroutine { caller ->
+    ): LocalChecksumManifest.ReviewResult = read<LocalChecksumManifest.ReviewResult>(context, uri, ::unavailable,
+        LocalChecksumManifest.ReviewResult.Refused("Earlier document reads are still waiting for their providers.")) { input, cancelled ->
+        LocalChecksumManifest.review(input, algorithm, inventory, cancelled)
+    } ?: LocalChecksumManifest.ReviewResult.Refused("The checksum document's provider took too long to respond.")
+
+    suspend fun deliveryDigest(context: Context, uri: Uri, expectedSize: Long, current: () -> Boolean): String? {
+        if (!current() || uri.scheme != "content" || uri.authority.isNullOrBlank()) return null
+        return read<String?>(context, uri, { null }, null) { stream, cancelled ->
+            deliveryDocumentDigest(stream, expectedSize) { !cancelled() && current() }
+        }
+    }
+
+    private suspend fun <T> read(context: Context, uri: Uri, unavailable: () -> T, busy: T,
+        inspect: (java.io.InputStream, () -> Boolean) -> T): T? = withTimeoutOrNull(TIMEOUT_MILLIS) {
+        suspendCancellableCoroutine<T> { caller ->
             if (!reads.tryAcquire()) {
-                caller.resume(LocalChecksumManifest.ReviewResult.Refused("Earlier document reads are still waiting for their providers."))
+                caller.resume(busy)
                 return@suspendCancellableCoroutine
             }
             val signal = CancellationSignal()
@@ -46,7 +59,7 @@ internal object LocalChecksumManifestDocument {
                         resolver.acquireUnstableContentProviderClient(uri)?.use { provider ->
                             provider.openAssetFile(uri, "r", signal)?.use { asset ->
                                 asset.createInputStream().use { input ->
-                                    LocalChecksumManifest.review(input, algorithm, inventory) { !caller.isActive }
+                                    inspect(input) { !caller.isActive }
                                 }
                             }
                         } ?: unavailable()
@@ -63,7 +76,7 @@ internal object LocalChecksumManifestDocument {
                 caller.resume(unavailable())
             }
         }
-    } ?: LocalChecksumManifest.ReviewResult.Refused("The checksum document's provider took too long to respond.")
+    }
 
     private fun unavailable() =
         LocalChecksumManifest.ReviewResult.Refused("The selected checksum document could not be opened or read.")

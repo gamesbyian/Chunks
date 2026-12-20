@@ -190,7 +190,8 @@ internal object LocalWebDavDelivery {
 
     /** One read per displayed receipt. Never follow a mismatch with a different request. */
     fun recheck(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-                records: List<LocalWebDavReceiptJournal.Pending>, compareLocal: Boolean, current: () -> Boolean): Outcome {
+                records: List<LocalWebDavReceiptJournal.Pending>, compareLocal: Boolean, current: () -> Boolean,
+                documentDigest: String? = null): Outcome {
         val failure = Outcome.Refused("Could not confirm the reviewed history. No file was changed.")
         return try {
             val journal = LocalWebDavReceiptJournal(context)
@@ -205,7 +206,7 @@ internal object LocalWebDavDelivery {
                 delivery.readback(place, record.name, record.size, record.digest, record.etag, current)
             } ?: return failure
             if (local != null) Outcome.Comparison(records.zip(results).joinToString("\n") { (record, result) ->
-                comparisonLine(record, result, local)
+                comparisonLine(record, result, local, documentDigest)
             })
             else if (records.size == 1 && results.single() == Readback.MATCH) Outcome.Verified(records.single().name)
             else Outcome.Comparison(records.zip(results).joinToString("\n") { (record, result) ->
@@ -214,9 +215,15 @@ internal object LocalWebDavDelivery {
         } catch (_: Exception) { failure }
     }
 
-    internal fun comparisonLine(record: LocalWebDavReceiptJournal.Pending, result: Readback, local: String): String {
+    internal fun comparisonLine(record: LocalWebDavReceiptJournal.Pending, result: Readback, local: String,
+                                documentDigest: String? = null): String {
         val localResult = if (record.digest == local) "Local bytes match receipt" else "Local bytes differ from receipt"
-        return "${record.name} · $localResult · WebDAV · ${result.description}"
+        val document = when (documentDigest) {
+            null -> ""
+            record.digest -> "Selected document matches receipt · "
+            else -> "Selected document differs from receipt · "
+        }
+        return "${record.name} · $localResult · ${document}WebDAV · ${result.description}"
     }
 
     private fun ready(status: LocalTransferStatus, expected: LocalTransferStatus): Boolean =

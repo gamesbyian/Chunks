@@ -83,7 +83,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
 
     var includeName by remember(review) { mutableStateOf(review?.first?.canIncludeName == true) }
 
-    fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false) {
+    fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false,
+            document: android.net.Uri? = null) {
         val (source, destination) = review ?: return
         if (busy || !startCurrent()) return
         if (earlier != null && history?.drop(page * 5)?.take(5)?.containsAll(earlier) != true) return
@@ -100,7 +101,12 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         (earlier == null || foreground == TransferPrivacyRuntime.lifecycleRevision) &&
                         LocalMutationFence.revision.isCurrent(revision)
                     if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
-                    else if (earlier != null) LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, compareLocal, ::active)
+                    else if (earlier != null) {
+                        val digest = document?.let { LocalChecksumManifestDocument.deliveryDigest(context, it, source.size, ::active) }
+                        if (document != null && digest == null) LocalWebDavDelivery.Outcome.Refused(
+                            "Could not read a document of the expected size. No WebDAV copy was requested.")
+                        else LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, compareLocal, ::active, digest)
+                    }
                     else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, sendName, ::active)
                     else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
                 }
@@ -234,6 +240,9 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             records.drop(page * 5).take(5) == displayed
                     }
                     if (displayed.isNotEmpty()) {
+                        DeliveryDocumentPicker(displayed, !busy, ::startCurrent) { uri ->
+                            run(false, displayed, compareLocal = true, document = uri)
+                        }
                         Text("Check the Local file against the torrent first, then compare that reading and each shown WebDAV copy with its receipt. Expected payload · ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
                         OutlinedButton(onClick = { run(false, displayed, compareLocal = true) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare Local with WebDAV history on this page") }
