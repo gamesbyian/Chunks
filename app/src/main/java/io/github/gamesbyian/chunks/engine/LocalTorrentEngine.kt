@@ -3070,9 +3070,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** A second owner of this pathname can write without increasing the link count. */
     @Synchronized
-    internal fun independentStoppedBacking(row: LocalTransferStatus, donor: Boolean = false): Boolean {
+    internal fun independentStoppedBacking(row: LocalTransferStatus, donor: Boolean = false): Boolean =
+        row.stopped && registrationStillStopped(row) && independentBacking(row, donor)
+
+    /** Read-only source only. A finished subset with skipped files is not a complete seed. */
+    @Synchronized
+    internal fun independentSeedingSource(row: LocalTransferStatus): Boolean {
+        val live = status(row.infoHash) ?: return false
+        return row.matchesRegistration(live) && !row.stopped && !live.stopped &&
+            live.state == LocalTransferState.SEEDING && live.error == null &&
+            !live.automaticallyManaged && !live.waitingForSlot && !live.stopsAfterCheck &&
+            live.wantedBytes in 1L..StoppedPieceComparison.LIMIT.toLong() &&
+            live.doneBytes == live.wantedBytes && live.progressPpm == 1_000_000 &&
+            independentBacking(live, donor = false)
+    }
+
+    private fun independentBacking(row: LocalTransferStatus, donor: Boolean): Boolean {
         val key = row.infoHash
-        if (!registrationStillStopped(row) || checkedPayloadReservations.isRebinding(key) ||
+        if (checkedPayloadReservations.isRebinding(key) ||
             indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
         val limit = if (donor) StoppedPieceComparison.MAX_MEMBERS else 1
         val files = readVerifiedFileInventory(key, limit)?.files?.takeIf { it.isNotEmpty() } ?: return false
@@ -3101,13 +3116,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return rebindStoppedFolder(target.infoHash, candidate, 5_000, originalMayRemain = true) {
             current() && listOf(source, target).all { reviewed ->
                 val row = status(reviewed.infoHash)
-                reviewed.matchesRegistration(row) && row != null && row.stopped && !row.automaticallyManaged &&
+                reviewed.matchesRegistration(row) && row != null && row.stopped == reviewed.stopped && !row.automaticallyManaged &&
                     !row.stopsAfterCheck && row.error == null && row.doneBytes == reviewed.doneBytes &&
                     row.wantedBytes == reviewed.wantedBytes && row.state == reviewed.state &&
                     (row.state == LocalTransferState.DOWNLOADING ||
                         reviewed === source && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
                         row.state in setOf(LocalTransferState.SEEDING, LocalTransferState.FINISHED)) &&
-                    independentStoppedBacking(row, donor = reviewed === source) &&
+                    (if (reviewed === source && !reviewed.stopped) independentSeedingSource(row)
+                     else independentStoppedBacking(row, donor = reviewed === source)) &&
                     readVerifiedInfohashes(reviewed.infoHash)?.let { proof ->
                         proof.nativeRegistration == reviewed.nativeReviewToken &&
                             proof.identity == (reviewed.verifiedV2Identity ?: TorrentIdentity(reviewed.infoHash, null))

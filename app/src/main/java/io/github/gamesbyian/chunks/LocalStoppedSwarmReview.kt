@@ -17,25 +17,27 @@ import kotlinx.coroutines.CancellationException
 /** Read-only review. No locks or writer guarantees survive the sample. */
 internal object LocalStoppedSwarmReview {
     data class Job(val key: UnifiedTransferKey, val token: String, val place: String, val name: String, val size: Long,
-                   val member: LocalTransferFile? = null, val complete: Boolean = false) {
+                   val member: LocalTransferFile? = null, val complete: Boolean = false, val seeding: Boolean = false) {
         val readSize: Long get() = member?.sizeBytes ?: size
         fun matches(row: LocalTransferStatus) = readSize in 1L..StoppedPieceComparison.LIMIT.toLong() &&
-            copy(member = null) == candidate(row, complete, StoppedPieceComparison.SEARCH_LIMIT)
+            copy(member = null) == candidate(row, complete, StoppedPieceComparison.SEARCH_LIMIT, seeding)
         override fun toString() = "Stopped Local job"
     }
 
     fun job(row: LocalTransferStatus): Job? = candidate(row, allowComplete = false)
 
-    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean, limit: Int = StoppedPieceComparison.LIMIT): Job? {
+    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean, limit: Int = StoppedPieceComparison.LIMIT, allowSeed: Boolean = false): Job? {
         val complete = allowComplete && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
             row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
-        if (row.identityUnresolved || !row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
+        if (!row.stopped && (!allowSeed || !complete || row.state != LocalTransferState.SEEDING ||
+                row.wantedBytes > StoppedPieceComparison.LIMIT)) return null
+        if (row.identityUnresolved || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             (!complete && row.state != LocalTransferState.DOWNLOADING) || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..limit.toLong() || !File(row.savePath).isAbsolute ||
             (!complete && row.doneBytes !in 0 until row.wantedBytes))
             return null
         return Job(UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row), row.nativeReviewToken,
-            row.savePath, row.name, row.wantedBytes, complete = complete)
+            row.savePath, row.name, row.wantedBytes, complete = complete, seeding = !row.stopped)
     }
 
     const val MAX_BYTE_CHECKS = 4
@@ -317,14 +319,14 @@ internal object LocalStoppedSwarmReview {
             it.size <= StoppedPieceComparison.LIMIT || choices(engine, it).isNotEmpty()
         }
 
-    private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Int): Job? {
+    private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Int, allowSeed: Boolean = false): Job? {
         val expected = sourceTopics(digest) ?: return null
         val rows = engine.list().filter { row ->
             if (row.identityUnresolved || !row.metadataKnown) return@filter false
             val id = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)
             (expected.v1 == null || id.v1 == expected.v1) && (expected.v2 == null || id.v2 == expected.v2)
         }
-        return rows.singleOrNull()?.let { candidate(it, allowComplete = true, limit = limit) }
+        return rows.singleOrNull()?.let { candidate(it, allowComplete = true, limit = limit, allowSeed = allowSeed) }
     }
 
     /** A byte check grants no copy authority. Resolve both registrations again before
@@ -334,7 +336,9 @@ internal object LocalStoppedSwarmReview {
                        digest: String, expected: Job?): Pair<List<Job>, Job>? {
         if (observation.started != false || observation.localIdentityUnresolved ||
             observation.key.environment != EnvironmentSnapshots.LOCAL) return null
-        val donor = source(engine, digest) ?: return null
+        // Only the explicit full-topic comparison may select a running seed.
+        val donor = sourceAtLimit(engine, digest, StoppedPieceComparison.SEARCH_LIMIT,
+            allowSeed = expected == null) ?: return null
         if (expected != null && donor != expected.copy(member = null)) return null
         val target = engine.status(observation.key.identity.legacyLocator())?.let(::job) ?: return null
         if (target.key == donor.key || target.key != observation.key ||
@@ -363,13 +367,14 @@ internal object LocalStoppedSwarmReview {
         return result
     }
 
-    /** Only list bounded members of a stopped public source. No path is accepted from text input. */
+    /** Only list bounded members of a public source. No path is accepted from text input. */
     fun choices(engine: LocalTorrentEngine, source: Job): List<Job> {
         val hash = source.key.identity.legacyLocator()
         val inventory = engine.readVerifiedFileInventory(hash, StoppedPieceComparison.MAX_MEMBERS)
             ?: return emptyList()
         if (source.member != null ||
-            source != candidate(inventory.status, source.complete, StoppedPieceComparison.SEARCH_LIMIT)) return emptyList()
+            source != candidate(inventory.status, source.complete, StoppedPieceComparison.SEARCH_LIMIT, source.seeding)) return emptyList()
+        if (source.seeding && inventory.files.size != 1) return emptyList()
         if (inventory.files.any { !it.wanted } ||
             inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
         val bytes = engine.comparisonMetainfo(hash) ?: return emptyList()
@@ -405,8 +410,10 @@ internal object LocalStoppedSwarmReview {
         val member = expected.member
         val inventory = engine.readVerifiedFileInventory(hash, if (member == null) 1 else StoppedPieceComparison.MAX_MEMBERS)
             ?: return null
-        if (!expected.matches(inventory.status) ||
-            !engine.independentStoppedBacking(inventory.status, donor = member != null)) return null
+        if (!expected.matches(inventory.status)) return null
+        if (expected.seeding) {
+            if (destination || member != null || !engine.independentSeedingSource(inventory.status)) return null
+        } else if (!engine.independentStoppedBacking(inventory.status, donor = member != null)) return null
         val file = member ?: inventory.files.singleOrNull() ?: return null
         val definition = engine.comparisonMetainfo(hash) ?: return null
         val plan = if (member == null) {
@@ -541,6 +548,11 @@ internal object LocalStoppedSwarmReview {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
         if (target.complete || target.member != null || source.key == target.key || cancelled()) return null
         return try {
+            if (source.seeding) {
+                val locator = source.key.identity.legacyLocator()
+                if (engine.status(locator)?.let(source::matches) != true ||
+                    !engine.flushCompletedForLibraryRead(locator) || cancelled()) return null
+            }
             val a = sample(engine, source) ?: return null
             val b = sample(engine, target, destination = true) ?: return null
             if (a.physical.dev == b.physical.dev && a.physical.inode == b.physical.inode) return null
