@@ -55,6 +55,14 @@ internal object LocalCompletionTemplates {
         return replace(context, expected, expected + Template(UUID.randomUUID(), rule))
     }
 
+    /** A separate disabled template. Keep every selection fingerprint bound to its original ID. */
+    @Synchronized
+    fun copyForAnySelection(context: Context, expected: List<Template>, original: Template): List<Template>? {
+        if (original.selection == null || original !in expected || expected.size >= LIMIT ||
+            expected.any { it.selection == null && it.rule == original.rule }) return null
+        return replace(context, expected, expected + Template(UUID.randomUUID(), original.rule))
+    }
+
     fun bound(rows: List<Template>, rule: Rule, selection: Selection) = rows.any {
         it.selection != null && it.rule == rule && it.accepts(selection)
     }

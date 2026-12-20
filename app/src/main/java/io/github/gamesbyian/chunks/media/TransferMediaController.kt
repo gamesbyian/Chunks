@@ -161,7 +161,23 @@ class TransferMediaController(
         // Alternative and original titles and named creators of the confirmed identity find it too
         // ("Shingeki no Kyojin", "Stephen King"); bounded so search text stays small.
         // Provider-identified people (cast, writers, authors, artists) and the film/game series find it as well.
-        a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + m.aliases.take(4) +
+        // Search confirmed coordinates even when the on-disk name is opaque. Never infer episode 1
+        // from a season or copy coordinates from the recognizer into a provider match.
+        val coordinates = buildList {
+            m.year?.takeIf { it in 1000..9999 }?.let { add(it.toString()) }
+            if (m.kind == MediaKind.TV_SEASON || m.kind == MediaKind.TV_EPISODE) {
+                val season = m.season?.takeIf { it in 0..9999 } ?: return@buildList
+                val s = "S" + season.toString().padStart(2, '0')
+                add(s)
+                if (m.kind != MediaKind.TV_EPISODE) return@buildList
+                val episode = m.episode?.takeIf { it in 0..99999 } ?: return@buildList
+                val e = episode.toString().padStart(2, '0')
+                add("${s}E$e")
+                add("E$e")
+                add("${season}x$e")
+            }
+        }
+        a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + coordinates + m.aliases.take(4) +
             m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
             m.creatorRefs.take(32).map { it.name } +
             m.genres.take(5)) // provider-stated genres classify: "documentary", "jazz", "horror"

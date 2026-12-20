@@ -13,18 +13,19 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import kotlinx.coroutines.*
 
-/** Independently check one selected public page for each selected account. No token or tag lookup. */
+/** Independently check one selected public page for each selected account. Only selected sites may receive a missing tag. No token. */
 internal fun PublicReleaseListing.compareProfiles(entry: PublicShareManifest,
     targets: Map<PublicPublisherProfile, String>, pages: Map<PublicPublisherProfile, Int> = emptyMap(),
-    current: () -> Boolean): Map<PublicPublisherProfile, Result>? {
-    if (targets.size !in 2..4 || targets.keys.distinctBy { it.repository }.size != targets.size ||
+    lookups: Set<PublicPublisherProfile> = emptySet(), current: () -> Boolean): Map<PublicPublisherProfile, Result>? {
+    if (!targets.keys.containsAll(lookups) || targets.size !in 2..4 || targets.keys.distinctBy { it.repository }.size != targets.size ||
         pages.any { (profile, page) -> profile !in targets || page !in 1..100 } ||
         targets.values.any { !PublicReleaseListing.segment.matches(it) }) return null
     val results = linkedMapOf<PublicPublisherProfile, Result>()
     for ((profile, tag) in targets) {
         if (!current()) return null
         results[profile] = try {
-            inspect(profile.repository, profile.login, tag, entry, page = pages[profile] ?: 1, current = current)
+            inspect(profile.repository, profile.login, tag, entry, page = pages[profile] ?: 1,
+                checkMissingTag = profile in lookups, current = current)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -52,6 +53,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     var pageText by remember(entry, saved, foreground) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
     val readable = remember(entry) { PublicReleaseListing.topic(entry.title, PublicReleaseListing.body(entry)) == entry.magnet }
     var tags by remember(entry, saved, foreground) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
+    var lookups by remember(entry, saved, foreground) { mutableStateOf(emptySet<PublicPublisherProfile>()) }
     var results by remember(entry, saved, foreground) { mutableStateOf<Map<PublicPublisherProfile, Result>?>(null) }
     var failed by remember(entry, saved, foreground) { mutableStateOf(false) }
     Text("Enter tags for two to four different repositories. Leave others blank. Each selected site sees your IP, " +
@@ -61,6 +63,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
         val tag = tags[profile].orEmpty()
         Text(listOf(profile.label, profile.repository, profile.login).filter { it.isNotEmpty() }.joinToString(" · "))
         OutlinedTextField(tag, {
+            lookups = lookups - profile
             tags = if (it.isEmpty()) tags - profile else tags + (profile to it.take(101))
             results = null
             failed = false
@@ -69,11 +72,24 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
         if (tag.isNotEmpty()) {
             val page = pageText[profile] ?: "1"
             OutlinedTextField(page, { value ->
+                lookups = lookups - profile
                 pageText = pageText + (profile to value)
                 results = null
                 failed = false
             }, label = { Text("Release page for ${profile.label.ifEmpty { profile.repository }} (1–100)") },
                 enabled = enabled && !busy, singleLine = true, isError = page.toIntOrNull() !in 1..100)
+            if (PublicReleaseListing.segment.matches(tag)) {
+                androidx.compose.material3.FilterChip(
+                    selected = profile in lookups,
+                    onClick = {
+                        lookups = if (profile in lookups) lookups - profile else lookups + profile
+                        results = null
+                        failed = false
+                    },
+                    label = { Text("If missing, send this tag to ${profile.repository} to check public visibility") },
+                    enabled = enabled && !busy, modifier = button
+                )
+            }
         }
         results?.get(profile)?.let { outcome ->
             Text(outcome.description)
@@ -94,6 +110,8 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
             }
         }
     }
+    val direct = lookups
+    if (direct.isNotEmpty()) Text("One extra anonymous lookup per missing tag at the selected sites. A hidden release can also return 404.")
     val chosen = tags
     val pages = chosen.keys.associateWith { (pageText[it] ?: "1").toIntOrNull() ?: 0 }
     val selectedPages = pageText
@@ -101,7 +119,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     if (!distinct) Text("Choose just one author per repository.")
     if (failed) Text("The comparison stopped. Check your saved profiles before trying again.")
     OutlinedButton({
-        if (busy || !latest() || !open || chosen != tags || selectedPages != pageText) return@OutlinedButton
+        if (busy || !latest() || !open || chosen != tags || selectedPages != pageText || direct != lookups) return@OutlinedButton
         busy = true
         results = null
         failed = false
@@ -109,13 +127,13 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
             try {
                 val checked = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
-                    fun active() = job.isActive && open && latest() && available && chosen == tags && selectedPages == pageText &&
+                    fun active() = job.isActive && open && latest() && available && chosen == tags && selectedPages == pageText && direct == lookups &&
                         foreground == TransferPrivacyRuntime.lifecycleRevision
-                    PublicReleaseListing().compareProfiles(entry, chosen, pages) {
+                    PublicReleaseListing().compareProfiles(entry, chosen, pages, direct) {
                         active() && PublicPublisherProfiles.read(context) == saved && active()
                     }
                 }
-                if (open && latest() && chosen == tags && selectedPages == pageText) {
+                if (open && latest() && chosen == tags && selectedPages == pageText && direct == lookups) {
                     results = checked
                     failed = checked == null
                 }
