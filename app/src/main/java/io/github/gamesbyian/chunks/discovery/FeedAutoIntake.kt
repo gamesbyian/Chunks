@@ -71,7 +71,8 @@ internal object FeedAutoIntake {
         val links: Boolean = false,
         /** Explicit Local enrollment. Never infer permission from a saved profile ID alone. */
         val localDownloads: Boolean = false,
-        val localFiles: Boolean = false
+        val localFiles: Boolean = false,
+        val localBackground: Boolean = false
     )
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
@@ -281,12 +282,12 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
-                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true)
+                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true, o.opt("localBackground") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -340,19 +341,24 @@ internal object FeedAutoIntake {
             }
         }
 
-        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target) = pass("local", ownerCurrent) { target }
+        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false) =
+            pass("local", ownerCurrent, background) { target }
 
-        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, operations: () -> Target): Int {
+        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, operations: () -> Target): Int {
             if (!gate.automaticIntakeAllowed || !ownerCurrent()) return 0
             val rules = store.rules().values.filter {
-                it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links)
+                it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
+                    (!background || it.localBackground)
             }
             val due = rules.filter { clock() >= it.nextDueMillis }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty() || !store.readable()) return 0
             val ops = operations()
             val ticket = gate.begin() ?: return 0
-            reconcile(profileId, ops) { ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed }
+            val open = store.journal().filter { record ->
+                record.state.open && (!background || rules.any { it.feedId == record.feedId })
+            }
+            reconcile(profileId, ops, open) { ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed }
             var sent = 0
             // Only receipts already pending before this pass can qualify. Never replay Add or Start.
             val full = store.fullHistories()

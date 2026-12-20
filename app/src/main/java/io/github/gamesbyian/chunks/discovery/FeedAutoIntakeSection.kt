@@ -110,6 +110,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                         (if (rule.links || rule.localFiles) " · links" else "") + " · first check pending"
                     else -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + (if (rule.links || rule.localFiles) " · links" else "")
                 }, style = MaterialTheme.typography.bodySmall)
+                if (rule?.localDownloads == true && rule.localBackground) Text("Also while minimized during Local transfers")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text(if (rule == null) "Set up…" else "Change…") }
@@ -179,6 +180,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }
+    var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Automatic intake from ${feed.label}") },
@@ -196,7 +198,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Add to this saved client")
 
                 clients.forEach { (id, label) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false } },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false; background = false } },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(client == id, onClick = null)
                         Text(label)
@@ -208,7 +210,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Text("Start after adding. Also needs Start automatically after auto-add.")
                 }
                 if (client == "local") {
-                    Text("While Chunks is open and Local privacy lock is off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links always register stopped and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
+                    SwitchRow("Also check when Chunks is minimized while a Local transfer is running", background) { background = it }
+                    if (background) Text("Hourly checks can use mobile data and saved sign-ins while the screen is off. Closing the activity ends checks. Checks never start a background service.")
+                    Text("With Local privacy lock off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links always register stopped and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
                     verticalAlignment = Alignment.CenterVertically) {
@@ -226,7 +230,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 if (chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
-                    localFiles = links && chosenClient == "local"))
+                    localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local"))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })

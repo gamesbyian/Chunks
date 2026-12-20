@@ -32,11 +32,15 @@ internal fun LocalFeedIntakeLoop(context: Context, controller: UniversalAddAttem
             while (isActive) {
                 val revision = TransferPrivacyPolicyStore.revision
                 val foreground = TransferPrivacyRuntime.lifecycleRevision
-                fun active() = isActive && allowed() && lifecycle.currentStateFlow.value.isAtLeast(Lifecycle.State.RESUMED) &&
+                val minimized = lifecycle.currentStateFlow.value == Lifecycle.State.CREATED
+                val lease = if (minimized) LocalEngineService.activeLease else null
+                fun active() = isActive && allowed() &&
+                    (if (minimized) lifecycle.currentStateFlow.value == Lifecycle.State.CREATED && lease?.current() == true
+                    else lifecycle.currentStateFlow.value == Lifecycle.State.RESUMED) &&
                     foreground == TransferPrivacyRuntime.lifecycleRevision && revision == TransferPrivacyPolicyStore.revision
                 try {
                     if (active() && privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER) {
-                        FeedAutoIntake.runner(app).tickLocal(::active, LocalFeedTarget(app, controller, media))
+                        FeedAutoIntake.runner(app).tickLocal(::active, LocalFeedTarget(app, controller, media, minimized), minimized)
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -52,7 +56,8 @@ internal fun LocalFeedIntakeLoop(context: Context, controller: UniversalAddAttem
 internal class LocalFeedTarget(
     private val context: Context,
     private val controller: UniversalAddAttemptController,
-    private val media: TransferMediaController
+    private val media: TransferMediaController,
+    private val minimized: Boolean = false
 ) : FeedAutoIntake.Target {
     private fun downloads() = LocalDownloadPlaces.choices(context).singleOrNull {
         it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS && it.verified
@@ -97,7 +102,11 @@ internal class LocalFeedTarget(
         }
         val fence = LocalMutationFence.revision
         if (!eligible()) return defer()
-        val engine = LocalEngineHolder.get(context, requireSpeedReadback = request.startNow)
+        val engine = if (minimized) {
+            val live = LocalEngineHolder.current() ?: return defer()
+            if (request.startNow && !LocalEngineHolder.refreshSpeedCalendar(context)) return defer()
+            live
+        } else LocalEngineHolder.get(context, requireSpeedReadback = request.startNow)
         if (!eligible() || !fence.beginMutation()) return defer()
         try {
             val inventory = engine.completeIdentityInventory() ?: return defer()
@@ -138,7 +147,7 @@ internal class LocalFeedTarget(
             if (!run.writeMayHaveHappened) return defer()
             if (run !is UniversalAddRun.Completed) return ClientOperationOutcome.Uncertain(hash, "Check Local transfers")
             if (run.result is LocalAddResult.Refused) return refused("Local Add refused")
-            LocalEngineService.start(context)
+            if (!minimized) LocalEngineService.start(context)
             return ClientOperationOutcome.Pending(hash, null, "Waiting for Local metadata and Start readback")
         } finally {
             fence.settledMutation()

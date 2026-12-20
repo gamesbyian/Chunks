@@ -35,6 +35,14 @@ class LocalEngineService : Service() {
         private const val TICK_MS = 2_000L
         private const val CONDITIONS_NOTICE_ID = 4107
         private const val WATCHDOG_NOTICE_ID = 4108
+        // A lease is renewed only after a successful active inventory. A stalled poll expires it.
+        internal class ActiveLease(private val engine: LocalTorrentEngine) {
+            @Volatile var deadline = 0L
+            fun current() = activeLease === this && LocalEngineHolder.current() === engine &&
+                android.os.SystemClock.elapsedRealtime() < deadline
+        }
+        @Volatile internal var activeLease: ActiveLease? = null
+            private set
         private val conditionsPauses = LocalConditionPauses()
 
         fun start(context: Context) {
@@ -206,6 +214,7 @@ class LocalEngineService : Service() {
                 return START_NOT_STICKY
             }
             val stop = requests.stop() ?: return START_NOT_STICKY
+            activeLease = null
             stopping = true
             requestStopAll(stop)
             return START_NOT_STICKY
@@ -223,6 +232,7 @@ class LocalEngineService : Service() {
 
     /** Android 15+ dataSync limit reached: stop honestly instead of being killed. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        activeLease = null
         stopping = true
         // Schedule on the main Handler BEFORE queuing native work. The shared
         // readback budget cannot bound JNI, engine locks, or a queued Stop.
@@ -363,6 +373,11 @@ class LocalEngineService : Service() {
         val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting)
         handler.post {
             if (stopping || generation != requests.generation || liveEngine !== LocalEngineHolder.current()) return@post
+            if (poll is LocalServicePoll.Active && liveEngine != null) {
+                val lease = activeLease?.takeIf { it.current() } ?: ActiveLease(liveEngine)
+                lease.deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
+                activeLease = lease
+            } else activeLease = null
             when (poll) {
                 LocalServicePoll.Idle -> {
                     stopping = true
@@ -395,6 +410,7 @@ class LocalEngineService : Service() {
     }
 
     override fun onDestroy() {
+        activeLease = null
         stopping = true
         finished = true
         timeoutStop.abandon()
