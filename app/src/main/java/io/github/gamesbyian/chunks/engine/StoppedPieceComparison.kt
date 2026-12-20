@@ -23,6 +23,17 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
+    /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
+    internal fun v1MemberKey(): Pair<Int, String>? {
+        if (identity.v1 == null || size > LIMIT) return null
+        if (signatures != null) return width to signatures.toHexString()
+        val hashes = StringBuilder(count * 40)
+        for (i in 0 until count) {
+            hashes.append(v2?.piece(member, i.toLong())?.unpaddedV1Key() ?: return null)
+        }
+        return width to hashes.toString()
+    }
+
     fun missingBytes(have: List<Boolean>): Int? {
         if (have.size != count) return null
         return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }

@@ -198,6 +198,36 @@ class LocalStoppedPieceImportTest {
         }
     }
 
+    @Test fun shortOriginalNeverProvesAnUnreadablePieceOrAStagedReceipt() {
+        DesktopLibtorrent.ensureLoaded()
+        val payload = ByteArray(65536).also { java.util.Random(71).nextBytes(it) }
+        val prefix = payload.copyOf(32769)
+        val have = listOf(true, true, false, false)
+        for (family in 1..3) {
+            fun plan(name: String): StoppedPieceComparison {
+                val file = temp.newFile("$name-$family").apply { writeBytes(payload) }
+                val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                    if (family == 1) flags(TorrentBuilder.V1_ONLY)
+                    if (family == 2) flags(TorrentBuilder.V2_ONLY)
+                }.generate().entry().bencode()
+                return requireNotNull(StoppedPieceComparison.review(bytes, LocalResumeIdentity.read(TorrentInfo.bdecode(bytes))))
+            }
+            val source = plan("source")
+            val target = plan("target")
+            val all = List(4) { true }
+            assertTrue(target.verifiedOriginalMap(prefix, have) { false })
+            assertFalse(target.verifiedMap(prefix, have) { false })
+            assertNull(target.stagedImage(prefix, have, have) { false })
+            assertNull(target.compare(source, prefix, all, prefix, have) { false })
+            assertNull(target.compare(source, payload, all, prefix.copyOf(32767), have) { false })
+            assertNull(target.compare(source, payload, all, payload.copyOf(65537), have) { false })
+            assertNull(target.compare(source, payload, all, byteArrayOf(), List(4) { false }) { false })
+            val proof = requireNotNull(target.compare(source, payload, all, prefix, have) { false })
+            assertArrayEquals(payload, target.reconstruct(payload, prefix, have, proof) { false })
+            assertNull(target.reconstruct(payload, prefix.copyOf(32767), have, proof) { false })
+        }
+    }
+
     @Test fun partialCopyRejectsZeroFillThatWouldManufactureAValidPieceAndStaleMaps() {
         DesktopLibtorrent.ensureLoaded()
         val file = temp.newFile("partial.bin")
