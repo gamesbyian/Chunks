@@ -3,7 +3,7 @@ package io.github.gamesbyian.chunks
 import java.net.InetAddress
 
 /** Release cannot install a controlled proxy or substitute a source transport. */
-internal fun defaultTorrentLinkTransport(): TorrentLinkTransport = PinnedTorrentLinkTransport()
+internal fun defaultTorrentLinkTransport(traffic: WebTraffic = WebTraffic.LINKS): TorrentLinkTransport = PinnedTorrentLinkTransport(routeLease = traffic.lease())
 
-internal fun defaultTorrentLinkResolver(): (String) -> List<InetAddress> =
-    { InetAddress.getAllByName(it).toList() }
+internal fun defaultTorrentLinkResolver(traffic: WebTraffic = WebTraffic.LINKS): (String) -> List<InetAddress> =
+    traffic.lease().resolver { InetAddress.getAllByName(it).toList() }
