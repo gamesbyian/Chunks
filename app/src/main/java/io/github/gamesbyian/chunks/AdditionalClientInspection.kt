@@ -62,7 +62,8 @@ internal class ClientInventoryReview(val version: String, val rows: List<Row>, v
         val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
         val readPieces: (suspend () -> ReportedPieceLayout)? = null)
 
-    class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean)
+    class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean,
+                   val priority: io.github.gamesbyian.chunks.rpc.ClientFilePriority? = null)
 }
 
 private sealed interface InspectedJobReport {
@@ -87,7 +88,7 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                             if (job.metadataKnown && job.totalBytes != null && job.reportedDirectory != null) {
                                 {
                                     rpc.inspectFiles(job).map {
-                                        ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                                        ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted, it.priority)
                                     }
                                 }
                             } else null
@@ -439,31 +440,68 @@ private fun ClientInspectionResults(
     }
 }
 
+private enum class ReportFiles(val title: String) {
+    ALL("All files"), WANTED("Wanted"), SKIPPED("Skipped"), INCOMPLETE("Incomplete wanted")
+}
+
 @Composable
 private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: () -> Boolean,
     close: (() -> Unit)? = null) {
     var page by remember(review) { mutableStateOf(0) }
     val pageSize = 4
     val start = page * pageSize
-    val displayed = review.files.drop(start).take(pageSize)
+    var query by remember(review) { mutableStateOf("") }
+    var filter by remember(review) { mutableStateOf(ReportFiles.ALL) }
+    val matches = remember(review, query, filter) {
+        review.files.filter { file ->
+            file.path.contains(query, ignoreCase = true) && when (filter) {
+                ReportFiles.ALL -> true
+                ReportFiles.WANTED -> file.wanted
+                ReportFiles.SKIPPED -> !file.wanted
+                ReportFiles.INCOMPLETE -> file.wanted && file.completedBytes < file.sizeBytes
+            }
+        }
+    }
+    val displayed = matches.drop(start).take(pageSize)
     val report = displayed.joinToString("\n\n") {
         "${it.path}\n${it.completedBytes} of ${it.sizeBytes} bytes reported · " +
-            if (it.wanted) "Wanted" else "Skipped"
+            if (!it.wanted) "Skipped" else "Wanted" + (it.priority?.let { level ->
+                " · ${AddFileChoices.priorityLabel(level)} priority"
+            } ?: "")
     }
-    val clipboard = rememberInformationClipboard(review to start, sensitive = true) {
+    val clipboard = rememberInformationClipboard(review to displayed, sensitive = true) {
         page * pageSize == start && authorized()
     }
     Text("Files for ${review.row.name}", style = MaterialTheme.typography.titleSmall)
-    Text("Files ${start + 1}–${start + displayed.size} of ${review.files.size}")
-    SelectableInformation(clipboard) { Text(report) }
-    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy displayed file facts")
+    if (review.files.size > pageSize) {
+        OutlinedTextField(query, { query = it.take(4096); page = 0 }, singleLine = true,
+            label = { Text("Search reported paths") })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReportFiles.entries.forEach { option ->
+                FilterChip(selected = option == filter, onClick = { filter = option; page = 0 },
+                    label = { Text(option.title) }, modifier = Modifier.heightIn(min = 48.dp))
+            }
+            if (query.isNotEmpty()) OutlinedButton(onClick = { query = ""; page = 0 },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear path search") }
+        }
     }
-    if (review.files.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val status = when {
+        matches.isEmpty() -> "No matching files"
+        matches.size == review.files.size -> "Files ${start + 1}–${start + displayed.size} of ${matches.size}"
+        else -> "Matches ${start + 1}–${start + displayed.size} of ${matches.size} · ${review.files.size} files total"
+    }
+    Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (displayed.isNotEmpty()) {
+        SelectableInformation(clipboard) { Text(report) }
+        OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Copy displayed file facts")
+        }
+    }
+    if (matches.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Previous files")
         }
-        OutlinedButton(onClick = { page++ }, enabled = start + pageSize < review.files.size,
+        OutlinedButton(onClick = { page++ }, enabled = start + pageSize < matches.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
     }
     if (close != null) OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
@@ -544,7 +582,7 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
         job.totalBytes, readFiles = {
             withTimeout(45_000) {
                 reports.files(job).map {
-                    ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                    ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted, it.priority)
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })

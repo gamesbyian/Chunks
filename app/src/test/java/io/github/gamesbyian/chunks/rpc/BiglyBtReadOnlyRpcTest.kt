@@ -115,6 +115,22 @@ class BiglyBtReadOnlyRpcTest {
         assertTrue(checked.jobs.all { it.queuePosition == null })
     }
 
+    @Test fun optionalReportedPriorityMustBeStableAcrossBothFileReads() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        fun roster(priority: Int) = JSONObject(fileRoster(source)).apply {
+            getJSONArray("torrents").getJSONObject(0).getJSONArray("fileStats")
+                .getJSONObject(0).put("priority", priority)
+        }.toString()
+        for (level in listOf(-1, 0, 1, 7)) {
+            val client = adapter(mutableListOf(), inventory = """{"torrents":[$source]}""", files = { roster(level) })
+            val expected = mapOf(-1 to ClientFilePriority.LOW, 0 to ClientFilePriority.NORMAL, 1 to ClientFilePriority.HIGH)
+            assertEquals(expected[level], client.inspectFiles(client.inspect().jobs.single()).first().priority)
+        }
+        val changed = adapter(mutableListOf(), inventory = """{"torrents":[$source]}""",
+            files = { roster(if (it == 3) 1 else 0) })
+        assertRefused { changed.inspectFiles(changed.inspect().jobs.single()) }
+    }
+
     @Test fun fileReviewConfirmsTheExactRowAndIndependentlyReadsBackTheMapping() = runBlocking {
         val calls = mutableListOf<String>()
         val hash = "A".repeat(40)
