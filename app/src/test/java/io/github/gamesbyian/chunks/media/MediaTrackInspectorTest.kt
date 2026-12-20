@@ -56,6 +56,25 @@ class MediaTrackInspectorTest {
         assertEquals("H.264 320×180 · AAC 2.0 (eng), AC-3 5.1 (jpn) · Subtitles: eng, spa", MediaTrackInspector.summary(i))
     }
 
+    @Test fun mp4SampleTablesAndDeclaredRatesRemainTrackSpecific() {
+        val info = inspect("tracks.mp4")
+        // Independently summed packet lengths from ffprobe.
+        assertEquals(9427L, info.video.single().sampleTableBytes)
+        assertEquals(155L, info.audio.single().sampleTableBytes)
+        assertEquals(150832L, info.video.single().declaredAverageBps)
+        assertEquals(2369L, info.audio.single().declaredAverageBps)
+        assertNull(inspect("hevc-main.mp4").video.single().declaredAverageBps)
+        val damaged = bytes("tracks.mp4")
+        val view = java.nio.ByteBuffer.wrap(damaged)
+        val raw = String(damaged, Charsets.ISO_8859_1)
+        view.putInt(raw.indexOf("stsz") + 12, -1)
+        view.putInt(raw.indexOf("btrt") + 8, 1)
+        val changed = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(damaged)))
+        assertNull(changed.video.single().sampleTableBytes)
+        assertNull(changed.video.single().declaredAverageBps)
+        assertEquals(info.audio, changed.audio)
+    }
+
     @Test fun realMatroskaAndMp4KeepAvcIndicationsOnTheExactVideoTrack() {
         for ((name, level) in listOf("tracks.mkv" to 11, "tracks.mp4" to 22)) {
             val info = inspect(name)

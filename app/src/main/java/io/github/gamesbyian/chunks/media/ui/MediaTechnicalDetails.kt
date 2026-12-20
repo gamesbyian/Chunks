@@ -115,6 +115,8 @@ private fun trackLine(t: MediaTrack): String {
         "$rate fps nominal ($duration ns per frame from header)"
     }
     return listOfNotNull(t.codec ?: "unknown codec", if (t.width != null && t.height != null) "${t.width}×${t.height}" else null, channels,
+        t.sampleTableBytes?.let { "$it bytes in sample table" },
+        t.declaredAverageBps?.let { "$it bit/s declared average" },
         t.audioBitDepth?.let { "$it-bit" },
         t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing,
         t.avcConfiguration?.let(::avcLine), t.hevcConfiguration?.let(::hevcLine),

@@ -26,7 +26,9 @@ data class MediaTrack(
     val defaultFrameDurationNs: Long? = null,
     val avcConfiguration: AvcConfigurationFacts? = null,
     val hevcConfiguration: HevcConfigurationFacts? = null,
-    val audioBitDepth: Int? = null
+    val audioBitDepth: Int? = null,
+    val sampleTableBytes: Long? = null,
+    val declaredAverageBps: Long? = null
 )
 
 /** Raw H.264 decoder configuration indications verified against the contained SPS headers. */
@@ -64,7 +66,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 14
+    const val VERSION = 15
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
@@ -397,7 +399,7 @@ object MediaTrackInspector {
                         if (scale > 0 && dur > 0) duration = try {
                             Math.addExact(Math.multiplyExact(dur / scale, 1000L), (dur % scale) * 1000 / scale)
                         } catch (_: ArithmeticException) { null } } }
-                    "trak" -> mp4Track(::read, ::be, ::boxes, s2, e2)?.let { tracks.add(it) }
+                    "trak" -> mp4Track(::read, ::be, ::boxes, s2, e2, src.size)?.let { tracks.add(it) }
                     "udta" -> boxes(s2, e2) { type, first, last ->
                         if (type == "chpl") {
                             val table = if (chapterTableSeen) null else mp4Chapters(::read, first, last)
@@ -438,12 +440,33 @@ object MediaTrackInspector {
         return chapters.takeIf { !table.hasRemaining() }
     }
 
+    // Only the declared sample table, never an estimate of file length or later movie fragments.
+    private fun sampleTableSize(read: (Long, Int) -> ByteArray, start: Long, end: Long, fileSize: Long): Long? {
+        if (end - start < 12) return null
+        val header = ByteBuffer.wrap(read(start, 12))
+        if (header.remaining() != 12 || header.int != 0) return null
+        val fixed = header.int.toLong() and 0xffffffffL
+        val count = header.int.toLong() and 0xffffffffL
+        if (count == 0L) return null
+        if (fixed > 0) return if (end - start == 12L && count <= fileSize / fixed) count * fixed else null
+        if (count > 65536 || end - start != 12 + count * 4) return null
+        val bytes = ByteBuffer.wrap(read(start + 12, count.toInt() * 4))
+        if (bytes.remaining().toLong() != count * 4) return null
+        var sum = 0L
+        while (bytes.hasRemaining()) sum += bytes.int.toLong() and 0xffffffffL
+        return sum.takeIf { it in 1..fileSize }
+    }
+
     private fun mp4Track(read: (Long, Int) -> ByteArray, be: (ByteArray, Int, Int) -> Long,
-                         boxes: (Long, Long, (String, Long, Long) -> Unit) -> Unit, s: Long, e: Long): MediaTrack? {
+                         boxes: (Long, Long, (String, Long, Long) -> Unit) -> Unit, s: Long, e: Long, fileSize: Long): MediaTrack? {
         var handler: String? = null; var lang: String? = null; var codec: String? = null
         var languageBoxCount = 0
         var extendedLanguage: String? = null
         var sampleDescriptionCount = 0
+        var sizeTables = 0
+        var sampleBytes: Long? = null
+        var average: Long? = null
+        var bitrateKind: TrackKind? = null
         var configuration: ByteArray? = null
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null
         boxes(s, e) { t, ts, te ->
@@ -464,7 +487,13 @@ object MediaTrackInspector {
                         }
                         "hdlr" -> read(ms, minOf(12L, me - ms).toInt()).let { b -> if (b.size >= 12) handler = String(b, 8, 4, Charsets.ISO_8859_1) }
                         "minf" -> boxes(ms, me) { n, ns, ne -> if (n == "stbl") boxes(ns, ne) { st, ss, se ->
+                            if (st == "stsz" || st == "stz2") {
+                                sizeTables++
+                                sampleBytes = if (sizeTables == 1 && st == "stsz")
+                                    sampleTableSize(read, ss, se, fileSize) else null
+                            }
                             if (st == "stsd") {
+                                average = null
                                 sampleDescriptionCount++
                                 configuration = null
                                 val b = read(ss, minOf(64L, se - ss).toInt())
@@ -477,11 +506,28 @@ object MediaTrackInspector {
                                         if (entrySize >= 36 && b.size >= 44) {
                                             ch = be(b, 32, 2).toInt(); rate = (be(b, 40, 4) shr 16).toInt()
                                         }
+                                        val children = when {
+                                            configurationBox != null -> MP4_VISUAL_SAMPLE_CHILDREN
+                                            codec == "mp4a" && b.size >= 44 && be(b, 24, 2) == 0L -> 36L
+                                            else -> 0L
+                                        }
                                         if (sampleDescriptionCount == 1 && be(b, 0, 4) == 0L && be(b, 4, 4) == 1L &&
-                                            configurationBox != null && entrySize > MP4_VISUAL_SAMPLE_CHILDREN) {
+                                            children > 0 && entrySize > children) {
                                             val entry = ss + 8
                                             var configurations = 0
-                                            boxes(entry + MP4_VISUAL_SAMPLE_CHILDREN, entry + entrySize) { type, first, last ->
+                                            var rates = 0
+                                            boxes(entry + children, entry + entrySize) { type, first, last ->
+                                                if (type == "btrt") {
+                                                    rates++
+                                                    bitrateKind = if (children == 36L) TrackKind.AUDIO else TrackKind.VIDEO
+                                                    average = if (rates == 1 && last - first == 12L) {
+                                                        val data = read(first, 12)
+                                                        if (data.size != 12) null else {
+                                                            val maximum = be(data, 4, 4)
+                                                            be(data, 8, 4).takeIf { it > 0 && (maximum == 0L || it <= maximum) }
+                                                        }
+                                                    } else null
+                                                }
                                                 if (type == configurationBox) {
                                                     configurations++
                                                     val length = last - first
@@ -511,6 +557,8 @@ object MediaTrackInspector {
             if (language == null) FactSource.MISSING else FactSource.DETECTED,
             width = w?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 }, height = h?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 },
             channels = ch?.takeIf { kind == TrackKind.AUDIO && it in 1..64 }, sampleRate = rate?.takeIf { kind == TrackKind.AUDIO && it in 1..1_000_000 },
+            sampleTableBytes = sampleBytes,
+            declaredAverageBps = average.takeIf { bitrateKind == kind },
             avcConfiguration = if (configurationBox == "avcC") avcConfiguration(configuration) else null,
             hevcConfiguration = if (configurationBox == "hvcC") readHevcConfiguration(configuration) else null)
     }
