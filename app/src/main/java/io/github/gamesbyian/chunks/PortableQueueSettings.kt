@@ -28,15 +28,17 @@ internal object PortableQueueSettings {
         for (field in QueueField.entries) {
             ClientQueueEditor.switchOf(queue, field)?.let { put(field.name.lowercase(), if (it) 1L else 0L) }
             val limit = ClientQueueEditor.limitOf(queue, field) ?: continue
-            // Transmission retains a dormant count when its queue is disabled.
+            ClientQueueEditor.storedSlots(queue, field)?.let { put("saved_" + field.name.lowercase(), it) }
             put(field.name.lowercase(), if (limit.limited) limit.slots else -1L)
         }
     }
 
     fun review(queue: NativeQueue, key: String, value: Long): Pair<QueueField, QueueTarget>? {
-        val field = QueueField.entries.singleOrNull { it.name.lowercase() == key } ?: return null
+        val saved = key.startsWith("saved_")
+        val field = QueueField.entries.singleOrNull { it.name.lowercase() == key.removePrefix("saved_") } ?: return null
         if (!ClientQueueEditor.present(queue, field)) return null
         val target = when {
+            saved -> QueueTarget.StoredSlots(value)
             field == QueueField.STALLED_MINUTES -> QueueTarget.Minutes(value)
             field.isSwitch -> if (value in 0L..1L) QueueTarget.Switch(value == 1L) else return null
             value == -1L -> QueueTarget.Unlimited

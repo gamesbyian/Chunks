@@ -27,9 +27,15 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalShareModeOutcome
 import io.github.gamesbyian.chunks.engine.LocalShareModeStatus
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal fun LocalDetailsPort.reviewShareMode(hash: String, expected: UnifiedTransferObservation?) =
+    readSeedSetting(hash, expected, ::shareMode)?.takeIf { (row, _) ->
+        row.metadataKnown && (expected == null || expected.matchesLocalLifecycle(row))
+    }
 
 /**
  * O217: expert share mode for one stopped Local transfer, off by default. Entry needs explicit
@@ -44,13 +50,16 @@ internal fun LocalDetailsShareMode(
     expected: UnifiedTransferObservation? = null
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
-    var view by remember(infoHash) { mutableStateOf<Pair<LocalShareModeStatus?, Boolean>?>(null) }
+    var view by remember(infoHash, expected?.key, expected?.localRegistration, expected?.reportedSaveFolder, expected?.started) {
+        mutableStateOf<Pair<LocalTransferStatus, LocalShareModeStatus>?>(null)
+    }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision, refresh) {
+    LaunchedEffect(infoHash, expanded, revision, refresh, expected?.key, expected?.localRegistration, expected?.reportedSaveFolder, expected?.started) {
+        view = null
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
-            try { engine()?.let { it.shareMode(infoHash) to true } }
+            try { engine()?.reviewShareMode(infoHash, expected) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -61,29 +70,29 @@ internal fun LocalDetailsShareMode(
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide share mode" else "Share mode (expert)…")
     }
-    if (expanded) ShareModeBody(infoHash, locked, view?.first, view != null, change, expected) { refresh++ }
+    if (expanded) ShareModeBody(locked, view?.second, view?.first, change) { refresh++ }
 }
 
 @Composable
 private fun ShareModeBody(
-    infoHash: String, locked: Boolean, status: LocalShareModeStatus?, read: Boolean,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit, expected: UnifiedTransferObservation?,
+    locked: Boolean, status: LocalShareModeStatus?, reviewed: LocalTransferStatus?,
+    change: (block: (LocalDetailsPort) -> String?) -> Unit,
     refresh: () -> Unit
 ) {
-    var consent by remember(infoHash, status) { mutableStateOf(false) }
-    val registration = expected?.localRegistration
+    var consent by remember(reviewed, status) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(SHARE_MODE_EXPLANATION, style = MaterialTheme.typography.bodySmall)
-        Text(shareModeLine(status, read), style = MaterialTheme.typography.bodySmall)
+        Text(shareModeLine(status, reviewed != null), style = MaterialTheme.typography.bodySmall)
         when {
-            status == null -> Unit
+            status == null || reviewed == null -> Unit
+            !reviewed.stopped -> Text("Stop this transfer before changing share mode.")
             status.recorded -> OutlinedButton(
-                onClick = { change { port -> shareModeFeedback(port.exitShareMode(infoHash, registration)) } },
+                onClick = { change { port -> shareModeFeedback(port.exitShareMode(reviewed)) } },
                 enabled = !locked,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_EXIT)
             ) { Text("Leave share mode and restore file choices") }
             status.live -> OutlinedButton(
-                onClick = { change { port -> shareModeFeedback(port.clearShareMode(infoHash, registration)) } },
+                onClick = { change { port -> shareModeFeedback(port.clearShareMode(reviewed)) } },
                 enabled = !locked,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_EXIT)
             ) { Text("Turn off share mode without restoring choices") }
@@ -96,7 +105,7 @@ private fun ShareModeBody(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(
-                    onClick = { consent = false; change { port -> shareModeFeedback(port.enterShareMode(infoHash, registration)) } },
+                    onClick = { consent = false; change { port -> shareModeFeedback(port.enterShareMode(reviewed)) } },
                     enabled = !locked && consent,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_ENTER)
                 ) { Text("Use share mode") }
