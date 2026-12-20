@@ -1059,20 +1059,27 @@ class TransferMediaController(
             for ((f, a) in batch) f.update {
                 if (store.get(a.key) != a) it else it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null)
             }
-            for ((_, a) in batch) loadArtwork(a.key, pin = true)
+            // The store emitted before the UI and Undo bindings were ready.
+            assignmentRevisionFlow.update { it + 1 }
+            for ((_, a) in batch) if (current() && sameAccount(a.key, source)) loadArtwork(a.key, pin = true)
         }
     }
 
     /** Transfers of the latest Apply-to-related from [source] that still show exactly what it applied (memory only). */
     fun appliedUndoCount(source: MediaTransferKey): Int =
-        (synchronized(undoLock) { appliedBatches[source] } ?: emptyList()).count(::stillApplied)
+        (synchronized(undoLock) { appliedBatches[source] } ?: emptyList()).count { sameAccount(it.key, source) && stillApplied(it) }
 
     private fun stillApplied(a: TransferMediaAssignment) = flow(a.key)?.value?.assignment == a && canUndo(a.key)
 
     /** Undo the latest Apply-to-related from [source] on every target nothing has changed since. */
-    fun undoApplied(source: MediaTransferKey) {
-        val applied = synchronized(undoLock) { appliedBatches.remove(source) } ?: return
-        applied.filter(::stillApplied).forEach { undo(it.key) }
+    fun undoApplied(source: MediaTransferKey, current: () -> Boolean = { true }) {
+        val applied = synchronized(undoLock) { appliedBatches[source] } ?: return
+        for (item in applied) {
+            if (!current() || !sameAccount(item.key, source) || !stillApplied(item)) continue
+            undoCurrent(item.key, item) {
+                current() && sameAccount(item.key, source) && synchronized(undoLock) { appliedBatches[source] === applied }
+            }
+        }
     }
 
     /** A saved rule fills only transfers without any assignment; no network, reversible per transfer. */
@@ -1363,17 +1370,24 @@ class TransferMediaController(
      * Restore this transfer's presentation to just before the last explicit change, if nothing has
      * changed it since. Images only the undone change used are released; restored choices are re-pinned.
      */
-    fun undo(key: MediaTransferKey) {
+    fun undo(key: MediaTransferKey) = undoCurrent(key, null) { true }
+
+    private fun undoCurrent(key: MediaTransferKey, expected: TransferMediaAssignment?, current: () -> Boolean) {
         val f = flow(key) ?: return
         scope.launch(lookupDispatcher) {
-            val entry = synchronized(undoLock) { undoEntries.remove(key) }?.takeIf { it.committed } ?: return@launch
-            val after = store.get(key)
-            if (after != entry.after) {
-                purgeDeferredImports()
-                f.update { it.copy(message = "Nothing to undo: this transfer changed since") }
-                return@launch
+            val entry = synchronized(assignmentLock) {
+                val reviewed = synchronized(undoLock) { undoEntries[key] }?.takeIf { it.committed } ?: return@launch
+                if (expected != null && reviewed.after != expected) return@launch
+                if (store.get(key) != reviewed.after || !current()) return@launch
+                synchronized(undoLock) {
+                    if (undoEntries[key] !== reviewed) return@launch
+                    undoEntries.remove(key)
+                }
+                if (reviewed.before != null) store.put(reviewed.before) else store.remove(key)
+                reviewed
             }
             val before = entry.before
+            val after = entry.after
             if (after != null) {
                 after.userArtwork?.takeIf { it != before?.userArtwork }?.let { releaseIfUnreferenced(it, except = key) }
                 if (after.userPosterUrl != before?.userPosterUrl) releasePoster(after)
@@ -1386,12 +1400,11 @@ class TransferMediaController(
                     ?.let { artwork.pin(it, ArtworkRole.POSTER) }
                 before.userBannerUrl?.let { u -> before.match?.artwork?.firstOrNull { it.role == ArtworkRole.BANNER && it.url == u } }
                     ?.let { artwork.pin(it, ArtworkRole.BANNER) }
-                store.put(before)
-            } else store.remove(key)
+            }
             purgeDeferredImports()
-            f.update { it.copy(assignment = before, artwork = null, artworkSource = null, poster = null, banner = null,
+            f.update { if (store.get(key) != before) it else it.copy(assignment = before, artwork = null, artworkSource = null, poster = null, banner = null,
                 searchResults = null, message = "Undone") }
-            if (before != null) loadArtwork(key, pin = before.state == MediaAssignmentState.CHOSEN_BY_USER &&
+            if (before != null && current() && store.get(key) == before) loadArtwork(key, pin = before.state == MediaAssignmentState.CHOSEN_BY_USER &&
                 before.stateBeforeImage != MediaAssignmentState.AUTOMATIC && before.userArtwork == null)
         }
     }

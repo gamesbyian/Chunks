@@ -1621,6 +1621,20 @@ class TransferMediaControllerTest {
         assertNull(other.value.assignment)
         c.applyChoiceTo(source, listOf(target))
         assertEquals(3, other.value.match!!.episode)
+        var visible = true
+        val remote = MediaTransferKey("other|" + "c".repeat(40))
+        val account = c.observe(remote, "Babylon.5.S01E04.mkv", isAuthorized = { visible })
+        c.applyChoiceTo(source, listOf(remote))
+        assertEquals(1, c.appliedUndoCount(source))
+        visible = false
+        assertEquals(0, c.appliedUndoCount(source))
+        c.undoApplied(source)
+        assertEquals(4, account.value.match!!.episode)
+        visible = true
+        c.undoApplied(source) { false }
+        assertEquals(4, account.value.match!!.episode)
+        c.undoApplied(source)
+        assertNull(account.value.assignment)
     }
 
     @Test fun applyToRelatedCanBeUndoneExceptWhereChangedSince() {
