@@ -31,7 +31,10 @@ internal object SnapshotManifestV1 {
     private const val MAX_MAGNET = 8192
 
     enum class Source(val wire: String) {
-        LOCAL("local"), RTORRENT("rtorrent"), ARIA2("aria2"), BIGLYBT("biglybt"), QBITTORRENT("qbittorrent");
+        LOCAL("local"), RTORRENT("rtorrent"), ARIA2("aria2"), BIGLYBT("biglybt"), QBITTORRENT("qbittorrent"),
+        TRANSMISSION("transmission"), DELUGE("deluge");
+
+        val publicMagnetOnly get() = this == TRANSMISSION || this == DELUGE
 
         val inventoryOnly get() = this == ARIA2 || this == BIGLYBT
     }
@@ -196,7 +199,7 @@ internal object SnapshotManifestV1 {
         require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
-        require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
+        require(!(source.inventoryOnly || source.publicMagnetOnly) || version == 1L) { "Unsupported client inventory schema" }
         require(source != Source.QBITTORRENT || version <= 2L || version == 4L || version == 6L) { "Unsupported qBittorrent schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
@@ -292,6 +295,12 @@ internal object SnapshotManifestV1 {
                     it.magnet == null && it.sourceDirectoryHint == null }) {
                 "This client supports only names and verified v1 inventory identifiers"
             }
+        }
+        if (manifest.source.publicMagnetOnly) {
+            val item = requireNotNull(manifest.items.singleOrNull())
+            require(manifest.bep52.isEmpty() && metainfo.isEmpty() && item.recovery == Recovery.MAGNET &&
+                item.infoHashV1 != "0".repeat(40) && item.settings == null && item.sourceDirectoryHint == null &&
+                usablePublicTrackerMagnet(requireNotNull(item.magnet)))
         }
         if (manifest.source == Source.QBITTORRENT) {
             val identifiers = mutableSetOf<String>()
