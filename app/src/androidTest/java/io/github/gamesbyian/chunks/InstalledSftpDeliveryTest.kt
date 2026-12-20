@@ -47,6 +47,8 @@ class InstalledSftpDeliveryTest {
         var opened = false
         var blocks = 0
         val receipt = object : SftpDelivery.Receipt {
+            override fun beforeResume(attempt: String) { assertTrue(opened) }
+            override fun resumeCreated() { assertTrue(opened) }
             override fun beforeCreate() { assertFalse(opened) }
             override fun created() { opened = true }
         }
@@ -93,6 +95,8 @@ class InstalledSftpDeliveryTest {
             sha256(destination.identity().toByteArray()), "copy-$id.bin", bytes.size.toLong(), sha256(bytes))
         var handle: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal? = null
         destination.deliver(password, id, bytes, false, { true }, object : SftpDelivery.Receipt {
+            override fun beforeResume(attempt: String) = error("unexpected resume")
+            override fun resumeCreated() = error("unexpected resume")
             override fun beforeCreate() { handle = checkNotNull(journal.tryBegin(id, intent)) }
             override fun created() {
                 checkNotNull(handle)
@@ -161,6 +165,17 @@ class InstalledSftpDeliveryTest {
                 val pending = requireNotNull(journal.findPending(original.source.scope, place))
                 assertEquals(original.id, pending.id)
                 assertNotNull(pending.etag)
+                val firstResume = LocalSftpDelivery.review(context, source(), destination)
+                assertEquals(emptyList<String>(), firstResume.attempts)
+                var afterAck = 0
+                // Allow the server copy, prefix verification and first new block. Leave both partials.
+                assertThrows(IOException::class.java) {
+                    LocalSftpDelivery.send(context, firstResume, password) {
+                        LocalSftpDelivery.attempts(context, pending).isNullOrEmpty() || afterAck++ < 6
+                    }
+                }
+                assertEquals(1, requireNotNull(LocalSftpDelivery.attempts(context, pending)).size)
+                assertFalse(LocalSftpDelivery.send(context, firstResume, password) { true })
                 work.resolve("scope").writeText(original.source.scope)
                 witness.writeText("$process\n${original.id}")
                 return
@@ -184,6 +199,7 @@ class InstalledSftpDeliveryTest {
             val recovery = LocalSftpDelivery.review(context, source(), destination)
             val expectedId = witness.readLines().last()
             assertEquals(expectedId, requireNotNull(recovery.prior).id)
+            assertEquals(1, requireNotNull(recovery.attempts).size)
             assertFalse(LocalSftpDelivery.send(context, recovery, password) { false })
             val transfer = requireNotNull(engine.exactStatus(identity))
             ui.setContent {

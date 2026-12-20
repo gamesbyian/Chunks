@@ -53,6 +53,11 @@ elif [[ "$1" == release-quota ]]; then
     grep -Fiq 'quota exceeded' "$dir/quota-error"
     docker exec "$id" sh -ec 'test ! -s /metered/probe; echo sentinel > /metered/control; test -s /metered/control'
     docker exec -u fixture "$id" sh -ec 'test "$(wc -c < /metered/reservation)" -eq 196608; : > /metered/reservation'
+    retry="$(docker exec "$id" sh -ec 'ls /delivery/.chunks-*-*.part')"
+    [[ "$retry" =~ ^/delivery/\.chunks-([0-9a-f]{32})-[0-9a-f]{32}\.part$ ]]
+    echo "$retry" > "$dir/retry-path"
+    docker exec "$id" cat "$retry" > "$dir/retry-before"
+    python3 -c 'import pathlib, sys; assert pathlib.Path(sys.argv[1]).read_bytes() == bytes(i % 239 for i in range(32768))' "$dir/retry-before"
     echo "OpenSSH account quota interrupted the copy at 65536 bytes with filesystem space available"
 elif [[ "$1" == verify ]]; then
     id="$(cat "$dir/container")"
@@ -76,6 +81,12 @@ elif [[ "$1" == verify ]]; then
     other="$(docker exec "$id" sh -c 'ls /delivery/copy-*.bin' | grep -v -F "$token")"
     [[ "$other" =~ ^/delivery/copy-([0-9a-f]{32})\.bin$ ]]
     local_id="${BASH_REMATCH[1]}"
+    retry="$(cat "$dir/retry-path")"
+    [[ "$retry" =~ ^/delivery/\.chunks-$local_id-[0-9a-f]{32}\.part$ ]]
+    test "$(docker exec "$id" sh -ec 'ls /delivery/.chunks-*-*.part')" = "$retry"
+    docker exec "$id" cat "$retry" > "$dir/retry-after"
+    cmp "$dir/retry-before" "$dir/retry-after"
+    echo "OpenSSH retained the second interrupted 32768-byte stage unchanged"
     docker exec "$id" cat "$other" > "$dir/local-payload"
     docker exec "$id" cat "/delivery/.chunks-$local_id.part" > "$dir/local-partial"
     python3 - "$dir" <<'PY'

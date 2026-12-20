@@ -14,6 +14,7 @@ import static net.schmizz.sshj.sftp.OpenMode.*;
 public final class SftpDelivery {
     private final String host, root, pin, user;
     private final int port;
+    public static final int MAX_ATTEMPTS = 8;
 
     public SftpDelivery(String address, String user, String pin) {
         URI uri = URI.create(address);
@@ -39,6 +40,9 @@ public final class SftpDelivery {
     public interface Receipt {
         void beforeCreate() throws IOException;
         void created() throws IOException;
+        default String[] previousAttempts() { return new String[0]; }
+        void beforeResume(String attempt) throws IOException;
+        void resumeCreated() throws IOException;
     }
 
     public boolean deliver(String password, String id, byte[] bytes, boolean resume,
@@ -76,15 +80,31 @@ public final class SftpDelivery {
                 if (resume) {
                     // No inode binding in v3. A replaced stage (including a hard link) must
                     // never be reopened for writing or renamed, even after a full prefix match.
-                    regular(sftp.lstat(stage), uid);
-                    output = root + "/.chunks-" + id + "-" + UUID.randomUUID() + ".part";
-                    try (CopyHandle old = open(sftp, stage, false)) {
-                        long size = regular(old.fetchAttributes(), uid);
-                        check(size <= bytes.length);
+                    String[] attempts = receipt.previousAttempts();
+                    check(attempts.length < MAX_ATTEMPTS);
+                    String best = stage;
+                    long size = regular(sftp.lstat(stage), uid);
+                    for (String attempt : attempts) {
+                        check(current.getAsBoolean() && attempt.matches("[a-f0-9]{32}"));
+                        String candidate = root + "/.chunks-" + id + "-" + attempt + ".part";
+                        long length = regular(sftp.lstat(candidate), uid);
+                        if (length > size) {
+                            size = length;
+                            best = candidate;
+                        }
+                    }
+                    String attempt = UUID.randomUUID().toString().replace("-", "");
+                    output = root + "/.chunks-" + id + "-" + attempt + ".part";
+                    try (CopyHandle old = open(sftp, best, false)) {
+                        check(size == regular(old.fetchAttributes(), uid) && size <= bytes.length);
                         compare(old, bytes, (int) size, current);
                         check(current.getAsBoolean());
+                        receipt.beforeResume(attempt);
+                        check(current.getAsBoolean());
                         try (CopyHandle fresh = open(sftp, output, true)) {
-                            check(regular(fresh.fetchAttributes(), uid) == 0 && current.getAsBoolean());
+                            check(regular(fresh.fetchAttributes(), uid) == 0);
+                            receipt.resumeCreated();
+                            check(current.getAsBoolean());
                             if (size > 0) old.copyPrefix(fresh, size);
                             compare(fresh, bytes, (int) size, current);
                             writeTail(fresh, bytes, (int) size, current);

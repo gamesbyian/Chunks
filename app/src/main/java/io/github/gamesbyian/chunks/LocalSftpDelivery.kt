@@ -18,10 +18,11 @@ internal object LocalSftpDelivery {
         val source: LocalWebDavDelivery.Source,
         val destination: SftpDelivery,
         val prior: LocalWebDavReceiptJournal.Pending?,
-        val id: String
+        val id: String,
+        val attempts: List<String>?
     ) {
         val name = "copy-$id.bin"
-        val blocked = prior != null && !resumable(prior, source.size)
+        val blocked = attempts == null || (prior != null && !resumable(prior, source.size))
     }
 
     private fun journal(context: Context) =
@@ -29,9 +30,26 @@ internal object LocalSftpDelivery {
 
     private fun scope(destination: SftpDelivery) = sha256(destination.identity().toByteArray())
 
+    // Each attempt has a private write-ahead record. Only the random suffix travels to the server.
+    private fun attemptScope(prior: LocalWebDavReceiptJournal.Pending, index: Int) =
+        sha256("sftp-resume-v1:${prior.source}:${prior.id}:$index".toByteArray())
+
+    internal fun attempts(context: Context, prior: LocalWebDavReceiptJournal.Pending): List<String>? {
+        val receipts = journal(context)
+        val result = mutableListOf<String>()
+        repeat(SftpDelivery.MAX_ATTEMPTS) { index ->
+            val row = receipts.findPending(attemptScope(prior, index), prior.place) ?: return result
+            if (row.etag != CREATED || row.name != "resume-${row.id}.part" || row.digest != prior.digest ||
+                row.size != prior.size || row.id in result) return null
+            result += row.id
+        }
+        return result
+    }
+
     fun review(context: Context, source: LocalWebDavDelivery.Source, destination: SftpDelivery): Review {
         val prior = journal(context).findPending(source.scope, scope(destination))
-        return Review(source, destination, prior, prior?.id ?: UUID.randomUUID().toString().replace("-", ""))
+        return Review(source, destination, prior, prior?.id ?: UUID.randomUUID().toString().replace("-", ""),
+            if (prior == null) emptyList() else attempts(context, prior))
     }
 
     fun history(context: Context, review: Review) =
@@ -58,6 +76,8 @@ internal object LocalSftpDelivery {
         val receipts = journal(context)
         val prior = review.prior
         if (review.blocked || !current() || receipts.findPending(source.scope, place) != prior) return false
+        val stages = review.attempts ?: return false
+        if (prior != null && attempts(context, prior) != stages) return false
         val payload = LocalWebDavDelivery.read(source, current) ?: return false
         if (prior != null && (prior.name != review.name || prior.size != source.size ||
                 prior.digest != payload.sha256 || prior.etag != CREATED)) return false
@@ -75,6 +95,23 @@ internal object LocalSftpDelivery {
                     throw java.io.IOException("SFTP authorization ended before create")
                 }
             }
+
+            override fun previousAttempts() = stages.toTypedArray()
+
+            override fun beforeResume(attempt: String) {
+                check(prior != null && current() && stages.size < SftpDelivery.MAX_ATTEMPTS)
+                check(receipts.findPending(source.scope, place) == prior && attempts(context, prior) == stages)
+                val intent = LocalWebDavReceiptJournal.Intent(attemptScope(prior, stages.size), place,
+                    "resume-$attempt.part", source.size, payload.sha256)
+                val reserved = checkNotNull(receipts.tryBegin(attempt, intent))
+                handle = reserved
+                if (!current()) {
+                    reserved.append(LocalWebDavReceiptJournal.NOT_SENT)
+                    throw java.io.IOException("SFTP authorization ended before resume")
+                }
+            }
+
+            override fun resumeCreated() = created()
 
             override fun created() {
                 checkNotNull(handle).append(JSONObject().put("etag", CREATED).toString())
