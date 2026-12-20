@@ -438,6 +438,7 @@ private fun DurableNoticeList(context: android.content.Context) {
         val id = entry.id.toString().take(8)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription())
+        entry.uploadedMiB?.let { Text("At least $it MiB uploaded over the completed job’s lifetime required") }
         entry.ratioPercent?.let { Text("Completed with upload ratio of at least $it% required") }
         entry.collection?.let { Text("Also requires exact Local Collection · $it") }
         if (entry.rule.offerHandoff && entry.state == DurableDownloadNotices.State.POSTED) {

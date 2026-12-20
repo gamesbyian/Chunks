@@ -20,14 +20,47 @@ class DurableDownloadNoticesTest {
         state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000
     )
 
-    private fun enable(offer: Boolean = false, ratio: Int? = null) {
+    private fun enable(offer: Boolean = false, ratio: Int? = null, upload: Int? = null) {
         val selection = LocalCompletionTemplates.Selection(LocalCompletionWatches.key(downloading), 100, listOf(0))
         val template = requireNotNull(LocalCompletionTemplates.saveSelection(context, emptyList(),
             LocalCompletionWatches.Rule.DEFAULT.copy(offerHandoff = offer), selection)).single()
         val evidence = LocalCompletionObservation(downloading, listOf(0), false)
-        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio) { false })
-        assertTrue(store.enable(context, template, evidence, ratioPercent = ratio) { true })
-        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio) { true })
+        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { false })
+        assertTrue(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { true })
+        assertFalse(store.enable(context, template, evidence, ratioPercent = ratio, uploadedMiB = upload) { true })
+    }
+
+    @Test fun uploadTargetNeedsBothFreshAndObservedCountersAndPreservesRatio() {
+        enable(ratio = 100, upload = 4096)
+        val restored = store.read(context)!!.single()
+        assertEquals(4096, restored.uploadedMiB)
+        val target = 4096 * 1048576L
+        var notices = 0
+        fun sample(up: Long, proof: Long, downloaded: Long) {
+            val status = complete.copy(payloadDownloadedBytes = downloaded, payloadUploadedBytes = up)
+            store.observe(context, listOf(status), { true }, {
+                LocalCompletionObservation(status.copy(payloadUploadedBytes = proof), listOf(0), true)
+            }, { null }) { _, _ -> notices++; true }
+        }
+        sample(target - 1, target, 1)
+        sample(target, target - 1, 1)
+        sample(target, target, target + 1)
+        assertEquals(restored, store.read(context)!!.single())
+        assertEquals(0, notices)
+        sample(target, target, target)
+        sample(target, target, target)
+        assertEquals(1, notices)
+    }
+
+    @Test fun uploadAloneAcceptsZeroDownloadedAndFormatFourKeepsNoUploadGate() {
+        enable(upload = 1)
+        val restored = store.read(context)!!.single()
+        assertTrue(restored.reached(complete.copy(payloadDownloadedBytes = 0, payloadUploadedBytes = 1048576)))
+        val file = java.io.File(context.noBackupFilesDir, "download-notices.bin")
+        val bytes = file.readBytes()
+        java.nio.ByteBuffer.wrap(bytes).putInt(4)
+        file.writeBytes(bytes.copyOf(bytes.size - 4))
+        assertEquals(restored.copy(uploadedMiB = null), store.read(context)!!.single())
     }
 
     @Test fun ratioWaitsForBothExactCountersAndFreshProofBeforeClaimingOnce() {
