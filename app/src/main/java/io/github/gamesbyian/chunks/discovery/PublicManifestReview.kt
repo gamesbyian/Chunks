@@ -21,6 +21,7 @@ import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicShareManifest
 import io.github.gamesbyian.chunks.create.HostedAtom
 import io.github.gamesbyian.chunks.create.snapshotDigest
+import io.github.gamesbyian.chunks.create.publicAtomAddress
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -50,7 +51,8 @@ internal fun readPublicCollection(input: InputStream, current: () -> Boolean): P
     }
 
 @Composable
-internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSource) -> Unit) {
+internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSource) -> Unit,
+                                  watch: DiscoveryWatchStore.Settings?, subscribe: (String) -> Unit) {
     var permission by remember(gate) { mutableStateOf<DiscoveryGate.Ticket?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(modifier = button, onClick = { permission = gate.begin() }) {
@@ -133,6 +135,16 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                 if (expected.isNotEmpty()) Text(if (entries.accepts(expected)) "Collection matches the supplied SHA-256."
                     else "Incomplete or different SHA-256. Check the exact export with the sender.")
                 Text("The comparison stays on this device. It covers the collection text including formatting. Sender, torrent contents and availability are unverified.")
+                if (hosted && watch != null && entries.canSubscribe(text, expected)) {
+                    PublicFeedSubscription(text, watch) {
+                        gate.publishIfAllowed(ticket) {
+                            if (current() && hosted && rows === entries && entries.canSubscribe(text, expected)) {
+                                permission = null
+                                subscribe(text)
+                            }
+                        }
+                    }
+                }
                 entries.forEachIndexed { index, item ->
                     HorizontalDivider()
                     Text("Item ${index + 1} of ${entries.size}")
@@ -186,4 +198,28 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     }, dismissButton = {
         TextButton(modifier = button, onClick = { permission = null }) { Text("Close") }
     })
+}
+
+// A snapshot has a permanent content identity. Never convert it into an unpinned feed.
+internal fun PublicShareManifest.CollectionPreview.canSubscribe(address: String, expected: String) =
+    accepts(expected) && snapshotDigest(address) == null && publicAtomAddress(address) != null
+
+@Composable
+private fun PublicFeedSubscription(address: String, watch: DiscoveryWatchStore.Settings, save: () -> Unit) {
+    var reviewing by remember(address, watch) { mutableStateOf(false) }
+    val button = Modifier.heightIn(min = 48.dp)
+    if (!reviewing) {
+        OutlinedButton(modifier = button, onClick = { reviewing = true }) { Text("Review feed subscription…") }
+        return
+    }
+    Text(address)
+    Text("Save this address in Feeds for future RSS or Atom updates. The server sees your IP address on refresh. Future items can change and are not covered by this collection’s checksum.")
+    Text(when {
+        watch.selectedSources != null -> "This feed will be outside your selected background sources."
+        watch.enabled -> "Your background checks include all feeds. Chunks will also contact this address automatically."
+        else -> "Background checks are off. Turning on checks for all feeds will include this address."
+    })
+    Text("Subscribing does not create an automatic intake rule.")
+    OutlinedButton(modifier = button, onClick = save) { Text("Subscribe to this address") }
+    TextButton(modifier = button, onClick = { reviewing = false }) { Text("Keep one-time preview") }
 }

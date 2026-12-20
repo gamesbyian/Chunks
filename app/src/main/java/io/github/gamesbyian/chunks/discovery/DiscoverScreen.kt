@@ -377,6 +377,22 @@ internal fun DiscoverScreen(
         }
     }
 
+    fun saveSource(label: String, url: String, kind: FeedSubscription.Kind, apiKey: String?,
+                   signIn: DownloadSignIn?, done: () -> Unit) {
+        val s = store ?: return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey, signIn = signIn) }
+            notice = when (saved) {
+                is FeedSubscriptionStore.Saved.Persisted -> null
+                is FeedSubscriptionStore.Saved.MemoryOnly ->
+                    "This feed could not be saved securely, so it is kept only until Chunks closes."
+                is FeedSubscriptionStore.Saved.Refused -> saved.message
+            }
+            if (saved !is FeedSubscriptionStore.Saved.Refused) done()
+            subscriptions = withContext(Dispatchers.IO) { s.list() }
+        }
+    }
+
     val sourcesLoaded = subscriptions != null
     // A lazy result can leave composition while the same reviewed listings
     // remain current. Keep transient comparison state with the screen and
@@ -421,7 +437,13 @@ internal fun DiscoverScreen(
             gate?.let { PublicReleaseReview(it, onReviewAdd) }
         }
         if (enabled && !changingEnabled && activeSelection == null) item(key = "section:manifest") {
-            gate?.let { PublicManifestReview(it, onReviewAdd) }
+            gate?.let { owner ->
+                PublicManifestReview(owner, onReviewAdd, watch?.takeUnless { watchSourceChanging }) { address ->
+                    saveSource("", address, FeedSubscription.Kind.FEED, null, null) {
+                        if (notice == null) notice = "Subscription saved in Feeds."
+                    }
+                }
+            }
         }
         item(key = "section:feeds") {
             FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
@@ -450,20 +472,7 @@ internal fun DiscoverScreen(
                         notice = if (removed) null else "The source or its scheduled search could not be removed."
                     }
                 }
-            }, onAdd = { label, url, kind, apiKey, signIn, done ->
-                val s = store ?: return@FeedsSection
-                scope.launch {
-                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey, signIn = signIn) }
-                    notice = when (saved) {
-                        is FeedSubscriptionStore.Saved.Persisted -> null
-                        is FeedSubscriptionStore.Saved.MemoryOnly ->
-                            "This feed could not be saved securely, so it is kept only until Chunks closes."
-                        is FeedSubscriptionStore.Saved.Refused -> saved.message
-                    }
-                    if (saved !is FeedSubscriptionStore.Saved.Refused) done()
-                    subscriptions = withContext(Dispatchers.IO) { s.list() }
-                }
-            }, onReplaceKey = { sub, key, done ->
+            }, onAdd = ::saveSource, onReplaceKey = { sub, key, done ->
                 val s = store ?: return@FeedsSection
                 jobs.remove(SEARCH + sub.id)?.cancel()
                 DiscoveryResults.searchStates.remove(sub.id)

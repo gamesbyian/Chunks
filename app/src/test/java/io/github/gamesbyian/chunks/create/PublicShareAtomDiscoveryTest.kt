@@ -14,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.gamesbyian.chunks.discovery.canSubscribe
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -66,7 +67,11 @@ class PublicShareAtomDiscoveryTest {
         assertTrue(revision.accepts(checksum.uppercase()))
         assertFalse(revision.accepts(checksum.take(63)))
         assertFalse(revision.accepts(checksum + "0"))
+        assertTrue(revision.canSubscribe(address, checksum))
+        assertFalse(revision.canSubscribe(address, checksum.take(63)))
+        assertFalse(revision.canSubscribe("$address?key=x", ""))
         address = "https://feeds.example/public/chunks-$checksum.atom"
+        assertFalse(revision.canSubscribe(address, checksum))
         assertEquals(magnet, reader.receive(address) { active }?.single()?.magnet)
         payload = bytes.decodeToString().replace("Example", "Revised").encodeToByteArray()
         assertEquals(magnet, PublicShareManifest.previews(payload.decodeToString())?.single()?.magnet)
