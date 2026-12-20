@@ -101,7 +101,11 @@ class LocalMagnetFilesTest {
         }
     }
 
-    @Test fun documentReviewUsesNativeIndicesAndRegistersOnlyTheReviewedChoices() = runBlocking {
+    @Test fun documentReviewUsesNativeIndicesAndRegistersOnlyTheReviewedChoices() = verifyDocument(false)
+
+    @Test fun offlineLayerRepairPreservesNativeSelectionsAndColdIdentity() = verifyDocument(true)
+
+    private fun verifyDocument(repair: Boolean) = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
         LocalTorrentEngine(config).use { engine ->
@@ -116,9 +120,35 @@ class LocalMagnetFilesTest {
                 val topic = TorrentIdentityHandoff.topics(identity)
                 val files = requireNotNull(AddFileChoices.declared(bytes))
                 val wanted = files[1].index
+                val input = TorrentMetainfoReader.layerInput(bytes)
+                val missing = "d4:info".toByteArray() + input.raw + "e".toByteArray()
+                val copies = (0..2).map { File(root, "$it.bin").readBytes() }
+                if (repair) {
+                    val request = requireNotNull(LocalPeerDefinition.forLocalDraft(topic))
+                    assertNull(request.matchDocument(missing))
+                    assertNull(request.matchDocument(missing, copies.drop(1)))
+                    assertNull(request.matchDocument(missing, copies + copies.first()))
+                    assertNull(request.matchDocument(missing, copies.dropLast(1) + ByteArray(32769)))
+                    val other = requireNotNull(LocalPeerDefinition.forLocalDraft("magnet:?xt=urn:btmh:1220" + "c".repeat(64)))
+                    assertNull(other.matchDocument(missing, copies))
+                    val fileRoot = requireNotNull(TorrentMetainfoReader.inspectV2(bytes).files.first().piecesRoot)
+                    val layer = input.layers.getValue(fileRoot)
+                    fun oneLayer(value: ByteArray) = "d4:info".toByteArray() + input.raw +
+                        "12:piece layersd32:".toByteArray() + fileRoot.hexToByteArray() +
+                        "${value.size}:".toByteArray() + value + "ee".toByteArray()
+                    assertNull(request.matchDocument(oneLayer(ByteArray(layer.size)), copies))
+                    val partial = oneLayer(layer)
+                    val pristine = partial.copyOf()
+                    val filled = requireNotNull(request.matchDocument(partial, copies.drop(1)))
+                    assertArrayEquals(pristine, partial)
+                    assertEquals(identity, TorrentMetainfoReader.inspectV2(filled).identity)
+                    assertArrayEquals(input.raw, TorrentMetainfoReader.layerInput(filled).raw)
+                    assertTrue(engine.list().isEmpty() || engine.list().none { it.infoHash == identity.legacyLocator() })
+                }
                 fun draft(index: Int): PendingLocalAdd? {
                     val proposal = requireNotNull(LocalPeerDefinition.forLocalDraft("$topic&so=$index"))
-                    val definition = requireNotNull(proposal.matchDocument(bytes))
+                    val definition = requireNotNull(if (repair) proposal.matchDocument(missing, copies.reversed())
+                        else proposal.matchDocument(bytes))
                     return proposal.prepareDraft(definition)
                 }
                 assertNull(draft(9999))
