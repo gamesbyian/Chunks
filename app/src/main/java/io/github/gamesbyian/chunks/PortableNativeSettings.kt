@@ -42,7 +42,7 @@ internal object PortableNativeSettings {
         QBITTORRENT_SEEDING("qbittorrent-seeding", "qBittorrent seeding limits"),
         DELUGE_SEEDING("deluge-seeding", "Deluge seeding limits"),
         TRANSMISSION_NETWORK("transmission-network", "Transmission peer limits"),
-        RTORRENT_NETWORK("rtorrent-network", "rTorrent peer limits"),
+        RTORRENT_NETWORK("rtorrent-network", "rTorrent peer and slot defaults"),
         QBITTORRENT_NETWORK("qbittorrent-network", "qBittorrent peer and slot limits"),
         DELUGE_NETWORK("deluge-network", "Deluge peer and slot limits"),
         TRANSMISSION_QUEUE("transmission-queue", "Transmission queue"),
