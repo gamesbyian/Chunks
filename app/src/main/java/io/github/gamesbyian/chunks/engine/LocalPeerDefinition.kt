@@ -19,15 +19,17 @@ import org.libtorrent4j.swig.torrent_flags_t
 
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
 internal class LocalPeerDefinition private constructor(private val topics: TorrentMagnetTopics, private val trackers: List<String>,
-    val selected: Set<Int>?, private val lookupTracker: Int? = null) {
+    val selected: Set<Int>?, private val lookupTracker: Int? = null,
+    private val mirrors: List<String> = emptyList()) {
     val trackerOnly get() = lookupTracker != null
 
     /** Narrow only the scratch lookup. Keep the original ordered tiers in the Add draft. */
     fun lookupVia(index: Int): LocalPeerDefinition? = if (index in trackers.indices)
-        LocalPeerDefinition(topics, trackers, selected, index) else null
+        LocalPeerDefinition(topics, trackers, selected, index, mirrors) else null
 
     val digest: String = requireNotNull(topics.btmh)
     val requiredV1: String? get() = topics.btih
+    val mirrorHosts: List<String> get() = mirrors.map { URI(it).host }
     val trackerHosts: List<String> get() = trackers.map { URI(it).host }
     override fun toString() = "Local peer metadata request"
 
@@ -45,6 +47,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                 val topics = TorrentMagnetTopics.parse(text)
                 if (topics.btmh == null) return null
                 val trackers = mutableListOf<String>()
+                val mirrors = mutableListOf<String>()
                 var selected: Set<Int>? = null
                 for (field in text.substring(8).split('&')) {
                     if ('=' !in field) return null
@@ -57,6 +60,17 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                             if (!allowSelection || selected != null) return null
                             selected = LocalMagnetSelection.forPicker(value) ?: return null
                         }
+                        "ws" -> {
+                            // Interactive Local review only. Never give a scratch lookup
+                            // access to payload endpoints or widen the remote parser.
+                            if (!allowSelection || mirrors.size >= 32 || value in mirrors ||
+                                value.length > 2048 || value.any { it.code !in 33..126 }) return null
+                            val uri = URI(value)
+                            if (uri.scheme !in setOf("https", "http") || uri.host.isNullOrEmpty() ||
+                                uri.rawUserInfo != null || uri.rawFragment != null || uri.port == 0 ||
+                                uri.port > 65535) return null
+                            mirrors += value
+                        }
                         "tr" -> {
                             if (trackers.size >= 16 || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null
                             val uri = URI(value)
@@ -68,7 +82,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                         else -> return null // Never discard file selection, exact sources or peer hints.
                     }
                 }
-                LocalPeerDefinition(topics, trackers.toList(), selected)
+                LocalPeerDefinition(topics, trackers.toList(), selected, mirrors = mirrors.toList())
             } catch (_: IllegalArgumentException) { null }
             catch (_: java.net.URISyntaxException) { null }
         }
@@ -134,15 +148,15 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
             }
             val preview = TorrentMetainfoReader.reviewLocalFile(complete)
             if (preview.isPrivate || !topics.matches(preview.identity)) return null
-            withRequestedTrackers(TorrentMetainfoReader.trackerlessV2Copy(complete, preview.identity))
+            withRequestedSources(TorrentMetainfoReader.trackerlessV2Copy(complete, preview.identity))
         } catch (cancel: java.util.concurrent.CancellationException) {
             throw cancel
         } catch (_: Exception) { null }
     }
 
-    internal fun withRequestedTrackers(raw: ByteArray): ByteArray? {
+    internal fun withRequestedSources(raw: ByteArray): ByteArray? {
         // Tracker values are printable ASCII. Preserve the verified info and layers verbatim.
-        val bytes = if (trackers.isEmpty()) raw else {
+        val tracked = if (trackers.isEmpty()) raw else {
             val prefix = buildString {
                 val first = trackers.first()
                 append("d8:announce${first.length}:$first")
@@ -153,6 +167,15 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                 }
             }
             prefix.toByteArray() + raw.copyOfRange(1, raw.size)
+        }
+        val bytes = if (mirrors.isEmpty()) tracked else {
+            // The canonical input contains only info and piece layers after announce.
+            val tail = buildString {
+                append("8:url-listl")
+                for (url in mirrors) append("${url.length}:$url")
+                append("ee")
+            }
+            tracked.copyOfRange(0, tracked.lastIndex) + tail.toByteArray()
         }
         val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) } catch (_: IllegalArgumentException) { return null }
         return bytes.takeIf { topics.matches(preview.identity) && !preview.isPrivate && preview.trackerCount == trackers.size }
@@ -236,7 +259,7 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         if (!emptyScratch || !synchronized(engine) { token == generation && current() }) return null
         val raw = definition?.invoke() ?: return null
         // Existing jobs keep their own tracker roster. No passkey enters the rebuilt definition.
-        val bytes = if (binding != null) raw else request.withRequestedTrackers(raw) ?: return null
+        val bytes = if (binding != null) raw else request.withRequestedSources(raw) ?: return null
         val owner = TorrentMetainfoReader.inspectV2(bytes).identity
         if (LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes))?.identity != owner) return null
         return bytes.takeIf { synchronized(engine) {
