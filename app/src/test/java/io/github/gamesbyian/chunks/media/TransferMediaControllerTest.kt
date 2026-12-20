@@ -445,6 +445,34 @@ class TransferMediaControllerTest {
         assertNull(f2.value.assignment)
     }
 
+    @Test fun detailFocusIsIndependentPersistentUndoableAndBoundToTheChosenImage() {
+        val c = controller()
+        val name = "Blade.Runner.1982.Final.Cut.mkv"
+        val flow = c.observe(local, name)
+        val wide = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/back.jpg", ArtworkRole.BANNER)
+        val poster = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/p.jpg", ArtworkRole.POSTER)
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null), artwork = listOf(poster, wide))
+        c.choose(local, film)
+        c.choosePoster(local, poster)
+        c.chooseBanner(local, wide)
+        c.setSquareCrop(local, -1)
+        val original = flow.value.assignment!!
+        c.setDetailFocus(original, ArtworkRole.BANNER, TileFocus.encode(37))
+        c.setDetailFocus(original, ArtworkRole.POSTER, 1)
+        assertNull(flow.value.assignment!!.posterFocus)
+        c.setDetailFocus(flow.value.assignment!!, ArtworkRole.POSTER, TileFocus.encode(72))
+        val saved = controller().observe(local, name).value.assignment!!
+        assertEquals(TileFocus.encode(37), saved.bannerFocus)
+        assertEquals(TileFocus.encode(72), saved.posterFocus)
+        assertEquals(-1, saved.squareCrop)
+        c.undo(local)
+        assertNull(flow.value.assignment!!.posterFocus)
+        assertEquals(TileFocus.encode(37), flow.value.assignment!!.bannerFocus)
+        c.removeBanner(local)
+        assertNull(flow.value.assignment!!.bannerFocus)
+    }
+
     @Test fun squareCropIsAPersistedUndoablePresentationChoice() {
         val c = controller(); val flow = c.observe(local, name)
         c.setSquareCrop(local, 0)
