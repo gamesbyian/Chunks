@@ -397,20 +397,35 @@ data class DiscoveryFilter(
 
 enum class DiscoverSort(val label: String) {
     NEWEST("Newest"), SEEDERS("Most seeders"), SMALLEST("Smallest"), LARGEST("Largest"), TITLE("Title A–Z"),
-    BEST_SEEDS("Most seeders across listings"), BEST_PEERS("Most peers across listings")
+    BEST_SEEDS("Most seeders across listings"), BEST_PEERS("Most peers across listings"),
+    HOSTS("Most hosts in latest results")
 }
 
 internal enum class ListingGroupFilter(val label: String) {
-    ALL("Any"), MULTIPLE("Several subscriptions"), SIZE_DISAGREEMENT("Different reported sizes");
+    ALL("Any"), MULTIPLE("Several subscriptions"), SIZE_DISAGREEMENT("Different reported sizes"),
+    SAME_SIZE("Same size across latest hosts");
 
     fun exclusion(listings: List<DiscoverListing>): String? = when (this) {
         ALL -> null
+        SAME_SIZE -> {
+            val latest = listings.filterNot { it.earlier }
+            when {
+                latestHostCount(latest) < 2 -> "fewer than two hosts in latest matching results"
+                latest.any { (it.entry.sizeBytes ?: 0L) <= 0L } -> "missing size in latest matching results"
+                latest.any { it.entry.sizeBytes != latest.first().entry.sizeBytes } -> "different sizes in latest matching results"
+                else -> null
+            }
+        }
         MULTIPLE -> if (listings.mapNotNull { it.subscriptionId }.distinct().size < 2)
             "fewer than two matching subscriptions" else null
         SIZE_DISAGREEMENT -> if (listings.mapNotNull { it.entry.sizeBytes }.distinct().size < 2)
             "no size disagreement among matching listings" else null
     }
 }
+
+/** Count hostnames, never credentials, aliases, ports or repeated subscriptions. */
+internal fun latestHostCount(listings: List<DiscoverListing>): Int = listings.asSequence()
+    .filterNot { it.earlier }.map { it.host.trimEnd('.').lowercase() }.filter { it.isNotBlank() }.distinct().count()
 
 internal enum class DiscoverySourceFilter(val label: String) {
     ALL("All sources"), MAGNET("Magnets"), V1("V1 only"), V2("V2 only"), HYBRID("Hybrid"),
@@ -482,6 +497,8 @@ internal object DiscoveryResults {
     }
 
     internal fun sortRows(rows: List<DiscoverRow>, sort: DiscoverSort): List<DiscoverRow> = when (sort) {
+        DiscoverSort.HOSTS -> rows.map { it to latestHostCount(it.listings) }
+            .sortedByDescending { it.second }.map { it.first }
         DiscoverSort.BEST_SEEDS, DiscoverSort.BEST_PEERS -> {
             // Reorder complete listings. Never add swarm counts or borrow another listing’s authority.
             val order = compareByDescending<DiscoverListing> {
