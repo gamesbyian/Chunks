@@ -22,7 +22,7 @@ class ClientQueueEditorTest {
             val limit = when (target) {
                 QueueTarget.Unlimited -> NativeQueue.Limit(false, -1)
                 is QueueTarget.Slots -> NativeQueue.Limit(true, target.count)
-                is QueueTarget.Minutes, is QueueTarget.Switch -> error("handled above")
+                is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> error("handled above")
             }
             value = when (field) {
                 QueueField.DOWNLOADS -> value.copy(downloads = limit)

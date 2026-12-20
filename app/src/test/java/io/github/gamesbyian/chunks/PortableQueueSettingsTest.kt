@@ -10,13 +10,19 @@ class PortableQueueSettingsTest {
     private val two = NativeQueue.Limit(true, 2)
     private val off = NativeQueue.Limit(false, 15)
 
-    @Test fun distinctClientFormatsOmitDormantValuesAndRejectForeignFields() {
+    @Test fun disabledCountsStaySeparateAndRequireAnUnlimitedDestination() {
         val transmission = PortableNativeSettings.Client.TRANSMISSION_QUEUE
         val queue = NativeQueue(null, off, two, null)
         val captured = PortableQueueSettings.capture(queue)
-        assertEquals(mapOf("downloads" to -1L, "seeds" to 2L), captured)
+        assertEquals(mapOf("downloads" to -1L, "saved_downloads" to 15L, "seeds" to 2L), captured)
         val text = PortableNativeSettings.export(transmission, captured)
         assertEquals(captured, PortableNativeSettings.parse(transmission, text))
+        assertNull(PortableNativeSettings.parse(transmission, text.replace("downloads=-1", "downloads=7")))
+        assertNull(PortableQueueSettings.review(queue, "saved_seeds", 9))
+        assertNull(PortableQueueSettings.review(queue, "saved_downloads", 15))
+        assertNull(PortableQueueSettings.review(queue, "saved_downloads", 0))
+        assertEquals(QueueField.DOWNLOADS to QueueTarget.StoredSlots(7),
+            PortableQueueSettings.review(queue, "saved_downloads", 7))
         assertNull(PortableNativeSettings.parse(PortableNativeSettings.Client.DELUGE_QUEUE, text))
         assertNull(PortableNativeSettings.parse(transmission, text.substringBefore("downloads=") + "total=1"))
         assertNull(PortableQueueSettings.review(queue, "downloads", 0))
@@ -28,7 +34,7 @@ class PortableQueueSettingsTest {
         val client = PortableNativeSettings.Client.TRANSMISSION_QUEUE
         val queue = NativeQueue(null, two, off, null, exemptSlow = true, stalledMinutes = 15)
         val values = PortableQueueSettings.capture(queue)
-        assertEquals(mapOf("downloads" to 2L, "seeds" to -1L, "exempt_slow" to 1L, "stalled_minutes" to 15L), values)
+        assertEquals(mapOf("downloads" to 2L, "seeds" to -1L, "saved_seeds" to 15L, "exempt_slow" to 1L, "stalled_minutes" to 15L), values)
         val text = PortableNativeSettings.export(client, values)
         assertEquals(values, PortableNativeSettings.parse(client, text))
         assertNull(PortableNativeSettings.parse(client, text.replace("exempt_slow=1", "exempt_slow=2")))
