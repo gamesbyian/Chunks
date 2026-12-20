@@ -1,10 +1,7 @@
 package io.github.gamesbyian.chunks
 
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -41,7 +38,10 @@ internal object NativeSettingsGroup {
     }
 
     /** The complete wire vocabulary is ASCII. Reject overflow before decoding any field. */
-    fun read(kind: String, input: java.io.InputStream): Map<Client, Map<String, Long>>? = input.use {
+    fun read(kind: String, input: java.io.InputStream): Map<Client, Map<String, Long>>? =
+        readText(input)?.let { decode(kind, it) }
+
+    fun readText(input: java.io.InputStream): String? = input.use {
         val bytes = ByteArray(PortableNativeSettings.MAX_CHARS + 1)
         var size = 0
         while (size < bytes.size) {
@@ -53,7 +53,7 @@ internal object NativeSettingsGroup {
         if (size == bytes.size || (0 until size).any { i ->
                 bytes[i].toInt() !in 32..126 && bytes[i].toInt() != 10 && bytes[i].toInt() != 13
             }) return null
-        decode(kind, String(bytes, 0, size, Charsets.US_ASCII))
+        String(bytes, 0, size, Charsets.US_ASCII)
     }
 
     fun decode(kind: String, input: String): Map<Client, Map<String, Long>>? {
@@ -121,12 +121,7 @@ private fun GroupDocumentPicker(group: GroupState) {
     val resolver = LocalContext.current.contentResolver
     var awaiting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Uri?>(null) }
-    val contract = remember {
-        object : ActivityResultContracts.OpenDocument() {
-            override fun createIntent(context: Context, input: Array<String>): Intent =
-                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-        }
-    }
+    val contract = remember { LocalSettingsDocument() }
     val picker = rememberLauncherForActivityResult(contract) { uri ->
         if (awaiting) selected = uri
         awaiting = false
