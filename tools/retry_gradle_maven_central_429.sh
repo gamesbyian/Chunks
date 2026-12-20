@@ -58,7 +58,7 @@ PINS
   # after JSON, exhausting four attempts. Keep the existing retry budget.
   if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log" ||
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log" ||
-     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/robolectric/4\.17/robolectric-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/(robolectric|shadows-framework)/4\.17/\2-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     family_ok=true
     if [[ ! -e "$work/roborazzi.gradle" ]]; then
       stage_fixture io.github.takahirom.roborazzi roborazzi 1.77.0 pom module aar <<'PINS' || family_ok=false
@@ -89,10 +89,17 @@ bc2caa24b8f55e0eb11369059a50e5991f4c1abf42f657dab9191c38f83f69d1  differ-jvm-0.3
 PINS
     fi
     if [[ $family_ok == true && ! -e "$work/robolectric.gradle" ]]; then
-      stage_fixture org.robolectric robolectric 4.17 pom module jar <<'PINS' || :
+      stage_fixture org.robolectric robolectric 4.17 pom module jar <<'PINS' || family_ok=false
 91450984a7e1b6cfec9c71573372dc0cbd1ccc10a76fbc768b0de499254dae20  robolectric-4.17.pom
 bb9a5b95e2ffdf9a208426df42f16ff3f92a06d6ef53b3d1b82d01969e9ec650  robolectric-4.17.module
 69e5bc128ba8d1fbb09d36bfb8a617018d6a3a418f77d44b36e7aca6747f14ea  robolectric-4.17.jar
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/shadows-framework.gradle" ]]; then
+      stage_fixture org.robolectric shadows-framework 4.17 pom module jar <<'PINS' || :
+fbbc5fd8806155634188db867f1183c6998a91a81e4e808813ac9406d92e97fa  shadows-framework-4.17.pom
+570ecb8b1614cbe8cd33733ef77470614acfa39f3f485ccca70f757cae13f808  shadows-framework-4.17.module
+ee580073a51a045e3950280c16e7d07382cd47f9049053a01f7a6d1dcc6a0527  shadows-framework-4.17.jar
 PINS
     fi
   fi
