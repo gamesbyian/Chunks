@@ -141,7 +141,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     }
                 }) { Text(if (from == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && rows != null) {
-                SftpFolderApproval(rows, "$user · $address\n$pin", busy, approve = { secret ->
+                SftpFolderApproval(rows, "$user · $address\n$pin", busy, approve = { secret, download ->
                     if (!busy && !finished && current() && rows === batch) {
                         busy = true
                         status = "Checking folder…"
@@ -149,11 +149,12 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                             try {
                                 val count = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
-                                    LocalSftpDelivery.sync(context, rows, secret, true, {}) {
-                                        job.isActive && current() && batch === rows && engine() === rows.first().review.source.engine
-                                    }
+                                    fun active() = job.isActive && current() && batch === rows &&
+                                        engine() === rows.first().review.source.engine
+                                    if (download) SftpRetrieval.copyFolder(context, rows, secret, {}, ::active)
+                                    else LocalSftpDelivery.sync(context, rows, secret, true, {}, ::active)
                                 }
-                                status = "$count of ${rows.size} copies verified." +
+                                status = "$count of ${rows.size} copies verified" + (if (download) " in Downloads." else " on SFTP.") +
                                     if (count < rows.size) " Reopen to check individual receipts before continuing." else ""
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
                                 throw cancel
@@ -361,7 +362,7 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
 
 @Composable
 private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
-                               approve: (String) -> Unit, back: () -> Unit) {
+                               approve: (String, Boolean) -> Unit, back: () -> Unit) {
     var secret by remember(rows) { mutableStateOf("") }
     var dedicated by remember(rows) { mutableStateOf(false) }
     Text(target)
@@ -378,7 +379,14 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
             Modifier.padding(12.dp))
     }
     OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" })
+        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false)
     }) { Text("Sync these files once") }
+    if (rows.all { it.verified != null }) {
+        Text("Or copy all listed files from SFTP to shared Downloads as separate SFTP.bin files with unique names. " +
+            "Other apps may see them. Already published copies are verified in place. Interrupted reads can resume while the private cache remains.")
+        OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
+            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true)
+        }) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
+    }
     OutlinedButton(enabled = !busy, onClick = back) { Text("Back to individual files") }
 }
