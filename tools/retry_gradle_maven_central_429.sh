@@ -36,6 +36,14 @@ INIT
   echo "::notice::Using verified $group:$name:$version bytes for the remaining attempts."
 }
 
+stage_resources() {
+    stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
+17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
+0ce1722e70dcd9d5009ac73f14c752ffac350368b506ca8df8a835893504beb5  resources-4.17.module
+56a68e8e0f79a0a57ba50fa04a3b688794478e1f1e86a060d98332da01177118  resources-4.17.jar
+PINS
+}
+
 # Only an exact Maven Central 429 is retried, with backoff, a bounded number of times.
 for delay in 30 90 180 ""; do
   if gradle "${extra[@]}" "$@" 2>&1 | tee "$build_log"; then
@@ -49,11 +57,7 @@ for delay in 30 90 180 ""; do
   fi
   if [[ ! -e "$work/resources.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/resources/4\.17/resources-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
-    stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
-17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
-0ce1722e70dcd9d5009ac73f14c752ffac350368b506ca8df8a835893504beb5  resources-4.17.module
-56a68e8e0f79a0a57ba50fa04a3b688794478e1f1e86a060d98332da01177118  resources-4.17.jar
-PINS
+    stage_resources
   fi
   if [[ ! -e "$work/json.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/json/json/20240303/json-20240303\.(pom|jar)'\. Received status code 429 " "$build_log"; then
@@ -66,7 +70,7 @@ PINS
   # after JSON, exhausting four attempts. Keep the existing retry budget.
   if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log" ||
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log" ||
-     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/(robolectric|shadows-framework|junit|resources)/4\.17/\2-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/(robolectric|shadows-framework|junit)/4\.17/\2-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     family_ok=true
     if [[ ! -e "$work/roborazzi.gradle" ]]; then
       stage_fixture io.github.takahirom.roborazzi roborazzi 1.77.0 pom module aar <<'PINS' || family_ok=false
@@ -118,11 +122,7 @@ e498f1fa46d5b143a96c7e90c0fc6371f7f7bd0706c09f63907c4d3cd25ee6c0  junit-4.17.mod
 PINS
     fi
     if [[ $family_ok == true && ! -e "$work/resources.gradle" ]]; then
-      stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
-17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
-0ce1722e70dcd9d5009ac73f14c752ffac350368b506ca8df8a835893504beb5  resources-4.17.module
-56a68e8e0f79a0a57ba50fa04a3b688794478e1f1e86a060d98332da01177118  resources-4.17.jar
-PINS
+      stage_resources
     fi
   fi
   if [[ ! -e "$work/kotlinx-coroutines-bom.gradle" ]] &&
