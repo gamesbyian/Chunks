@@ -55,6 +55,8 @@ internal object RemoteCapabilities {
                 "Edit download peer limit" to "throttle.max_peers.normal.set")
             add(Feature("Edit minimum peers per transfer", listOf("system.multicall") + network +
                 listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_peers.normal.set")))
+            add(Feature("Edit seed peer minimum", listOf("system.multicall") + network +
+                listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_peers.seed.set")))
             add(Feature("Edit seed peer default", listOf("system.multicall") + network +
                 listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.max_peers.seed.set")))
             add(Feature("Edit default download slots", listOf("system.multicall") + network +
