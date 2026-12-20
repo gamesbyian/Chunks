@@ -31,6 +31,12 @@ internal data class DownloadsSpaceChange(
             return samplePath(copy.original.absolutePath)?.takeIf { it.device == first }
         }
 
+        fun archive(found: LocalArchiveSourceCleanup.Check.Eligible): DownloadsSpaceChange? {
+            val device = found.volumes.firstOrNull()?.identity?.backing?.device ?: return null
+            if (found.volumes.any { it.identity.backing.device != device }) return null
+            return samplePath(found.origin.savePath)?.takeIf { it.device == device }
+        }
+
         private fun samplePath(path: String): DownloadsSpaceChange? = try {
             val device = Os.stat(path).st_dev
             val fs = Os.statvfs(path)
