@@ -25,6 +25,22 @@ class PortableNetworkSettingsTest {
             PortableNetworkSettings.capture(Client.RTORRENT_NETWORK, fixed))
     }
 
+    @Test fun inheritedSeedPeersNeverBecomeAnUnlimitedOrPresetRequest() {
+        val client = Client.RTORRENT_NETWORK
+        val seed = NetworkField.SEED_PEERS
+        val live = fixed.copy(transferDefaults = true, seedPeerLimit = -1L, seedPeerMinimum = 100)
+        val values = PortableNetworkSettings.capture(client, live)
+        assertEquals(-1L, values["seed_peers"])
+        val text = PortableNativeSettings.export(client, values)
+        assertEquals(values, PortableNativeSettings.parse(client, text))
+        assertNull(PortableNetworkSettings.review(live, "seed_peers", 99))
+        assertNull(PortableNetworkSettings.review(fixed, "seed_peers", 151))
+        assertEquals(seed to NetworkTarget.Count(151), PortableNetworkSettings.review(live, "seed_peers", 151))
+        assertEquals(seed to NetworkTarget.Inherit,
+            PortableNetworkSettings.review(live.copy(seedPeerLimit = 151), "seed_peers", -1))
+        assertFalse(seed in io.github.gamesbyian.chunks.rpc.ClientConnectionPreset.ORDER)
+    }
+
     @Test fun rtorrentSlotsRequireLiveSupportAndARepresentableCount() {
         val client = Client.RTORRENT_NETWORK
         val current = fixed.copy(uploadSlotsPerTorrent = NativeNetwork.Limit(true, 50), transferDefaults = true)

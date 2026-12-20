@@ -244,6 +244,8 @@ private fun NetworkEditReview(
                 OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
             }
         } else {
+            if (field == NetworkField.SEED_PEERS)
+                Text("Choose ${maxOf(1L, reviewed.seedPeerMinimum ?: 1L)} to 65,535 peers, or keep the normal limit.")
             val count = draft.toLongOrNull()
             val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
             OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
@@ -252,6 +254,8 @@ private fun NetworkEditReview(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { target = NetworkTarget.Count(requireNotNull(count)) }, enabled = valid,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+                if (field == NetworkField.SEED_PEERS) OutlinedButton(onClick = { target = NetworkTarget.Inherit },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review using normal limit") }
                 if (reviewed.unlimitedPeersExpressible) OutlinedButton(onClick = { target = NetworkTarget.Unlimited },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
                 OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
@@ -260,13 +264,18 @@ private fun NetworkEditReview(
     } else {
         val value = when (chosen) {
             is NetworkTarget.Switch -> if (chosen.on) "on" else "off"
+            NetworkTarget.Inherit -> "use the normal limit"
             NetworkTarget.Unlimited -> "unlimited"
             is NetworkTarget.Count -> "${chosen.count} ${networkCountUnit(field)}"
         }
         val discovery = if (chosen is NetworkTarget.Switch && chosen.on &&
             field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
             " The client will find and announce to more peers; clients still keep this off for private torrents." else ""
-        if (reviewed.transferDefaults && chosen is NetworkTarget.Count)
+        if (field == NetworkField.SEED_PEERS)
+            Text("Set the seed peer default on $label to $value? rTorrent uses it when loading complete jobs " +
+                "and may apply it at download completion. Existing seeds can keep their current limits. " +
+                "Restarting the client may reset this setting.")
+        else if (reviewed.transferDefaults && chosen is NetworkTarget.Count)
             Text("Set ${networkFieldName(field)} on $label to $value? " + DEFAULT_LIMITS + restartNote?.let { " $it" }.orEmpty())
         else Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
             "transfer on it, not only those added with Chunks.$discovery" + restartNote?.let { " $it" }.orEmpty())
@@ -318,6 +327,7 @@ private fun limitText(limit: NativeNetwork.Limit?) = when {
 
 private fun targetText(target: NetworkTarget) = when (target) {
     is NetworkTarget.Count -> target.count.toString()
+    NetworkTarget.Inherit -> "normal limit"
     NetworkTarget.Unlimited -> "unlimited"
     is NetworkTarget.Switch -> if (target.on) "on" else "off"
 }
@@ -358,6 +368,7 @@ internal fun networkLines(network: NativeNetwork): List<String> = buildList {
         } + " (read-only here)")
     }
     if (network.transferDefaults) add(DEFAULT_LIMITS)
+    network.seedPeerLimit?.let { add("Seed peer default · " + if (it == -1L) "Normal limit" else it.toString()) }
     for (field in NetworkField.entries) {
         ClientNetworkEditor.switchOf(network, field)?.let { add("${networkFieldTitle(field)} · ${if (it) "on" else "off"}") }
         ClientNetworkEditor.limitOf(network, field)?.let {
@@ -375,6 +386,7 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
+    NetworkField.SEED_PEERS -> "Seed peer default"
     NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "Download slots per transfer"
 }
 
@@ -389,6 +401,7 @@ internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
+    NetworkField.SEED_PEERS -> "seed peer default"
     NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "per-transfer download-slot limit"
 }
 

@@ -216,7 +216,7 @@ internal class TransmissionClient(
             NetworkField.PEX -> "pex-enabled"
             NetworkField.LSD -> "lpd-enabled"
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
-            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
+            NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT ->
@@ -227,6 +227,7 @@ internal class TransmissionClient(
             is NetworkTarget.Switch -> args.put(key, target.on)
             is NetworkTarget.Count -> args.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid Transmission peer limit"))
+            NetworkTarget.Inherit -> throw ClientRefusedException("No inherited peer limit here")
             NetworkTarget.Unlimited -> throw ClientRefusedException("Transmission needs a peer limit")
         }
         call("session-set", args, mutating = true)

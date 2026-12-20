@@ -544,7 +544,7 @@ internal class DelugeClientCore(
             NetworkField.PEX -> "utpex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
-            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
+            NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_upload_slots_global"
@@ -553,6 +553,7 @@ internal class DelugeClientCore(
         val config = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> config.put(key, target.on)
+            NetworkTarget.Inherit -> throw ClientRefusedException("No inherited peer limit here")
             NetworkTarget.Unlimited -> config.put(key, -1)
             is NetworkTarget.Count -> config.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid Deluge limit"))
