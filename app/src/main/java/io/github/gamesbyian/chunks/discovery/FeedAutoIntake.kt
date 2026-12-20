@@ -89,7 +89,8 @@ internal object FeedAutoIntake {
         /** A separate permission. Old links and a magnet Start grant never imply this. */
         val localFileStart: Boolean = false,
         val window: CompletionHours? = null,
-        val conditions: LocalTransferConditions = LocalTransferConditions()
+        val conditions: LocalTransferConditions = LocalTransferConditions(),
+        val localClosed: Boolean = false
     ) {
         init {
             require(intervalHours in intervals && conditions.activityWindow == null)
@@ -314,7 +315,7 @@ internal object FeedAutoIntake {
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
             .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -325,7 +326,7 @@ internal object FeedAutoIntake {
                 if (o.has("device")) o.getJSONObject("device").let { d ->
                     LocalTransferConditions(d.get("wifi") as Boolean, d.get("unmetered") as Boolean,
                         d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
-                } else LocalTransferConditions())
+                } else LocalTransferConditions(), o.opt("localClosed") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -400,14 +401,14 @@ internal object FeedAutoIntake {
             }
         }
 
-        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false) =
-            pass("local", ownerCurrent, background) { target }
+        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false, closed: Boolean = false) =
+            pass("local", ownerCurrent, background || closed, closed) { target }
 
-        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, operations: () -> Target): Int {
+        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, closed: Boolean = false, operations: () -> Target): Int {
             if (!gate.automaticIntakeAllowed || !ownerCurrent()) return 0
             val rules = store.rules().values.filter {
                 it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
-                    (!background || it.localBackground)
+                    (!background || it.localBackground) && (!closed || it.localClosed)
             }
             fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device()).isEmpty()
             val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) && ready(rule) } }

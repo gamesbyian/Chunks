@@ -123,7 +123,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 }
                 if (rule?.localDownloads == true && current.showLocal && rule.localFiles)
                     Text(if (rule.start && rule.localFileStart) "Local .torrent Start requested" else "Local .torrent files stay stopped")
-                if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text("Also while minimized during Local transfers")
+                if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text(if (rule == null) "Set up…" else "Change…") }
@@ -200,6 +200,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     val validHours = window.isEmpty() || range != null
     var conditions by remember(feed) { mutableStateOf(existing?.conditions ?: LocalTransferConditions()) }
     var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }
+    var closed by remember(feed) { mutableStateOf(existing?.localClosed == true) }
     var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
     var fileStart by remember(feed) {
@@ -212,7 +213,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Only items matching this saved filter are added.")
                 if (usable.isEmpty()) Text("Save a filter in Filters first. An empty filter is not allowed here.")
                 usable.forEach { text ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(filter == text, role = Role.RadioButton) { if (filter != text) fileStart = false; filter = text },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(filter == text, role = Role.RadioButton) { if (filter != text) { closed = false; fileStart = false }; filter = text },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(filter == text, onClick = null)
                         Text(text)
@@ -221,30 +222,34 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Add to this saved client")
 
                 clients.forEach { (id, label) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false; background = false; fileStart = false } },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false; background = false; closed = false; fileStart = false } },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(client == id, onClick = null)
                         Text(label)
                     }
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { start = it; if (!it) fileStart = false },
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { closed = false; start = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
                 }
                 if (client == "local") {
-                    SwitchRow("Also check when Chunks is minimized while a Local transfer is running", background) { background = it }
-                    if (background) Text("Scheduled checks can use mobile data and saved sign-ins while the screen is off. Closing the activity ends checks. Checks never start a background service.")
+                    SwitchRow("Also check when Chunks is minimized while a Local transfer is running", background) { closed = false; background = it }
+                    if (background) {
+                        SwitchRow("Continue even after closing Chunks during the same Local transfer session", closed) { closed = it }
+                        Text("Scheduled checks can use mobile data and saved sign-ins while the screen is off. " +
+                            "Closing Chunks ends checks unless you allow continuation. Stopping all Local transfers or ending the process ends continuation. Checks never start a background service.")
+                    }
                     Text("With Local privacy lock off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links register stopped first and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it; if (!it) fileStart = false },
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { closed = false; links = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
                         "The file is added only if it is a v1 torrent with the hash the feed states.")
                 }
                 if (client == "local" && links) {
-                    if (start) SwitchRow("Also start newly added .torrent files after checking queue capacity", fileStart) { fileStart = it }
+                    if (start) SwitchRow("Also start newly added .torrent files after checking queue capacity", fileStart) { closed = false; fileStart = it }
                     Text(if (start && fileStart) "Each eligible file can download immediately and use mobile data. A refused Start is never retried."
                         else "Local .torrent files stay stopped.")
                 }
@@ -266,6 +271,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
+                    localClosed = closed && background && chosenClient == "local",
                     intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
             }) { Text("Turn on") }
         },

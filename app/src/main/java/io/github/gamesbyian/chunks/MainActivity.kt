@@ -183,8 +183,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val intakeToken = Any()
+    private val credentialActions = RemoteCredentialActionQueue()
+
+    override fun onDestroy() {
+        val finished = isFinishing && !isChangingConfigurations && credentialActions.isSettled()
+        super.onDestroy()
+        LocalIntakeContinuation.closed(applicationContext, intakeToken, finished)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LocalIntakeContinuation.opened(intakeToken)
         // A possible typed remote write that outlived the previous process stays unresolved.
         ProtocolOperationReceipts.install(applicationContext)
         // F01.18: saved download sign-ins, each sent only to its own site when a link is fetched.
@@ -225,7 +235,7 @@ class MainActivity : ComponentActivity() {
                     }
                 ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    ChunksApp(localAddAttemptOwner, remoteSessionOwner)
+                    ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions)
                 }
                 }
                 }
@@ -349,7 +359,8 @@ private val SectionRestoreSaver = Saver<androidx.compose.runtime.MutableState<Se
 internal fun ChunksApp(
     retainedAddOwner: LocalAddAttemptOwner,
     /** Retained by the Activity; tests and previews default to a remembered, non-retained owner. */
-    remoteSession: RemoteSessionOwner = remember { RemoteSessionOwner() }
+    remoteSession: RemoteSessionOwner = remember { RemoteSessionOwner() },
+    credentialChanges: RemoteCredentialActionQueue = remember { RemoteCredentialActionQueue() }
 ) {
     val incomingDelivery = retainedAddOwner.incomingDelivery
     val incomingAdd = (incomingDelivery as? ExternalIntakeDelivery.Add)?.source
@@ -572,7 +583,6 @@ internal fun ChunksApp(
     // and reconnects. Process memory only; Activity/process restoration is separate.
     val remoteAddSessions = retainedAddOwner.remoteSessions
     val scope = rememberCoroutineScope()
-    val credentialChanges = remember { RemoteCredentialActionQueue() }
     val aliasStore = remember(context) { TransferAliasStore(context) }
     val recentPlaceStore = remember(context) { RecentRemotePlaceStore(context) }
     var recentPlaceRevision by remember { mutableStateOf(0) }
