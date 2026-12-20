@@ -22,6 +22,10 @@ class LocalPeerTuningTest {
         assertNull(draft.copy(maximumKiB = "0").target())
         for (value in listOf("9", "601", "010", "99999999999")) assertNull(draft.copy(reconnectSeconds = value).target())
         for (value in listOf("0", "11", "03")) assertNull(draft.copy(failureLimit = value).target())
+        for ((a, b) in listOf(0 to 1024, 1023 to 2048, 4000 to 4014, 5000 to 0, 65520 to 65536))
+            assertNull(draft.copy(portFirst = a.toString(), portLast = b.toString()).target())
+        assertNull(draft.copy(dscp = "64").target())
+        assertNull(draft.copy(dhtBytes = "1023").target())
         assertNull(draft.copy(bufferFactor = "0").target())
         assertNull(draft.copy(minimumKiB = "32", maximumKiB = "16").target())
         assertNull(draft.copy(requestSeconds = "0").target())
@@ -70,11 +74,13 @@ class LocalPeerTuningTest {
         for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0, knownPeers = 500, pausedPeers = 50,
             incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
             handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10,
-            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1, reconnectSeconds = 10, failureLimit = 1),
+            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1, reconnectSeconds = 10, failureLimit = 1,
+            portFirst = 1024, portLast = 1039, dscp = 0, dhtBytes = 1024, countOverhead = false),
             LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60, knownPeers = 10000, pausedPeers = 3000,
             incomingRequests = 4000, outgoingRequests = 1000, pieceSeconds = 120, requestSeconds = 180,
             handshakeSeconds = 60, inactiveSeconds = 1800, unchokeSeconds = 120, optimisticSeconds = 180,
-            minimumKiB = 256, maximumKiB = 2048, bufferFactor = 100, reconnectSeconds = 600, failureLimit = 10), LocalPeerTuning())) {
+            minimumKiB = 256, maximumKiB = 2048, bufferFactor = 100, reconnectSeconds = 600, failureLimit = 10,
+            portFirst = 65520, portLast = 65535, dscp = 63, dhtBytes = 1048576), LocalPeerTuning())) {
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 transports = transports, peerTuning = policy)).use { engine ->
                 assertNull(engine.peerTuning())
@@ -84,6 +90,41 @@ class LocalPeerTuningTest {
                 assertEquals(transports, engine.transportStatus()?.effective)
             }
         }
+    }
+
+    @Test fun outgoingPeerUsesReviewedTcpSourcePortRange() {
+        DesktopLibtorrent.ensureLoaded()
+        val folder = java.nio.file.Files.createTempDirectory("tcp-source").toFile()
+        try {
+            val file = java.io.File(folder, "sample.bin").apply { writeBytes(ByteArray(65536)) }
+            val meta = org.libtorrent4j.TorrentBuilder().path(file).pieceSize(16384)
+                .flags(org.libtorrent4j.TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            assertTrue(file.delete())
+            val loopback = java.net.InetAddress.getByName("127.0.0.1")
+            java.net.ServerSocket(0, 1, loopback).use { server ->
+                val first = java.net.ServerSocket(0, 1, loopback).use { it.localPort.coerceAtMost(65520) }
+                val policy = LocalPeerTuning(portFirst = first, portLast = first + 15)
+                LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", peerTuning = policy,
+                    transports = LocalPeerTransports(dialUtp = false))).use { engine ->
+                    engine.start()
+                    val job = engine.addStopped(meta, folder) as LocalAddResult.AddedStopped
+                    val hash = job.status.infoHash
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    while (engine.status(hash)?.state != LocalTransferState.DOWNLOADING) {
+                        check(System.nanoTime() < deadline)
+                        Thread.sleep(50)
+                    }
+                    assertTrue(engine.connectPeer(hash, java.net.InetSocketAddress(loopback, server.localPort)))
+                    server.soTimeout = 15_000
+                    server.accept().use { peer ->
+                        assertEquals(loopback, peer.inetAddress)
+                        assertTrue(peer.port in policy.portFirst..policy.portLast)
+                        assertEquals(policy, engine.peerTuning())
+                    }
+                }
+            }
+        } finally { folder.deleteRecursively() }
     }
 
     @Test fun silentIncomingPeerIsDisconnectedByTheConfiguredHandshakeTimer() {

@@ -111,6 +111,11 @@ internal object SettingsRegistry {
         "min_reconnect_time", SettingControl.TEXT)
     val failureLimit = tuning("peer.failureLimit", "Peer failure limit",
         "max_failcount", SettingControl.TEXT)
+    val portFirst = tuning("peer.portFirst", "First outgoing TCP port", "outgoing_port", SettingControl.TEXT)
+    val portLast = tuning("peer.portLast", "Last outgoing TCP port", "num_outgoing_ports", SettingControl.TEXT)
+    val dscp = tuning("peer.dscp", "Peer DSCP", "peer_dscp", SettingControl.TEXT)
+    val dhtBytes = tuning("peer.dhtBytes", "DHT upload limit (bytes/s)", "dht_upload_rate_limit", SettingControl.TEXT)
+    val countOverhead = tuning("peer.countOverhead", "Include estimated TCP/IP overhead", "rate_limit_ip_overhead", SettingControl.SWITCH)
     val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
         "max_paused_peerlist_size", SettingControl.TEXT)
 
@@ -119,7 +124,8 @@ internal object SettingsRegistry {
         seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers,
         incomingRequests, outgoingRequests, pieceSeconds, requestSeconds,
         handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds,
-        minimumKiB, maximumKiB, bufferFactor, reconnectSeconds, failureLimit)
+        minimumKiB, maximumKiB, bufferFactor, reconnectSeconds, failureLimit,
+        portFirst, portLast, dscp, dhtBytes, countOverhead)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",
