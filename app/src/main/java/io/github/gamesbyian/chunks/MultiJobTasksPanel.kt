@@ -278,7 +278,7 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
                 Text(if (step.done) "Reopen milestone" else "Mark milestone done myself")
             }
             DecisionEditor(task, step, enabled, replace)
-            MilestoneEditor(task, step, enabled, replace)
+            key(task.decision?.step == step.id) { MilestoneEditor(task, step, enabled, replace) }
             var history by remember { mutableStateOf(false) }
             TextButton({ history = !history }) { Text(if (history) "Hide history" else "Milestone history") }
             if (history) {
