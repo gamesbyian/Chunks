@@ -34,8 +34,6 @@ internal object SnapshotManifestV1 {
         LOCAL("local"), RTORRENT("rtorrent"), ARIA2("aria2"), BIGLYBT("biglybt"), QBITTORRENT("qbittorrent");
 
         val inventoryOnly get() = this == ARIA2 || this == BIGLYBT
-        /** Whole-client v1 inventory with optional verified originals; no settings, hints or magnets yet. */
-        val definitionsOnly get() = this == QBITTORRENT
     }
 
     enum class Recovery(val wire: String) {
@@ -198,7 +196,8 @@ internal object SnapshotManifestV1 {
         require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
-        require(!(source.inventoryOnly || source.definitionsOnly) || version == 1L) { "Unsupported client inventory schema" }
+        require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
+        require(source != Source.QBITTORRENT || version <= 2L) { "Unsupported qBittorrent schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
         require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
@@ -294,11 +293,11 @@ internal object SnapshotManifestV1 {
                 "This client supports only names and verified v1 inventory identifiers"
             }
         }
-        if (manifest.source.definitionsOnly) {
+        if (manifest.source == Source.QBITTORRENT) {
             require(manifest.bep52.isEmpty() && manifest.items.all {
-                it.settings == null && it.magnet == null && it.sourceDirectoryHint == null &&
+                it.settings?.displayAlias == null && it.magnet == null && it.sourceDirectoryHint == null &&
                     (it.recovery == Recovery.INVENTORY || it.recovery == Recovery.METAINFO)
-            }) { "This client snapshot supports only v1 inventory and verified original definitions" }
+            }) { "This client snapshot supports only v1 inventory, verified definitions and file priorities" }
         }
         require(manifest.producer == "chunks-android") { "Unknown snapshot producer" }
         require(manifest.createdAtUtc.length in 20..40 &&
@@ -344,9 +343,9 @@ internal object SnapshotManifestV1 {
                         priorities.size in 1..SnapshotFilePriorities.MAX_FILES) {
                         "File priorities require a bounded verified metainfo layout"
                     }
-                    require(manifest.source != Source.RTORRENT ||
+                    require(manifest.source !in setOf(Source.RTORRENT, Source.QBITTORRENT) ||
                         SnapshotFilePriorities.Level.LOW !in priorities) {
-                        "rTorrent cannot supply Low file priority"
+                        "This client cannot supply Low file priority"
                     }
                     priorityCount += priorities.size
                     require(priorityCount <= SnapshotFilePriorities.MAX_TOTAL_FILES) {

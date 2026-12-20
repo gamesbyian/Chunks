@@ -949,6 +949,18 @@ internal class QBittorrentClient(
         return rows
     }
 
+    /** Keep the native level for snapshots. The regular file view combines High and Maximum. */
+    internal data class SnapshotFile(val index: Int, val path: String, val size: Long, val priority: Int)
+
+    internal suspend fun snapshotFiles(hash: String, limit: Int): List<SnapshotFile> =
+        exactIndexedFiles(fileRows(ClientHashes.requireHash(hash), limit)).map { (index, row) ->
+            val size = row.exactFileInteger("size")?.takeIf { it >= 0 }
+                ?: throw IOException("Invalid qBittorrent file length")
+            val level = row.exactFileInteger("priority")?.takeIf { it in 0L..7L }
+                ?: throw IOException("Invalid qBittorrent file priority")
+            SnapshotFile(index, row.exactFilePath("name"), size, level.toInt())
+        }
+
     private fun decodeFiles(rows: JSONArray): List<ClientFile> =
         exactIndexedFiles(rows).map { (index, row) ->
             val size = row.exactFileInteger("size")?.takeIf { it >= 0 }
