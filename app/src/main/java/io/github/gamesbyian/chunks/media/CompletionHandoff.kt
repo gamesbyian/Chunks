@@ -415,7 +415,7 @@ internal object CompletionHandoff {
                         issue = when {
                             rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
-                                plexFolder(torrentClient, rule, t, path), ::current)
+                                plexFolder(torrentClient, rule, t, path), path, ::current)
                             else -> deliver(rule, t, record, apiKey, ::current)
                         }
                         // A withdrawn item stays out of the known set so a later check tries it again.
@@ -434,6 +434,20 @@ internal object CompletionHandoff {
                     nextDueMillis = if (issue != null) clock() + delay else 0))
             }
             return attempted
+        }
+
+        suspend fun checkLibrary(rule: Rule, record: Record, start: Int, current: () -> Boolean): PlexLibraryScan.Page? {
+            val section = rule.plexSection ?: return null
+            val binding = record.scanBinding ?: return null
+            if (record.state != State.PLEX_ACCEPTED || record.ruleId != rule.id ||
+                record.key != recordKey(rule.id, record.hash)) return null
+            fun active() = current() && store.rules().singleOrNull { it.id == rule.id } == rule &&
+                store.journal().singleOrNull { it.key == record.key } == record && current()
+            if (!active()) return null
+            val token = store.apiKey(rule.id) ?: return null
+            return plex.page(rule.address, token, section, rule.managerRoot, start, ::active) { path ->
+                scanBinding(rule, record.key, section.toLong(), path) == binding
+            }?.takeIf { active() }
         }
 
         /** Foreground action on a single accepted command. No rule scheduling or duplicate-protection changes. */
@@ -509,7 +523,7 @@ internal object CompletionHandoff {
         }
 
         /** One Plex scan of the mapped folder. Returns a rule-level issue that pauses the rule, or null. */
-        private suspend fun scan(rule: Rule, section: Int, record: Record, token: String, path: String,
+        private suspend fun scan(rule: Rule, section: Int, record: Record, token: String, path: String, payload: String,
                                  current: () -> Boolean): String? {
             var dispatched = false
             val outcome = try {
@@ -527,7 +541,8 @@ internal object CompletionHandoff {
                     if (!outcome.item) return if (current()) outcome.reason else STOPPED
                     store.begin(record.copy(state = State.REFUSED, atMillis = clock()))
                 }
-                PlexLibraryScan.Outcome.Accepted -> store.settle(record.key, State.PLEX_ACCEPTED, clock(), null)
+                PlexLibraryScan.Outcome.Accepted -> store.settle(record.key, State.PLEX_ACCEPTED, clock(), null,
+                    scanBinding(rule, record.key, section.toLong(), payload))
                 PlexLibraryScan.Outcome.Uncertain -> store.settle(record.key, State.UNCERTAIN, clock(), null)
             }
             return null
