@@ -132,6 +132,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     rule.localDownloads && !current.showLocal -> "Paused while Local privacy lock is enabled."
                     feed.id in current.full -> "Automatic adds paused. This feed’s duplicate protection is full. Review new items manually. Clearing receipts will not free space."
                     client == null -> "Paused: its client is no longer saved."
+                    rule.paused -> "Paused · $client · " + if (rule.start) "Start requested" else "Stopped"
                     rule.baseline == null -> "On · $client · " + (if (rule.start) "Start" else "Stopped") +
                         (if (rule.links || rule.localFiles) " · links" else "") + " · first check pending"
                     else -> "On · $client · " + (if (rule.start) "Start" else "Stopped") + (if (rule.links || rule.localFiles) " · links" else "")
@@ -150,6 +151,22 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     Text(if (rule.start && rule.localFileStart) "Local single-file .torrent Start requested" else "Local .torrent files stay stopped")
                 if (rule?.localDownloads == true && current.showLocal && rule.localFolders) Text("Flat folders allowed · always stopped")
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
+                if (rule != null && (!rule.localDownloads || current.showLocal)) {
+                    val filter = savedFilters.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
+                    val resume = rule.paused
+                    if (resume) Text("Resuming keeps the last check. Matching entries published while paused may be added automatically. " +
+                        "Filter · ${filter ?: "Unavailable"}" + if (rule.links) " · Includes .torrent links" else "")
+                    else Text("Pausing stops new checks. Requests already sent can still complete.")
+                    OutlinedButton(onClick = {
+                        save({
+                            (!resume || !rule.localDownloads || localVisible(context)) &&
+                                FeedAutoIntake.Store(context).togglePause(rule)
+                        }, "Could not confirm this change. Check the current rule.")
+                    }, enabled = !resume || (settings.automaticIntake && client != null && filter != null),
+                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (resume) "Resume automatic intake" else "Pause automatic intake")
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { editing = feed }, enabled = settings.automaticIntake,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text(if (rule == null) "Set up…" else "Change…") }

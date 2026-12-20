@@ -263,6 +263,27 @@ class FeedAutoIntakeTest {
         assertEquals(0, fetches)
     }
 
+    @Test fun pausePreservesTheBaselineAndRevokesQueuedChecksEvenAfterResume() {
+        val client = Client()
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        val before = store.rules().getValue(feed.id)
+        assertTrue(store.togglePause(before))
+        val reopened = FeedAutoIntake.Store(context)
+        val paused = reopened.rules().getValue(feed.id)
+        assertTrue(paused.paused)
+        later()
+        entries = listOf(entry(2), entry(1))
+        assertEquals(0, tick(client))
+        assertEquals(1, fetches)
+        assertFalse(store.togglePause(before))
+        assertTrue(reopened.togglePause(paused))
+        assertFalse(store.advance(before, before.copy(baseline = null)))
+        assertEquals(before.baseline, store.rules().getValue(feed.id).baseline)
+        assertEquals(1, tick(client))
+        assertEquals(listOf(hash(2)), client.adds.map { it.source.infoHash })
+    }
+
     @Test fun firstCheckOnlyRecordsTheFeedThenNewMatchesAreAddedOnceStoppedWithoutStartConsent() {
         val client = Client()
         entries = listOf(entry(1))

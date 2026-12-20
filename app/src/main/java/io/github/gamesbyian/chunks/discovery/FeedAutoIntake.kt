@@ -93,7 +93,9 @@ internal object FeedAutoIntake {
         val localClosed: Boolean = false,
         val localFolders: Boolean = false,
         val perCheck: Int = MAX_PER_CHECK,
-        val utcDays: Int = 127
+        val utcDays: Int = 127,
+        val paused: Boolean = false,
+        val revision: String = ""
     ) {
         init {
             require(utcDays in 1..127 && perCheck in 1..MAX_PER_CHECK)
@@ -207,6 +209,16 @@ internal object FeedAutoIntake {
                 all[feedId] = rule.copy(baseline = null, nextDueMillis = 0, failures = 0)
             }
             writeRules(all, all - feedId) && rules()[feedId] == all[feedId]
+        }
+
+        /** A pause/resume cycle must never revive work queued before the pause. */
+        fun togglePause(expected: Rule): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            val id = expected.feedId
+            if (all[id] != expected) return@synchronized false
+            val next = expected.copy(paused = !expected.paused, revision = java.util.UUID.randomUUID().toString())
+            val updated = all + (id to next)
+            writeRules(updated, if (next.paused) updated else all) && rules()[id] == next
         }
 
         /** Saves the outcome of a check only if the rule was not edited or removed meanwhile. */
@@ -332,6 +344,7 @@ internal object FeedAutoIntake {
                     .put("unmetered", c.requireUnmetered).put("charging", c.requireCharging)
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
+            .put("paused", r.paused).put("revision", r.revision)
             .put("utcDays", r.utcDays).put("perCheck", r.perCheck).put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localFolders", r.localFolders).put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
@@ -346,7 +359,9 @@ internal object FeedAutoIntake {
                         d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
                 } else LocalTransferConditions(), o.opt("localClosed") == true, o.opt("localFolders") == true,
                 if (o.has("perCheck")) o.get("perCheck") as Int else MAX_PER_CHECK,
-                if (o.has("utcDays")) o.get("utcDays") as Int else 127)
+                if (o.has("utcDays")) o.get("utcDays") as Int else 127,
+                if (o.has("paused")) o.get("paused") as Boolean else false,
+                if (o.has("revision")) o.get("revision") as String else "")
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -431,7 +446,7 @@ internal object FeedAutoIntake {
         private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, closed: Boolean = false, operations: () -> Target): Int {
             if (!gate.automaticIntakeAllowed || !ownerCurrent()) return 0
             val rules = store.rules().values.filter {
-                it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
+                !it.paused && it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
                     (!background || it.localBackground) && (!closed || it.localClosed)
             }
             fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device()).isEmpty()
