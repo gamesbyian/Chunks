@@ -14,7 +14,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Only the last hop is replaced. A separate host process observes the real WebDAV object and request count. */
-internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean = false, batch: Boolean = false): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
+internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean = false, batch: Boolean = false, quotaReports: Iterator<Long>? = null): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
     val key = File(context.dataDir, "dav-fixture").readText().trim()
     val host = if (mirror) "mirror.interop.example" else "dav.interop.example"
     val folder = if (batch) "batch" else if (mirror) "mirror" else "collection"
@@ -62,6 +62,23 @@ internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean
             check(current() && addresses == listOf(pin))
             return send(uri, "PROPFIND", mapOf("Authorization" to authorization, "Depth" to "0", "Content-Type" to "application/xml"),
                 """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>""".encodeToByteArray())
+        }
+        // Quota is simulated independently of the actual WsgiDAV object writes and reads.
+        override fun inspectDavQuota(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                     authorization: String, current: () -> Boolean): TorrentLinkHop {
+            check(current() && addresses == listOf(pin) && authorization == place.authorization && uri == place.collection)
+            val available = requireNotNull(quotaReports).next()
+            val xml = """<D:multistatus xmlns:D="DAV:"><D:response><D:href>/collection/</D:href>
+                <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype>
+                <D:quota-available-bytes>$available</D:quota-available-bytes></D:prop>
+                <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>""".encodeToByteArray()
+            return object : TorrentLinkHop {
+                override val status = 207
+                override val contentLength = xml.size.toLong()
+                override fun header(name: String): String? = null
+                override fun body() = xml.inputStream()
+                override fun close() = Unit
+            }
         }
         override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                      authorization: String, bytes: ByteArray, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop {
