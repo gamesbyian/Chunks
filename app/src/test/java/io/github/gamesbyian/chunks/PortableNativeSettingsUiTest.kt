@@ -37,7 +37,7 @@ class PortableNativeSettingsUiTest {
         val selected = mutableStateOf(emptyMap<String, String>())
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                SnapshotSelection(rows, selected.value, true) { selected.value = it }
+                SnapshotSelection(rows.map { it.infoHashV1 to it.originalName }, selected.value, true) { selected.value = it }
             }
         } }
         val first = rows.first().infoHashV1
@@ -46,7 +46,7 @@ class PortableNativeSettingsUiTest {
         rule.onNodeWithText("Next").performScrollTo().performClick()
         rule.onNodeWithText("Pack · $last").performScrollTo().performClick()
         assertEquals(setOf(first, last), selected.value.keys)
-        rule.onNodeWithText("Find a transfer by name or v1 hash").performScrollTo().performTextReplacement("1111")
+        rule.onNodeWithText("Find a transfer by name or hash").performScrollTo().performTextReplacement("1111")
         rule.onNodeWithText("Pack · $last").assertDoesNotExist()
         rule.onNodeWithText("Pack · $first").performScrollTo().performClick()
         assertEquals(setOf(last), selected.value.keys)
