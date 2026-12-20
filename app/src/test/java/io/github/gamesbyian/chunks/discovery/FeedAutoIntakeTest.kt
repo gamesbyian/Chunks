@@ -531,8 +531,15 @@ class FeedAutoIntakeTest {
                 assertNotNull(row)
                 assertTrue(row!!.runState.started != true)
             }
+            // Simulate an inconclusive receipt. Only an exact later client read may resolve it.
+            val row = store.journal().single { it.hash == hashes.first() }
+            assertFalse(row.started)
+            assertTrue(store.settle(row.key, State.PENDING, now))
             later()
             assertEquals(0, liveTick())
+            val refreshed = FeedAutoIntake.Store(context).journal().single { it.key == row.key }
+            assertEquals(State.OBSERVED, refreshed.state)
+            assertEquals(now, refreshed.atMillis)
         } finally {
             runBlocking { for (h in hashes) if (client.torrent(h) != null) println("PROBE remove ${ops.remove(h, deleteData = true)::class.simpleName}") }
         }
