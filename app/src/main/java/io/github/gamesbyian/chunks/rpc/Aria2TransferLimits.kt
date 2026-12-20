@@ -27,6 +27,7 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
     WEB_TIMEOUT("Web seed response timeout", Aria2Limit.TIMEOUT),
     WEB_SPLIT("Web seed connections per file", Aria2Limit.SPLIT),
     WEB_HOST("Web seed connections per server", Aria2Limit.HOST),
+    WEB_SELECTOR("Web seed range strategy", Aria2Limit.SELECTOR),
     WEB_MIN_SPLIT("Web seed minimum split size", Aria2Limit.MIN_SPLIT),
     WEB_KEEP_ALIVE("Web seed HTTP keep-alive", Aria2Limit.KEEP_ALIVE),
     WEB_LOW_SPEED("Web seed minimum speed", Aria2Limit.LOW_SPEED),
@@ -38,7 +39,7 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
 
     val webConnections get() = this == WEB_SPLIT || this == WEB_HOST || this == WEB_MIN_SPLIT
     val webRetryPolicy get() = this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
-    val webSeed get() = webConnections || webRetryPolicy || this == WEB_KEEP_ALIVE ||
+    val webSeed get() = this == WEB_SELECTOR || webConnections || webRetryPolicy || this == WEB_KEEP_ALIVE ||
         this == WEB_LOW_SPEED || this == WEB_NOT_FOUND
     val range get() = pausedOption?.range ?: 0L..maximum
     fun wire(value: Long): String {
