@@ -226,7 +226,7 @@ internal object LocalWebDavDelivery {
             status.metadataKnown && status.error == null && status.progressPpm == 1_000_000 &&
             status.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
 
-    private fun matches(source: Source): Boolean {
+    internal fun matches(source: Source): Boolean {
         val latest = source.engine.status(source.transfer.infoHash) ?: return false
         if (!ready(latest, source.transfer) || !source.engine.registrationCurrent(latest)) return false
         val observed = LocalLibraryCopySource.of(source.engine, latest) ?: return false
@@ -237,7 +237,7 @@ internal object LocalWebDavDelivery {
                     else observed.proof?.member(source.file.source) != null))
     }
 
-    private fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {
+    internal fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {
         if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
             !matches(source)) return null
         val captured = LocalPinnedPayloadRead.read(source.root, source.file.source, source.size, source.size.toInt(),

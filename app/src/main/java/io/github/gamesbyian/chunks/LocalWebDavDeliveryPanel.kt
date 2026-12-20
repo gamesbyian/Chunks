@@ -48,6 +48,7 @@ internal fun LocalWebDavDeliveryEntry(
     createDelivery: () -> WebDavDelivery = { WebDavDelivery() }
 ) {
     val revision = TransferPrivacyPolicyStore.revision
+    if (sftpQualified) LocalSftpEntry(transfer, engine, enabled, revision)
     var open by remember(transfer.infoHash, transfer.nativeReviewToken, revision) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Deliver to WebDAV…")
