@@ -236,6 +236,15 @@ internal fun LocalAddReview(
             if (space == null) Text("Checking the chosen download volume and folder…",
                 style = MaterialTheme.typography.bodySmall)
             else {
+                space.volumeLimit?.let { volume ->
+                    Text("Combined volume warning limit · ${volume.limit} bytes", style = MaterialTheme.typography.bodySmall)
+                    when (volume.wouldExceed(space.torrentBytes)) {
+                        null -> Text("Combined allocation is unknown. Review this volume in storage settings.")
+                        true -> Text("If the entire torrent needs new space, the listed folders would exceed the volume limit.",
+                            color = MaterialTheme.colorScheme.error)
+                        false -> Text("Listed folders currently use ${volume.allocated} allocated bytes.")
+                    }
+                }
                 val cap = space.folderCapBytes
                 if (cap != null) {
                     val projected = space.projectedLogicalMaximum
