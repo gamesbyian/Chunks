@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: List<CompletionHandoff.Record>,
-                          val readable: Boolean, val clients: List<HandoffClient>)
+                          val readable: Boolean, val clients: List<HandoffClient>, val full: Set<String>)
 
 private class HandoffClient(val id: String, val label: String, val binding: String)
 
@@ -74,7 +74,7 @@ internal fun MediaCompletionHandoffSection() {
                 }.map { HandoffClient(it.id, "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}",
                     CompletionHandoff.clientBinding(it)) }
             } catch (_: Exception) { emptyList() }
-            HandoffView(store.rules(), store.journal(), store.readable(), clients)
+            HandoffView(store.rules(), store.journal(), store.readable(), clients, store.fullHistories())
         }
     }
     fun save(action: () -> Boolean, failure: String) {
@@ -101,7 +101,9 @@ internal fun MediaCompletionHandoffSection() {
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
                 ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
                 else "Webhook ${rule.label} · $client · ${rule.clientRoot}")
-            rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
+            if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
+                color = MaterialTheme.colorScheme.error)
+            else rule.lastIssue?.let { Text("Waiting to retry: $it", color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall) }
             OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).remove(rule.id) }, "Could not remove.") },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove this handoff") }

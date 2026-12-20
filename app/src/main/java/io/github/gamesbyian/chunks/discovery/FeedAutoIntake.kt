@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.MAX_DISPATCHES
+import io.github.gamesbyian.chunks.retainDispatches
+
 import android.content.Context
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
@@ -186,13 +189,14 @@ internal object FeedAutoIntake {
          */
         fun begin(record: Record): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
-            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            val sent = retained(current) ?: return@synchronized false
+            if (sent[record.feedId].orEmpty().size >= MAX_DISPATCHES) return@synchronized false
             if (current.any { it.key == record.key } || sent[record.feedId].orEmpty().contains(record.hash)) return@synchronized false
             val open = current.filter { it.state.open }
             if (open.size >= MAX_OPEN) return@synchronized false
             val settled = current.filter { !it.state.open }
             val next = listOf(record) + open + settled.take(maxOf(0, MAX_JOURNAL - open.size - 1))
-            sent[record.feedId] = (listOf(record.hash) + sent[record.feedId].orEmpty()).take(MAX_SENT)
+            sent[record.feedId] = listOf(record.hash) + sent[record.feedId].orEmpty()
             write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) } &&
                 journalOrNull()?.any { it.key == record.key } == true
         }
@@ -222,7 +226,11 @@ internal object FeedAutoIntake {
          */
         fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
-            write { putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed })) }
+            val sent = retained(current) ?: return@synchronized false
+            write {
+                putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed }))
+                    .putString(K_SENT, encodeSent(sent))
+            }
         }
 
         /**
@@ -247,6 +255,15 @@ internal object FeedAutoIntake {
             val json = JSONArray()
             records.forEach { json.put(encodeRecord(it)) }
             return json.toString()
+        }
+
+        private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
+            retainDispatches(sent, records.map { it.feedId to it.hash })
+        }
+
+        fun fullHistories(): Set<String> = synchronized(LOCK) {
+            val records = journalOrNull() ?: return@synchronized emptySet()
+            retained(records)?.filterValues { it.size >= MAX_DISPATCHES }?.keys.orEmpty()
         }
 
         private fun encodeSent(sent: Map<String, List<String>>): String {
@@ -279,7 +296,6 @@ internal object FeedAutoIntake {
             const val K_SENT = "sent"
             const val MAX_OPEN = 100
             const val MAX_RULES = 50
-            const val MAX_SENT = 5000
             val V1 = Regex("[0-9a-f]{40}")
         }
     }
@@ -308,7 +324,12 @@ internal object FeedAutoIntake {
             val ticket = gate.begin() ?: return 0
             reconcile(profileId, ops) { ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed }
             var sent = 0
+            val full = store.fullHistories()
             for (rule in due) {
+                if (rule.feedId in full) {
+                    store.advance(rule, rule.copy(nextDueMillis = clock() + INTERVAL_MS))
+                    continue
+                }
                 val now = clock()
                 fun active() = ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed &&
                     store.rules()[rule.feedId] == rule
