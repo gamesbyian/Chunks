@@ -76,6 +76,14 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 if (!stopping && active() && (review == null || checked != null)) {
                     plan = rows
                     results = checked
+                    if (review == null) {
+                        // A stop can leave a confirmed receipt before the batch returns its results.
+                        val confirmed = rows.mapNotNull { row ->
+                            val held = sessionResults[row.member.scope] as? LocalWebDavDelivery.Outcome.Held
+                            (row.choices + listOfNotNull(row.receipt)).singleOrNull { it.name == held?.name }
+                        }
+                        if (confirmed.isNotEmpty()) recovered(confirmed)
+                    }
                     if (recover && checked != null) recovered(checked.mapNotNull { it.recovered })
                 } else {
                     if (recover) plan = null
