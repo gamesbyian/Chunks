@@ -141,6 +141,7 @@ internal sealed class TorrentLinkResult {
         const val NO_HOST = "This link's site could not be found. Check the link or your connection. Nothing was added."
         const val TIMEOUT = "The site did not answer in time. Nothing was added; you can try again."
         const val OFFLINE = "The torrent could not be downloaded. Check your connection and try again. Nothing was added."
+        const val FEED_REDIRECT = "This feed link redirected to another site. Nothing was added."
         const val DOWNGRADE = "This link redirected to an insecure http:// address, so Chunks stopped. Nothing was added."
         const val TOO_MANY_REDIRECTS = "This link redirected too many times. Nothing was added."
         const val REFUSED = "The site refused this link. It may need you to sign in, or the link has expired. Chunks does not use your browser's login."
@@ -208,7 +209,7 @@ internal class TorrentLinkFetcher(
                 TorrentLinkCheck.NotALink -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             }
             if (sameSiteOnly && (origin == null || DownloadSignIn.origin(hop.uri) != origin))
-                return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
+                return TorrentLinkResult.Refused(TorrentLinkResult.FEED_REDIRECT)
             val host = hop.uri.host ?: return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             val addresses = try { resolve(host).toList() } catch (_: UnknownHostException) {
                 return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)

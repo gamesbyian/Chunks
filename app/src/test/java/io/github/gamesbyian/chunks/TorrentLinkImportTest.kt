@@ -253,7 +253,8 @@ class TorrentLinkImportTest {
         val result = fetcher(mapOf(first to { u ->
             FakeConnection(u, 302, mapOf("Location" to "https://other.example/file.torrent"))
         })).fetch(link(first), sameSiteOnly = true)
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.STOPPED), result)
+        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.FEED_REDIRECT), result)
+        assertFalse(io.github.gamesbyian.chunks.discovery.FeedAutoIntake.retryable(TorrentLinkResult.FEED_REDIRECT, first))
         assertEquals(listOf(first), opened)
         var active = true
         val withdrawn = TorrentLinkFetcher(resolve = { active = false; listOf(publicIp) },
