@@ -1978,6 +1978,18 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
+        if (!firstRunVisible && !textSelection.value && !batchControls.batchRunning &&
+            batchControls.selected.isEmpty() && environmentVisible(query.scope, EnvironmentSnapshots.LOCAL) &&
+            namedViewAvailable(WeeklyTransferReview.local)) item(key = "local-weekly-review") {
+            val local = sources.singleOrNull { it.environment == EnvironmentSnapshots.LOCAL }
+            if (local != null) WeeklyReview(local) { filter ->
+                if (namedViewAvailable(WeeklyTransferReview.local)) {
+                    sessionView.collection = null
+                    sessionView.type = null
+                    update(query.copy(scope = WeeklyTransferReview.local, filter = filter, search = ""))
+                }
+            }
+        }
         // Explain a nondefault view and expose recovery inside its disclosure,
         // never as a banner or oversized CTA above every transfer card.
         if (disclosures.showingViewOptions &&
