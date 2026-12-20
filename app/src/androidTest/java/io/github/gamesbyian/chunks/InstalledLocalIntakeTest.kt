@@ -39,6 +39,12 @@ class InstalledLocalIntakeTest {
         val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
         val fileHash = requireNotNull(preview.infoHashV1)
         fun variant(name: String) = "d4:info${info.replace("feed.bin", name)}e".toByteArray()
+        fun folder(name: String) = ("d4:infod5:filesld6:lengthi512e4:pathl8:song.mp3ee" +
+            "d6:lengthi512e4:pathl8:next.mp3eee4:name5:${name}12:piece lengthi16384e6:pieces20:01234567890123456789ee").toByteArray()
+        val album = folder("songs")
+        val collision = folder("taken")
+        val albumHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(album).infoHashV1)
+        val takenHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(collision).infoHashV1)
         val opted = variant("live.bin")
         val gated = variant("held.bin")
         val optedHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(opted).infoHashV1)
@@ -61,6 +67,8 @@ class InstalledLocalIntakeTest {
                     fetchLink = { url, _ ->
                         reads++
                         val source = when {
+                            url.endsWith("album.torrent") -> album
+                            url.endsWith("collision.torrent") -> collision
                             url.endsWith("tracker.torrent") -> trackerBytes
                             url.endsWith("live.torrent") -> opted
                             url.endsWith("held.torrent") -> gated
@@ -154,6 +162,25 @@ class InstalledLocalIntakeTest {
             tick()
             assertTrue(requireNotNull(engine.status(optedHash)).stopped)
             assertEquals(running.nativeReviewToken, engine.status(optedHash)?.nativeReviewToken)
+            items = items + link("album", albumHash)
+            tick()
+            assertNull(engine.status(albumHash))
+            items = emptyList()
+            assertTrue(store.setRule(rule.copy(localFiles = true, localFileStart = true, localFolders = true), feed.id))
+            tick()
+            val existing = java.io.File(row.savePath, "taken")
+            assertTrue(existing.mkdir())
+            items = listOf(link("album", albumHash), link("collision", takenHash))
+            tick()
+            val folderRow = requireNotNull(engine.status(albumHash))
+            assertTrue(folderRow.stopped)
+            assertEquals(2, engine.readFilePriorities(albumHash, 32)?.size)
+            assertFalse(store.journal().single { it.hash == albumHash }.started)
+            assertNull(engine.status(takenHash))
+            assertTrue(existing.delete())
+            tick()
+            assertEquals(folderRow.nativeReviewToken, engine.status(albumHash)?.nativeReviewToken)
+            assertNull(engine.status(takenHash))
             val before = feedReads
             assertTrue(store.setRule(rule, feed.id))
             assertEquals(0, tick(minimized = true))
