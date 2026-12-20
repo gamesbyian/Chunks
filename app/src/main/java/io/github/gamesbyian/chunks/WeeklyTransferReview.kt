@@ -52,13 +52,17 @@ internal data class WeeklyTransferReview(
         const val DAY = 86_400_000L
         val local = EnvironmentViewScope.Only(setOf(EnvironmentSnapshots.LOCAL))
         private fun storage(context: Context) = AtomicFile(File(context.noBackupFilesDir, "weekly-transfer-review"))
-        @Synchronized fun read(context: Context): WeeklyTransferReview? {
+        const val LIMIT = 8
+        fun read(context: Context) = readAll(context).singleOrNull()
+        @Synchronized fun readAll(context: Context): List<WeeklyTransferReview> {
             val file = storage(context)
-            if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
+            if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return emptyList()
             return DataInputStream(file.openRead()).use { input ->
                 val version = input.readInt()
-                check(version in 1..4)
-                val result = if (!input.readBoolean()) null else {
+                check(version in 1..5)
+                val count = input.readUnsignedByte()
+                check(count in 0..(if (version < 5) 1 else LIMIT))
+                val result = List(count) {
                     val id = UUID(input.readLong(), input.readLong())
                     val value = input.readInt()
                     val days = if (version == 1) setOf(DayOfWeek.of(value)) else {
@@ -76,21 +80,27 @@ internal data class WeeklyTransferReview(
                                 input.readUnsignedByte().also { check(it in 0..1) } == 1)
                         })
                 }
-                check(input.read() == -1)
+                check(input.read() == -1 && result.distinctBy { it.id }.size == count)
                 result
             }
         }
 
-        @Synchronized fun change(context: Context, before: WeeklyTransferReview?, after: WeeklyTransferReview?,
+        fun change(context: Context, before: WeeklyTransferReview?, after: WeeklyTransferReview?,
                                  current: () -> Boolean): Boolean {
-            if (!current() || read(context) != before) return false
+            return replace(context, listOfNotNull(before), listOfNotNull(after), current)
+        }
+
+        @Synchronized fun replace(context: Context, expected: List<WeeklyTransferReview>,
+                                  updated: List<WeeklyTransferReview>, current: () -> Boolean): Boolean {
+            if (!current() || updated.size > LIMIT || updated.distinctBy { it.id }.size != updated.size ||
+                readAll(context) != expected) return false
             val file = storage(context)
             val stream = file.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                out.writeInt(4)
-                out.writeBoolean(after != null)
-                if (after != null) {
+                out.writeInt(5)
+                out.writeByte(updated.size)
+                for (after in updated) {
                     out.writeLong(after.id.mostSignificantBits)
                     out.writeLong(after.id.leastSignificantBits)
                     out.writeInt(after.days.fold(0) { bits, day -> bits or (1 shl day.ordinal) })
@@ -115,7 +125,7 @@ internal data class WeeklyTransferReview(
                 file.failWrite(stream)
                 throw failure
             }
-            return read(context) == after
+            return readAll(context) == updated
         }
     }
 }
@@ -135,15 +145,17 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(snapshot)
     val apply by rememberUpdatedState(applyFilter)
-    var rule by remember(policy, lifecycle) { mutableStateOf<WeeklyTransferReview?>(null) }
+    var rules by remember(policy, lifecycle) { mutableStateOf(emptyList<WeeklyTransferReview>()) }
+    var selected by remember(policy, lifecycle) { mutableStateOf<UUID?>(null) }
+    var adding by remember(policy, lifecycle) { mutableStateOf(false) }
     var ready by remember(policy, lifecycle) { mutableStateOf(false) }
     var failure by remember(policy, lifecycle) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     fun current() = policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     LaunchedEffect(policy, lifecycle) {
         try {
-            rule = withContext(Dispatchers.IO) {
-                if (LocalCompletionNotices.activityVisible(context)) WeeklyTransferReview.read(context) else null
+            rules = withContext(Dispatchers.IO) {
+                if (LocalCompletionNotices.activityVisible(context)) WeeklyTransferReview.readAll(context) else emptyList()
             }
             ready = true
         } catch (cancel: CancellationException) { throw cancel }
@@ -154,15 +166,26 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
         return
     }
     if (!ready) return
-    val before = rule
+    val expected = rules
+    val now = System.currentTimeMillis()
+    val before = when {
+        snapshot != null -> expected.firstOrNull { it.matches(snapshot, now) != null }
+        adding -> null
+        else -> expected.find { it.id == selected } ?: expected.firstOrNull()
+    }
     fun change(next: WeeklyTransferReview?, show: Boolean = false) {
         if (busy || !current()) return
+        val updated = when {
+            next == null -> expected.filterNot { it == before }
+            before == null -> expected + next
+            else -> expected.map { if (it == before) next else it }
+        }
         busy = true
         scope.launch {
             try {
                 val saved = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
-                    WeeklyTransferReview.change(context, before, next) {
+                    WeeklyTransferReview.replace(context, expected, updated) {
                         job.isActive && current() && LocalCompletionNotices.activityVisible(context) &&
                             (snapshot == null || latest?.let { fresh ->
                                 val now = System.currentTimeMillis()
@@ -171,7 +194,9 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
                     }
                 }
                 if (saved && current()) {
-                    rule = next
+                    rules = updated
+                    selected = next?.id
+                    adding = false
                     if (show && before != null && LocalCompletionNotices.activityVisible(context)) {
                         val at = System.currentTimeMillis()
                         if (next?.handled == at / WeeklyTransferReview.DAY &&
@@ -185,7 +210,6 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     }
     val button = Modifier.heightIn(min = 48.dp)
     if (snapshot != null) {
-        val now = System.currentTimeMillis()
         val count = before?.matches(snapshot, now) ?: return
         val cutoff = minOf(requireNotNull(snapshot.observedAtEpochMillis) + 15_001,
             now - now % WeeklyTransferReview.DAY + (before.lastMinute + 1) * 60_000L)
@@ -196,18 +220,29 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
         }
         if (expired) return
         val day = now / WeeklyTransferReview.DAY
-        Text("Weekly Local review · ${before.label} · $count")
+        Text("Weekly Local review ${expected.indexOf(before) + 1} · ${before.label} · $count · through ${before.until} UTC")
         OutlinedButton({ change(before.decide(day, true), true) }, button, enabled = !busy) { Text("Apply this Local filter") }
         OutlinedButton({ change(before.decide(day, false)) }, button, enabled = !busy) { Text("Skip today") }
         return
     }
     Text("Once per selected UTC day, Transfers offers a Local filter when a fresh list meets your minimum. " +
         "Only while viewing Transfers with Local visible. Missed days are skipped. No job will start or stop.")
+    if (expected.isNotEmpty()) {
+        for ((index, item) in expected.withIndex()) {
+            FilterChip(item == before, { selected = item.id; adding = false }, enabled = !busy, label = {
+                Text("${index + 1} · ${item.label} · ${item.time} UTC" + if (item.paused) " · Paused" else "")
+            })
+        }
+        if (!adding && expected.size < WeeklyTransferReview.LIMIT) {
+            OutlinedButton({ adding = true }, button, enabled = !busy) { Text("Add another review") }
+        }
+        if (adding) OutlinedButton({ adding = false }, button, enabled = !busy) { Text("Cancel new review") }
+    }
     var editing by remember(before) { mutableStateOf(false) }
     if (before != null && !editing) {
         Text(before.days.sorted().joinToString() + " from ${before.time} through ${before.until} UTC · ${before.label} · at least ${before.minimum}")
         if (before.history.isNotEmpty()) {
-            var showHistory by remember { mutableStateOf(false) }
+            var showHistory by remember(before.id) { mutableStateOf(false) }
             OutlinedButton({ showHistory = !showHistory }, button) {
                 Text(if (showHistory) "Hide decisions" else "Recent decisions (${before.history.size})")
             }
