@@ -27,14 +27,16 @@ adb install --no-incremental -r -t "$dir/test.apk" | grep -Fx Success
 
 # Keep the isolated native capability probe off normal app regression runs.
 if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cross-seed ]]; then
-  active="$pkg.LocalStoppedSwarmInstrumentedTest#activeNativePiecePause"
-  raw="$RUNNER_TEMP/chunks-active-pause-status.txt"
-  status=0
-  timeout 240 adb shell am instrument -w -r -e class "$active" \
-    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
-  python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-active-pause.xml" \
-    --require-case "$active"
-  test "$status" -eq 0
+  for method in activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart; do
+    active="$pkg.LocalStoppedSwarmInstrumentedTest#$method"
+    raw="$RUNNER_TEMP/chunks-$method-status.txt"
+    status=0
+    timeout 240 adb shell am instrument -w -r -e class "$active" \
+      "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-$method.xml" \
+      --require-case "$active"
+    test "$status" -eq 0
+  done
 fi
 
 raw="$RUNNER_TEMP/chunks-cross-seed-status.txt"

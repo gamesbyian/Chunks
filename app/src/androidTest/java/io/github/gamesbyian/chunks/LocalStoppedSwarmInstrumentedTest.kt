@@ -211,9 +211,12 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun reorderedV1DonorRepairsBothMissingV1PiecesAndColdDestinationSeeds() =
         reconstruct(v2 = false, hybrid = false, fullSource = true, noTargetPieces = true, reordered = true)
 
+    @Test fun runningHybridStopsBeforeReconstructionAndSeedsAfterRestart() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true, active = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
-                            noTargetPieces: Boolean = false, reordered: Boolean = false) {
+                            noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -289,6 +292,28 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
                 readBackPair(engine, source, target)
+                if (active) {
+                    val locator = target.key.identity.legacyLocator()
+                    val started = engine.toggleReviewed(requireNotNull(engine.status(locator)))
+                    assertEquals(LocalCommandOutcome.VERIFIED, started.outcome)
+                    val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                        target.key.environment, requireNotNull(started.status))
+                    assertEquals(true, running.started)
+                    val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                        verify = listOf(source)) { true }).single()
+                    assertEquals(32_768, checked.bytes)
+                    assertTrue(fence.beginMutation())
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
+                        running.copy(localRegistration = "stale"), source) { true })
+                    assertFalse(requireNotNull(engine.status(locator)).stopped)
+                    assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, source) { true })
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source) { true })
+                    readBackPair(engine, source, target)
+                    verifyStopped(source, sourcePieces)
+                    verifyStopped(target, listOf(false, true))
+                    assertArrayEquals(first, a.readBytes())
+                    assertArrayEquals(last, b.readBytes())
+                }
                 var inspected = 0L
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
                 assertEquals(2L * (donor.size + bytes.size), inspected)
