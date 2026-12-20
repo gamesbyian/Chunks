@@ -77,7 +77,8 @@ internal object LocalStoppedReconstruction {
     internal fun originalScope(sample: LocalStoppedSwarmReview.Sample): String {
         val bits = sample.have.joinToString("") { if (it) "1" else "0" }
         val pin = sample.physical
-        return digest(listOf("original-v1", sample.job.key.identity.encode(), sample.job.place,
+        val kind = if (sample.absent) "absent-v1" else "original-v1"
+        return digest(listOf(kind, sample.job.key.identity.encode(), sample.job.place,
             sample.file.path, pin.dev, pin.inode, pin.size, bits).joinToString("\u0000").toByteArray())
     }
 
@@ -99,7 +100,7 @@ internal object LocalStoppedReconstruction {
         val row = engine.status(record.target.legacyLocator()) ?: return false
         fun verified(): Boolean {
             if (!current() || !sample.unchanged(original(engine, record, token, place))) return false
-            val bytes = LocalPinnedPayloadRead.captureForReview(sample.root, sample.backing, sample.physical, cancelled) {}
+            val bytes = sample.readOriginal(cancelled) {}
             return digest(bytes) == record.originalDigest && sample.plan.verifiedOriginalMap(bytes, sample.have, cancelled) &&
                 sample.unchanged(original(engine, record, token, place)) && current()
         }
@@ -197,7 +198,7 @@ internal object LocalStoppedReconstruction {
             val stage = when (receipt.stage) {
                 LocalStoppedMergeReceipt.Stage.VERIFIED -> "Previously verified ${receipt.gained} recovered bytes. " +
                     "At that check, ${receipt.size - receipt.remaining} of ${receipt.size} bytes verified.$remainder"
-                LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Both originals were kept."
+                LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Existing originals were kept."
                 LocalStoppedMergeReceipt.Stage.SWITCH -> if (confirmed(root, log.nameWithoutExtension, requireNotNull(lines)))
                     "Interrupted switch. A later stopped checkpoint was verified.$remainder"
                 else {
@@ -309,12 +310,12 @@ internal object LocalStoppedReconstruction {
                 journal.append("VERIFIED")
                 val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing. Refresh Transfers and compare another stopped source to recover more pieces."
                 Result(review.evidence.compatible.toLong(),
-                    "Recovered ${review.evidence.compatible} bytes. $coverage Destination stopped in ${folder.path}. Both originals were kept.")
+                    "Recovered ${review.evidence.compatible} bytes. $coverage Destination stopped in ${folder.path}. Existing originals were kept.")
             }
         } catch (_: Exception) {
             blocked(when {
                 attempted -> "$UNCERTAIN Check ${folder.path}."
-                created -> "Stopped before switching. A partial copy may remain in ${folder.path}. Both originals were kept."
+                created -> "Stopped before switching. A partial copy may remain in ${folder.path}. Existing originals were kept."
                 else -> REFUSED
             })
         }
