@@ -310,9 +310,9 @@ class TransferMediaController(
         return setAutomaticLookupEnabled(target, false) && automationStore.isExcluded(target)
     }
 
-    internal enum class CarriedArt { IMPORT, CATEGORY, ALREADY_SET, NONE, UNCONFIRMED }
+    internal enum class CarriedArt { IMPORT, CATEGORY, MATCH, MATCH_WITH_IMPORT, ALREADY_SET, NONE, UNCONFIRMED }
 
-    /** Copy only local presentation, never a provider URL, match, cached lookup or manual network consent.
+    /** Copy offline presentation and a deliberately chosen identity, never a provider URL or lookup consent.
      * Imported images have reference-counted cleanup through releaseIfUnreferenced. */
     internal suspend fun carryJobArt(hash: String, origin: String, destination: String,
                                      current: () -> Boolean): CarriedArt = kotlinx.coroutines.withContext(lookupDispatcher) {
@@ -329,14 +329,25 @@ class TransferMediaController(
         val imported = existing.userArtwork?.takeIf { it.provider == LOCAL_PROVIDER &&
             existing.state == MediaAssignmentState.CHOSEN_BY_USER }
         val category = existing.categoryOverride?.takeIf { existing.state == MediaAssignmentState.CATEGORY_ART_BY_USER }
-        if (imported == null && category == null) return CarriedArt.NONE
+        // A manual tile on an automatic result did not approve that identity. Do not
+        // inherit links or image URLs that could be fetched later by the destination.
+        val chosen = existing.match?.takeIf {
+            existing.state == MediaAssignmentState.CHOSEN_BY_USER &&
+                existing.stateBeforeImage != MediaAssignmentState.AUTOMATIC && it.kind != MediaKind.ADULT &&
+                it.ref.externalId.matches(Regex("[A-Za-z0-9._:-]{1,128}"))
+        }?.let {
+            MediaCandidate(it.ref, it.kind, it.title, it.year, it.originalTitle, season = it.season,
+                episode = it.episode, episodeTitle = it.episodeTitle, attribution = it.attribution.copy(pageUrl = null))
+        }
+        if (imported == null && category == null && chosen == null) return CarriedArt.NONE
         val cached = imported?.let { artwork.verifiedImport(it) ?: return CarriedArt.UNCONFIRMED }
         val targetFlow = flow(target)
         val copied = synchronized(assignmentLock) {
             if (store.get(target) != null || targetFlow?.value?.assignment != null) return CarriedArt.ALREADY_SET
             if (store.get(source) != existing || store.all().size >= 5000 || !current()) return CarriedArt.UNCONFIRMED
             val safe = TransferMediaAssignment(target, existing.state, userArtwork = imported,
-                categoryOverride = category, squareCrop = existing.squareCrop, updatedAtMs = clock())
+                categoryOverride = category, squareCrop = existing.squareCrop, updatedAtMs = clock(),
+                match = chosen, lastMessage = chosen?.let { "Chosen identification carried with the job" })
             store.put(safe)
             if (store.get(target) != safe || !current()) return CarriedArt.UNCONFIRMED
             safe
@@ -355,7 +366,12 @@ class TransferMediaController(
                 }
             }
         }
-        return if (copied.userArtwork == null) CarriedArt.CATEGORY else CarriedArt.IMPORT
+        return when {
+            copied.match != null && copied.userArtwork != null -> CarriedArt.MATCH_WITH_IMPORT
+            copied.match != null -> CarriedArt.MATCH
+            copied.userArtwork != null -> CarriedArt.IMPORT
+            else -> CarriedArt.CATEGORY
+        }
     }
 
     /** Call off main; persistence is separate from assignment/cache cleanup and manual corrections. */
@@ -1231,8 +1247,15 @@ class TransferMediaController(
     private fun releaseChosenArt(prev: TransferMediaAssignment) {
         if (prev.state != MediaAssignmentState.CHOSEN_BY_USER || prev.stateBeforeImage == MediaAssignmentState.AUTOMATIC) return
         val m = prev.match ?: return
-        val shared = store.all().any { it.key != prev.key && it.state == MediaAssignmentState.CHOSEN_BY_USER && it.match?.ref == m.ref }
-        if (!shared) m.artwork.forEach {
+        if (m.artwork.isEmpty()) return
+        // A title-only job copy is not a reference to any image. Cache keys use the
+        // image URL, which may also belong to a different record for the same work.
+        val retained = store.all().asSequence().filter { it.key != prev.key }.flatMap { other ->
+            val chosen = other.match?.artwork.orEmpty().takeIf { other.state == MediaAssignmentState.CHOSEN_BY_USER &&
+                other.stateBeforeImage != MediaAssignmentState.AUTOMATIC }.orEmpty()
+            chosen.map { it.url } + listOfNotNull(other.userArtwork?.url, other.userPosterUrl, other.userBannerUrl)
+        }.toSet()
+        m.artwork.filterNot { it.url in retained }.forEach {
             artwork.unpin(it, ArtworkRole.SQUARE)
             if (m.kind.preferredArtworkRole != ArtworkRole.SQUARE) artwork.unpin(it, m.kind.preferredArtworkRole)
         }

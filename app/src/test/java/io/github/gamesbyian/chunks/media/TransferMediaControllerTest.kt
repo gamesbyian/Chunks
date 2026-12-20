@@ -442,6 +442,35 @@ class TransferMediaControllerTest {
         assertEquals(LOCAL_PROVIDER, restored.artworkSource!!.provider)
     }
 
+    @Test fun copiedChosenIdentitySurvivesRestartWithoutCarryingProviderUrls() {
+        val pin = io.github.gamesbyian.chunks.media.artwork.ArtworkBytesPolicy.cacheKey(
+            "natural|https://example.org/image.jpg", ArtworkRole.SQUARE, ArtworkRepository.SQUARE_SIZE)
+        ArtworkDiskCache(File(dir, "art")).pin(pin)
+        val c = controller()
+        c.observe(local, name)
+        val target = c.observe(server, name)
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"),
+            MediaKind.TV_EPISODE, "Babylon 5", season = 2, episode = 7,
+            artwork = listOf(ArtworkCandidate("tvmaze", "https://example.org/image.jpg", ArtworkRole.POSTER)),
+            attribution = MediaAttribution("TVmaze", "CC BY-SA 4.0", "https://www.tvmaze.com/shows/475"))
+        c.choose(local, show)
+        fun carry() = kotlinx.coroutines.runBlocking { c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { true } }
+        assertEquals(TransferMediaController.CarriedArt.MATCH, carry())
+        val expected = show.copy(artwork = emptyList(), attribution = show.attribution.copy(pageUrl = null))
+        assertEquals(expected, target.value.assignment?.match)
+        assertEquals(expected, controller().observe(server, name).value.match)
+        c.importUserImage(local, png(Color.GREEN))
+        assertEquals(TransferMediaController.CarriedArt.ALREADY_SET, carry())
+        c.reset(server)
+        assertEquals(TransferMediaController.CarriedArt.MATCH_WITH_IMPORT, carry())
+        c.removeUserImage(server)
+        assertTrue(ArtworkDiskCache(File(dir, "art")).isPinned(pin))
+        c.reset(local)
+        assertFalse(ArtworkDiskCache(File(dir, "art")).isPinned(pin))
+        assertEquals(expected, controller().observe(server, name).value.match)
+        assertTrue(http.requests.isEmpty())
+    }
+
     @Test fun verifiedJobPresentationCopyRetainsImportedImageWithoutSharingLookupConsent() {
         val c = controller()
         c.observe(local, name)
