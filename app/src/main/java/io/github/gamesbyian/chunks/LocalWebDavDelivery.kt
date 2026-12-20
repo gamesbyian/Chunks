@@ -145,7 +145,8 @@ internal object LocalWebDavDelivery {
     }
 
     fun send(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-             includeName: Boolean, current: () -> Boolean, progress: (Progress) -> Unit = {}): Outcome {
+             includeName: Boolean, current: () -> Boolean, missingOnly: Boolean = false,
+             progress: (Progress) -> Unit = {}): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val prior = try { journal.findPending(source.scope, place.place.scope) } catch (_: Exception) {
             return Outcome.Refused("Saved delivery receipts could not be read.")
@@ -158,7 +159,7 @@ internal object LocalWebDavDelivery {
         val id = UUID.randomUUID().toString().replace("-", "")
         val name = source.destinationName(id, includeName)
         val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, captured.sha256)
-        val handle = try { journal.tryBegin(id, record) } catch (_: LocalWebDavReceiptJournal.Full) {
+        val handle = try { journal.tryBegin(id, record, missingOnly) } catch (_: LocalWebDavReceiptJournal.Full) {
             return Outcome.Refused("Delivery history is full for this transfer and destination. No copy was sent. Choose another folder.")
         } catch (_: Exception) { null }
             ?: return Outcome.Refused("A new delivery receipt could not be established. Review any earlier delivery first.")
@@ -312,9 +313,9 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     private data class History(val count: Int = 0, val pending: List<Pending> = emptyList(),
                                val verified: List<Pending> = emptyList())
 
-    fun tryBegin(id: String, intent: Intent): ExclusiveFsyncJournal? = synchronized(monitor) {
+    fun tryBegin(id: String, intent: Intent, missingOnly: Boolean = false): ExclusiveFsyncJournal? = synchronized(monitor) {
         val history = records(intent.source, intent.place)
-        if (history.pending.singleOrNullChecked() != null) return null
+        if (history.pending.singleOrNullChecked() != null || (missingOnly && history.verified.isNotEmpty())) return null
         // Lost replies need a separate observation after the intent. Reserve it before any PUT.
         if (history.count > MAX_RECEIPTS - 2) throw Full()
         val scope = scopeDirectory(intent.source, intent.place)

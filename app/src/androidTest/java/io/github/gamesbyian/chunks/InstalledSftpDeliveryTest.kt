@@ -104,13 +104,11 @@ class InstalledSftpDeliveryTest {
             val members = LocalWebDavDelivery.reviewSources(engine, requireNotNull(engine.status(added.infoHash)))
             assertEquals(originals.keys, members.map { it.name }.toSet())
             val (destination, verbs) = installedDav(context, false)
-            for (source in members) {
-                val sent = LocalWebDavDelivery.send(context, source, destination.owner, destination, false, { true })
-                assertTrue(sent is LocalWebDavDelivery.Outcome.Held)
-            }
             val journal = LocalWebDavReceiptJournal(context)
             val place = destination.place.scope
-            val pending = members.map { requireNotNull(journal.findPending(it.scope, place)) }
+            val check = DeliveryFolderCheck(journal, place)
+            val original = check.plan(members.map { DeliveryFolderCheck.Member(it.scope, it.size) })
+            val selection = members.map { it.scope }.toSet()
             ui.setContent {
                 ChunksTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -118,6 +116,25 @@ class InstalledSftpDeliveryTest {
                     }
                 }
             }
+            tap("Find saved receipts for these files")
+            for (member in members) tap("Include ${member.memberPath} in sync")
+            assertEquals(listOf("PROPFIND"), verbs)
+            tap("Sync 2 missing files to WebDAV")
+            ui.waitUntil(30000) { journal.findPending(members.first().scope, place) != null }
+            val first = requireNotNull(journal.findPending(members.first().scope, place))
+            waitText("0 of 2 new copies verified. Check ${first.name} before continuing.")
+            assertEquals(listOf("PROPFIND", "PUT"), verbs)
+            assertNull(journal.findPending(members.last().scope, place))
+            // A stale selection cannot continue after a lost reply. Fresh review restores only unsent work.
+            assertThrows(IllegalStateException::class.java) {
+                DeliveryFolderSync(context, members, destination).copy(original, selection, { true }, {}, { _, _ -> })
+            }
+            tap("Find saved receipts for these files")
+            waitText("Remove ${members.last().memberPath} from sync")
+            tap("Sync 1 missing file to WebDAV")
+            ui.waitUntil(30000) { journal.findPending(members.last().scope, place) != null }
+            val pending = members.map { requireNotNull(journal.findPending(it.scope, place)) }
+            waitText("0 of 1 new copies verified. Check ${pending.last().name} before continuing.")
             tap("Find saved receipts for these files")
             pending.forEach { waitText("Pending delivery · ${it.name}") }
             assertEquals(listOf("PROPFIND", "PUT", "PUT"), verbs)

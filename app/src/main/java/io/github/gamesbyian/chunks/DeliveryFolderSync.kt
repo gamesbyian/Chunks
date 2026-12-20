@@ -1,0 +1,45 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.sha256
+
+/** Saved selection is a draft, never a credential or authority to dispatch after restart.
+ * The individual fsynced intents, including uncertain submissions, take precedence. */
+internal class DeliveryFolderSync(
+    private val context: Context,
+    private val sources: List<LocalWebDavDelivery.Source>,
+    private val destination: WebDavDelivery.ReviewedPlace
+) {
+    private val place = destination.place.scope
+    private val members = sources.map { DeliveryFolderCheck.Member(it.scope, it.size) }
+    private val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), place)
+    private val drafts = context.getSharedPreferences("webdav-folder-sync", Context.MODE_PRIVATE)
+    private val key = sha256((place + members.sortedBy { it.scope }.joinToString { "${it.scope}/${it.size}" }).toByteArray())
+
+    fun restore(rows: List<DeliveryFolderCheck.Plan>): Set<String> {
+        require(rows.map { it.member } == members)
+        val saved = drafts.getStringSet(key, emptySet()).orEmpty()
+        return rows.filter { it.missing && it.member.scope in saved }.map { it.member.scope }.toSet()
+    }
+
+    fun copy(rows: List<DeliveryFolderCheck.Plan>, selected: Set<String>, current: () -> Boolean,
+             starting: (String) -> Unit, completed: (String, LocalWebDavDelivery.Outcome) -> Unit) {
+        require(selected.isNotEmpty() && rows.map { it.member } == members)
+        val indices = rows.indices.filter { members[it].scope in selected }
+        require(indices.size == selected.size && indices.all { rows[it].missing })
+        check(current() && folder.unchanged(rows) && current())
+        check(drafts.edit().putStringSet(key, selected.toSet()).commit())
+        for (index in indices) {
+            val source = sources[index]
+            check(current() && folder.unchanged(listOf(rows[index])) && current())
+            starting(source.memberPath)
+            val result = LocalWebDavDelivery.send(context, source, destination.owner, destination,
+                includeName = false, current = current, missingOnly = true)
+            completed(source.scope, result)
+            if (result !is LocalWebDavDelivery.Outcome.Verified) return
+        }
+        // Verified receipts exclude all of these members even if clearing the draft fails.
+        drafts.edit().remove(key).commit()
+    }
+}
