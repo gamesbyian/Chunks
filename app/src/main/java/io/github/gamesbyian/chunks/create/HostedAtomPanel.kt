@@ -66,15 +66,20 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
     }, enabled = enabled && !checking && !candidate.isNullOrBlank(), modifier = button) {
         Text(if (checking) "Checking hosted feed…" else "Check hosted Atom feed")
     }
+    val observed = remember(matched) { matched?.third?.let { it to java.time.Instant.now() } }
+    if (candidate != null) AtomMatchControls(candidate, expected, enabled && !checking,
+        observed?.takeIf { matched?.first == candidate }) {
+        authorized() && address == input && lifecycle.currentState == Lifecycle.State.RESUMED
+    }
     matched?.takeIf { it.first == candidate }?.let { outcome ->
         val (verified, check, digest) = outcome
         val message = when (check) {
             Check.Exact -> "The public file matched this selection at last check. Seeding is unverified."
             Check.Unconfirmed -> "Could not confirm the public file. Check the URL and access before retrying."
             Check.Different -> "The public file differs. Could not compare all entries. Upload the unchanged export."
-            is Check.Changes -> "The public file differs. Comparing listings readable by Discovery, " +
+            is Check.Changes -> "The public file differs. Comparing complete Chunks entries, " +
                 "${check.missing} selected torrents are missing, ${check.additional} are extra and " +
-                "${check.revised} have a different title or date. Descriptions or formatting can also differ."
+                "${check.revised} have a different title, description or date. Entry order can also differ."
         }
         Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (check == Check.Exact && digest != null) {

@@ -121,6 +121,11 @@ class PublicShareAtomDiscoveryTest {
         val reader = HostedAtom()
         assertEquals(HostedAtom.Check.Changes(1, 1, 1),
             reader.changes(atom(original, reviews[1]), atom(revised, reviews[2])))
+        val summaryOnly = original.revise(original.title, "New summary", original.reviewedAt)
+        assertEquals(HostedAtom.Check.Changes(0, 0, 1),
+            reader.changes(atom(original), atom(summaryOnly)))
+        assertEquals(HostedAtom.Check.Different,
+            reader.changes(bytes, xml.replace("term=\"public\"", "term=\"private\"").encodeToByteArray()))
         assertEquals(HostedAtom.Check.Changes(0, 0, 0),
             reader.changes(bytes, PublicShareManifest.collectionBytes(reviews.reversed(), PublicShareExportFormat.ATOM)))
         assertEquals(HostedAtom.Check.Different, reader.changes(bytes, "<!DOCTYPE feed>".encodeToByteArray()))
@@ -139,5 +144,25 @@ class PublicShareAtomDiscoveryTest {
             assertFalse(requireNotNull(received.magnet).contains("fixture-secret"))
         }
         assertFalse(bytes.toString(Charsets.UTF_8).contains("tracker.example"))
+    }
+
+    @Test fun savedPublicCheckIsLocalExactAndCannotForgetANewerObservation() {
+        val dir = java.nio.file.Files.createTempDirectory("atom-confirmation").toFile()
+        val url = "https://example.org/share.atom"
+        val digest = "a".repeat(64)
+        val t = Instant.parse("2026-01-01T00:00:00Z")
+        try {
+            with(AtomMatchHistory) {
+                assertTrue(remember(dir, url, digest, t))
+                assertEquals(t, read(dir, url, digest))
+                assertNull(read(dir, url + "x", digest))
+                assertNull(read(dir, url, "b".repeat(64)))
+                assertTrue(remember(dir, url, digest, t.plusSeconds(2)))
+                assertFalse(remember(dir, url, digest, t))
+                assertFalse(forget(dir, url, digest, t))
+                assertTrue(forget(dir, url, digest, t.plusSeconds(2)))
+                assertNull(read(dir, url, digest))
+            }
+        } finally { dir.deleteRecursively() }
     }
 }
