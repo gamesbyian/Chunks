@@ -24,6 +24,40 @@ internal class DeliveryFolderSync(
     }
 
     /** One fresh approval for the exact saved page. Each publication independently owns its receipt. */
+    fun relay(rows: List<DeliveryFolderCheck.Plan>, to: WebDavDelivery.ReviewedPlace, current: () -> Boolean): String {
+        require(rows.size in 2..32 && rows.map { it.member } == members && rows.all { it.receipt != null })
+        require(!destination.place.sameFolder(to.place))
+        val target = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), to.place.scope)
+        check(current() && folder.unchanged(rows) && current())
+        val planned = target.plan(members)
+        val completed = mutableListOf<String>()
+        fun result(reason: String) = "${completed.size} of ${rows.size} verified at the destination. $reason" +
+            completed.joinToString("") { "\n$it" }
+        for ((index, row) in rows.withIndex()) {
+            val prior = planned[index]
+            val source = sources[index]
+            val receipt = requireNotNull(row.receipt)
+            fun active() = current() && LocalWebDavDelivery.matches(source) && current()
+            check(active() && folder.unchanged(listOf(row)) && target.unchanged(listOf(prior)) && active())
+            val existing = prior.receipt
+            if (!prior.missing) {
+                if (existing == null || existing.digest != receipt.digest ||
+                    !to.owner.verify(to, existing.name, existing.size, existing.digest, existing.etag, current = ::active) ||
+                    !target.unchanged(listOf(prior)) || !active())
+                    return result("Stopped. Review pending or conflicting destination receipts before continuing.")
+                completed += "${source.memberPath} → ${existing.name} · already present"
+                continue
+            }
+            when (val outcome = LocalWebDavDelivery.relay(context, source, destination, receipt, to, ::active)) {
+                is LocalWebDavDelivery.Outcome.Verified -> completed += "${source.memberPath} → ${outcome.name}"
+                is LocalWebDavDelivery.Outcome.Held ->
+                    return result("Check ${outcome.name} at the destination before continuing. Do not resend.")
+                else -> return result("Copy stopped. Review the source and destination receipts.")
+            }
+        }
+        return result("No files replaced.")
+    }
+
     fun retrieve(rows: List<DeliveryFolderCheck.Plan>, current: () -> Boolean,
                  starting: (String) -> Unit, completed: (String, WebDavRetrieval.Copy) -> Unit) {
         require(rows.size in 2..32 && rows.map { it.member } == members && rows.all { it.receipt != null })

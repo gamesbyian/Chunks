@@ -270,6 +270,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             }
             val eligible = rows.mapNotNull { it.receipt }
             if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
+                CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
+                    "Sync ${eligible.size} saved copies to another WebDAV folder…", !busy, {
+                        !busy && plan === rows && enabledNow && active()
+                    }, destination.place, batch = shown.zip(eligible)) { app, target, _, allowed ->
+                    DeliveryFolderSync(app, shown, destination).relay(rows, target, allowed)
+                }
                 Text("Copy all ${eligible.size} saved WebDAV files shown above to shared Downloads as separate .bin files. " +
                     "Other apps may read these copies. Up to ${eligible.sumOf { it.size }} bytes. " +
                     "Recheck Local files and resume interrupted reads from private cache. Check previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")

@@ -18,7 +18,7 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
                              receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean) {
     CopyToDav(source, "${from.place.collection} · ${from.place.principal}", receipt,
         "Copy ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, _, active ->
-        LocalWebDavDelivery.relay(context, source, from, receipt, checked, active)
+        LocalWebDavDelivery.relay(context, source, from, receipt, checked, active).copyMessage()
     }
 }
 
@@ -26,12 +26,13 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
 internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, receipt: LocalWebDavReceiptJournal.Pending,
                        label: String, enabled: Boolean, current: () -> Boolean, previous: WebDavPlace? = null,
                        canOpen: Boolean = true, takePassword: () -> String = { "" },
-                       relay: (android.content.Context, WebDavDelivery.ReviewedPlace, String, () -> Boolean) -> LocalWebDavDelivery.Outcome) {
+                       batch: List<Pair<LocalWebDavDelivery.Source, LocalWebDavReceiptJournal.Pending>> = emptyList(),
+                       relay: (android.content.Context, WebDavDelivery.ReviewedPlace, String, () -> Boolean) -> String) {
     val context = LocalContext.current.applicationContext
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val button = Modifier.heightIn(min = 48.dp)
-    var open by remember(source, origin, receipt, foreground, visibility) { mutableStateOf(false) }
+    var open by remember(source, origin, receipt, foreground, visibility, batch) { mutableStateOf(false) }
     OutlinedButton({ if (current()) open = true }, button, enabled = enabled && canOpen) {
         Text(label)
     }
@@ -79,12 +80,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                             job.isActive && active() && destination === checked
                         }
                     }
-                    message = when (result) {
-                        is LocalWebDavDelivery.Outcome.Verified -> "Verified new copy · ${result.name}"
-                        is LocalWebDavDelivery.Outcome.Refused -> result.message
-                        is LocalWebDavDelivery.Outcome.Held -> "Check ${result.name} by reopening delivery for the destination. Do not resend."
-                        else -> "Check destination history before continuing."
-                    }
+                    message = result
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -97,7 +93,10 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     AlertDialog(onDismissRequest = { open = false }, title = { Text("Copy to WebDAV") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("From $origin\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
+                if (batch.isNotEmpty()) {
+                    Text("From $origin")
+                    for ((file, saved) in batch) Text("${file.memberPath} · ${saved.name} · ${saved.size} bytes\nSHA-256 ${saved.digest}")
+                } else Text("From $origin\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
                 if (checked == null) {
                     Text("Checking sends this separate sign-in to the destination. No file is copied until you confirm.")
                     OutlinedTextField(address, { if (it.length <= 1400) address = it }, label = { Text("Destination HTTPS folder") },
@@ -106,8 +105,16 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                         singleLine = true, enabled = !busy)
                     SecurePasswordInput(secret, { if (it.length <= 512) secret = it }, label = "Destination password", enabled = !busy)
                 } else {
-                    Text("To ${checked.place.collection} · ${checked.place.principal}\n${source.destinationPattern(false)}")
-                    Text("Download through this device, verify, upload a new copy and verify by reading it back. Up to ${3 * receipt.size} bytes of file traffic. No replacement or removal. Anyone with access to the destination may read it.")
+                    Text("To ${checked.place.collection} · ${checked.place.principal}")
+                    if (batch.isNotEmpty()) {
+                        Text(batch.joinToString("\n") { it.first.destinationPattern(false) })
+                        Text("Check existing destination copies against saved digests and copy only missing files through this device. " +
+                            "Up to ${3 * batch.sumOf { it.second.size }} bytes of file traffic. Stop at the first uncertain result. " +
+                            "No replacement or removal. Anyone with access to the destination may read these copies.")
+                    } else {
+                        Text(source.destinationPattern(false))
+                        Text("Download through this device, verify, upload a new copy and verify by reading it back. Up to ${3 * receipt.size} bytes of file traffic. No replacement or removal. Anyone with access to the destination may read it.")
+                    }
                 }
                 if (message.isNotEmpty()) Text(message)
                 if (busy) Text("An upload already submitted may finish after closing.")
@@ -119,4 +126,11 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
             }
         },
         dismissButton = { TextButton({ open = false }, button) { Text("Close") } })
+}
+
+internal fun LocalWebDavDelivery.Outcome.copyMessage(): String = when (val result = this) {
+    is LocalWebDavDelivery.Outcome.Verified -> "Verified new copy · ${result.name}"
+    is LocalWebDavDelivery.Outcome.Refused -> result.message
+    is LocalWebDavDelivery.Outcome.Held -> "Check ${result.name} by reopening delivery for the destination. Do not resend."
+    else -> "Check destination history before continuing."
 }
