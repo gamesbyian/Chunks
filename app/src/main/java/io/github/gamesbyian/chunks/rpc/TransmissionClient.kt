@@ -420,7 +420,7 @@ internal class TransmissionClient(
         return exactProtocolRow(get(listOf(exact)), exact) { it.optString("hashString") }?.let(::torrentOf)
     }
 
-    /** Read only. The native ID corroborates the exact hash across both stopped reports. */
+    /** Read only. The native ID corroborates the exact hash across both reports. */
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
         if (sessionVersion !in pieceMapVersions) return null
         return try {
