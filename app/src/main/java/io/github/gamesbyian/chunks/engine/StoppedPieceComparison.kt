@@ -15,7 +15,8 @@ internal class StoppedPieceComparison private constructor(
     private val signatures: ByteArray?,
     private val v2: TorrentV2Definition?,
     private val member: Int = 0,
-    val firstNativePiece: Int = 0
+    val firstNativePiece: Int = 0,
+    private val v1TailPad: Int = 0
 ) {
     /** Only a grouping hint. Every assembled byte must still verify under every contributing definition. */
     internal val memberRoot: String? get() = v2?.files?.get(member)?.piecesRoot
@@ -25,7 +26,7 @@ internal class StoppedPieceComparison private constructor(
 
     /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
     internal fun v1MemberKey(): Pair<Int, String>? {
-        if (identity.v1 == null || size > LIMIT) return null
+        if (identity.v1 == null || size > LIMIT || v1TailPad != 0) return null
         if (signatures != null) return width to signatures.toHexString()
         val hashes = StringBuilder(count * 40)
         for (i in 0 until count) {
@@ -73,6 +74,14 @@ internal class StoppedPieceComparison private constructor(
         val to = from + length
         if (signatures != null) {
             digest.update(bytes, from, to - from)
+            if (v1TailPad > 0 && piece == count - 1) {
+                var remaining = v1TailPad
+                while (remaining > 0) {
+                    val n = minOf(remaining, ZERO_BLOCK.size)
+                    digest.update(ZERO_BLOCK, 0, n)
+                    remaining -= n
+                }
+            }
             if (!MessageDigest.isEqual(digest.digest(), signatures.copyOfRange(piece * 20, piece * 20 + 20))) return false
         }
         if (v2 == null) return true
@@ -156,7 +165,8 @@ internal class StoppedPieceComparison private constructor(
         // includes virtual padding cannot describe a standalone v1 file range.
         val useMerkle = v2 != null && source.v2 != null
         fun StoppedPieceComparison.key(index: Int): String? =
-            v2?.piece(member, index.toLong())?.let { if (useMerkle) it.rootKey() else it.unpaddedV1Key() }
+            if (index == count - 1 && v1TailPad != 0) null
+            else v2?.piece(member, index.toLong())?.let { if (useMerkle) it.rootKey() else it.unpaddedV1Key() }
                 ?: signatures?.copyOfRange(index * 20, index * 20 + 20)?.toHexString()
         val complete = buildSet {
             if (width == source.width) {
@@ -323,6 +333,7 @@ internal class StoppedPieceComparison private constructor(
     }
 
     companion object {
+        private val ZERO_BLOCK = ByteArray(16384)
         const val LIMIT = 8 * 1024 * 1024
         const val SEARCH_LIMIT = 1024 * 1024 * 1024
         const val SEARCH_PIECES = 8192
@@ -349,24 +360,34 @@ internal class StoppedPieceComparison private constructor(
             val result = linkedMapOf<LocalTransferFile, StoppedPieceComparison>()
             if (identity.v2 == null) {
                 val info = TorrentMetainfoReader.reviewForAdd(bytes)
-                if (info.isPrivate || info.identity != identity || info.files.size != roster.size ||
+                if (info.isPrivate || info.identity != identity || info.files.count { !it.padding } != roster.size ||
                     info.sizeBytes !in 1L..limit.toLong() || info.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
                 val width = info.pieceLength
                 var offset = 0L
                 val pieces = TorrentMetainfoReader.reviewedPieceHashes(bytes, info)
-                for ((index, row) in roster.withIndex()) {
-                    val file = info.files[index]
-                    if (file.padding || row.index != index || row.path != file.path || row.sizeBytes != file.sizeBytes ||
-                        !row.wanted || row.priority <= 0) return null
+                var physical = 0
+                for ((index, file) in info.files.withIndex()) {
                     val start = offset
                     offset += file.sizeBytes
-                    // Only the last torrent piece can be short. Never sample neighbours.
-                    if (!eligible(row) || start % width != 0L ||
-                        (offset != info.sizeBytes && offset % width != 0L)) continue
+                    // Native file inventory omits BEP 47 padding but preserves indices.
+                    // Accept only one explicit gap ending exactly at the next piece boundary.
+                    if (file.padding) {
+                        if (start % width == 0L || file.sizeBytes != width - start % width ||
+                            file.sizeBytes > LIMIT || info.files[index - 1].padding) return null
+                        continue
+                    }
+                    val row = roster[physical++]
+                    if (row.index != index || row.path != file.path || row.sizeBytes != file.sizeBytes ||
+                        !row.wanted || row.priority <= 0) return null
+                    if (!eligible(row) || start % width != 0L) continue
+                    val gap = if (offset == info.sizeBytes || offset % width == 0L) 0 else {
+                        if (info.files.getOrNull(index + 1)?.padding != true) continue
+                        (width - offset % width).toInt()
+                    }
                     val first = (start / width).toInt()
                     val past = ((offset - 1) / width + 1).toInt()
                     result[row] = StoppedPieceComparison(identity, row.path, row.sizeBytes.toInt(), width.toInt(),
-                        pieces.copyOfRange(first * 20, past * 20), null, firstNativePiece = first)
+                        pieces.copyOfRange(first * 20, past * 20), null, firstNativePiece = first, v1TailPad = gap)
                 }
                 return result
             }

@@ -847,6 +847,83 @@ class LocalDonorGroupTest {
         }
     }
 
+    @Test fun paddedV1DonorAuthenticatesTheTailButCopiesOnlyPhysicalBytes() {
+        DesktopLibtorrent.ensureLoaded()
+        val original = kotlin.random.Random(67).nextBytes(24576)
+        val other = kotlin.random.Random(68).nextBytes(16384)
+        val source = temp.newFolder("donor")
+        val folder = File(source, "set").apply { check(mkdir()) }
+        val first = File(folder, "a.bin").apply { writeBytes(original) }
+        val second = File(folder, "b.bin").apply { writeBytes(other) }
+        val destination = temp.newFolder("destination")
+        val file = File(destination, "whole.bin").apply { writeBytes(original) }
+        val targetBytes = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val incomplete = original.copyOf().apply { fill(0, 16384) }
+        file.writeBytes(incomplete)
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        fun padded(gap: Int = 8192, nonzero: Boolean = false): ByteArray {
+            val stream = original + ByteArray(gap) { if (nonzero) 1 else 0 } + other
+            val hashes = java.io.ByteArrayOutputStream()
+            for (start in stream.indices step 16384)
+                hashes.write(digest.digest(stream.copyOfRange(start, minOf(start + 16384, stream.size))))
+            return ("d4:infod5:filesld6:lengthi24576e4:pathl5:a.binee" +
+                "d4:attr1:p6:lengthi${gap}e4:pathl4:.pad${gap.toString().length}:${gap}ee" +
+                "d6:lengthi16384e4:pathl5:b.bineee4:name3:set12:piece lengthi16384e6:pieces${hashes.size()}:")
+                .toByteArray() + hashes.toByteArray() + "ee".toByteArray()
+        }
+        val definition = padded()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val targetId = TorrentMetainfoReader.reviewForAdd(targetBytes).identity
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val seed = engine.addStoppedChecked(definition, source) as LocalAddResult.AddedStopped
+            val hash = seed.status.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (engine.status(hash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline)
+                Thread.sleep(40)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hash).outcome)
+            val files = requireNotNull(engine.files(hash))
+            assertEquals(listOf(0, 2), files.map { it.index })
+            fun plans(bytes: ByteArray, rows: List<LocalTransferFile> = files) =
+                StoppedPieceComparison.donors(bytes, TorrentMetainfoReader.reviewForAdd(bytes).identity, rows)
+            val plans = requireNotNull(plans(definition))
+            assertEquals(2, plans.getValue(files.last()).firstNativePiece)
+            val tail = plans.getValue(files.first())
+            assertNull(tail.v1MemberKey())
+            assertTrue(tail.verifiesWholeFile(original) { false })
+            assertFalse(tail.verifiesWholeFile(incomplete) { false })
+            assertNull(plans(padded(8191)))
+            assertNull(plans(definition, listOf(files.first(), files.last().copy(index = 1))))
+            assertFalse(requireNotNull(plans(padded(nonzero = true))).getValue(files.first())
+                .verifiesWholeFile(original) { false })
+            val added = engine.addStoppedChecked(targetBytes, destination) as LocalAddResult.AddedStopped
+            val target = requireNotNull(engine.recheckRegistration(added.status).status)
+            val donor = requireNotNull(LocalStoppedSwarmReview.source(engine, hash))
+            val selected = LocalStoppedSwarmReview.choices(engine, donor).single { it.member?.index == 0 }
+            val job = requireNotNull(LocalStoppedSwarmReview.job(target))
+            val review = requireNotNull(LocalStoppedSwarmReview.review(engine, selected, job, { true }) {})
+            assertEquals(8192, review.evidence.compatible)
+            val result = LocalStoppedReconstruction.run(engine, review, temp.newFolder("storage").canonicalFile,
+                LocalStoppedReconstruction.newId(), { false }) {}
+            assertEquals(result.message, 8192L, result.recovered)
+            assertArrayEquals(original, first.readBytes())
+            assertArrayEquals(other, second.readBytes())
+            assertArrayEquals(incomplete, file.readBytes())
+            assertFalse(File(folder, ".pad/8192").exists())
+        }
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            val row = requireNotNull(cold.exactStatus(targetId.legacyLocator()))
+            assertTrue(row.stopped)
+            assertEquals(original.size.toLong(), cold.recheckRegistration(row).status?.doneBytes)
+            assertArrayEquals(original, File(row.savePath, file.name).readBytes())
+        }
+    }
+
     @Test fun stoppedHybridRecoversOneMemberWithoutChangingOriginalOrSiblings() = memberRecovery(true)
     @Test fun stoppedV1RecoversOneMemberWithoutChangingOriginalOrSiblings() = memberRecovery(false)
 

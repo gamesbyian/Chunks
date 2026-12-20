@@ -14,7 +14,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Only the last hop is replaced. A separate host process observes the real WebDAV object and request count. */
-internal fun checkHybridWebDav(context: Context, source: LocalWebDavDelivery.Source, restarting: Boolean) {
+internal fun installedDav(context: Context, restarting: Boolean): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
     val key = File(context.dataDir, "dav-fixture").readText().trim()
     val host = "dav.interop.example"
     val place = requireNotNull(WebDavPlace.review("https://$host/collection/", "fixture", key))
@@ -62,6 +62,13 @@ internal fun checkHybridWebDav(context: Context, source: LocalWebDavDelivery.Sou
     }
     val delivery = WebDavDelivery({ listOf(pin) }, transport)
     val reviewed = delivery.inspect(place) { true }
+    return reviewed to verbs
+}
+
+internal fun checkHybridWebDav(context: Context, source: LocalWebDavDelivery.Source, restarting: Boolean) {
+    val (reviewed, verbs) = installedDav(context, restarting)
+    val delivery = reviewed.owner
+    val place = reviewed.place
     val journal = LocalWebDavReceiptJournal(context)
     val before = journal.findPending(source.scope, place.scope)
     check((before != null) == restarting)

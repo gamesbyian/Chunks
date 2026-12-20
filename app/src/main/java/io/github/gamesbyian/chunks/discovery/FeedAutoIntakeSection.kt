@@ -79,7 +79,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         Text("Add new matching feed items to a saved client without opening Add. Checks run about hourly, only while " +
             "Chunks is open and that client is connected, or in background checks you allow for that client. The first check records the feed without adding anything. " +
             "Only items with one exact v1 magnet, or, where a rule allows it, an HTTPS .torrent link whose file matches the " +
-            "feed's v1 hash, are added, each once.", style = MaterialTheme.typography.bodySmall)
+            "feed's v1 hash, are added, each once. During later checks Chunks can read up to three pending states per client for 24 hours. It never resends the request.", style = MaterialTheme.typography.bodySmall)
         SwitchRow("Allow automatic intake", settings.automaticIntake) { on ->
             if (on) confirmIntake = true
             else save({ gate.setAutomaticIntake(false) }, "Could not save. Automatic intake is off for now.")

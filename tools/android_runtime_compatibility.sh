@@ -227,7 +227,8 @@ if [[ "$scope" == sftp-delivery ]]; then
     cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'
            'InstalledSftpDeliveryTest#interruptAfterTheLocalCreateReceipt'
            'InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource'
-           'InstalledWebDavDeliveryTest#lostWriteResponseHoldsTheCopyUntilAReviewedReadbackAfterReopening')
+           'InstalledWebDavDeliveryTest#lostWriteResponseHoldsTheCopyUntilAReviewedReadbackAfterReopening'
+           'InstalledSftpDeliveryTest#recoverTwoPendingFolderMembersWithoutReplayingEitherUpload')
     python3 -m pip install 'WsgiDAV==4.3.3' 'cheroot==10.0.1'
     bash tools/interop/installed_sftp.sh start "$scratch"
     trap 'if [[ -n "${dav_pid:-}" ]]; then kill "$dav_pid" || true; fi; docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; docker volume rm "$(cat "$scratch/quota-volume")" >/dev/null || true; rm -rf -- "$scratch"' EXIT

@@ -124,7 +124,7 @@ def exercise(daemon, command):
             "retry-wait", "connect-timeout", "timeout", "bt-tracker-connect-timeout",
             "bt-tracker-timeout", "bt-stop-timeout", "enable-http-keep-alive", "ftp-reuse-connection",
             "max-connection-per-server", "bt-request-peer-speed-limit",
-            "bt-max-open-files", "lowest-speed-limit", "max-file-not-found", "min-split-size",
+            "bt-max-open-files", "lowest-speed-limit", "max-file-not-found", "stream-piece-selector", "min-split-size",
             "seed-ratio", "seed-time")
     def settings():
         options = daemon.rpc("getGlobalOption")
@@ -132,11 +132,12 @@ def exercise(daemon, command):
 
     initial = dict(zip(keys, ("5", "0", "0", "0", "0", "55", "5", "5", "0", "60", "60",
                               "60", "60", "0", "true", "true", "1", "51200", "100", "0", "0",
-                              "20971520", "0", "20"), strict=True))
+                              "default", "20971520", "0", "20"), strict=True))
     assert settings() == initial
     targets = {key: "7" for key in keys}
     targets.update({key: "65537" for key in (*keys[1:5], "bt-request-peer-speed-limit")})
     targets["max-concurrent-downloads"] = "3"
+    targets["stream-piece-selector"] = "geom"
     targets.update({"bt-max-open-files": "64", "lowest-speed-limit": "65537", "min-split-size": "3145728"})
     targets.update({"bt-stop-timeout": "65537", "enable-http-keep-alive": "false",
                     "ftp-reuse-connection": "false", "seed-ratio": "655.37", "seed-time": "65537"})

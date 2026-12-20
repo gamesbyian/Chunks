@@ -155,6 +155,7 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
                     Text("aria2 can close slow web seed connections at or below this speed. This threshold does not apply to peer connections.")
                 if (field == Aria2Limit.NOT_FOUND && target > 0)
                     Text("Missing file responses before receiving any bytes can fail a whole torrent with web seeds as well as HTTP or FTP downloads. The attempt limit still applies.")
+                if (field == Aria2Limit.SELECTOR) Aria2RangeExplanation()
                 if (field == Aria2Limit.MIN_SPLIT)
                     Text("aria2 needs at least ${2 * target} bytes in a range to split it.")
                 if (field == Aria2Limit.RETRY && target > 0) Text("aria2 will also retry HTTP 503 responses.")
@@ -167,6 +168,8 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
             if (before[field] !in field.range)
                 Text("The current value exceeds the range Chunks can restore. You would need to restore it in aria2.")
             Button(onClick = { submit(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
+        } else if (field == Aria2Limit.SELECTOR) {
+            Aria2RangeChoices(before[field]) { input = it.toString(); reviewing = true }
         } else {
             OutlinedTextField(input, { typed ->
                     val text = if (field == Aria2Limit.SEED_RATIO) typed.replace(',', '.') else typed
@@ -197,5 +200,23 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
             }
         }
         TextButton(onClick = { editing = null; reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+    }
+}
+
+@Composable
+internal fun Aria2RangeExplanation() {
+    Text("This controls HTTP and FTP ranges, including HTTP web seeds. Peer requests are separate. " +
+        "Default reduces new connections. Earlier ranges first favours the start of the file. " +
+        "Geometric spacing starts near the beginning and increases the gaps. " +
+        "The server must support ranges. Parallel requests may finish out of order.")
+}
+
+@Composable
+internal fun Aria2RangeChoices(current: Long, choose: (Long) -> Unit) {
+    Aria2RangeExplanation()
+    val field = Aria2Limit.SELECTOR
+    for (value in field.range) {
+        OutlinedButton(onClick = { choose(value) }, enabled = value != current,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(field.display(value)) }
     }
 }
