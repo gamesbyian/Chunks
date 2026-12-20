@@ -138,6 +138,29 @@ class LocalShareModeEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(restored).outcome)
     }
 
+    @Test fun redirectedRecordDirectoryCannotHideAnInterruptedExitOnRestart() {
+        val state = temp.newFolder("state")
+        var engine = engine(state)
+        val row = added(engine)
+        val hash = row.infoHash
+        assertEquals(LocalShareModeOutcome.ENTERED, engine.enterShareMode(row))
+        handle(engine, hash).unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+        val directory = File(state.parentFile, "state-share-mode")
+        val original = File(state.parentFile, "saved")
+        assertTrue(directory.renameTo(original))
+        val other = temp.newFolder("empty")
+        java.nio.file.Files.createSymbolicLink(directory.toPath(), other.toPath())
+        engine = restart(engine, state)
+        val held = requireNotNull(engine.status(hash))
+        assertFalse(requireNotNull(engine.shareMode(hash)).live)
+        assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(held).outcome)
+        assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(held))
+        assertTrue(other.listFiles()!!.isEmpty())
+        assertTrue(directory.delete())
+        assertTrue(original.renameTo(directory))
+        assertEquals(LocalShareModeOutcome.EXITED, engine.exitShareMode(held))
+    }
+
     @Test fun entryIsRefusedWhileRunningOrWithoutDurableState() {
         val memory = engine(null)
         val row = added(memory)

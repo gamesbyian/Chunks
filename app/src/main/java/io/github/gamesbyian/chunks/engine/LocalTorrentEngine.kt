@@ -1421,9 +1421,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A failed File.listFiles() must never masquerade as zero saved jobs.
         val resumeFiles = config.stateDirectory?.let(LocalResumeDirectoryInventory::prepare)
         shareRecovery.clear()
-        shareModeRecords?.let { records ->
-            for (key in records.keys()) shareRecovery[key] = records.read(key)?.added ?: 0L
-        }
         val store = if (resumeFiles != null) LocalResumeStore.open(
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
@@ -5776,7 +5773,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** O217: share mode is set or a pre-entry record exists; file priorities then stay unchanged. */
     private fun shareModeHeld(key: String, handle: TorrentHandle): Boolean = try {
         val records = shareModeRecords
-        val present = records != null && key in records.keys()
+        val present = records != null && records.present(key)
         val record = if (present) records?.read(key) else null
         // A record for an earlier registration of the same torrent (removed, then added again) is stale.
         (present && (record == null || record.added == handle.status(TorrentHandle.QUERY_NAME).addedTime())) ||
@@ -5826,7 +5823,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (added <= 0L) return LocalShareModeOutcome.CHANGED
                 val record = LocalShareModeRecords.Record(owner.native.identity, owner.native.place, priorities, added)
                 if (!records.write(key, record)) {
-                    if (key in records.keys()) shareRecovery[key] = records.read(key)?.added ?: 0L
+                    if (records.present(key)) shareRecovery[key] = records.read(key)?.added ?: 0L
                     return LocalShareModeOutcome.UNAVAILABLE
                 }
                 shareRecovery[key] = added
@@ -5902,7 +5899,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
                 owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
                 val records = shareModeRecords
-                if (records != null && key in records.keys() && (records.read(key) == null || currentShareRecord(key, handle) != null))
+                if (records != null && records.present(key) && (records.read(key) == null || currentShareRecord(key, handle) != null))
                     return LocalShareModeOutcome.CHANGED
                 handle.unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
             }
@@ -8206,6 +8203,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             deferredStartNotices[key] = StartNotice(detail ?: ("The magnet’s file selection could not be confirmed. " +
                 "Starting could download all files. Review files in Details before starting."), true, requested)
+        }
+        // Install the recovery hold before publishing the handle, including when the
+        // private directory is inaccessible or replaced by a link.
+        shareModeRecords?.let { records ->
+            if (records.present(key)) shareRecovery[key] = records.read(key)?.added ?: 0L
         }
         handles[key] = restored
         unresolvedVerifiedRestores.remove(key)

@@ -25,9 +25,12 @@ internal class LocalShareModeRecords(private val directory: File) {
         return File(directory, "$key.share")
     }
 
-    fun keys(): Set<String> = directory.listFiles()?.mapNotNull { f ->
-        f.name.removeSuffix(".share").takeIf { f.name.endsWith(".share") && locator.matches(it) }
-    }?.toSet() ?: emptySet()
+    /** An inaccessible directory cannot prove the absence of an interrupted transition. */
+    fun present(key: String): Boolean = try {
+        val parent = directory.toPath()
+        !Files.notExists(parent, NOFOLLOW_LINKS) &&
+            (!Files.isDirectory(parent, NOFOLLOW_LINKS) || !Files.notExists(file(key).toPath(), NOFOLLOW_LINKS))
+    } catch (_: Exception) { true }
 
     fun read(key: String): Record? = try { parse(key) } catch (_: Exception) { null }
 
