@@ -89,6 +89,12 @@ class LocalV2DiskCheckTest {
             val mapped = fresh.single { it.window.index == index }
             assertEquals(first, requireNotNull(mapped.bep52).second)
             assertTrue(mapped.current(port))
+            val donor = requireNotNull(LocalStoppedSwarmReview.source(device, id.encode()))
+            fun choices() = LocalStoppedSwarmReview.choices(device, donor)
+            assertEquals(setOf(name, "set/b.bin"), choices().map { it.member?.path }.toSet())
+            java.nio.file.Files.move(moved, first.toPath())
+            java.nio.file.Files.copy(first.toPath(), moved)
+            assertTrue(choices().isEmpty())
         }
     }
 
