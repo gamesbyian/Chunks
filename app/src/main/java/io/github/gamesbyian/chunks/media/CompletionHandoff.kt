@@ -80,7 +80,7 @@ internal object CompletionHandoff {
     }
 
     data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
-                      val commandId: Long? = null)
+                      val commandId: Long? = null, val scanBinding: String? = null)
 
     fun clientBinding(p: io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile) = sha256("handoff-client-v1" +
         "\u0000${p.backend.name}\u0000${p.credentials.endpoint}\u0000${p.credentials.username}\u0000${p.delugeDaemonHostId}")
@@ -93,6 +93,18 @@ internal object CompletionHandoff {
         "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",\"id\":\"${eventId(ruleId, hash)}\"}"
 
     fun recordKey(ruleId: String, hash: String) = sha256("handoff-item-v1\u0000$ruleId\u0000$hash")
+
+    // Bind a later read to this request without retaining the transfer name or scan path in history.
+    private fun scanBinding(rule: Rule, key: String, id: Long, path: String) =
+        sha256(listOf("scan-v1", key, rule.clientBinding, rule.kind?.name.orEmpty(), rule.address,
+            rule.managerRoot, id.toString(), path).joinToString("\u0000"))
+
+    private fun scanState(state: MediaManagerImport.CommandState) = when (state) {
+        MediaManagerImport.CommandState.COMPLETED -> State.COMPLETED
+        MediaManagerImport.CommandState.FAILED, MediaManagerImport.CommandState.ABORTED,
+        MediaManagerImport.CommandState.CANCELLED -> State.FAILED
+        else -> State.ACCEPTED
+    }
 
     private fun sha256(text: String) = MessageDigest.getInstance("SHA-256")
         .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -222,11 +234,19 @@ internal object CompletionHandoff {
             write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) }
         }
 
-        fun settle(key: String, state: State, at: Long, commandId: Long?): Boolean = synchronized(LOCK) {
+        fun settle(key: String, state: State, at: Long, commandId: Long?, scanBinding: String? = null): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
             write { putString(K_JOURNAL, encodeJournal(current.map {
-                if (it.key == key) it.copy(state = state, atMillis = at, commandId = commandId ?: it.commandId) else it
+                if (it.key == key) it.copy(state = state, atMillis = at, commandId = commandId ?: it.commandId, scanBinding = scanBinding ?: it.scanBinding) else it
             })) }
+        }
+
+        fun finishScan(rule: Rule, expected: Record, result: State, at: Long): Boolean = synchronized(LOCK) {
+            if (expected.state != State.ACCEPTED || expected.scanBinding == null ||
+                result !in setOf(State.COMPLETED, State.FAILED) || expected.ruleId != rule.id ||
+                rules().singleOrNull { it.id == rule.id } != rule ||
+                journal().singleOrNull { it.key == expected.key } != expected) return@synchronized false
+            settle(expected.key, result, at, expected.commandId)
         }
 
         /** A record left Sending by an earlier process can have been sent: it becomes Not confirmed. */
@@ -294,13 +314,15 @@ internal object CompletionHandoff {
         private fun encodeJournal(records: List<Record>) = JSONArray().apply {
             records.forEach { r ->
                 put(JSONObject().put("key", r.key).put("rule", r.ruleId).put("hash", r.hash).put("state", r.state.wire)
-                    .put("at", r.atMillis).apply { r.commandId?.let { put("command", it) } })
+                    .put("at", r.atMillis).apply { r.commandId?.let { put("command", it) }
+                        r.scanBinding?.let { put("scanBinding", it) } })
             }
         }.toString()
 
         private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("rule"),
             o.getString("hash").also { require(it.matches(HASH)) }, State.entries.single { it.wire == o.getString("state") },
-            o.getLong("at"), if (o.has("command")) o.getLong("command") else null)
+            o.getLong("at"), if (o.has("command")) o.getLong("command") else null,
+            (o.opt("scanBinding") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) })
 
         private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
             retainDispatches(sent, records.map { it.ruleId to it.hash })
@@ -414,6 +436,24 @@ internal object CompletionHandoff {
             return attempted
         }
 
+        /** Foreground action on a single accepted command. No rule scheduling or duplicate-protection changes. */
+        suspend fun recheck(rule: Rule, record: Record, current: () -> Boolean): State? {
+            val kind = rule.kind ?: return null
+            val id = record.commandId ?: return null
+            val binding = record.scanBinding ?: return null
+            if (record.state != State.ACCEPTED || record.ruleId != rule.id ||
+                record.key != recordKey(rule.id, record.hash)) return null
+            fun active() = current() && store.rules().singleOrNull { it.id == rule.id } == rule &&
+                store.journal().singleOrNull { it.key == record.key } == record && current()
+            if (!active()) return null
+            val apiKey = store.apiKey(rule.id) ?: return null
+            val state = importer(kind).observedScan(rule.address, apiKey, id,
+                { path -> scanBinding(rule, record.key, id, path) == binding }, ::active) ?: return null
+            if (!active() || state == MediaManagerImport.CommandState.UNKNOWN) return null
+            val result = scanState(state)
+            return result.takeIf { it == State.ACCEPTED || store.finishScan(rule, record, it, clock()) }
+        }
+
         /** Sends one scan. Returns a rule-level issue that pauses the rule, or null. */
         private suspend fun dispatch(rule: Rule, kind: MediaManagerKind, t: ClientTorrent, record: Record, apiKey: String,
                                      path: String, current: () -> Boolean): String? {
@@ -440,12 +480,11 @@ internal object CompletionHandoff {
                     store.withdraw(record)
                     return if (current()) outcome.reason else STOPPED
                 }
-                is MediaManagerImport.Outcome.Observed -> store.settle(record.key, when (outcome.state) {
-                    MediaManagerImport.CommandState.COMPLETED -> State.COMPLETED
-                    MediaManagerImport.CommandState.FAILED, MediaManagerImport.CommandState.ABORTED,
-                    MediaManagerImport.CommandState.CANCELLED -> State.FAILED
-                    else -> State.ACCEPTED
-                }, clock(), outcome.commandId)
+                is MediaManagerImport.Outcome.Observed -> {
+                    val state = scanState(outcome.state)
+                    val binding = if (state == State.ACCEPTED) scanBinding(rule, record.key, outcome.commandId, path) else null
+                    store.settle(record.key, state, clock(), outcome.commandId, binding)
+                }
                 is MediaManagerImport.Outcome.AlreadyRequested -> store.settle(record.key, State.EARLIER, clock(), outcome.commandId)
                 is MediaManagerImport.Outcome.Candidate, MediaManagerImport.Outcome.Uncertain ->
                     store.settle(record.key, State.UNCERTAIN, clock(), null)

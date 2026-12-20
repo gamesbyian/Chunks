@@ -13,6 +13,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.rememberInformationClipboard
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -116,7 +120,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset automatic intake") }
             } else if (journal.isNotEmpty()) {
                 Text("Recent automatic adds", style = MaterialTheme.typography.titleSmall)
-                IntakeReceipts(journal, feeds, current.clients) { refresh++ }
+                IntakeReceipts(journal, feeds, current.clients, gate) { refresh++ }
                 OutlinedButton(onClick = { save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = false) }, "Could not clear records.") },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear finished records") }
                 if (journal.any { it.state.open }) OutlinedButton(onClick = { forgetUnconfirmed = true },
@@ -217,27 +221,85 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
+internal enum class IntakeOutcome(val label: String) {
+    ALL("All records"),
+    OPEN("Unconfirmed submissions"),
+    PENDING("Requested state not confirmed"),
+    REFUSED("Refused before sending");
+
+    fun accepts(record: FeedAutoIntake.Record): Boolean = when (this) {
+        ALL -> true
+        OPEN -> record.state.open
+        PENDING -> record.state == FeedAutoIntake.State.PENDING
+        REFUSED -> record.state == FeedAutoIntake.State.REFUSED
+    }
+}
+
+internal fun intakeMatches(records: List<FeedAutoIntake.Record>, outcome: IntakeOutcome, query: String,
+                          feedName: (String) -> String?, clientName: (String) -> String?): List<FeedAutoIntake.Record> {
+    val term = query.trim()
+    return records.filter { row ->
+        outcome.accepts(row) && (term.isEmpty() || row.hash.contains(term, ignoreCase = true) ||
+            feedName(row.feedId)?.contains(term, ignoreCase = true) == true ||
+            clientName(row.profileId)?.contains(term, ignoreCase = true) == true)
+    }
+}
+
 @Composable
 private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<FeedSubscription>,
-                           clients: List<Pair<String, String>>, refresh: () -> Unit) {
+                           clients: List<Pair<String, String>>, gate: DiscoveryGate, refresh: () -> Unit) {
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    var openOnly by remember(records) { mutableStateOf(false) }
-    var page by remember(records, openOnly) { mutableIntStateOf(0) }
-    val selected = if (openOnly) records.filter { it.state.open } else records
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val privacy = TransferPrivacyPolicyStore.revision
+    val ticket = remember(gate, records, foreground, privacy) { gate.begin() }
+    var outcome by remember(records) { mutableStateOf(IntakeOutcome.ALL) }
+    var query by remember(foreground, privacy) { mutableStateOf("") }
+    fun feedName(id: String) = feeds.singleOrNull { it.id == id }?.label
+    fun clientName(id: String) = clients.singleOrNull { it.first == id }?.second
+    val selected = remember(records, feeds, clients, outcome, query) {
+        intakeMatches(records, outcome, query, ::feedName, ::clientName)
+    }
+    var page by remember(selected, outcome, query) { mutableIntStateOf(0) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh saved records") }
-    if (records.any { it.state.open }) {
-        OutlinedButton(onClick = { openOnly = !openOnly }, modifier = button) {
-            Text(if (openOnly) "Show all records" else "Show only unconfirmed submissions")
+    OutlinedTextField(query, { query = it.take(120) }, label = { Text("Find a feed, client or v1 hash") }, singleLine = true)
+    IntakeOutcome.entries.forEach { option ->
+        val count = records.count(option::accepts)
+        if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(outcome == option, role = Role.RadioButton) { outcome = option },
+            verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(outcome == option, onClick = null)
+            Text("${option.label} · $count")
         }
+    }
+    if (outcome == IntakeOutcome.PENDING) Text("Check the requested start or stop state in the client. This view cannot send another request.")
+    if (selected.isEmpty()) {
+        Text("No matching records.")
+        return
     }
     Text("Records ${page * 10 + 1}–${minOf(selected.size, (page + 1) * 10)} of ${selected.size}")
     selected.drop(page * 10).take(10).forEach { record ->
-        val feed = feeds.singleOrNull { it.id == record.feedId }?.label ?: "Removed feed"
-        val client = clients.singleOrNull { it.first == record.profileId }?.second ?: "Client unavailable"
+        val feed = feedName(record.feedId) ?: "Removed feed"
+        val client = clientName(record.profileId) ?: "Client unavailable"
         Text("${record.state.description} · $feed · $client · ${record.hash} · " +
             format.format(Date(record.atMillis)) + if (record.started) " · Start requested" else " · Requested stopped",
             style = MaterialTheme.typography.bodySmall)
+        if (ticket != null && gate.stillAllowed(ticket)) key(record) {
+            val context = LocalContext.current.applicationContext
+            val scope = rememberCoroutineScope()
+            var stale by remember { mutableStateOf(false) }
+            val clipboard = rememberInformationClipboard(record, sensitive = true) {
+                !stale && !DiscoveryResults.changingEnabled.value && gate.stillAllowed(ticket) &&
+                    TransferPrivacyRuntime.lifecycleRevision == foreground && TransferPrivacyPolicyStore.revision == privacy
+            }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    val present = withContext(Dispatchers.IO) { record in FeedAutoIntake.Store(context).journal() }
+                    if (present) clipboard.copy(record.hash) else stale = true
+                }
+            }, enabled = !stale, modifier = button) { Text("Copy v1 hash · ${record.hash.take(8)}…") }
+            if (stale) Text("This record changed. Refresh saved records.")
+        }
     }
     if (page > 0) OutlinedButton(onClick = { if (page > 0) page-- }, modifier = button) { Text("Previous records") }
     if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {

@@ -27,7 +27,9 @@ status=0
 # The authenticated journey already took 297–299 s before Add file selection.
 # Budget for the entire sequence once, including its independent daemon reads.
 # Each operation, UI wait, receipt check and assertion keeps its original bound.
-timeout --signal=TERM --kill-after=15s 7m adb shell am instrument --user 0 -w -r     -e chunksAria2Queue authorized -e chunksAria2Source "$source_b64" -e chunksAria2TokenB64 "$fixture_value_b64" -e class "$case_name"     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
+# The 66 verified settings writes require over 1,900 authenticated RPCs
+# before lifecycle, admission and Add. Keep the host relay timeout outside this guard.
+timeout --signal=TERM --kill-after=15s 14m adb shell am instrument --user 0 -w -r     -e chunksAria2Queue authorized -e chunksAria2Source "$source_b64" -e chunksAria2TokenB64 "$fixture_value_b64" -e class "$case_name"     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
 receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt"     --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
 printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/cases.txt"
@@ -36,7 +38,7 @@ if (( marked && (status != 0 || receipt != 0) )); then
     timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' 'ChunksAriaStages:I' '*:S' 2>/dev/null |
         awk -v marker="$marker" '
             $0 == marker { marked = 1; witness = ""; stage = ""; transport = ""; result = ""; next }
-            marked && /^(inventory|saved|cancel|confirm|reconcile|open|submit|receipt|readback|active|paused|spare|make-room|add-(refused|submitting|checking|unverified|unclassified))$/ { stage = $0 }
+            marked && /^(inventory|per-transfer-limits|connect|saved|cancel|confirm|reconcile|open|submit|receipt|readback|active|paused|spare|make-room|add-(refused|submitting|checking|unverified|unclassified))$/ { stage = $0 }
             marked && /^limit-(CONCURRENT|DOWNLOAD|UPLOAD)-(apply|restore)$/ { stage = $0; result = ""; transport = "" }
             marked && /^result-(unreadable|changed|unchanged|pending|refused|uncertain)$/ { result = $0 }
             marked && /^transport-(DNS|REFUSED|TIMEOUT|NO_ROUTE|TLS_CERTIFICATE|TLS|CONNECTION_LOST|UNKNOWN)$/ { transport = $0 }

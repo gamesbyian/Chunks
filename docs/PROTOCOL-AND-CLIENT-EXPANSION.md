@@ -184,11 +184,13 @@ and a new roster instance against the same real daemon after the queue proof.
 ### O185 · Transfer limits in aria2 Details
 
 **Review transfer limits** reads download, upload and peer limits for one
-active or paused torrent. Review the shared daemon caps alongside the
+active, waiting or paused torrent. Paused jobs also expose reported seed
+and timeout settings. Skipped file cleanup can only be turned off. Review the shared daemon caps alongside the
 transfer values before applying a change. Restarting or replacing the
 registration requires a new review. See the [settings inventory](SETTINGS-REGISTRY.md#aria2-transfer-limits)
-for units, bounds and recovery. The installed queue relay checks each
-change and restoration against the actual daemon before exercising Start.
+for units, bounds and recovery. The installed queue relay checks 18 writes
+across nine reversible transfer settings and 48 writes across 24 daemon
+options, including restoration. It never enables skipped file cleanup.
 
 ### O186 · BiglyBT Start, Stop and file priorities from Details
 

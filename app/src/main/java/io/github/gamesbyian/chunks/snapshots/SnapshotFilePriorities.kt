@@ -50,6 +50,13 @@ internal object SnapshotFilePriorities {
         }
     }
 
+    fun qBittorrentLevel(priority: Int): Level? = when (priority) {
+        0 -> Level.SKIP
+        1 -> Level.NORMAL
+        6 -> Level.HIGH
+        else -> null
+    }
+
     fun capture(
         preview: TorrentMetainfoPreview,
         observed: List<Observation>?,
@@ -68,16 +75,11 @@ internal object SnapshotFilePriorities {
         }
         if (!full && !relative) return null
         return observed.map { row ->
-            Level.entries.singleOrNull {
+            if (source == SnapshotManifestV1.Source.QBITTORRENT) qBittorrentLevel(row.priority) ?: return null
+            else Level.entries.singleOrNull {
                 row.priority == when (source) {
                     SnapshotManifestV1.Source.LOCAL -> it.local
                     SnapshotManifestV1.Source.RTORRENT -> it.rTorrent
-                    SnapshotManifestV1.Source.QBITTORRENT -> when (it) {
-                        Level.SKIP -> 0
-                        Level.NORMAL -> 1
-                        Level.HIGH -> 6
-                        Level.LOW -> null
-                    }
                     else -> null
                 }
             } ?: return null
