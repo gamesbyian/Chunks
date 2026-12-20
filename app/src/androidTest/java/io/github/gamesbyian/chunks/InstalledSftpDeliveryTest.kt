@@ -309,6 +309,28 @@ class InstalledSftpDeliveryTest {
             assertNull(afterStop.last().verified)
             assertEquals(2, LocalSftpDelivery.sync(context, afterStop, password, true, {}) { true })
             assertEquals(2, LocalSftpDelivery.sync(context, plan(), password, true, {}) { true })
+            val complete = plan()
+            val copies = mutableListOf<SftpRetrieval.Copy>()
+            assertEquals(0, SftpRetrieval.copyFolder(context, afterStop, password, { fail() }) { true })
+            assertEquals(0, SftpRetrieval.copyFolder(context, complete.reversed(), password, { fail() }) { true })
+            try {
+                live = true
+                assertEquals(1, SftpRetrieval.copyFolder(context, complete, password, {
+                    copies.add(it)
+                    live = false
+                }) { live })
+                assertEquals(2, SftpRetrieval.copyFolder(context, complete, password, { copies.add(it) }) { true })
+                assertTrue(copies[1].recovered)
+                assertEquals(copies[0].uri, copies[1].uri)
+                assertNotEquals(copies[1].uri, copies[2].uri)
+                members.forEachIndexed { i, file ->
+                    assertArrayEquals(originals.getValue(file.name),
+                        requireNotNull(context.contentResolver.openInputStream(copies[i+1].uri)).use { it.readBytes() })
+                }
+            } finally {
+                copies.distinctBy { it.uri }.forEach { context.contentResolver.delete(it.uri, null, null) }
+            }
+            assertEquals(0, SftpRetrieval.copyFolder(context, complete, password, { fail() }) { true })
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()
