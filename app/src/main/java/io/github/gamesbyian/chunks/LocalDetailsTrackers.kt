@@ -87,6 +87,13 @@ internal fun LocalDetailsTrackers(
         }
         if (entries == null || entries.isEmpty()) {
             for (line in localTrackerLines(entries)) Text(line, style = MaterialTheme.typography.bodySmall)
+            if (entries != null && expected != null && expected.started == false && owner != null &&
+                !expected.localIdentityUnresolved && expected.metadataPending == false && confirming == null) {
+                androidx.compose.runtime.key(expected.key, expected.localRegistration, expected.reportedSaveFolder,
+                    owner.generation, refresh, revision) {
+                    LocalOriginalTrackers(expected, owner, locked, change)
+                }
+            }
         } else {
             Text(localTrackerLines(entries).first(), style = MaterialTheme.typography.bodySmall)
             if (confirming == null && LocalTrackerTierOrder(infoHash, entries, locked, refresh, revision, change))
@@ -275,7 +282,7 @@ internal fun LocalTrackerTierOrder(
 internal fun LocalDetailsPort.verifiedTrackerList(expected: UnifiedTransferObservation): List<LocalTrackerEntry>? =
     readVerifiedSources(expected) { trackerEntries(it) }
 
-private fun LocalDetailsPort.sourceOwner(expected: UnifiedTransferObservation): io.github.gamesbyian.chunks.engine.LocalTransferStatus? {
+internal fun LocalDetailsPort.sourceOwner(expected: UnifiedTransferObservation): io.github.gamesbyian.chunks.engine.LocalTransferStatus? {
     val identity = expected.key.identity
     if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.localRegistration.isNullOrBlank() ||
         expected.localIdentityUnresolved) return null
