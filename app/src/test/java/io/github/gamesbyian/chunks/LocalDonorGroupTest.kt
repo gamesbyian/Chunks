@@ -229,17 +229,24 @@ class LocalDonorGroupTest {
             val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
                 verify = listOf(donor)) { true }).single()
             assertEquals(32768, match.bytes)
-            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor) { false })
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor, match) { false })
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
-                running.copy(localRegistration = "stale"), donor) { true })
+                running.copy(localRegistration = "stale"), donor, match) { true })
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
-                running.copy(reportedSaveFolder = first.savePath), donor) { true })
+                running.copy(reportedSaveFolder = first.savePath), donor, match) { true })
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
-                running, donor.copy(token = "stale")) { true })
+                running, donor.copy(token = "stale"), match) { true })
+            val file = File(first.savePath, "first.bin")
+            val original = File(first.savePath, "original")
+            java.nio.file.Files.move(file.toPath(), original.toPath())
+            original.copyTo(file)
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor, match) { true })
             assertFalse(live().stopped)
-            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, donor) { true })
+            val fresh = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                verify = listOf(donor)) { true }).single()
+            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, donor, fresh) { true })
             assertTrue(live().stopped)
-            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor) { true })
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor, match) { true })
             assertTrue(engine.list().all { it.stopped })
             originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
             originals[recover(engine, first, live(), partial, 32768)] = partial
@@ -315,8 +322,10 @@ class LocalDonorGroupTest {
             val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
                 verify = listOf(donor)) { true }).single()
             assertEquals(bytes.size, match.bytes)
-            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, donor, 16384L) { true })
-            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, donor, match.bytes.toLong()) { true })
+            val metadata = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
+                sourceHash = source.infoHash, includeUnmatched = true) { true }).single()
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, donor, metadata) { true })
+            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, donor, match) { true })
             val row = requireNotNull(engine.status(target.infoHash))
             assertTrue(row.stopped)
             assertFalse(engine.checkpointStoppedReconstruction(row, List(4) { false }))

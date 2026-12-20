@@ -304,10 +304,10 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(32_768, checked.bytes)
                     assertTrue(fence.beginMutation())
                     assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
-                        running.copy(localRegistration = "stale"), source) { true })
+                        running.copy(localRegistration = "stale"), source, checked) { true })
                     assertFalse(requireNotNull(engine.status(locator)).stopped)
-                    assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, source) { true })
-                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source) { true })
+                    assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, source, checked) { true })
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source, checked) { true })
                     readBackPair(engine, source, target)
                     verifyStopped(source, sourcePieces)
                     verifyStopped(target, listOf(false, true))
