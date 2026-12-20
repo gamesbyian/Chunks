@@ -79,7 +79,7 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
 }
 
 internal enum class WebTraffic(val label: String) {
-    LINKS("Added links and .torrent retrieval"), DISCOVERY("Feeds, indexers and Prowlarr"),
+    LINKS("Added links, .torrent retrieval and Monit"), DISCOVERY("Feeds, indexers and Prowlarr"),
     MEDIA("Artwork and title lookup"), MANAGERS("Media managers and Plex"),
     DELIVERY("WebDAV, publication and completion webhooks");
 

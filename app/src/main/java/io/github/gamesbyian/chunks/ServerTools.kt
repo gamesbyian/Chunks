@@ -12,6 +12,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,23 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
     var kind by remember { mutableStateOf(MonitStatus.Check.Process) }
     var service by remember { mutableStateOf("") }
     val provider = if (monit) "Monit" else "WebDAV"
+    val traffic = if (monit) WebTraffic.LINKS else WebTraffic.DELIVERY
+    val route = remember(traffic) { traffic.lease() }
+    var routeRead by remember(route) { mutableStateOf(false) }
+    var routeSummary by remember(route) { mutableStateOf<String?>(null) }
+    LaunchedEffect(route) {
+        routeSummary = withContext(Dispatchers.IO) {
+            try {
+                val tunnel = route.route()
+                if (tunnel == null) "Direct HTTPS"
+                else "Required HTTP CONNECT proxy · ${tunnel.endpoint.address.hostAddress}:${tunnel.endpoint.port}"
+            } catch (_: java.net.UnknownHostException) {
+                null
+            }
+        }
+        routeRead = true
+    }
+    val ready = routeSummary != null && route.current()
     var address by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -93,6 +111,9 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                 }
                 Text(if (monit) "Choose a check on Monit 5.34.3 and enter its exact name. This does not verify the torrent account."
                     else "Check a WebDAV folder. Its quota may differ from your plan.")
+                Text("Web proxy setting · ${traffic.label}")
+                Text(if (!route.current() || (routeRead && routeSummary == null)) "Route changed or unavailable. Reopen Server tools."
+                    else routeSummary ?: "Checking route…", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 OutlinedTextField(address, { address = it.take(2048); password = ""; report = null }, enabled = !busy,
                     singleLine = true, label = { Text(if (monit) "Monit HTTPS root" else "HTTPS folder ending in /") },
                     modifier = Modifier.fillMaxWidth())
@@ -114,7 +135,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedButton(onClick = {
-                    if (!busy && active()) {
+                    if (!busy && active() && ready && route.current()) {
                         val secret = password
                         val endpoint = address
                         val user = username
@@ -128,7 +149,8 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                             try {
                                 val observation = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
-                                    val valid = { job.isActive && active() }
+                                    val valid = { job.isActive && active() && route.current() }
+                                    check(valid())
                                     if (monitor) MonitStatus().read(endpoint, process, user, secret, check, valid)
                                     else {
                                         val place = requireNotNull(WebDavPlace.review(endpoint, user, secret))
@@ -137,19 +159,20 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                                             "\nAvailable: ${quota.available?.let { "$it bytes" } ?: "unknown"}"
                                     }
                                 }
-                                if (active()) report = "$provider responded at ${DateFormat.getDateTimeInstance().format(Date())}.\n$observation"
+                                if (active() && route.current()) report = "$provider responded at ${DateFormat.getDateTimeInstance().format(Date())}.\n$observation"
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
                                 report = if (monitor) "Service status unknown. Check the Monit version, HTTPS root, exact check name and read-only login."
                                     else "Could not confirm access to this folder. Check the address, connection and read permission. Quota unknown."
                             } finally {
+                                if (!route.current()) report = "Route changed. Reopen Server tools for a fresh check."
                                 busy = false
                             }
                         }
                     }
                 }, enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty() &&
-                    (!monit || service.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    ready && (!monit || service.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (monit) "Check Monit $kind" else "Check WebDAV quota")
                 }
                 report?.let { text ->
@@ -158,6 +181,10 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                     }
                     SelectableInformation(clipboard) {
                         Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    if (!busy) OutlinedButton(onClick = { clipboard.copy(text) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Copy $provider result")
                     }
                 }
             }
