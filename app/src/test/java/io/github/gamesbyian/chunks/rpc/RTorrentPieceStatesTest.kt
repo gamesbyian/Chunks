@@ -95,7 +95,18 @@ class RTorrentPieceStatesTest {
         }
     }
 
+    @Test fun globalThrottleCountersRequireTwoNonnegativeNativeIntegers() {
+        withServer(traffic = listOf(1052758L, 1646L)) { remote, seen ->
+            assertEquals(ClientTrafficTotals(1052758L, 1646L, ClientTrafficTotals.Scope.SESSION), remote.throttleCounters())
+            assertEquals(listOf("system.multicall"), seen.toList())
+        }
+        for (bad in listOf(listOf(0L), listOf(-1L, 0L), listOf("123", 0L))) {
+            withServer(traffic = bad) { remote, _ -> assertNull(remote.throttleCounters()) }
+        }
+    }
+
     private fun withServer(
+        traffic: List<Any>? = null,
         checked: Long = 1L,
         afterBitmap: String = "A0",
         afterPlace: String = "/fixture",
@@ -133,15 +144,17 @@ class RTorrentPieceStatesTest {
                     val getters = Regex("<name>methodName</name><value><string>([^<]+)</string></value>")
                         .findAll(request).map { it.groupValues[1] }.toList()
                     val after = getters.lastOrNull() == "d.bitfield"
-                    if ("d.load_date" in getters) {
+                    if (traffic != null) {
+                        assertEquals(listOf("throttle.global_down.total", "throttle.global_up.total"), getters)
+                    } else if ("d.load_date" in getters) {
                         assertEquals(listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.completed_bytes",
                             "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing", "d.is_meta",
                             "d.complete", "d.hashing_failed", "d.load_date") + limits.keys, getters)
                     } else assertEquals(if (after) fields + "d.bitfield" else fields, getters)
-                    assertTrue(request.contains(hash))
+                    if (traffic == null) assertTrue(request.contains(hash))
                     val facts = listOf(if (after) afterHash else hash, 0L, 0L, 1L, checked, 0L, 0L,
                         if (after) afterPlace else "/fixture", 3L, 2L)
-                    val values = if ("d.load_date" in getters) listOf(hash, "test", "/fixture", 90L, 60L,
+                    val values = traffic ?: if ("d.load_date" in getters) listOf(hash, "test", "/fixture", 90L, 60L,
                         0L, 0L, open(), checkedFlag(), 0L, 0L, 0L, 0L, loaded()) + limits.values
                     else if (after) facts + afterBitmap else facts
                     values.joinToString("", "<value><array><data>", "</data></array></value>") {
