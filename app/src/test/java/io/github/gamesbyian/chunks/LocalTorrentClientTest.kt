@@ -346,7 +346,9 @@ class LocalTorrentClientTest {
     @Test fun lateRouteUsesOnlyApprovedStoppedDefinitionAndNeverReplays() = lateCopy(false)
     @Test fun lateFolderRouteRequiresItsOwnGrantAndEveryWantedMember() = lateCopy(true)
 
-    private fun lateCopy(folder: Boolean) = runBlocking {
+    @Test fun lateFolderRouteChecksSubfoldersWithoutExtendingFeedAuthority() = lateCopy(true, nested = true)
+
+    private fun lateCopy(folder: Boolean, nested: Boolean = false) = runBlocking {
         val source = device(name = "late-source")
         val target = device(name = "late-target")
         val seeder = device(name = "late-seed")
@@ -355,7 +357,8 @@ class LocalTorrentClientTest {
         val bytes = if (folder) {
             val root = File(seeder.place, "songs").apply { mkdir() }
             File(root, "song.mp3").writeBytes(payload.copyOfRange(0, 512))
-            File(root, "next.mp3").writeBytes(payload.copyOfRange(512, 1024))
+            val parent = if (nested) File(root, "Disc").apply { mkdir() } else root
+            File(parent, "next.mp3").writeBytes(payload.copyOfRange(512, 1024))
             fun definition(second: String) = ("d4:infod5:filesld6:lengthi512e4:pathl8:song.mp3ee" +
                 "d6:lengthi512e4:pathl8:${second}eee4:name5:songs12:piece lengthi16384e6:pieces20:").toByteArray() +
                 piece + "ee".toByteArray()
@@ -364,7 +367,18 @@ class LocalTorrentClientTest {
                     io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.routingFolder(definition(unsafe))
                 }.isFailure)
             }
-            definition("next.mp3")
+            if (!nested) definition("next.mp3") else {
+                fun nestedBytes(prefix: String) = ("d4:infod5:filesld6:lengthi512e4:pathl8:song.mp3ee" +
+                    "d6:lengthi512e4:pathl${prefix}8:next.mp3eee4:name5:songs12:piece lengthi16384e6:pieces20:").toByteArray() +
+                    piece + "ee".toByteArray()
+                val parser = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+                for (prefix in listOf("3:con", "8:SONG.mp3", "4:Disc3:Sub", "2:..")) {
+                    assertTrue(runCatching { parser.routingFolder(nestedBytes(prefix), allowSubfolder = true) }.isFailure)
+                }
+                val valid = nestedBytes("4:Disc")
+                assertTrue(runCatching { parser.routingFolder(valid) }.isFailure)
+                valid
+            }
         } else {
             File(seeder.place, "song.mp3").writeBytes(payload)
             "d4:infod6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:".toByteArray() +
@@ -434,7 +448,7 @@ class LocalTorrentClientTest {
         val exported = target.client.transferSource(hash) as ClientAddSource.TorrentFile
         assertEquals(0, exported.preview.trackerCount)
         if (folder) {
-            assertEquals(listOf("songs/song.mp3", "songs/next.mp3"), exported.preview.files.map { it.path })
+            assertEquals(listOf("songs/song.mp3", if (nested) "songs/Disc/next.mp3" else "songs/next.mp3"), exported.preview.files.map { it.path })
             assertEquals(0L, target.engine.status(hash)?.payloadDownloadedBytes)
             val layout = exported.preview.files
             assertTrue(source.client.stoppedRouteOwner(hash, owner, layout))

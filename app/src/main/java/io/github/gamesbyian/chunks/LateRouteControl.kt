@@ -57,7 +57,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         }
         if (pending == true) androidx.compose.material3.FilterChip(
             selected = folder, onClick = { folder = !folder }, enabled = enabled && !loading,
-            label = { Text(if (folder) "Folder only · 2–32 files" else "Choose a folder instead of one file") })
+            label = { Text(if (folder) "Folder · 2–32 files, up to one subfolder level" else "Choose a folder instead of one file") })
         if (pending == true) OutlinedButton(onClick = {
             if (loading || !enabled || !owner() || draft != null || choices[selected] != rule) return@OutlinedButton
             loading = true
@@ -122,8 +122,8 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
     }
     Text("When metadata arrives, copy this job once to ${target.label} in ${proposed.directory} if the " +
         "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at ${maxOf(90, rule.minimumConfidence)}% classification confidence or higher. " +
-        (if (proposed.folder) "Only a flat folder of 2–32 wanted files qualifies. Every file must match that category. " +
-            "The client receives the folder name, all file names and sizes, and piece hashes. Priorities are not copied. "
+        (if (proposed.folder) "Only a folder of 2–32 wanted files with at most one subfolder level qualifies. Every file must match that category. " +
+            "The client receives the folder name, all relative file paths and sizes, and piece hashes. Priorities are not copied. "
         else "Only a single file qualifies. The client receives its name, size and piece hashes. ") +
         "Only stopped public v1 jobs up to 64 MiB. Trackers are omitted. The client may check existing files. No Start or payload copy. " +
         "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
