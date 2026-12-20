@@ -1,5 +1,14 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.onAllNodesWithText
+import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +38,59 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+    @Test fun groupedFileSurvivesPickerReturnWithoutCarryingAnExistingReviewOrGrant() {
+        val owner = mutableStateOf("first")
+        val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK
+        val report = NativeSettingsGroup.encode("Transmission", mapOf(network to mapOf("peers_global" to 70L)))
+        val reviews = mutableListOf<NativeSettingsDraft>()
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        val uri = android.net.Uri.parse("content://fixture/settings.txt")
+        shadowOf(resolver).registerInputStream(uri, report.byteInputStream())
+        var request = -1
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                    input: I, options: ActivityOptionsCompat?) { request = requestCode }
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        GroupedNativeSettings("Transmission", owner.value, { true }) {
+                            PortableNativeSettingsControls(network, owner.value, mapOf("peers_global" to 40L),
+                                reviewable = { _, _ -> true }, onReview = { reviews.add(it) }) { true }
+                        }
+                    }
+                }
+            }
+        }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun finishPicker() = rule.runOnIdle {
+            check(request >= 0)
+            registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK,
+                android.content.Intent().setData(uri))
+        }
+        click("Transfer several settings sections · Transmission")
+        rule.onNodeWithText("Share grouped settings file").assertExists()
+        click("Open grouped settings file")
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onBackground() }
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onForeground() }
+        finishPicker()
+        val compare = "Open comparison · ${network.title}"
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(compare).fetchSemanticsNodes().isNotEmpty() }
+        click(compare)
+        assertTrue(reviews.isEmpty())
+        click(PortableNativeSettings.reviewLabel(network, "peers_global", 70))
+        assertEquals(70L, reviews.single().value)
+        click("Open grouped settings file")
+        rule.runOnIdle { owner.value = "other" }
+        finishPicker()
+        click("Transfer several settings sections · Transmission")
+        rule.onNodeWithText(compare).assertDoesNotExist()
+        assertEquals(1, reviews.size)
+    }
+
     @Test fun groupedReportOpensOneReviewAndDropsOnAccountSwitch() {
         val owner = mutableStateOf("first")
         val reviews = mutableListOf<NativeSettingsDraft>()
@@ -52,8 +114,9 @@ class PortableNativeSettingsUiTest {
         rule.onNodeWithText("Copy 2 settings sections").assertExists()
         rule.onNode(hasText("Paste grouped settings") and hasSetTextAction()).performScrollTo().performTextReplacement(report)
         click("Load sections for comparison")
-        click("Network report")
-        click("Compare loaded ${network.title} section")
+        rule.onNodeWithText("${network.title} · 0 matching · 1 different · 0 unavailable").assertExists()
+        click("Open comparison · ${network.title}")
+        rule.onNodeWithText("Review each difference separately. Comparing settings makes no changes.").assertExists()
         assertTrue(reviews.isEmpty())
         click(PortableNativeSettings.reviewLabel(network, "peers_global", 70))
         assertEquals("peers_global", reviews.single().key)

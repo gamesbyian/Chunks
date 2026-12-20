@@ -342,7 +342,10 @@ class BiglyBtQueueRpcTest {
                     assertTrue(snapshot.jobs.all { it.queuePosition == null })
                     val job = snapshot.jobs.first()
                     val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
-                    assertEquals(setOf(ClientCapability.START_STOP), client.session().capabilities)
+                    val expected = if (start && seed == 'B')
+                        setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES)
+                    else setOf(ClientCapability.START_STOP)
+                    assertEquals(expected, client.session().capabilities)
                     assertTrue(ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
                         is ClientOperationOutcome.Verified)
                 }
@@ -363,6 +366,37 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun mixedDownloadPrioritiesPreserveSelectionAndCheckTheSeedBeforeWriting() = runBlocking {
+        val fixture = Fixture().apply { splitSeed = 'B' }
+        val rpc = fixture.client()
+        val snapshot = rpc.transfers()
+        val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+        val ops = ClientOperations(client, readbackDelayMillis = 0)
+        val hash = "a".repeat(40)
+        assertEquals(setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH),
+            client.session().filePriorities)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            val first = ops.files(hash)
+            assertTrue(ops.setReviewedFilePriorities(hash, first, mapOf(1 to ClientFilePriority.SKIP))
+                is ClientOperationOutcome.Refused)
+            assertTrue(fixture.writes.isEmpty())
+            for (band in listOf(ClientFilePriority.HIGH, ClientFilePriority.LOW, ClientFilePriority.NORMAL)) {
+                assertTrue(ops.setReviewedFilePriorities(hash, ops.files(hash), mapOf(1 to band))
+                    is ClientOperationOutcome.Verified)
+                assertEquals(listOf(true, true), fixture.wanted)
+                assertEquals(listOf(ClientFilePriority.NORMAL, band), ops.files(hash).map { it.priority })
+            }
+            fixture.upCap = 1
+            assertTrue(ops.setReviewedFilePriorities(hash, first, mapOf(1 to ClientFilePriority.HIGH))
+                is ClientOperationOutcome.Refused)
+            fixture.upCap = 0
+            fixture.splitSeed = 'A'
+            assertTrue(ops.setReviewedFilePriorities(hash, first, mapOf(1 to ClientFilePriority.LOW))
+                is ClientOperationOutcome.Refused)
+            assertEquals(3, fixture.writes.size)
+        }
+    }
+
     @Test fun mixedSequentialRequiresAnUncappedStoppedDownloadAndStableGroups() = runBlocking {
         val hash = "a".repeat(40)
         for (case in listOf("download", "seed", "changed", "capped", "active", "partial")) {
@@ -378,6 +412,7 @@ class BiglyBtQueueRpcTest {
             val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
             assertFalse(snapshot.permitsRemoval(job))
             assertFalse(snapshot.permitsSelection(job))
+            assertEquals(case == "download" || case == "changed", snapshot.permitsPriorities(job))
             if (case == "changed") fixture.splitSeed = 'A'
             var writes = 0
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
