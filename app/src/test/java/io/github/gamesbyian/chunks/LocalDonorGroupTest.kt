@@ -435,7 +435,9 @@ class LocalDonorGroupTest {
 
     @Test fun matchingFilesWithOnlyTheSamePiecesCannotOfferSourceStop() = runningPair(false)
 
-    private fun runningPair(complementary: Boolean) {
+    @Test fun stoppedDestinationCanRequestSourceStopWithoutStarting() = runningPair(true, keepStopped = true)
+
+    private fun runningPair(complementary: Boolean, keepStopped: Boolean = false) {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("merge").canonicalFile
         val bytes = kotlin.random.Random(177).nextBytes(65536)
@@ -462,8 +464,8 @@ class LocalDonorGroupTest {
             val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, stopped)
             val hash = requireNotNull(owner.v2)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(seed.infoHash).outcome)
-            val running = requireNotNull(engine.toggleReviewed(stopped).status)
-            val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
+            val active = if (keepStopped) observation else UnifiedTransferObservations.fromLocal(
+                EnvironmentSnapshots.LOCAL, requireNotNull(engine.toggleReviewed(stopped).status))
             assertEquals(listOf(true, true, false, false),
                 engine.swarmSearchPieces(owner, seed.nativeReviewToken, seed.savePath))
             assertEquals(listOf(!complementary, complementary),
@@ -471,16 +473,17 @@ class LocalDonorGroupTest {
             if (!complementary) {
                 assertNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
                 assertFalse(requireNotNull(engine.exactStatus(owner)).stopped)
-                assertFalse(requireNotNull(engine.exactStatus(destination)).stopped)
+                assertEquals(keepStopped, requireNotNull(engine.exactStatus(destination)).stopped)
                 return
             }
             assertNull(LocalSwarmSourceStop.review(engine, active, hash.take(40)) { true })
             assertNull(LocalSwarmSourceStop.review(engine, active, hash) { false })
-            assertNull(LocalSwarmSourceStop.review(engine, observation, hash) { true })
+            assertNull(LocalSwarmSourceStop.review(engine, active.copy(started = keepStopped), hash) { true })
             val review = requireNotNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
             assertEquals(32768, review.possible)
             for (bad in listOf(review.copy(source = review.source.copy(token = "replacement")),
                 review.copy(target = review.target.copy(place = root.path)),
+                review.copy(target = review.target.copy(stopped = !keepStopped)),
                 review.copy(source = review.source.copy(have = listOf(false))))) {
                 assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, bad) { true })
             }
@@ -488,14 +491,15 @@ class LocalDonorGroupTest {
             assertFalse(requireNotNull(engine.exactStatus(owner)).stopped)
             assertEquals(LocalSwarmSourceStop.Result.SAVED, LocalSwarmSourceStop.stop(engine, active, review) { true })
             assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, review) { true })
-            assertFalse(requireNotNull(engine.exactStatus(destination)).stopped)
+            assertEquals(keepStopped, requireNotNull(engine.exactStatus(destination)).stopped)
             assertArrayEquals(first, source.readBytes())
             assertArrayEquals(partial, target.readBytes())
             val donor = requireNotNull(LocalStoppedSwarmReview.source(engine, hash))
             val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
                 verify = listOf(donor)) { true }).single()
             assertEquals(32768, checked.bytes)
-            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, donor, checked) { true })
+            assertEquals(if (keepStopped) LocalSwarmHandoff.REFUSED else LocalSwarmHandoff.READY,
+                engine.stopForSwarmReview(active, donor, checked) { true })
             val pair = requireNotNull(LocalStoppedSwarmReview.comparisonPair(engine, observation, hash, donor))
             val approved = requireNotNull(LocalStoppedSwarmReview.review(engine, pair.first.single(), pair.second, { true }) {})
             val id = LocalStoppedReconstruction.newId()

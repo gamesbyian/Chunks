@@ -479,7 +479,7 @@ private fun MetadataSourceSearch(
         Text("Matches for ${target.path}")
     }
     val matches = results
-    if (!reading && matches == null && source.isNotEmpty() && target == null && stop != null) {
+    if (!reading && matches == null && source.isNotEmpty() && target == null && (stop != null || choose != null)) {
         key(request, source) {
             RunningSourceStop(engine, observation, source, current)
         }
@@ -641,12 +641,13 @@ private fun RunningSourceStop(engine: io.github.gamesbyian.chunks.engine.LocalTo
     }
     val review = offer ?: return
     Text("Running source · ${review.source.key.storedIdentity()}\n${review.source.place}")
-    Text("Running destination · ${review.target.key.storedIdentity()}\n${review.target.place}")
+    val state = if (review.target.stopped) "Stopped" else "Running"
+    Text("$state destination · ${review.target.key.storedIdentity()}\n${review.target.place}")
     if (review.memberPaths.isNotEmpty()) {
         Text("Stopping this source pauses every file in it. Matching files:")
         for (path in review.memberPaths) Text(path)
     }
-    Text("Matching hashes suggest ${review.possible} missing bytes. No file bytes checked. Stop and save only the source, then refresh to check its bytes. The destination keeps running. Resume the source manually.")
+    Text("Matching hashes suggest ${review.possible} missing bytes. No file bytes checked. Stop and save only the source, then refresh to check its bytes. The destination stays ${state.lowercase(java.util.Locale.ROOT)}. Resume the source manually.")
     OutlinedButton(onClick = {
         if (allowed() && LocalDetailsRuns.run(mergeReceipt(review.target.key, review.target.token)) {
             LocalSwarmSourceStop.stop(engine, observation, review) { allowed() }.message
