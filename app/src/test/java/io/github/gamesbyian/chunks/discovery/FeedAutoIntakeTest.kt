@@ -148,6 +148,36 @@ class FeedAutoIntakeTest {
         assertTrue(client.adds.isEmpty())
     }
 
+    @Test fun selectedUtcDaysGateFeedAndAddAcrossMidnightEvenWithinOvernightWindow() {
+        val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))
+        val current = store.rules().getValue(feed.id)
+        assertEquals(127, current.utcDays)
+        assertThrows(IllegalArgumentException::class.java) { current.copy(utcDays = 0) }
+        assertThrows(IllegalArgumentException::class.java) { current.copy(utcDays = 128) }
+        val rule = current.copy(window = window, utcDays = 1 shl java.time.DayOfWeek.THURSDAY.ordinal)
+        assertTrue(store.setRule(rule, feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals(rule, store.rules().getValue(feed.id))
+        val client = Client()
+        val hour = FeedAutoIntake.INTERVAL_MS
+        now = 22 * hour // Epoch day zero was Thursday.
+        entries = listOf(entry(1))
+        tick(client)
+        entries = entries + entry(2)
+        now += hour
+        client.afterLookup = { now = 24 * hour }
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertTrue(store.journal().isEmpty())
+        now += hour
+        tick(client)
+        assertEquals(2, fetches)
+        client.afterLookup = {}
+        now = (7 * 24 + 1) * hour
+        tick(client)
+        assertEquals(hash(2), client.adds.single().source.infoHash)
+    }
+
     @Test fun overnightWindowSurvivesRestartAndClosesBeforeAnAddCanBeSubmitted() {
         val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))
         val rule = store.rules().getValue(feed.id).copy(window = window)
