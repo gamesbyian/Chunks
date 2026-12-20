@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.ClipboardManager
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities.Level
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.util.Base64
@@ -56,6 +60,40 @@ class InstalledAria2QueueTest {
         is SettingEditOutcome.Refused -> "refused"
         is SettingEditOutcome.Uncertain -> "uncertain"
         is SettingEditOutcome.Verified -> "verified"
+    }
+
+    /** Substitute only the system picker response. Exercise the provider, decoder, UI and real Add. */
+    private fun reviewSnapshotChoices(source: ByteArray, hash: String, name: String, root: android.net.Uri) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val resolver = instrumentation.targetContext.contentResolver
+        val item = SnapshotManifestV1.Item(hash, name, SnapshotManifestV1.Recovery.METAINFO,
+            settings = SnapshotManifestV1.Settings(filePriorities = listOf(Level.HIGH, Level.SKIP, Level.NORMAL)))
+        val archive = SnapshotManifestV1.encode(SnapshotManifestV1.Manifest("chunks-android",
+            "2026-11-23T00:00:00Z", SnapshotManifestV1.Source.QBITTORRENT, listOf(item)), mapOf(hash to source))
+        val uri = requireNotNull(DocumentsContract.createDocument(
+            resolver, root, "application/octet-stream", "selection.chunksnap"))
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? =
+                if (intent.action == Intent.ACTION_OPEN_DOCUMENT)
+                    Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+                else null
+        }
+        try {
+            requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(archive) }
+            instrumentation.addMonitor(monitor)
+            try {
+                LazyComposeActions.activateOnce(rule, hasText("Load file choices from .chunksnap") and hasClickAction())
+                rule.waitUntil(15_000) {
+                    rule.onAllNodes(hasText("Use saved selection only")).fetchSemanticsNodes().size == 1
+                }
+            } finally { instrumentation.removeMonitor(monitor) }
+            rule.onNode(hasText("Files to download (3 of 3", substring = true)).assertExists()
+            LazyComposeActions.activateOnce(rule, hasText("Use saved selection only") and hasClickAction())
+            rule.waitUntil(10_000) {
+                rule.onAllNodes(hasText("Files to download (2 of 3", substring = true)).fetchSemanticsNodes().size == 1
+            }
+            assertTrue(requireNotNull(resolver.openInputStream(uri)).use { it.readBytes().contentEquals(archive) })
+        } finally { DocumentsContract.deleteDocument(resolver, uri) }
     }
 
     private fun exerciseInstalledClient() {
@@ -360,6 +398,10 @@ class InstalledAria2QueueTest {
                 press("1.bin")
                 rule.waitUntil(10_000) { rule.onAllNodes(
                     hasText("Files to download (2 of 3", substring = true)).fetchSemanticsNodes().size == 1 }
+                // Restore the manual baseline, then take the final selection from the snapshot.
+                press("1.bin")
+                stage("snapshot")
+                reviewSnapshotChoices(source, preview.infoHashV1, preview.name, root)
                 add.activate(ChunksSemantics.ADD_FILE_CHOICE)
                 stage("submit")
                 add.submit()

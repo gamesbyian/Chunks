@@ -1,6 +1,16 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.snapshots.choicesFor
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.onAllNodesWithText
+import org.robolectric.Shadows.shadowOf
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft
@@ -55,6 +65,9 @@ class AddFileChoiceTest {
             val files = listOf(DeclaredAddFile(0, "Pack/a", 1), DeclaredAddFile(2, "Pack/b", 1))
             val high = listOf(ClientFilePriority.HIGH)
             val choice = requireNotNull(suggestion.match(files, high))
+            val imported = requireNotNull(archive.choicesFor(PendingLocalAdd(review.preview, bytes))?.match(files, high))
+            assertEquals(choice.skipped, imported.skipped)
+            assertEquals(choice.priorities, imported.priorities)
             assertEquals(setOf(0), choice.skipped)
             assertEquals(mapOf(2 to ClientFilePriority.HIGH), choice.priorities)
             assertNull(suggestion.match(listOf(files.first(), files.last().copy(path = "Other/b")), high))
@@ -73,7 +86,8 @@ class AddFileChoiceTest {
         val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-11-23T00:00:00Z",
             SnapshotManifestV1.Source.LOCAL, listOf(item))
         val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, mapOf(hash to bytes)))
-        val suggestion = requireNotNull(SnapshotAddDraft.Definition.prepare(archive, hash, null, false).reviewed.snapshotChoices)
+        val review = SnapshotAddDraft.Definition.prepare(archive, hash, null, false).reviewed
+        val suggestion = requireNotNull(review.snapshotChoices)
         val layout = requireNotNull(AddFileChoices.declared(preview))
         assertNull(suggestion.matchingLayout(layout.reversed()))
         assertNull(suggestion.matchingLayout(layout.dropLast(1)))
@@ -81,7 +95,7 @@ class AddFileChoiceTest {
         var levels by mutableStateOf(mapOf(0 to ClientFilePriority.HIGH, 1 to ClientFilePriority.HIGH))
         rule.setContent { ChunksTheme {
             AddFileChoice(layout, skipped, expanded = true, enabled = true, onExpanded = {},
-                priorityLevels = listOf(ClientFilePriority.HIGH), priorities = levels, snapshotChoices = suggestion,
+                priorityLevels = listOf(ClientFilePriority.HIGH), priorities = levels, snapshotSource = review,
                 onPriorityChange = { _, _ -> error("No priority import") },
                 onSkippedChange = { skipped = it; levels = levels - it })
         } }
@@ -94,6 +108,70 @@ class AddFileChoiceTest {
         rule.onNodeWithText("File selection matches snapshot").assertIsNotEnabled()
         assertEquals(setOf(1, 5), skipped)
         assertEquals(mapOf(0 to ClientFilePriority.HIGH), levels)
+    }
+
+    @Test fun openTorrentCanImportChoicesOnlyForTheSameDocumentAndRequiresConfirmation() {
+        val bytes = ("d4:infod5:filesl" +
+            "d6:lengthi2e4:pathl1:aee" +
+            "d4:attr1:p6:lengthi1e4:pathl3:padee" +
+            "d6:lengthi2e4:pathl1:bee" +
+            "e4:name4:root12:piece lengthi16384e6:pieces20:01234567890123456789ee").toByteArray()
+        val preview = TorrentMetainfoReader.preview(bytes)
+        val hash = preview.infoHashV1
+        val item = SnapshotManifestV1.Item(hash, "root", SnapshotManifestV1.Recovery.METAINFO,
+            settings = SnapshotManifestV1.Settings(filePriorities = listOf(Level.LOW, Level.SKIP)))
+        val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-11-23T00:00:00Z",
+            SnapshotManifestV1.Source.LOCAL, listOf(item))
+        val encoded = SnapshotManifestV1.encode(manifest, mapOf(hash to bytes))
+        val checked = SnapshotManifestV1.decode(encoded)
+        val altered = ("d7:comment1:x" + String(bytes).drop(1)).toByteArray()
+        val sameHash = TorrentMetainfoReader.preview(altered)
+        assertEquals(hash, sameHash.infoHashV1)
+        assertNull(checked.choicesFor(PendingLocalAdd(sameHash, altered)))
+        val uri = android.net.Uri.parse("content://fixture/files.chunksnap")
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        shadowOf(resolver).registerInputStream(uri, encoded.inputStream())
+        var request = -1
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                    input: I, options: ActivityOptionsCompat?) { request = requestCode }
+            }
+        }
+        val layout = requireNotNull(AddFileChoices.declared(preview))
+        var skipped by mutableStateOf(emptySet<Int>())
+        var levels by mutableStateOf(emptyMap<Int, ClientFilePriority>())
+        var source by mutableStateOf(PendingLocalAdd(preview, bytes))
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    AddFileChoice(layout, skipped, true, true, {}, snapshotSource = source,
+                        priorityLevels = listOf(ClientFilePriority.LOW), priorities = levels,
+                        onPriorityChange = { i, level -> levels = if (level == null) levels - i else levels + (i to level) },
+                        onSkippedChange = { skipped = it })
+                }
+            }
+        }
+        fun finishPicker() = rule.runOnIdle {
+            check(request >= 0)
+            registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK,
+                android.content.Intent().setData(uri))
+        }
+        val button = "Load file choices from .chunksnap"
+        rule.onNodeWithText(button).performClick()
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onBackground() }
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onForeground() }
+        finishPicker()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Use saved file choices").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(skipped.isEmpty() && levels.isEmpty())
+        rule.onNodeWithText("Use saved file choices").performClick()
+        assertEquals(setOf(2), skipped)
+        assertEquals(mapOf(0 to ClientFilePriority.LOW), levels)
+        rule.onNodeWithText(button).performClick()
+        rule.runOnIdle { source = PendingLocalAdd(sameHash, altered) }
+        finishPicker()
+        rule.onNodeWithText("File choices match snapshot").assertDoesNotExist()
+        rule.onNodeWithText("Use saved file choices").assertDoesNotExist()
     }
 
     @Test fun archivedChoicesAreOptionalExactAndEditableBeforeAdd() {
@@ -122,7 +200,7 @@ class AddFileChoiceTest {
         var levels by mutableStateOf(mapOf(2 to ClientFilePriority.HIGH))
         rule.setContent { ChunksTheme {
             AddFileChoice(layout, skipped, expanded = true, enabled = true, onExpanded = {},
-                priorityLevels = supported, priorities = levels, snapshotChoices = suggestion,
+                priorityLevels = supported, priorities = levels, snapshotSource = review,
                 onPriorityChange = { i, level -> levels = if (level == null) levels - i else levels + (i to level) },
                 onSkippedChange = { skipped = it; levels = levels - it })
         } }

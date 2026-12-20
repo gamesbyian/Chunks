@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { MissingPieces, checkPiece, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { MissingPieces, checkPiece, completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -35,6 +35,10 @@ function stop(message) {
   ui.expected.value = ui.createdTracker.value = ui.repairTracker.value = ''
   ui.finishRepair.hidden = true
   ui.finishRepair.disabled = false
+  ui.lastCopy.value = ''
+  ui.finishLocal.hidden = true
+  ui.finishLocal.disabled = false
+  ui.start.disabled = false
   ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
   ui.publicLink.value = ''
@@ -520,6 +524,7 @@ ui.pause.onclick = async () => {
       if (session === next) stop('Session expired.')
     }, Math.max(0, next.expires - performance.now()))
     showReview(next)
+    ui.finishLocal.hidden = !next.partial
     report('Disconnected. ' + byteCount(reused, 'verified') + ' kept in memory. Connect again to resume. ' +
       'Leaving this page or reaching the original 15-minute limit clears progress.')
   } catch {
@@ -527,9 +532,48 @@ ui.pause.onclick = async () => {
   }
 }
 
+ui.completeLocal.onclick = async () => {
+  const s = session
+  if (!s?.partial || !s.expires || document.hidden || ui.finishLocal.hidden || ui.finishLocal.disabled) return
+  const current = () => session === s && !document.hidden && performance.now() < s.expires
+  if (!current()) return stop('Session expired.')
+  ui.finishLocal.disabled = ui.start.disabled = true
+  report('Checking remaining pieces offline…')
+  try {
+    const result = await completeFromCopy(s.plan, s.partial.pieces, ui.lastCopy.files[0], current)
+    if (s !== session) return
+    if (!current()) return stop('Session expired.')
+    if (!result) return report('Pieces still missing. Progress unchanged. Try another copy or reconnect.')
+    if (s.expected && s.expected !== result.digest)
+      return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
+    s.digest = result.digest
+    s.link = URL.createObjectURL(new Blob([result.data], { type: 'application/octet-stream' }))
+    s.definitionLink = URL.createObjectURL(new Blob([s.plan.bytes], { type: 'application/x-bittorrent' }))
+    ui.save.href = s.link
+    ui.saveDefinition.href = s.definitionLink
+    ui.save.hidden = ui.saveDefinition.hidden = false
+    ui.summary.hidden = ui.finishLocal.hidden = true
+    s.partial = s.tracker = null
+    showDigest(s.digest)
+    report('Verified ' + s.plan.length + ' bytes without reconnecting. ' +
+      (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Save before the original session expires.')
+  } catch {
+    if (s !== session) return
+    if (!current()) return stop('Session expired.')
+    report('Could not complete offline. Choose a readable copy no larger than the original.')
+  } finally {
+    if (s === session) {
+      ui.lastCopy.value = ''
+      ui.finishLocal.disabled = ui.start.disabled = false
+    }
+  }
+}
+
 ui.start.onclick = async () => {
   const s = session
-  if (!s?.tracker || s.started !== undefined || document.hidden || ui.summary.hidden) return
+  if (!s?.tracker || s.started !== undefined || document.hidden || ui.summary.hidden || ui.start.disabled) return
+  ui.finishLocal.hidden = true
+  ui.lastCopy.value = ''
   s.started = performance.now()
   s.expires ??= s.started + 900000
   if (s.started >= s.expires) return stop('Session expired.')
