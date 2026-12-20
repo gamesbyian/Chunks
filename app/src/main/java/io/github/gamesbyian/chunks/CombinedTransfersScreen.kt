@@ -2171,6 +2171,7 @@ internal fun CombinedTransfersScreen(
                     val chosen = batchControls.fileSelection.toSet()
                     val viewed = query
                     androidx.compose.runtime.key(aliasScopes, policyRevision, privacyRevision, privacyVisibilityRevision) {
+                        RoutingInventoryPreview(chosen, result.transfers, sourcesByEnvironment, labels)
                         MultiJobTasksPanel(chosen, result.transfers, sourcesByEnvironment, aliasScopes, rowLabels,
                             current = {
                                 batchControls.findingFiles && !disclosures.showingBatchTools &&
