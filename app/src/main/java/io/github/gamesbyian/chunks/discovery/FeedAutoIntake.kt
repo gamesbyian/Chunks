@@ -70,7 +70,8 @@ internal object FeedAutoIntake {
         /** Separately chosen: download .torrent links from the feed's own site, with any saved sign-in for it. */
         val links: Boolean = false,
         /** Explicit Local enrollment. Never infer permission from a saved profile ID alone. */
-        val localDownloads: Boolean = false
+        val localDownloads: Boolean = false,
+        val localFiles: Boolean = false
     )
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
@@ -280,12 +281,12 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
-                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true)
+                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -427,7 +428,7 @@ internal object FeedAutoIntake {
             for ((index, entry) in entries.withIndex()) {
                 val digest = digests[index]
                 if (digest in known) continue
-                val exact = exactV1(entry) ?: exactV1Link(entry)?.takeIf { rule.links && sameSite(it.second, sub.url) }
+                val exact = exactV1(entry) ?: exactV1Link(entry)?.takeIf { (if (rule.localDownloads) rule.localFiles else rule.links) && sameSite(it.second, sub.url) }
                 if (exact == null || !filter.matches(entry, result.fetchedAtMillis, sub.host)) continue
                 val hash = exact.first
                 val key = recordKey(rule.feedId, hash)
@@ -452,7 +453,7 @@ internal object FeedAutoIntake {
                     }
                     ClientAddSource.TorrentFile(bytes)
                 }
-                val start = rule.start && gate.autoStartAllowed
+                val start = rule.start && gate.autoStartAllowed && !(rule.localDownloads && source is ClientAddSource.TorrentFile)
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {
                     deferred += digest

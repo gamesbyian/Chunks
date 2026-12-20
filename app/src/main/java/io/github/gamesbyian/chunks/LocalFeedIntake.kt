@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
 import io.github.gamesbyian.chunks.discovery.FeedAutoIntake
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.media.LocalTransferMediaController
 import io.github.gamesbyian.chunks.media.TransferMediaController
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
@@ -14,6 +15,7 @@ import io.github.gamesbyian.chunks.model.UniversalAddRun
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -68,21 +70,32 @@ internal class LocalFeedTarget(
     }
 
     override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome {
-        val uri = (request.source as? ClientAddSource.Magnet)?.uri.orEmpty()
-        val checked = MagnetDraftCheck.inspect(uri) as? MagnetDraftCheck.Valid
-            ?: return ClientOperationOutcome.Refused("", "Unsupported Local source")
-        val hash = checked.infoHash
+        val hash = request.source.infoHash
         fun refused(reason: String) = ClientOperationOutcome.Refused(hash, reason)
         fun defer() = refused("Client session unavailable")
-        // Never turn a feed into unattended tracker, web seed, peer or URL authorization.
-        val fields = checked.normalized.substringAfter('?').split('&')
-        if (fields.count { it == "xt=urn:btih:$hash" } != 1 ||
-            fields.any { it != "xt=urn:btih:$hash" && !it.startsWith("dn=") }) {
-            return refused("Only a trackerless v1 magnet with an optional display name is supported")
-        }
         if (!eligible()) return defer()
         val place = downloads() ?: return defer()
-        val intent = LocalUniversalAddAdapter.magnetIntent(checked, place, "", request.startNow, false)
+        val uri = (request.source as? ClientAddSource.Magnet)?.uri
+        val magnet = uri?.let { MagnetDraftCheck.inspect(it) as? MagnetDraftCheck.Valid }
+        val document = (request.source as? ClientAddSource.TorrentFile)?.bytes
+        val reviewed = document?.let { localFeedDocument(it, hash) }
+        val intent = when {
+            document != null && !request.startNow -> {
+                // Reuse the strict canonical info-only single-file subset. Never forward
+                // tracker, web seed, private, resume or client extension instructions.
+                if (reviewed == null) return refused("Unsupported Local document")
+                LocalUniversalAddAdapter.torrentIntent(reviewed, place, "", false, false)
+            }
+            magnet != null && magnet.infoHash == hash -> {
+                val fields = magnet.normalized.substringAfter('?').split('&')
+                if (fields.count { it == "xt=urn:btih:$hash" } != 1 ||
+                    fields.any { it != "xt=urn:btih:$hash" && !it.startsWith("dn=") }) {
+                    return refused("Only a trackerless v1 magnet with an optional display name is supported")
+                }
+                LocalUniversalAddAdapter.magnetIntent(magnet, place, "", request.startNow, false)
+            }
+            else -> return refused("Unsupported Local source")
+        }
         val fence = LocalMutationFence.revision
         if (!eligible()) return defer()
         val engine = LocalEngineHolder.get(context, requireSpeedReadback = request.startNow)
@@ -101,12 +114,21 @@ internal class LocalFeedTarget(
                                 val root = LocalDownloadPlaces.materialize(place)
                                 val key = localAddedKey(hash)
                                 if (root == null || key == null || !eligible() ||
+                                    (reviewed != null && LocalPayloadCollisionSurvey.inspect(root,
+                                        listOf(reviewed.preview.name)) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation) ||
                                     !media.prepareForAdd(key, false) || LocalEngineHolder.current() !== engine ||
                                     beforeAdd() != null) LocalAddResult.Refused("Local intake stopped")
                                 else {
-                                    boundary.enter()
-                                    engine.addMagnet(checked.normalized, root,
-                                        autoStartAfterMetadata = request.startNow).also(returned::set)
+                                    if (document != null) {
+                                        val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
+                                        boundary.enter()
+                                        engine.addStoppedChecked(frozen, root).also(returned::set)
+                                    } else {
+                                        val normalized = requireNotNull(magnet).normalized
+                                        boundary.enter()
+                                        engine.addMagnet(normalized, root,
+                                            autoStartAfterMetadata = request.startNow).also(returned::set)
+                                    }
                                 }
                             }
                         }
@@ -126,3 +148,9 @@ internal class LocalFeedTarget(
         }
     }
 }
+
+private fun localFeedDocument(bytes: ByteArray, hash: String): PendingLocalAdd? = runCatching {
+    val plan = TorrentMetainfoReader.browserDefinition(bytes)
+    require(plan.infoHashV1 == hash && plan.name.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,179}")))
+    PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
+}.getOrNull()

@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.discovery.*
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.media.ChunksMedia
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -31,13 +32,27 @@ class InstalledLocalIntakeTest {
         }
         var now = System.currentTimeMillis()
         var items = listOf(entry(1))
+        val info = "d6:lengthi1e4:name8:feed.bin12:piece lengthi16384e6:pieces20:01234567890123456789e"
+        val bytes = "d4:info${info}e".toByteArray()
+        val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+        val fileHash = requireNotNull(preview.infoHashV1)
+        val trackerInfo = info.replace("feed.bin", "deny.bin")
+        val trackerBytes = "d8:announce16:https://t.test/a4:info${trackerInfo}e".toByteArray()
+        val trackerHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(trackerBytes).infoHashV1)
+        var reads = 0
         val owner = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
             val target = LocalFeedTarget(app, UniversalAddAttemptController { owner }, ChunksMedia.get(app).controller)
             suspend fun tick(active: Boolean = true): Int {
                 now += FeedAutoIntake.INTERVAL_MS + 1
                 val runner = FeedAutoIntake.Runner(FeedAutoIntake.Store(app), gate, { listOf(feed) }, { listOf("ubuntu") },
-                    { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", items, false), now) }, clock = { now })
+                    { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", items, false), now) }, clock = { now },
+                    fetchLink = { url, _ ->
+                        reads++
+                        val source = if (url.endsWith("tracker.torrent"))
+                            trackerBytes else bytes
+                        TorrentLinkResult.Fetched(source, TorrentMetainfoReader.reviewLocalFile(source), "fixture")
+                    })
                 return runner.tickLocal({ active }, target)
             }
             assertEquals(0, tick())
@@ -57,6 +72,30 @@ class InstalledLocalIntakeTest {
             assertEquals(0, tick())
             assertEquals(row.nativeReviewToken, engine.status(hash)?.nativeReviewToken)
             assertEquals(listOf(hash), engine.completeIdentityInventory())
+            fun link(name: String, digest: String = fileHash) = FeedEntry(name, "ubuntu $name", null,
+                "https://feeds.example/$name.torrent", digest, null, null, null)
+            items = items + link("disabled")
+            tick()
+            assertEquals(0, reads)
+            assertTrue(store.setRule(rule.copy(localFiles = true), feed.id))
+            tick()
+            items = items + link("wrong", "a".repeat(40))
+            tick()
+            assertEquals(1, reads)
+            assertNull(engine.status(fileHash))
+            items = listOf(link("tracker", trackerHash))
+            tick()
+            assertNull(engine.status(fileHash))
+            assertNull(engine.status(trackerHash))
+            assertEquals(2, reads)
+            items = items + link("valid")
+            tick()
+            val added = requireNotNull(engine.status(fileHash))
+            assertTrue(added.metadataKnown)
+            assertTrue(added.stopped)
+            assertFalse(store.journal().single { it.hash == fileHash }.started)
+            tick()
+            assertEquals(added.nativeReviewToken, engine.status(fileHash)?.nativeReviewToken)
         } finally {
             owner.cancel()
         }
