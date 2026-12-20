@@ -428,7 +428,7 @@ private fun MetadataSourceSearch(
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Search up to 32 stopped Local sources for matching piece hashes. For a multi-file download, choose one incomplete file with independent piece boundaries. Public jobs only, up to 1 GiB, 8,192 pieces and 32 files with all files wanted. This search reads no payload and changes no files.")
     Text("Public BEP 38 links can put a source in the search first. A shared collection or similar torrent link alone cannot establish a piece match.")
-    Text("To check one stopped source anywhere in the list, paste its magnet or full hash. Only the hashes are kept.")
+    Text("Enter a full hash or paste a magnet to check one source anywhere in the list. A complete single-file seed up to 8 MiB can stay active for a single-file destination. Only the hashes are kept.")
     OutlinedTextField(value = source, onValueChange = {
         val parsed = LocalStoppedSwarmReview.sourceInput(it)
         invalid = parsed == null
@@ -483,7 +483,7 @@ private fun MetadataSourceSearch(
         matches == null && source.isNotEmpty() -> "Could not confirm this source and destination. Check the hashes and transfer states."
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
-        matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read one stopped source file to check."
+        matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read the selected source file to check."
         else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both selected files at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     matches?.firstOrNull()?.let { Text(sourceCoverage(it.coverage, false)) }
@@ -581,6 +581,7 @@ private fun SourceByteChecks(
     if (selected != null) OutlinedButton({ checking = null }, touch) { Text("Cancel byte check") }
     matches.forEach { hint ->
         val source = hint.source
+        if (source.seeding) Text("Seeding source. A byte check flushes its cache and leaves it running.")
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
             val match = verified[source]
