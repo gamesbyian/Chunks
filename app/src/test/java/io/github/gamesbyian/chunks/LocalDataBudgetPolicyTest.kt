@@ -17,6 +17,27 @@ class LocalDataBudgetPolicyTest {
         LocalTransferStatus(hash, "n", state, stopped, 0, 100, 0, down, up, 0, "/x", null, addedAtEpochMillis = added, nativeReviewToken = "generation-$hash")
     private val on = LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = 1_000, meteredOnly = false)
 
+    @Test fun oneDirectionCanResetWhileTheOtherContinues() {
+        val now = at(2026, 12, 4)
+        val start = LocalDataBudgetPolicy.account(on, null, listOf(t("a", 500, 800)), now, true, zone)
+        val reset = LocalDataBudgetPolicy.account(on, start, listOf(t("a", 10, 810)), now + 1, true, zone)
+        assertEquals(20L, reset.usedBytes)
+        val second = LocalDataBudgetPolicy.account(on, reset, listOf(t("a", 1000, 5)), now + 2, true, zone)
+        assertEquals(1015L, second.usedBytes)
+    }
+
+    @Test fun unknownOrOverflowingReadNeverTurnsHistoryIntoNewTraffic() {
+        val now = at(2026, 12, 4)
+        for (row in listOf(t("a", -1, 500), t("a", 500, -1), t("a", Long.MAX_VALUE, 1))) {
+            val gap = LocalDataBudgetPolicy.account(on, null, listOf(row), now, true, zone)
+            val base = LocalDataBudgetPolicy.account(on, gap, listOf(t("a", 9000, 2000)), now + 1, true, zone)
+            assertTrue(base.incomplete)
+            assertEquals(0L, base.usedBytes)
+            val next = LocalDataBudgetPolicy.account(on, base, listOf(t("a", 9001, 2001)), now + 2, true, zone)
+            assertEquals(2L, next.usedBytes)
+        }
+    }
+
     @Test fun periodsStartAtLocalMidnightOnTheResetDay() {
         assertEquals(LocalDate.of(2026, 11, 15).atStartOfDay(zone).toInstant().toEpochMilli(),
             LocalDataBudgetPolicy.periodStart(at(2026, 12, 14), 15, zone))

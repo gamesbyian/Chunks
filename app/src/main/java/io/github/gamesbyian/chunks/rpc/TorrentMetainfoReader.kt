@@ -506,6 +506,18 @@ object TorrentMetainfoReader {
         return (scheme == "ws" || scheme == "wss") && !uri.isOpaque && !uri.host.isNullOrBlank()
     }
 
+    /** Routing receives hostnames only. Never retain the original tracker path or query. */
+    fun magnetTrackerHosts(magnet: String): List<String> {
+        val hosts = linkedSetOf<String>()
+        magnetTrackers(magnet) { url ->
+            if (plausibleTrackerUrl(url)) {
+                hosts += java.net.URI(url).host.lowercase(java.util.Locale.ROOT).trimEnd('.')
+            }
+            false
+        }
+        return hosts.toList()
+    }
+
     private fun magnetTrackers(magnet: String, accept: (String) -> Boolean): Int {
         if (magnet.length > 8192 || !magnet.startsWith("magnet:?", ignoreCase = true)) return 0
         val trackers = HashSet<String>()

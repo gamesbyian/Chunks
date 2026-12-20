@@ -9,6 +9,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -39,7 +45,7 @@ internal fun RemoteSnapshotBatchStoppedConfirmation(
                 // All reviewed identities are individually available by
                 // scrolling, never only a hidden count of unreviewed writes.
                 for ((hash, name) in draft.items) {
-                    Text(name + " · " + hash.take(12))
+                    Text(name + " · " + hash)
                 }
                 Text("Chunks checks EVERY previous restore journal before the first " +
                     "remote Add, then independently checks each stopped job and " +
@@ -59,4 +65,30 @@ internal fun RemoteSnapshotBatchStoppedConfirmation(
             }
         }
     )
+}
+
+/** No restore authority. Only the existing journal preflight may prepare a confirmation. */
+@Composable
+internal fun RemoteRestoreSelection(items: List<Pair<String, String>>, enabled: Boolean,
+    onReview: (List<String>) -> Unit) {
+    val limit = SnapshotRemoteBatchStoppedRestore.MAX_ITEMS
+    val all = remember(items) { items.toMap() }
+    if (items.size < 2 || items.size != all.size) return
+    var chosen by remember(items) { mutableStateOf(if (all.size <= limit) all else emptyMap()) }
+    var expanded by remember(items) { mutableStateOf(all.size > limit) }
+    OutlinedButton(onClick = { expanded = !expanded }, enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (expanded) "Hide restore selection" else "Choose definitions to restore")
+    }
+    if (expanded) SnapshotSelection(items, chosen, enabled, restoreLimit = limit) { next ->
+        if (enabled && next.size <= limit && next.all { (hash, name) -> all[hash] == name }) chosen = next
+    }
+    val selected = chosen
+    if (selected.size in 2..limit) {
+        OutlinedButton(onClick = {
+            if (enabled && chosen == selected) onReview(selected.keys.toList())
+        }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Text("Review ${selected.size} stopped remote restores")
+        }
+    } else Text("Select at least two definitions for a group or review one separately below.")
 }

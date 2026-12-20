@@ -510,6 +510,8 @@ internal fun ConnectionScreen(
                             }) {
                         Text(if (currentServerToolsOpen) "Hide current remote client tools" else "Current remote client tools")
                     }
+                    if (connectedSessionVerified && connectedProfileId != null)
+                        ServerToolsEntry(connectedProfileId, connectedSessionName.orEmpty())
                     if (currentServerToolsOpen) {
                         Text("rTorrent " + connectedVersion + " · selected view " + connectedRequestedView,
                             style = MaterialTheme.typography.bodySmall)
@@ -662,6 +664,7 @@ internal fun ConnectionScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(transientProtocol.label, style = MaterialTheme.typography.titleMedium)
                     Text("Connected without saving this login.", style = MaterialTheme.typography.bodySmall)
+                    ServerToolsEntry(transientProtocol.id, transientProtocol.label)
                     ProtocolBandwidthSettingsEntry(transientProtocol,
                         initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == transientProtocol.id)
                 }
@@ -673,6 +676,8 @@ internal fun ConnectionScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
                     protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
+                    if (profile.id == readOnlyConnectedProfileId && pendingForget != profile.id)
+                        ServerToolsEntry(profile.id, profile.label)
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }

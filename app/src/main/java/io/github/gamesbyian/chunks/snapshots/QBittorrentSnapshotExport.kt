@@ -280,7 +280,7 @@ private class Prepared(val bytes: ByteArray, val observed: Int, val recorded: In
 
 @Composable
 internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<String, String>,
-    enabled: Boolean, change: (Map<String, String>) -> Unit
+    enabled: Boolean, restoreLimit: Int? = null, change: (Map<String, String>) -> Unit
 ) {
     var query by remember(items) { mutableStateOf("") }
     val matches = remember(items, query) {
@@ -289,11 +289,14 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
     var page by remember(items, query) { mutableIntStateOf(0) }
     androidx.compose.material3.OutlinedTextField(query, { query = it.take(256) }, enabled = enabled,
         label = { Text("Find a transfer by name or hash") }, singleLine = true)
-    Text("${chosen.size} selected across all pages · ${matches.size} matching. Only selected transfers enter the snapshot.")
+    Text("${chosen.size} selected across all pages · ${matches.size} matching. " +
+        if (restoreLimit == null) "Only selected transfers enter the snapshot."
+        else "Select 2 to $restoreLimit definitions for stopped restore. Filtering keeps your selection.")
     val shown = matches.drop(page * 8).take(8)
     for ((hash, name) in shown) key(hash) {
         val checked = hash in chosen
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Checkbox) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled &&
+            (checked || restoreLimit == null || chosen.size < restoreLimit), role = Role.Checkbox) {
             change(if (it) chosen + (hash to name) else chosen - hash)
         }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked, onCheckedChange = null)
@@ -304,5 +307,5 @@ internal fun SnapshotSelection(items: List<Pair<String, String>>, chosen: Map<St
         TextButton(onClick = { page-- }, enabled = enabled && page > 0) { Text("Previous") }
         TextButton(onClick = { page++ }, enabled = enabled && (page + 1) * 8 < matches.size) { Text("Next") }
     }
-    if (chosen.isNotEmpty()) TextButton(onClick = { change(emptyMap()) }, enabled = enabled) { Text("Clear snapshot selection") }
+    if (chosen.isNotEmpty()) TextButton(onClick = { change(emptyMap()) }, enabled = enabled) { Text(if (restoreLimit == null) "Clear snapshot selection" else "Clear restore selection") }
 }

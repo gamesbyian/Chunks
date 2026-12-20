@@ -49,7 +49,8 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             Text("Choose a download for a new rule")
         }
     }
-    Text("Each rule can post one notification during the current app process. History shows recent anonymous results.")
+    DurableNoticeList(context)
+    Text("Session rules can each post once during the current app process. History shows recent anonymous results.")
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
     val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
     val revision by LocalCompletionNotices.historyRevision.collectAsState()
@@ -69,11 +70,11 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
 
     LocalCompletionTemplatePicker()
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    if (active.isEmpty()) Text("No active download rules.")
+    if (active.isEmpty()) Text("No active session rules.")
     interruptions.firstOrNull()?.let { last ->
         Text("Earlier session · ${dates.format(Date(last.at))}")
         Text("Rules still waiting at the last saved check: ${last.count}. Completion or delivery may have been missed. " +
-            "Nothing resumed or replayed. Check Transfers before enabling a new rule.")
+            "Session rules did not resume. Check Transfers before enabling a new rule.")
     }
     CompletionRuleCheck(active)
     active.forEach { rule ->
@@ -411,4 +412,36 @@ private fun CompletionHandoffDialog(
         },
         dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("Close") } }
     )
+}
+
+@Composable
+private fun DurableNoticeList(context: android.content.Context) {
+    val revision by DurableDownloadNotices.revision.collectAsState()
+    val scope = rememberCoroutineScope()
+    var entries by remember { mutableStateOf(emptyList<DurableDownloadNotices.Entry>()) }
+    var issue by remember { mutableStateOf(false) }
+    LaunchedEffect(revision) {
+        val loaded = withContext(Dispatchers.IO) { DurableDownloadNotices.read(context) }
+        issue = loaded == null
+        entries = loaded.orEmpty()
+    }
+    Text("Notices across restarts · ${entries.count { it.state == DurableDownloadNotices.State.WAITING }} waiting")
+    Text("In a running download, find a rule saved for that file selection and enable a notice. " +
+        "The service checks current conditions when it sees the event. A notification already submitted cannot be recalled here.")
+    if (issue) Text("Could not confirm saved notices. Reopen Automation to check.")
+    entries.forEach { entry ->
+        val waiting = entry.state == DurableDownloadNotices.State.WAITING
+        val id = entry.id.toString().take(8)
+        Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
+            entry.rule.templateDescription())
+        OutlinedButton({
+            scope.launch {
+                issue = !withContext(Dispatchers.IO) {
+                    LocalCompletionNotices.activityVisible(context) && DurableDownloadNotices.remove(context, entry)
+                }
+            }
+        }, Modifier.heightIn(min = 48.dp)) {
+            Text(if (waiting) "Cancel notice $id" else "Clear result $id")
+        }
+    }
 }

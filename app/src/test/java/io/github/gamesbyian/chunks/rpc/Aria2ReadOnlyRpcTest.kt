@@ -49,6 +49,7 @@ class Aria2ReadOnlyRpcTest {
         var afterJobRead: (() -> Unit)? = null
         var stopped = JSONArray()
         var active = JSONArray()
+        var peerReply: (() -> JSONArray)? = null
         val held = mutableListOf<JSONObject>()
         var lostReply = false
         var removed = false
@@ -164,6 +165,12 @@ class Aria2ReadOnlyRpcTest {
                             if (statusReads++ == 0) torrent else statusReadback ?: torrent
                         } else (held + List(stopped.length()) { stopped.getJSONObject(it) } + List(active.length()) { active.getJSONObject(it) }).single { it.getString("gid") == gid }
                     }
+                    "aria2.getPeers" -> {
+                        assertTrue(hasToken)
+                        assertEquals(2, params.length())
+                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        requireNotNull(peerReply).invoke()
+                    }
                     "aria2.getFiles" -> {
                         assertEquals(torrent.getString("gid"), params.getString(1))
                         requireNotNull(fileReply)
@@ -172,6 +179,40 @@ class Aria2ReadOnlyRpcTest {
                 }
                 Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
+        }
+    }
+
+    @Test fun activePeerReportsRequireCurrentSessionRegistrationAndValidCounters() = runBlocking {
+        for (scenario in listOf("active", "empty", "restart", "replacement", "paused", "malformed", "missing")) {
+            val row = job(gid, "active", true)
+            val after = JSONObject(row.toString())
+            val fixture = Fixture(row, job("b123000000000001", "paused", false),
+                statusReadback = after, expectedStatusFields = setOf("gid", "status", "infoHash"))
+            fixture.active.put(row)
+            fixture.allocate = 0L
+            fixture.peerReply = {
+                val peer = JSONObject().put("port", "0").put("seeder", "true").put("downloadSpeed", "340")
+                    .put("uploadSpeed", "0").put("peerChoking", "false").put("amChoking", "true")
+                when (scenario) {
+                    "restart" -> fixture.session = "b".repeat(40)
+                    "replacement" -> after.put("infoHash", "a".repeat(40))
+                    "paused" -> after.put("status", "paused")
+                    "malformed" -> peer.put("port", "65536")
+                    "missing" -> peer.remove("seeder")
+                }
+                if (scenario == "empty") JSONArray() else JSONArray().put(peer)
+            }
+            val registration = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+            val selected = registration.snapshot.torrents.single()
+            assertTrue(runCatching { registration.peers(selected.copy()) }.isFailure)
+            val result = runCatching { registration.peers(selected) }
+            when (scenario) {
+                "active" -> assertEquals(Aria2Rpc.PeerActivity(1, 1, 1, 1, 0, 0, 1), result.getOrThrow())
+                "empty" -> assertEquals(0, result.getOrThrow().connected)
+                else -> assertTrue(scenario, result.exceptionOrNull() is IOException)
+            }
+            assertEquals(1, fixture.methods.count { it == "aria2.getPeers" })
+            assertTrue(fixture.writes.isEmpty())
         }
     }
 

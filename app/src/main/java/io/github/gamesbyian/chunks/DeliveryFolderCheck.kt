@@ -8,7 +8,8 @@ import java.io.IOException
 internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJournal, private val place: String) {
     data class Member(val scope: String, val size: Long)
     data class Plan(val member: Member, val receipt: Pending?, val reason: String?,
-                    val choices: List<Pending> = emptyList(), val pending: Pending? = null) {
+                    val choices: List<Pending> = emptyList(), val pending: Pending? = null,
+                    val missing: Boolean = false) {
         fun choose(saved: Pending): Plan {
             require(saved in choices && saved.source == member.scope && saved.size == member.size)
             return copy(receipt = saved, reason = null)
@@ -45,7 +46,7 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             }
             Plan(member, saved.singleOrNull()?.takeIf { reason == null }, reason,
                 if (pending != null || saved.size < 2) emptyList() else saved.filter { it.size == member.size },
-                pending?.takeIf { it.size == member.size })
+                pending?.takeIf { it.size == member.size }, missing = pending == null && saved.isEmpty())
         }
     }
 

@@ -136,7 +136,7 @@ internal object LocalDownloadPlaces {
         return resolution
     }
 
-    private fun inspectResolution(context: Context): LocalPlaceResolution {
+    internal fun inspectResolution(context: Context): LocalPlaceResolution {
         val remembered = LocalPlaceKind.fromKey(prefs(context).getString(KEY_DEFAULT, null))
         return LocalDownloadPlacePolicy.resolve(remembered, choices(context))
     }

@@ -37,7 +37,10 @@ internal object LocalDataBudgetPolicy {
         val counters: Map<String, Long>,
         val lastObservedMillis: Long?,
         /** When counting began in this period: the period start, or later if enabled mid-period. */
-        val countingSinceMillis: Long
+        val countingSinceMillis: Long,
+        /** Optional for pre-upgrade combined baselines. Negative totals denote an observation gap. */
+        val downloads: Map<String, Long> = emptyMap(),
+        val incomplete: Boolean = false
     )
 
     data class Plan(val hold: List<String>, val marks: Map<String, Mark>)
@@ -76,20 +79,37 @@ internal object LocalDataBudgetPolicy {
         }
         val counting = !settings.meteredOnly || metered != false
         val counters = LinkedHashMap<String, Long>()
+        val downloads = LinkedHashMap<String, Long>()
+        var incomplete = samePeriod && usage?.incomplete == true
+        val owners = observed.groupingBy { it.pauseJournalKey() }.eachCount()
+        fun delta(current: Long, prior: Long) = if (current < prior) current else current - prior
         observed.forEach { t ->
-            val total = (t.payloadDownloadedBytes.coerceAtLeast(0) + t.payloadUploadedBytes.coerceAtLeast(0))
             val owner = t.pauseJournalKey()
-            counters[owner] = total
-            val prev = usage?.counters?.get(owner)
-            val last = usage?.lastObservedMillis
-            val delta = when {
-                prev == null -> if (last != null && t.addedAtEpochMillis != null && t.addedAtEpochMillis >= last) total else 0L
-                total >= prev -> total - prev
-                else -> total
+            val down = t.payloadDownloadedBytes
+            val up = t.payloadUploadedBytes
+            if (owners[owner] != 1 || down < 0 || up < 0 || down > Long.MAX_VALUE - up) {
+                // A zero baseline would charge the entire history on the next good read.
+                counters[owner] = -1
+                incomplete = true
+                return@forEach
             }
-            if (counting && delta > 0) used = (used + delta).coerceAtMost(Long.MAX_VALUE / 2)
+            val total = down + up
+            counters[owner] = total
+            downloads[owner] = down
+            val prev = usage?.counters?.get(owner)
+            val priorDown = usage?.downloads?.get(owner)
+            val last = usage?.lastObservedMillis
+            val added = t.addedAtEpochMillis
+            val increase = when {
+                prev == null -> if (last != null && added != null && added in last..now) total else 0L
+                prev < 0 -> { incomplete = true; 0L }
+                priorDown == null -> delta(total, prev)
+                priorDown !in 0L..prev -> { incomplete = true; 0L }
+                else -> delta(down, priorDown) + delta(up, prev - priorDown)
+            }
+            if (counting) used += minOf(increase, Long.MAX_VALUE - used)
         }
-        return Usage(start, used, counters, now, since)
+        return Usage(start, used, counters, now, since, downloads, incomplete)
     }
 
     /** Running and moving or able to move payload; a check-only or stopped job is left alone. */
@@ -159,9 +179,11 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
         val usage = prefs.getString(K_USAGE, null)?.let { text ->
             val o = JSONObject(text)
             val c = o.getJSONObject("counters")
-            LocalDataBudgetPolicy.Usage(o.getLong("start"), o.getLong("used"),
+            val downloads = o.optJSONObject("downloads") ?: JSONObject()
+            LocalDataBudgetPolicy.Usage(o.getLong("start"), o.getLong("used").also { require(it >= 0) },
                 c.keys().asSequence().associateWith { c.getLong(it) },
-                o.optLong("last", -1).takeIf { it >= 0 }, o.getLong("since"))
+                o.optLong("last", -1).takeIf { it >= 0 }, o.getLong("since"),
+                downloads.keys().asSequence().associateWith { downloads.getLong(it) }, o.optBoolean("incomplete"))
         }
         State(settings, usage, marks, settingsRevision)
     } catch (_: Exception) {
@@ -192,7 +214,9 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
         val edit = prefs.edit().putString(K_MARKS, m.toString())
         if (usage == null) edit.remove(K_USAGE) else {
             val c = JSONObject(); usage.counters.forEach { (k, v) -> c.put(k, v) }
-            edit.putString(K_USAGE, JSONObject().put("start", usage.periodStartMillis).put("used", usage.usedBytes)
+            val downloads = JSONObject()
+            usage.downloads.forEach { (k, v) -> downloads.put(k, v) }
+            edit.putString(K_USAGE, JSONObject().put("downloads", downloads).put("incomplete", usage.incomplete).put("start", usage.periodStartMillis).put("used", usage.usedBytes)
                 .put("counters", c).put("last", usage.lastObservedMillis ?: -1).put("since", usage.countingSinceMillis).toString())
         }
         edit.commit()
@@ -268,8 +292,11 @@ internal object LocalDataBudget {
         if (targets.isEmpty()) {
             // The meter is sampled per observation. Keep a changed baseline even for an
             // unmetered read so a later metered poll cannot charge its already observed bytes.
-            val meteredBaselineChanged = settings.meteredOnly && usage?.counters != state.usage?.counters
+            val meteredBaselineChanged = settings.meteredOnly &&
+                (usage?.counters != state.usage?.counters || usage?.downloads != state.usage?.downloads)
             val stale = usage != null && (state.usage == null || newPeriod ||
+                usage.incomplete != state.usage.incomplete ||
+                usage.counters.any { (key, value) -> (value < 0) != ((state.usage.counters[key] ?: 0) < 0) } ||
                 now - (state.usage.lastObservedMillis ?: 0L) >= PERSIST_EVERY_MS || usage.counters.keys != state.usage.counters.keys)
             if (marks != state.marks || stale || meteredBaselineChanged || (usage == null) != (state.usage == null))
                 store.writeIfCurrent(state, usage, marks.toMap())

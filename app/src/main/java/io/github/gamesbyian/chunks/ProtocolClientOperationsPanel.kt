@@ -657,6 +657,14 @@ internal fun ProtocolClientOperationsPanel(
             // Recheck at dispatch as well as in the visible action.
             fun destinationClear(copy: VerifiedMoveCopy) = copyHash != null &&
                 !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copyHash))
+            val evidence = routingFileNames
+            if (finishableCopy != null && evidence != null && finishableCopy.receipt.hash == hash &&
+                destinationClear(finishableCopy)) {
+                val owner = captureCopyOwner(finishableCopy.target)
+                RememberRoutingChoice(finishableCopy.target, hash, evidence, enabled) {
+                    owner() && copied === finishableCopy && destinationClear(finishableCopy)
+                }
+            }
             if (finishableCopy != null && destinationClear(finishableCopy)) Button(onClick = {
                 run("Remove from $clientLabel after moving to ${finishableCopy.target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
                     finishableCopy.transfer.retireSource(hash, finishableCopy.receipt) {

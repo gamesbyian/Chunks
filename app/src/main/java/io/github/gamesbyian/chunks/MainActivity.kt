@@ -1204,30 +1204,33 @@ internal fun ChunksApp(
         draftBlank = magnet.isBlank(),
         localReviewedFile = localReviewedTorrent.value?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
     val routingText = magnet.takeUnless { preparingRemoteSource || routingSource != null }.orEmpty()
-    val (routingMagnetHash, routingMagnetName) = remember(routingText) {
+    val (routingMagnetHash, routingMagnetName, routingHosts) = remember(routingText) {
         val parsed = MagnetDraftCheck.inspect(routingText) as? MagnetDraftCheck.Valid
-        parsed?.infoHash to parsed?.displayName
+        Triple(parsed?.infoHash, parsed?.displayName, parsed?.let {
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerHosts(it.normalized)
+        })
     }
     // Capability-aware candidacy: each protocol client's own live session,
     // read off the main thread only while Add is shown and routing is on.
     val routingEnabled = routingAddVisible && routingPolicy?.enabled == true
+    val localRoutingPlace = rememberLocalRoutingPlace(routingEnabled, localAddPlace.value)
     val routingSessions = rememberAddRoutingSessions(routingEnabled, combinedProtocolProfiles)
     val routingRTorrent = server.takeIf { connectedRTorrentId != null && !stale }
     val routingRTorrentPlace = rememberRTorrentRoutingDefault(routingEnabled, routingRTorrent)
     val routingResult = remember(routingPolicy, routingSource, routingMagnetHash, routingMagnetName, connectedRTorrentId,
         combinedProtocolProfiles, activeAddRemoteName, routingSessions, routingRTorrent, routingRTorrentPlace,
-        localAddStart.value, addAliasDraft.value) {
+        localAddStart.value, addAliasDraft.value, localRoutingPlace, routingHosts) {
         val candidates = AddRouting.candidates(
             connectedRTorrentId = connectedRTorrentId, rTorrentLabel = activeAddRemoteName,
             rTorrentLive = routingRTorrent != null, rTorrentPlaceKnown = routingRTorrentPlace != null,
             protocolProfiles = combinedProtocolProfiles, protocolSessions = routingSessions,
-            magnetSource = routingSource == null, startNow = localAddStart.value)
+            magnetSource = routingSource == null, startNow = localAddStart.value, localPlaceKnown = localRoutingPlace)
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.evaluate(routingPolicy,
             routingSource?.name ?: routingMagnetName,
             routingSource?.let { source ->
                 if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
                 else source.files.filterNot { it.padding }.map { it.path }
-            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts, sizeBytes = routingSource?.sizeBytes,
+            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts ?: routingHosts, sizeBytes = routingSource?.sizeBytes,
             sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value)
     }
     val routingSuggestion = (routingResult as?
@@ -1718,6 +1721,8 @@ internal fun ChunksApp(
         val policyLifecycle = LocalLifecycleOwner.current.lifecycle
         fun policiesMayRun() = policyLifecycle.currentStateFlow.value.isAtLeast(Lifecycle.State.STARTED) &&
             credentialChanges.isSettled()
+
+        LocalFeedIntakeLoop(context, retainedAddOwner.attempts, policyLifecycle, ::policiesMayRun)
 
         // The authenticated rTorrent owner shares the manual mutation gate.
         // The loop itself lives in RemotePolicyLoop.kt; this host exposes only current state.
