@@ -438,6 +438,7 @@ private fun DurableNoticeList(context: android.content.Context) {
         val id = entry.id.toString().take(8)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription())
+        entry.ratioPercent?.let { Text("Completed with upload ratio of at least $it% required") }
         entry.collection?.let { Text("Also requires exact Local Collection · $it") }
         if (entry.rule.offerHandoff && entry.state == DurableDownloadNotices.State.POSTED) {
             Text("Check History for a delivery review. It expires on restart or when history is cleared. Clearing this result leaves History unchanged.")
