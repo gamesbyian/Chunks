@@ -17,6 +17,29 @@ class SmartRoutingAddSuggestionTest {
         rule("tv", SmartRoutingPreview.Kind.TV, qb, 2),
         rule("books", SmartRoutingPreview.Kind.BOOK, deluge, 1)))
 
+    @Test fun explainCompetitorsEvenWhenTheFirstTargetIsUnavailable() {
+        val movie = rule("film", SmartRoutingPreview.Kind.MOVIE, qb, 10)
+        val saved = policy.copy(rules = listOf(
+            movie.copy(id = "low", priority = 12, minimumConfidence = 99),
+            movie.copy(id = "small", priority = 11, conditions = listOf(
+                io.github.gamesbyian.chunks.routing.RoutingCondition.MaximumBytes(32))),
+            movie, movie.copy(id = "also", targetEnvironmentId = deluge)) +
+            (1..6).map { movie.copy(id = "extra$it", priority = 1) })
+        val labels = mapOf(deluge to "Second")
+        fun page(start: Int, size: Long? = null) =
+            SmartRoutingAddSuggestion.ruleReasons(saved, "Film.mkv", labels, start, size = size)
+        val first = page(0)
+        assertEquals(8, first.size)
+        assertTrue(first[0].contains("below 99%"))
+        assertTrue(first[1].contains("Missing size"))
+        assertTrue(first[2].contains("Client unavailable · First match"))
+        assertTrue(first[3].contains("Second · Also matches"))
+        assertTrue(page(0, 32)[1].contains("First match"))
+        assertTrue(page(0, 33)[1].contains("Conditions do not match"))
+        assertEquals(2, page(8).size)
+        assertTrue(page(10).isEmpty())
+    }
+
     @Test fun truncatedInventoriesNeverTurnMixedContentIntoASingleKind() {
         val title = "Show.S01E01"
         val target = listOf(c(qb, "TV"))
