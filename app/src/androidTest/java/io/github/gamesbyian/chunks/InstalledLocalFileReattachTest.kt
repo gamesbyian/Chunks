@@ -144,9 +144,12 @@ class InstalledLocalFileReattachTest {
             next.forEach { rule.onNodeWithText("Use · series/${it.name}", substring = true).assertExists() }
             readback.expectAfterDispatch(device, hash)
             rule.onNodeWithText("Use these files").performClick()
-            rule.waitUntil(150_000) {
-                rule.onAllNodesWithText("Reattached. ", substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
+            fun outcome() = rule.onAllNodesWithTag(RENAMED_FILE_MESSAGE_TAG).fetchSemanticsNodes()
+                .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
+                ?.takeUnless { it.startsWith("Reattaching") }
+            rule.waitUntil(150_000) { outcome() != null }
+            val terminal = requireNotNull(outcome())
+            assertTrue(terminal, terminal.contains("All 2 mapped files verified"))
             readback.accept(device, hash)
             verify(device)
         } catch (error: Throwable) {

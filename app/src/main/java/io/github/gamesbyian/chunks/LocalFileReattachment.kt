@@ -27,6 +27,11 @@ internal object LocalFileReattachment {
                 "Reattached. The transfer now uses $path and every piece of it verified. It stays stopped until you Start it."
             else "Reattached $path, but its pieces did not all verify. The transfer stays stopped; Start is refused until Recheck files verifies it."
         }
+        class Group(val count: Int, val verified: Boolean) : Outcome {
+            override val message get() = if (verified)
+                "Reattached. All $count mapped files verified. The transfer stays stopped until you Start it."
+            else "Saved $count paths. Keep the transfer stopped and use Recheck files to verify the layout before Start."
+        }
         data class Refused(override val message: String) : Outcome
         data class Uncertain(override val message: String) : Outcome
     }
@@ -107,7 +112,9 @@ internal object LocalFileReattachment {
         return when (val result = engine.relinkFiles(hash, status.nativeReviewToken, status.savePath, paths, expected) {
             !cancelled() && offers.all { LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, it.pins.first()) }
         }) {
-            is LocalFileRelink.Relinked -> Outcome.Reattached(paths.values.joinToString(", "), result.verified, result.status?.progressPpm)
+            is LocalFileRelink.Relinked -> if (offers.size == 1)
+                Outcome.Reattached(offers.single().relative, result.verified, result.status?.progressPpm)
+            else Outcome.Group(offers.size, result.verified)
             is LocalFileRelink.Refused -> Outcome.Refused(result.reason)
             is LocalFileRelink.Uncertain -> Outcome.Uncertain(result.reason)
         }

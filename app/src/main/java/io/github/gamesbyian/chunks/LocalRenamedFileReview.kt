@@ -449,7 +449,9 @@ internal fun LocalRenamedFileReview(infoHash: String,
         busy = true
         message = "Reattaching and checking selected files…"
         val sampledAt = fence.snapshot()
-        checking = scope.launch {
+        // Once confirmed, a cancelled screen cannot prove that the layout was not saved.
+        // The Cancel file check control applies only to the read-only comparison.
+        scope.launch {
             try {
                 message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
                     "Another change to this device's transfers is in progress. Nothing was changed."
@@ -461,7 +463,6 @@ internal fun LocalRenamedFileReview(infoHash: String,
                     }.message
                 } finally { fence.settledMutation() }
             } finally {
-                checking = null
                 busy = false
             }
         }
