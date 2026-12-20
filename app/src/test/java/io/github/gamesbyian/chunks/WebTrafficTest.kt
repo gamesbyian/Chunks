@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.media.*
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.discovery.*
 import java.io.File
 import java.net.UnknownHostException
@@ -43,7 +45,7 @@ class WebTrafficTest {
         WebTraffic.initialize(app)
         val parent = "127.0.0.1:1081\nfirst.example=93.184.216.34"
         val own = "127.0.0.1:1082\nsecond.example=93.184.216.35"
-        for (group in listOf(WebTraffic.WATCH_FEEDS, WebTraffic.WATCH_INDEXERS, WebTraffic.INTAKE_FEEDS,
+        for (group in listOf(WebTraffic.DAV_RELAY, WebTraffic.DAV_ATOM, WebTraffic.DAV_QUOTA, WebTraffic.WATCH_FEEDS, WebTraffic.WATCH_INDEXERS, WebTraffic.INTAKE_FEEDS,
                 WebTraffic.HOSTED_ATOM, WebTraffic.PROWLARR, WebTraffic.PUBLISHING, WebTraffic.WEBHOOKS, WebTraffic.PLEX,
                 WebTraffic.INDEXERS, WebTraffic.INTAKE, WebTraffic.MONIT, WebTraffic.SONARR, WebTraffic.RADARR, WebTraffic.ARTWORK)) {
             val base = requireNotNull(group.parent)
@@ -167,6 +169,27 @@ class WebTrafficTest {
                 }
             }
         }
+    }
+
+    @Test fun separateWebDavOverridesRefuseBeforeDestinationCredentialsLeaveThePhone() {
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
+        val source = "127.0.0.1:1081\nsource.example=93.184.216.35"
+        assertTrue(WebTraffic.DELIVERY.save("", source))
+        try {
+            val place = requireNotNull(WebDavPlace.review("https://index.example/folder/", "tester", "fixture"))
+            for (traffic in listOf(WebTraffic.DAV_ATOM, WebTraffic.DAV_RELAY, WebTraffic.DAV_QUOTA)) {
+                val previous = WebDavDelivery(traffic)
+                deniedTunnel(traffic) {
+                    assertThrows(UnknownHostException::class.java) { previous.inspect(place) { true } }
+                    val delivery = WebDavDelivery(traffic)
+                    assertThrows(java.io.IOException::class.java) {
+                        if (traffic == WebTraffic.DAV_QUOTA) delivery.quota(place) { true }
+                        else delivery.inspect(place) { true }
+                    }
+                }
+                assertEquals(1081, WebTraffic.DELIVERY.lease().route()!!.endpoint.port)
+            }
+        } finally { assertTrue(WebTraffic.DELIVERY.save(source, "")) }
     }
 
     private fun deniedTunnel(group: WebTraffic, host: String = "index.example", request: () -> Unit) {
