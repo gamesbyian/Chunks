@@ -321,7 +321,13 @@ class CompletionHandoffTest {
     private fun standingHook(omit: Boolean) {
         val receiver = Receiver()
         var dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
-        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ dns }, receiver)
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({
+            if (store.journal().any { it.state == State.SENDING }) {
+                assertFalse(store.clear(true))
+                assertFalse(store.reset())
+            }
+            dns
+        }, receiver)
         val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
         val hook = CompletionHandoff.Rule("hook-1", "client-1", "binding-1", null, review.uri.toString(), "/srv/dl", "",
             label = review.label, pins = review.pins.map { it.hostAddress!! }, omitTime = omit)

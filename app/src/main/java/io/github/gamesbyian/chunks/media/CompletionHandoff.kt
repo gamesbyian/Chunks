@@ -190,6 +190,7 @@ internal object CompletionHandoff {
 
         /** The rule's API key, or null when it cannot be opened (the person signs in again by replacing the rule). */
         fun apiKey(ruleId: String): String? = synchronized(LOCK) {
+            if (ruleId in rejected) return@synchronized null
             val packed = prefs.getString(K_KEY + ruleId, null) ?: return@synchronized null
             try {
                 val key = keys.decryptionKey() ?: return@synchronized null
@@ -201,12 +202,18 @@ internal object CompletionHandoff {
         fun add(rule: Rule, apiKey: String): Boolean = synchronized(LOCK) {
             if (!readable()) return@synchronized false
             val all = rules()
-            if (all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
+            if (rule.id in rejected || all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
             val sealed = try {
                 Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
             } catch (_: Exception) { return@synchronized false }
             val fresh = rule.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null)
-            write { putString(K_KEY + rule.id, sealed).putString(K_RULES, encodeRules(all + fresh)) }
+            val saved = write { putString(K_KEY + rule.id, sealed).putString(K_RULES, encodeRules(all + fresh)) }
+            if (saved && rulesOrNull() == all + fresh) return@synchronized true
+            // commit(false) may already have published both values in the process cache.
+            // Restore the previous grant set before another writer can flush that cache.
+            write { remove(K_KEY + rule.id).putString(K_RULES, encodeRules(all)) }
+            if (rulesOrNull()?.any { it.id == rule.id } != false) rejected.add(rule.id)
+            false
         }
 
         fun remove(ruleId: String): Boolean = synchronized(LOCK) {
@@ -274,6 +281,7 @@ internal object CompletionHandoff {
 
         /** Remove finished records, or with [includeUnconfirmed] all. Sent hashes stay, so nothing is resent. */
         fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
+            if (inFlight.isNotEmpty()) return@synchronized false
             val current = journalOrNull() ?: return@synchronized false
             val sent = retained(current) ?: return@synchronized false
             write {
@@ -284,6 +292,7 @@ internal object CompletionHandoff {
 
         /** For an unreadable store only: remaining rules start again from the client as it is. */
         fun reset(): Boolean = synchronized(LOCK) {
+            if (inFlight.isNotEmpty()) return@synchronized false
             val rules = rulesOrNull()?.map { it.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null) }
             val editor: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor = {
                 putString(K_JOURNAL, "[]").putString(K_SENT, "{}").putString(K_RULES, encodeRules(rules.orEmpty()))
@@ -351,6 +360,7 @@ internal object CompletionHandoff {
             /** Persisted alias; changing it strands every saved manager key. */
             const val ALIAS = "chunks_completion_handoff_key_v1"
             private val LOCK = Any()
+            private val rejected = mutableSetOf<String>()
             private const val K_RULES = "rules"
             private const val K_JOURNAL = "journal"
             private const val K_SENT = "sent"
@@ -420,7 +430,7 @@ internal object CompletionHandoff {
                     }
                     val apiKey = store.apiKey(rule.id)
                     if (apiKey == null) { issue = "The saved API key cannot be opened. Remove and add this handoff again."; break }
-                    inFlight += record.key
+                    if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
                         attempted++
@@ -428,7 +438,9 @@ internal object CompletionHandoff {
                             rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
                                 plexFolder(torrentClient, rule, t, path), path, ::current)
-                            else -> deliver(rule, t, record, apiKey, ::current)
+                            else -> deliver(rule, t, record, apiKey) {
+                                current() && record in store.journal() && current()
+                            }
                         }
                         // A withdrawn item stays out of the known set so a later check tries it again.
                         if (issue == null) handled += t.hash
