@@ -128,6 +128,17 @@ class TransferMediaController(
     fun confirmedMatch(key: MediaTransferKey): MediaCandidate? =
         store.get(key)?.displayMatch?.takeIf { it.kind != MediaKind.ADULT }
 
+    /** Editor-only fallback. No file read, provider request or new assignment. */
+    internal fun collectionHint(key: MediaTransferKey, originalName: String): MediaRecognition? {
+        if (originalName.length !in 1..2048 || originalName.any { it.isISOControl() } ||
+            automationStore.isExcluded(key)) return null
+        val previous = store.get(key)
+        if (previous?.displayMatch != null || previous?.categoryOverride != null ||
+            previous?.state == MediaAssignmentState.CATEGORY_ART_BY_USER) return null
+        return (fileEvidenceCache.get(key, originalName) ?: MediaRecognizer.recognize(originalName))
+            .takeUnless { it.isSensitive }
+    }
+
     fun confirmedAssignments(): Map<MediaTransferKey, TransferMediaAssignment> = store.all()
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
