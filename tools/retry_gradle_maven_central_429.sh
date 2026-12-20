@@ -160,6 +160,19 @@ d9628899e9fcb11a0751e7f2f0d42785ab729d1bb69831b9c63c3b1d05c3357b  bc-jdk18on-bom
 e875dd54bcaf36f38c0e9442b413e2ffd309ba1cde028c36e65aa0ef8c89158b  bc-jdk18on-bom-1.85.module
 PINS
   fi
+  if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/google/errorprone/error_prone_annotations/2\.30\.0/error_prone_annotations-2\.30\.0\.(pom|jar)'\. Received status code 429 " "$build_log"; then
+    if [[ ! -e "$work/error_prone_parent.gradle" ]]; then
+      stage_fixture com.google.errorprone error_prone_parent 2.30.0 pom <<'PINS' || :
+5e8834ccc0e5ed0c72f306c250b518e6ad10d075a9b7b910cf695cba1ee02a2d  error_prone_parent-2.30.0.pom
+PINS
+    fi
+    if [[ -e "$work/error_prone_parent.gradle" && ! -e "$work/error_prone_annotations.gradle" ]]; then
+      stage_fixture com.google.errorprone error_prone_annotations 2.30.0 pom jar <<'PINS' || :
+f713849c23b34953e854565dce8aa795cae0c1416611b720c21461322c795f86  error_prone_annotations-2.30.0.pom
+144f3aefbd6e27daec55d3753b2c6b13c1afdaf0cf04816cdb564588ed92f1bd  error_prone_annotations-2.30.0.jar
+PINS
+    fi
+  fi
   echo "::warning::Maven Central rate-limited the Android dependency download. Retrying the same Gradle build in $delay seconds."
   sleep "$delay"
 done

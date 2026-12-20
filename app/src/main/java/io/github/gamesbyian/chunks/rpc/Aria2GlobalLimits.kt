@@ -24,6 +24,7 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     OPEN_FILES("bt-max-open-files", "Open files across multi-file jobs", 1L..1024L),
     LOW_SPEED("lowest-speed-limit", "New download minimum speed", 0L..Int.MAX_VALUE.toLong(), true),
     NOT_FOUND("max-file-not-found", "New download missing file limit", 0L..1000L, true),
+    SELECTOR("stream-piece-selector", "New download range strategy", 0L..3L, true),
     MIN_SPLIT("min-split-size", "New download minimum split size", 1048576L..1073741824L, true),
     /** Hundredths. aria2 keeps the exact decimal text it receives. 0 seeds regardless of ratio. */
     SEED_RATIO("seed-ratio", "New torrent seed ratio", 0L..100_000L, true),
@@ -35,6 +36,7 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
 
     /** The exact native text for one value Chunks can write. */
     fun wire(value: Long): String = when {
+        this == SELECTOR -> { require(value in range); rangeStrategies.getValue(value).first }
         isSwitch -> { require(value in range); (value == 1L).toString() }
         this == SEED_RATIO -> java.math.BigDecimal.valueOf(value, 2).stripTrailingZeros().toPlainString()
         else -> value.toString()
@@ -42,6 +44,7 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
 
     /** Null when aria2 reports text Chunks cannot represent exactly. */
     fun parse(raw: String): Long? = when (this) {
+        SELECTOR -> rangeStrategies.entries.singleOrNull { it.value.first == raw }?.key
         KEEP_ALIVE, FTP_REUSE -> raw.toBooleanStrictOrNull()?.let { if (it) 1L else 0L }
         SEED_RATIO -> raw.takeIf { RATIO.matches(it) }?.let {
             try { java.math.BigDecimal(it).movePointRight(2).longValueExact() } catch (_: ArithmeticException) { null }
@@ -57,6 +60,7 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     }
 
     fun display(value: Long) = when {
+        this == SELECTOR -> rangeStrategies.getValue(value).second
         isSwitch -> if (value == 1L) "On" else "Off"
         this == STOP_TIMEOUT -> if (value == 0L) "Disabled" else "$value seconds"
         this == RETRY || this == CONNECT || this == TIMEOUT || this == TRACKER_CONNECT || this == TRACKER_TIMEOUT -> "$value seconds"
@@ -74,6 +78,14 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
         else -> "$value bytes/s"
     }
 }
+
+// Stable report codes. Never use enum ordinals for portable settings.
+private val rangeStrategies = mapOf(
+    0L to ("default" to "Default"),
+    1L to ("inorder" to "Earlier ranges first"),
+    2L to ("random" to "Random"),
+    3L to ("geom" to "Geometric spacing")
+)
 
 private val RATIO = Regex("(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,3})?")
 
@@ -101,7 +113,7 @@ internal class Aria2GlobalLimits private constructor(
                 val raw = requireNotNull(options.opt(field.key) as? String)
                 val value = field.parse(raw)
                 // A seeding value outside the exact editable form stays unavailable, not a failed read.
-                if ((field == Aria2Limit.SEED_RATIO || field == Aria2Limit.SEED_TIME) &&
+                if ((field == Aria2Limit.SELECTOR || field == Aria2Limit.SEED_RATIO || field == Aria2Limit.SEED_TIME) &&
                     (value == null || !field.acceptsReading(value))) continue
                 require(value != null && field.acceptsReading(value))
                 values[field] = value
