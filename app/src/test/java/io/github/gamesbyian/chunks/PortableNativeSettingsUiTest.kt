@@ -136,6 +136,31 @@ class PortableNativeSettingsUiTest {
         assertEquals(listOf("stored-download" to 24000L), writes)
     }
 
+    @Test fun transmissionSavedPriorityAndSessionExemptionRequireSeparateDecisions() {
+        val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
+        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1,
+            values, 1, true, bandwidthPriority = 0L)
+        val writes = mutableListOf<Pair<String, Long>>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+            }
+        } }
+        rule.onNodeWithText("Review ignoring session speed limits").performScrollTo().performClick()
+        rule.onNodeWithText("Cancel session limit change").performScrollTo().performClick()
+        rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(format, mapOf("session-limits" to 0L, "bandwidth-priority" to -1L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Bandwidth priority: Low").assertExists()
+        rule.onNodeWithText("Review saved Honor session speed limits: Off").performScrollTo().performClick()
+        rule.onNodeWithText("speed may be unlimited", substring = true).assertExists()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Ignore session speed limits").performScrollTo().performClick()
+        assertEquals(listOf("session-limits" to 0L), writes)
+    }
+
     @Test fun restorePeerCountRequiresExplicitConfirmationAndKeepsNativeUnits() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
