@@ -15,7 +15,7 @@ import io.github.gamesbyian.chunks.rpc.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, pending: Boolean?, enabled: Boolean,
+internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed: LocalJobRegistration, pending: Boolean?, enabled: Boolean,
                               owner: () -> Boolean, send: (LateRoute) -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -43,7 +43,8 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, pending:
                     val engine = LocalEngineHolder.current() ?: return@launch
                     val visibility = TransferPrivacyRuntime.visibilityRevision
                     val status = withContext(Dispatchers.IO) { engine.status(hash) } ?: return@launch
-                    if (status.metadataKnown || status.nativeReviewToken.isBlank() || status.savePath.isBlank() ||
+                    if (reviewed.token != status.nativeReviewToken || reviewed.place != status.savePath ||
+                        status.metadataKnown || status.nativeReviewToken.isBlank() || status.savePath.isBlank() ||
                         status.infoHash != hash || !owner()) return@launch
                     val session = readRoutingTarget { target.createOperations().session(refresh = true) }
                         ?: return@launch
@@ -91,11 +92,18 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, pending:
         "size and piece hashes without trackers. It may check existing files. No Start or payload copy. " +
         "The Local job stays until you separately confirm removal. Keep this view open. Review expires in two minutes.")
     if (!armed) OutlinedButton(onClick = {
-        if (enabled && draft === proposed && proposed.current() && pending == true &&
-            LocalEngineHolder.current()?.status(hash)?.let {
-                !it.metadataKnown && it.nativeReviewToken == proposed.registration.token && it.savePath == proposed.registration.place
-            } == true) armed = true
-        else { draft = null; problem = true }
+        if (loading || !enabled || draft !== proposed || !proposed.current() || pending != true)
+            return@OutlinedButton
+        loading = true
+        scope.launch {
+            try {
+                val row = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.status(hash) }
+                if (draft === proposed && proposed.current() && row != null && row.infoHash == hash &&
+                    !row.metadataKnown && row.nativeReviewToken == reviewed.token && row.savePath == reviewed.place) {
+                    armed = true
+                } else { draft = null; problem = true }
+            } finally { loading = false }
+        }
     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow one stopped copy to ${target.label}") }
     else Text("Waiting for metadata on this device…")
     OutlinedButton(onClick = { draft = null; armed = false }, modifier = Modifier.heightIn(min = 48.dp)) {

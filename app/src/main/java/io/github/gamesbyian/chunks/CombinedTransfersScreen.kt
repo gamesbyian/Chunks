@@ -1500,6 +1500,12 @@ internal fun CombinedTransfersScreen(
                             moveConnections = moveConnections,
                             moveOnly = true,
                             localQueueGeneration = legacyQueueRegistration,
+                            routingRegistration = details.observation?.let { row ->
+                                val token = row.localRegistration
+                                val place = row.reportedSaveFolder
+                                if (token != null && place != null && row.key == focusedKey && focusedKey.identity.v2 == null)
+                                    io.github.gamesbyian.chunks.rpc.LocalJobRegistration(token, place) else null
+                            },
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },

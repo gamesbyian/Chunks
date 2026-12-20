@@ -90,10 +90,10 @@ internal class ClientJobTransfer(
                 val owner = present.localRegistration
                 when {
                     !stillAuthorized() -> changed
-                    late != null && (!late.current() || sourceClient.torrent(exact)?.let {
-                        it.hash == exact && it.localRegistration == late.registration && it.runState == ClientRunState.STOPPED
-                    } != true) -> changed
-                    owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
+                    late != null && (!late.current() ||
+                        (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
+                            ?.stoppedRouteOwner(exact, late.registration) != true) -> changed
+                    late == null && owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
                     !stillAuthorized() || late?.current?.invoke() == false -> changed
                     else -> null
                 }

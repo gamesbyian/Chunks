@@ -132,6 +132,7 @@ internal fun ProtocolClientOperationsPanel(
     /** Smart Routing's advisory Move suggestion (target id to "why"); never acts by itself. */
     suggestedTarget: Pair<String, String>? = null,
     routingMetadataPending: Boolean? = null,
+    routingRegistration: io.github.gamesbyian.chunks.rpc.LocalJobRegistration? = null,
     /**
      * The same advisory rule evaluation with the job's own file paths, read once
      * (read-only) when Copy/Move is opened; replaces the name-only [suggestedTarget].
@@ -676,9 +677,9 @@ internal fun ProtocolClientOperationsPanel(
                         }
                     }
                 }
-                if (operations.client is LocalTorrentClient && history != null && copyHash != null) {
-                    key(operations, target.id, target.connectionWitness) {
-                        LateRouteControl(copyHash, target, routingMetadataPending,
+                if (operations.client is LocalTorrentClient && routingRegistration != null && history != null && copyHash != null) {
+                    key(operations, routingRegistration, target.id, target.connectionWitness) {
+                        LateRouteControl(copyHash, target, routingRegistration, routingMetadataPending,
                             enabled && targetReceipt?.blocksWrites != true && copied == null,
                             captureCopyOwner(target), dispatchCopy)
                     }
