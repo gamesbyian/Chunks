@@ -207,6 +207,7 @@ if [[ "$scope" == local-layout ]]; then
            'StoppedMemberInstrumentedTest#v1'
            'StoppedMemberInstrumentedTest#pureV2'
            'StoppedMemberInstrumentedTest#hybrid'
+           'StoppedMemberInstrumentedTest#activeHybridSeed'
            'engine.LocalFullCapacityInstrumentedTest#reviewedRemovalRetainsBothV2AndHybridFilesBeforeStartingTheTarget'
            'engine.LocalFullCapacityInstrumentedTest#onlyTheConsentedHybridPayloadIsDeletedBeforeStartingTheTarget'
            'engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts'

@@ -9,7 +9,7 @@ import org.junit.Assert.*
 import org.libtorrent4j.TorrentBuilder
 
 internal object StoppedMemberFixture {
-    fun run(temp: org.junit.rules.TemporaryFolder, family: Int) {
+    fun run(temp: org.junit.rules.TemporaryFolder, family: Int, activeSeed: Boolean = false) {
         val bep52 = family != 1
         val root = temp.newFolder("destination").canonicalFile
         val source = temp.newFolder("source").canonicalFile
@@ -27,7 +27,7 @@ internal object StoppedMemberFixture {
         val owner = TorrentMetainfoReader.reviewLocalFile(target).identity
         val gap = bytes.copyOf().apply { fill(0, 16384, 32768) }
         original.writeBytes(gap)
-        val partial = bytes.copyOf().apply { fill(0, 0, 16384); fill(0, 32768) }
+        val partial = if (activeSeed) bytes else bytes.copyOf().apply { fill(0, 0, 16384); fill(0, 32768) }
         donor.writeBytes(partial)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"),
             fileRenameRoots = { listOf(root) })
@@ -49,8 +49,20 @@ internal object StoppedMemberFixture {
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(initial.infoHash).outcome)
             val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(engine.status(initial.infoHash)))
             val runningFile = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, active) { true }).single()
-            val sourceJob = requireNotNull(LocalStoppedSwarmReview.job(from))
-            val metadata = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active, runningFile) { true }).single()
+            val filter = if (activeSeed) {
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(from.infoHash).outcome)
+                val end = System.nanoTime() + 30_000_000_000L
+                while (engine.status(from.infoHash)?.state != LocalTransferState.SEEDING) {
+                    check(System.nanoTime() < end)
+                    Thread.sleep(40)
+                }
+                assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active, runningFile) { true }).isEmpty())
+                requireNotNull(TorrentMetainfoReader.reviewLocalFile(seed).identity.v2)
+            } else null
+            val metadata = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active, runningFile,
+                sourceHash = filter) { true }).single()
+            val sourceJob = metadata.source
+            assertEquals(activeSeed, sourceJob.seeding)
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, sourceJob, metadata) { true })
             val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active, runningFile,
                 verify = listOf(sourceJob)) { true }).single()
@@ -63,7 +75,7 @@ internal object StoppedMemberFixture {
             val to = requireNotNull(engine.status(initial.infoHash))
             val row = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, to)
             val member = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, row) { true }).single()
-            val job = requireNotNull(LocalStoppedSwarmReview.job(from))
+            val job = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member, sourceHash = filter) { true }).single().source
             val verified = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member,
                 verify = listOf(job)) { true }).single()
             assertEquals(16384, verified.additional)
@@ -89,6 +101,8 @@ internal object StoppedMemberFixture {
             mapped = plan.relative
             assertArrayEquals(bytes, plan.copy.readBytes())
             assertArrayEquals(other, held.readBytes())
+            assertEquals(!activeSeed, engine.status(from.infoHash)?.stopped)
+            if (activeSeed) assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(from.infoHash).outcome)
             assertTrue(engine.list().all { it.stopped })
         }
         LocalTorrentEngine(config).use { cold ->

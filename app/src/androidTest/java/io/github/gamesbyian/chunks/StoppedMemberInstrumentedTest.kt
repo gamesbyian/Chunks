@@ -10,5 +10,6 @@ class StoppedMemberInstrumentedTest {
 
     @Test fun v1() = StoppedMemberFixture.run(temp, 1)
     @Test fun pureV2() = StoppedMemberFixture.run(temp, 2)
+    @Test fun activeHybridSeed() = StoppedMemberFixture.run(temp, 3, activeSeed = true)
     @Test fun hybrid() = StoppedMemberFixture.run(temp, 3)
 }

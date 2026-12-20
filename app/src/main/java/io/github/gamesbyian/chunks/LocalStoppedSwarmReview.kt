@@ -316,7 +316,7 @@ internal object LocalStoppedSwarmReview {
                 }
         } else {
             // Resolve across the full roster before bounding work. Never fall back to scanning other jobs.
-            val only = sourceAtLimit(engine, sourceHash, limit, allowSeed = member == null) ?: return null
+            val only = sourceAtLimit(engine, sourceHash, limit, allowSeed = true) ?: return null
             if (only.key == key) return null
             listOf(only)
         }
