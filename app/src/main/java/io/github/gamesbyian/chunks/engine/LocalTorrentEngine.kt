@@ -2598,8 +2598,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A reviewed layout starts only once a check confirmed it (no retained prior), and only
         // on the exact files it is bound to.
         effectiveMaps[key]?.let { record ->
-            if (unresolvedBacking.contains(key) ||
-                !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {
+            if (record.folderCheck || unresolvedBacking.contains(key) ||
+                !mappedFilesIntact(File(handle.savePath()), record)) {
                 unresolvedBacking += key
                 checkedStartProblems[key] = UNRESOLVED_BACKING
                 return null
@@ -3016,7 +3016,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             nativeReviewToken == expected.token && saveFolder.path == expected.place
     }
 
-    /** Declared non-pad files with their lengths, and the save folder, of a STOPPED job with metadata. */
+    /** Effective non-pad files with their lengths, and the save folder, of a STOPPED job with metadata. */
     private fun movedFolderLayout(key: String): MovedFolderLayout? {
         val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
@@ -3028,7 +3028,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val count = files.numFiles()
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return null
         val entries = (0 until count).filterNot { files.padFileAt(it) }
-            .map { LocalMovedFolderFinder.Entry(files.filePath(it), files.fileSize(it)) }
+            .map { LocalMovedFolderFinder.Entry(backingPath(key, files, it), files.fileSize(it)) }
         val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == token } ?: return null
         return MovedFolderLayout(File(handle.savePath()), entries, token, proof.identity)
     }
@@ -3147,6 +3147,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    private fun mappedFolderMatches(key: String, handle: TorrentHandle, target: File): Boolean {
+        val record = effectiveMaps[key] ?: return handle.swig().get_resume_data().get_renamed_files().isEmpty()
+        if (!record.verified || record.prior != null || !mappedFilesIntact(target, record)) return false
+        val declared = declaredFiles(requireNotNull(handle.torrentFile()).files())
+        val native = handle.swig().get_resume_data().get_renamed_files().entries
+            .associate { (k, v) -> k as Int to v as String }
+        return native == LocalRetainedFileMap.nativeExportForm(record.nativeOverrides,
+            LocalRetainedFileMap.torrentFolder(declared))
+    }
+
     /**
      * The shared rebind. [originalMayRemain] is true only for a copy this engine just made
      * ([switchToCopy] or [switchToReconstruction]), whose originals intentionally stay where they are.
@@ -3179,12 +3189,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalMovedFolderRebind.Refused("The transfer or folder changed since the scan")
                 val exact = handles[key] ?: return LocalMovedFolderRebind.Refused("The transfer is no longer listed")
                 val paths = entries.map { it.path }
+                val mapped = effectiveMaps[key]
+                if (mapped != null && (originalMayRemain || key in indeterminateLayouts || promotingMaps.containsKey(key) ||
+                        renameJournal?.present(key) == true || stoppedVerificationRequests.contains(key) ||
+                        checkedStartProblems[key]?.let { it != UNRESOLVED_BACKING } == true))
+                    return LocalMovedFolderRebind.Refused("Finish checking or restoring the reviewed files first")
                 val safeLayout = runCatching {
                     val flags = exact.status(TorrentHandle.QUERY_NAME).flags()
                     !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
                         !flags.and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero() &&
                         exact.swig().get_resume_data().let { layout ->
-                            layout.get_renamed_files().isEmpty() && layout.getPart_file_dir().isEmpty()
+                            layout.getPart_file_dir().isEmpty() && mappedFolderMatches(key, exact, target)
                         }
                 }.getOrDefault(false)
                 if (!safeLayout || awaitingMetadata.contains(key) || startWhenMetadataArrives.contains(key))
@@ -3224,6 +3239,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         return LocalMovedFolderRebind.Refused(reserved.problem)
                     }
                 }
+                // Every snapshot from this point (including a delayed alert for the
+                // old folder) must keep Start held across restart until a fresh check.
+                if (mapped != null) {
+                    effectiveMaps[key] = mapped.moved()
+                    unresolvedBacking += key
+                }
                 checkedStartProblems[key] = unconfirmed
                 try {
                     exact.moveStorage(target.path, org.libtorrent4j.MoveFlags.RESET_SAVE_PATH)
@@ -3244,11 +3265,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     val paths = expectedEntries.map { it.path }
                     if (observed.identity != review.identity || observed.nativeReviewToken != review.nativeReviewToken ||
                         observed.entries != expectedEntries ||
+                        !runCatching { mappedFolderMatches(key, handle, target) }.getOrDefault(false) ||
                         LocalPayloadCollisionSurvey.ownershipKeys(target, paths) == null ||
                         !checkedPayloadReservations.confirmRebind(key, target, paths))
                         return LocalMovedFolderRebind.Uncertain(unconfirmed)
                     checkedFirstStarts[key]?.let { checkedFirstStarts[key] = it.copy(saveDirectory = target) }
-                    checkedStartProblems.remove(key, unconfirmed)
+                    if (effectiveMaps.containsKey(key)) checkedStartProblems[key] = UNRESOLVED_BACKING
+                    else checkedStartProblems.remove(key, unconfirmed)
                     true
                 }
             }
@@ -3284,7 +3307,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 !flags.and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero() &&
                 handle.swig().get_resume_data().let { it.get_renamed_files().isEmpty() && it.getPart_file_dir().isEmpty() }
         }.getOrDefault(false)
-        if (!plain) return layout to "Transfers with renamed or reattached files cannot be moved yet"
+        if (!plain || effectiveMaps.containsKey(key)) return layout to "Transfers with renamed or reattached files cannot be moved yet"
         val complete = runCatching {
             val info = handle.torrentFile()!!.files()
             val progress = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
@@ -4190,7 +4213,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             state.errorCode()?.isError != true && progress.size == files.numFiles() &&
                 record.map.keys.all { progress[it] == files.fileSize(it) }
         }
-        if (!complete() || !saveResumeDataFor(key, 5_000L, expectedHandle = handle)) return false
+        val staged = synchronized(this) {
+            if (!complete()) return false
+            effectiveMaps[key]?.takeIf { it.folderCheck }?.confirmed()?.also { promotingMaps[key] = it }
+        }
+        if (staged == null) {
+            if (!saveResumeDataFor(key, 5_000L, expectedHandle = handle)) return false
+        } else {
+            if (!durablyRecorded(key, handle, staged)) return settleIndeterminate(key, staged)
+            synchronized(this) {
+                synchronized(handles) {
+                    if (!promotingMaps.remove(key, staged) || handles[key] !== handle) return false
+                    effectiveMaps[key] = staged
+                }
+            }
+        }
         return synchronized(this) {
             if (!complete() || checkedStartProblems[key] != UNRESOLVED_BACKING) return@synchronized false
             unresolvedBacking.remove(key)
@@ -8317,7 +8354,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         unresolvedBacking.remove(key)
         if (record != null) {
             val root = File(restored.savePath())
-            if (!backingMatches(root, record)) {
+            if (record.folderCheck || !backingMatches(root, record)) {
                 unresolvedBacking += key
                 checkedStartProblems[key] = UNRESOLVED_BACKING
             } else if (record.verified && record.prior != null && admission.isSuccess) {
