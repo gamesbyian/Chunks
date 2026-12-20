@@ -614,6 +614,12 @@ internal fun ProtocolClientOperationsPanel(
                                     }
                                 ) {
                                     transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && observedStarted == true, late = late,
+                                        prepareManualLookup = { exact ->
+                                            withContext(Dispatchers.IO) {
+                                                ownerCurrent() && io.github.gamesbyian.chunks.media.ChunksMedia.get(context.applicationContext)
+                                                    .controller.prepareJobCopy(exact, sourceClientId, target.id)
+                                            }
+                                        },
                                         recordMatch = { proof -> withContext(Dispatchers.IO) {
                                             history != null && routeRecord != null && ownerCurrent() && history.record(routeRecord, proof)
                                         } },
@@ -1212,6 +1218,9 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
     routingSuggestion: Pair<String, String>?, copyHash: String?) {
     Text("Copies only the torrent job. The other client downloads its files itself; " +
         "nothing on $clientLabel is changed unless you then remove it here.",
+        style = MaterialTheme.typography.bodySmall)
+    Text("If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. " +
+        "That preference can remain even if Add is unconfirmed. Copying never turns lookup on.",
         style = MaterialTheme.typography.bodySmall)
     routingSuggestion?.let { (id, why) ->
         moveTargets.firstOrNull { it.id == id }?.let { target ->

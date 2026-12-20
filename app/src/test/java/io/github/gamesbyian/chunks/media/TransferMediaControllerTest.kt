@@ -1637,6 +1637,21 @@ class TransferMediaControllerTest {
         assertTrue(http.requests.isNotEmpty())
     }
 
+    @Test fun manualCopyCarriesOnlyExclusionFromTheExactServerBeforeLocalObservation() {
+        val hash = "a".repeat(40)
+        val c = controller()
+        assertTrue(c.setAutomaticLookupEnabled(server, false))
+        assertTrue(c.prepareJobCopy(hash, "rtorrent:seedbox-1", "local"))
+        assertTrue(c.observe(local, name).value.automaticLookupEnabled)
+        assertTrue(c.prepareJobCopy(hash, "rtorrent:seedbox-2", "local"))
+        assertFalse(c.observe(local, name).value.automaticLookupEnabled)
+        assertTrue(c.setAutomaticLookupEnabled(server, true))
+        assertTrue(c.prepareJobCopy(hash, "rtorrent:seedbox-2", "local"))
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
+        controller().observe(local, name)
+        assertTrue(http.requests.isEmpty())
+    }
+
     @Test fun lateCopyPersistsOnlyExclusionBeforeObservationAndDoesNotLiftPriorOptOut() {
         val hash = "a".repeat(40)
         val remote = "rtorrent:seedbox-2"

@@ -296,9 +296,13 @@ class TransferMediaController(
 
     /** Called only for a verified public v1 definition after proving the target absent.
      * An opt-out may survive an uncertain Add. Never propagate a positive lookup grant. */
-    internal fun prepareLateCopy(hash: String, destination: String): Boolean {
+    internal fun prepareLateCopy(hash: String, destination: String): Boolean =
+        prepareJobCopy(hash, io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, destination)
+
+    /** Transfer only a negative lookup preference, after a fresh target absence check. */
+    internal fun prepareJobCopy(hash: String, origin: String, destination: String): Boolean {
         val source = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
-            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash))
+            io.github.gamesbyian.chunks.model.EnvironmentId(origin), hash))
         val target = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
             io.github.gamesbyian.chunks.model.EnvironmentId(destination), hash))
         if (source == target || !hash.matches(Regex("[a-f0-9]{40}"))) return false
