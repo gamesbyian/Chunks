@@ -13,7 +13,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 /** Explicit source Stop only. No read authority, destination Stop or automatic continuation. */
 internal object LocalSwarmSourceStop {
     data class Owner(val key: UnifiedTransferKey, val token: String, val place: String, val have: List<Boolean>)
-    data class Review(val source: Owner, val target: Owner, val possible: Int) {
+    data class Review(val source: Owner, val target: Owner, val possible: Int, val memberPaths: List<String> = emptyList()) {
         override fun toString() = "Local source Stop review"
     }
     enum class Result(val message: String) {
@@ -22,21 +22,32 @@ internal object LocalSwarmSourceStop {
         SAVED("Source stopped and saved. Refresh and search again to check its bytes. Resume the source manually.")
     }
 
-    private fun inspect(engine: LocalTorrentEngine, row: LocalTransferStatus): Pair<Owner, StoppedPieceComparison>? {
+    private class Inventory(val owner: Owner, val plans: List<StoppedPieceComparison>, val multiple: Boolean)
+
+    private fun inspect(engine: LocalTorrentEngine, row: LocalTransferStatus, source: Boolean): Inventory? {
         if (row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
             row.error != null || !row.metadataKnown || row.identityUnresolved || row.state != LocalTransferState.DOWNLOADING ||
             row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || row.doneBytes !in 1L until row.wantedBytes) return null
         val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
-        val inventory = engine.readVerifiedFileInventory(row.infoHash, 1) ?: return null
-        val file = inventory.files.singleOrNull() ?: return null
-        if (!file.wanted || file.sizeBytes != row.wantedBytes || inventory.status.nativeReviewToken != row.nativeReviewToken ||
-            inventory.status.savePath != row.savePath) return null
-        val plan = StoppedPieceComparison.review(engine.comparisonMetainfo(row.infoHash) ?: return null, key.identity)
-            ?: return null
-        if (plan.name != file.path || plan.size.toLong() != file.sizeBytes) return null
+        val inventory = engine.readVerifiedFileInventory(row.infoHash,
+            if (source) StoppedPieceComparison.MAX_MEMBERS else 1) ?: return null
+        val files = inventory.files
+        if (files.isEmpty() || files.any { !it.wanted || it.priority <= 0 } || files.sumOf { it.sizeBytes } != row.wantedBytes ||
+            inventory.status.nativeReviewToken != row.nativeReviewToken || inventory.status.savePath != row.savePath) return null
+        val bytes = engine.comparisonMetainfo(row.infoHash) ?: return null
         val have = engine.swarmSearchPieces(key.identity, row.nativeReviewToken, row.savePath) ?: return null
-        if (have.size != plan.count || have.none { it } || have.all { it }) return null
-        return Owner(key, row.nativeReviewToken, row.savePath, have) to plan
+        // The checkpoint covers the whole source including padded members.
+        if (have.size > StoppedPieceComparison.LIMIT / 16_384 || have.none { it } || have.all { it }) return null
+        val plans = if (files.size == 1) {
+            val plan = StoppedPieceComparison.review(bytes, key.identity) ?: return null
+            val file = files.single()
+            if (plan.name != file.path || plan.size.toLong() != file.sizeBytes || plan.count != have.size) return null
+            listOf(plan)
+        } else {
+            if (!source) return null
+            StoppedPieceComparison.donors(bytes, key.identity, files)?.values?.toList() ?: return null
+        }
+        return Inventory(Owner(key, row.nativeReviewToken, row.savePath, have), plans, files.size > 1)
     }
 
     fun review(engine: LocalTorrentEngine, target: UnifiedTransferObservation, input: String,
@@ -53,12 +64,23 @@ internal object LocalSwarmSourceStop {
 
     private fun compare(engine: LocalTorrentEngine, target: UnifiedTransferObservation, source: LocalTransferStatus): Review? {
         val row = engine.status(target.key.identity.legacyLocator())?.takeIf(target::matchesLocalLifecycle) ?: return null
-        val (left, donor) = inspect(engine, source) ?: return null
-        val (right, destination) = inspect(engine, row) ?: return null
-        val bits = destination.suggestedPieces(donor, left.have, right.have)
-        if (bits.isEmpty) return null
-        val possible = destination.coverage(right.have, listOf(bits), null)?.matched ?: return null
-        return Review(left, right, possible)
+        val left = inspect(engine, source, source = true) ?: return null
+        val right = inspect(engine, row, source = false) ?: return null
+        val destination = right.plans.single()
+        val members = mutableListOf<String>()
+        val matches = java.util.BitSet()
+        for (donor in left.plans) {
+            val first = donor.firstNativePiece
+            if (first !in 0..(left.owner.have.size - donor.count)) return null
+            val have = left.owner.have.subList(first, first + donor.count)
+            val bits = destination.suggestedPieces(donor, have, right.owner.have)
+            if (bits.isEmpty) continue
+            if (left.multiple) members += donor.name
+            matches.or(bits)
+        }
+        if (matches.isEmpty) return null
+        val possible = destination.coverage(right.owner.have, listOf(matches), null)?.matched ?: return null
+        return Review(left.owner, right.owner, possible, members)
     }
 
     fun stop(engine: LocalTorrentEngine, target: UnifiedTransferObservation, reviewed: Review,

@@ -85,6 +85,11 @@ class ProwlarrInteropTest {
         assertEquals(12, entry.seeders)
         assertEquals("c".repeat(40), entry.infoHash)
         assertFalse("Prowlarr's key-bearing link is never printed", entry.toString().contains(key))
+        val paged = IndexerPage(1, 8000).request(FeedSubscription("p", "Fixture", ProwlarrClient.torznabUrl(root, fixture),
+            0, FeedSubscription.Kind.TORZNAB, key), "ubuntu")
+        val (pageStatus, pageBody) = http.get(URI(requireNotNull(paged)), emptyMap())
+        assertEquals(200, pageStatus)
+        assertEquals(entry.infoHash, (FeedParser.parse(pageBody) as FeedParse.Parsed).entries.single().infoHash)
         val (refusedCode, _) = http.get(URI(FeedSubscription("p", "x", ProwlarrClient.torznabUrl(root, fixture), 0,
             FeedSubscription.Kind.TORZNAB, "wrongkey0000").searchUrl("ubuntu")!!), emptyMap())
         assertEquals(401, refusedCode)

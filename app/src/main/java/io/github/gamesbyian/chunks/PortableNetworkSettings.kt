@@ -22,7 +22,8 @@ internal object PortableNetworkSettings {
     fun fields(client: Client) = when (client) {
         Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT, NetworkField.NORMAL_MINIMUM,
             NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT, NetworkField.SEED_PEERS, NetworkField.SEED_MINIMUM,
-            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS)
+            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
+            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING)
         Client.TRANSMISSION_NETWORK -> peers
         Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
         else -> emptyList()

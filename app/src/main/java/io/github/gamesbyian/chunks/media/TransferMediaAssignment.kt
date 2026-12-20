@@ -73,7 +73,10 @@ data class TransferMediaAssignment(
     val lastMessage: String? = null,
     val attempts: List<ProviderAttempt> = emptyList(),
     val updatedAtMs: Long = 0,
-    val recognizerVersion: Int = MediaRecognizer.VERSION
+    val recognizerVersion: Int = MediaRecognizer.VERSION,
+    /** Per-transfer focus for explicitly chosen detail images. Null preserves the entire image. */
+    val posterFocus: Int? = null,
+    val bannerFocus: Int? = null
 ) {
     /** Real art may be shown only for a confident automatic match or an explicit user choice. */
     val displayMatch: MediaCandidate? get() = match?.takeIf {
@@ -133,7 +136,8 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
                 // A provider image's author/licence credit travels with it (equality and attribution).
                 "c" to Json.str(u.credit.takeIf { u.provider != LOCAL_PROVIDER })) }, "ls" to Json.str(a.lastStatus?.name), "lm" to Json.str(a.lastMessage),
             "at" to Json.arr(a.attempts.map { Json.obj("p" to Json.Str(it.provider), "o" to Json.Str(it.outcome), "c" to Json.Bool(it.fromCache)) }),
-            "up" to Json.str(a.userPosterUrl), "ub" to Json.str(a.userBannerUrl), "sc" to Json.num(a.squareCrop), "u" to Json.num(a.updatedAtMs), "rv" to Json.num(a.recognizerVersion))
+            "up" to Json.str(a.userPosterUrl), "ub" to Json.str(a.userBannerUrl), "sc" to Json.num(a.squareCrop),
+            "pf" to Json.num(a.posterFocus), "bf" to Json.num(a.bannerFocus), "u" to Json.num(a.updatedAtMs), "rv" to Json.num(a.recognizerVersion))
 
         fun decode(j: Json): TransferMediaAssignment? = runCatching {
             TransferMediaAssignment(
@@ -149,6 +153,8 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
                         credit = u["c"]?.string?.takeIf { provider != LOCAL_PROVIDER && it.length <= 200 }) }.getOrNull() },
                 userPosterUrl = j["up"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
                 userBannerUrl = j["ub"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
+                posterFocus = j["pf"]?.int?.takeIf(TileFocus::valid),
+                bannerFocus = j["bf"]?.int?.takeIf(TileFocus::valid),
                 squareCrop = j["sc"]?.int?.takeIf(TileFocus::valid),
                 stateBeforeImage = j["sbi"]?.string?.let { runCatching { MediaAssignmentState.valueOf(it) }.getOrNull() },
                 lastStatus = j["ls"]?.string?.let { runCatching { MediaLookupStatus.valueOf(it) }.getOrNull() },

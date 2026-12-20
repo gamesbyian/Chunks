@@ -94,6 +94,7 @@ internal object LocalPayloadCopy {
         usableSpace: (File) -> Long = { it.usableSpace },
         cancelled: () -> Boolean = { false }, progress: (Long) -> Unit = {},
         rollback: (Path, List<Created>) -> Boolean = ::cleanUp,
+        reviewedBacking: Map<String, LocalBackingIdentity> = emptyMap(),
         afterFile: (Int) -> Unit = {}
     ): Result {
         require(paths.size == lengths.size && paths.size == targets.size && paths.isNotEmpty())
@@ -116,6 +117,8 @@ internal object LocalPayloadCopy {
         if (usableSpace(to.toFile()) < total + SPACE_MARGIN_BYTES)
             return Result.Refused("Not enough free space in that folder; nothing was copied")
         // Every source must be the expected regular single-link file before anything is created.
+        if (!paths.containsAll(reviewedBacking.keys))
+            return Result.Refused("The original file list changed")
         val originals = ArrayList<Original>()
         for ((index, path) in paths.withIndex()) {
             val chain = parents(from, path)?.takeIf { it.first() == sourceRoot }
@@ -123,6 +126,8 @@ internal object LocalPayloadCopy {
             val seen = LocalExclusiveRename.observe(from.resolve(path))
             if (seen == null || seen.links != 1 || seen.identity.backing.size != lengths[index])
                 return Result.Refused("\"$path\" is missing, incomplete or shared; nothing was copied")
+            if (reviewedBacking[path]?.let { it != seen.identity.backing } == true)
+                return Result.Refused("A reviewed original was replaced")
             originals += Original(path, seen.identity, chain)
         }
         val created = ArrayList<Created>()
