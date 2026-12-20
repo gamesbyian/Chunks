@@ -765,6 +765,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Volatile internal var sessionStatistics: LocalSessionStatistics? = null
         private set
 
+    // SessionManager retains its Java listener list across stop/start. Register
+    // once, on the first start after native initialization, under this monitor.
+    private var engineListenerAttached = false
     private val engineListener = object : AlertListener {
         override fun types() = intArrayOf(AlertType.SESSION_STATS.swig(), AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.METADATA_RECEIVED.swig(),
@@ -1454,7 +1457,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         LocalWebSeedLimit.applyTo(pack, config.webSeedLimit)
         val params = SessionParams(pack)
         if (config.diskIoMode == LocalDiskIoMode.POSIX) params.setPosixDiskIO()
-        session.addListener(engineListener)
+        if (!engineListenerAttached) {
+            session.addListener(engineListener)
+            engineListenerAttached = true
+        }
         nativeStopping = false
         session.start(params)
         alertLoopGuardInstallation = alertLoopShutdownGuard.install(session)
@@ -8344,6 +8350,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedStartProblems.clear()
         nativeStopping = true
         session.stop()
+        // The old alert thread is joined. An unresolved receipt stays unknown
+        // forever and cannot consume an alert belonging to a later session.
+        pendingNativeDeletions.clear()
         effectiveMaps.clear()
         pendingVerifiedAdds.clear()
         unresolvedVerifiedRestores.clear()
