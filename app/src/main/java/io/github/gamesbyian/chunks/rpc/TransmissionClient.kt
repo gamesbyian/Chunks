@@ -682,7 +682,8 @@ internal class TransmissionClient(
         val exact = ClientHashes.requireHash(hash)
         val session = call("session-get", JSONObject().put("fields", JSONArray(listOf("units", "version"))),
             mutating = false, exactResponse = true)
-        require(session.opt("version") == NON_REMOVAL_ADMISSION_VERSION && speedUnit(session) == 1000L)
+        val version = session.opt("version") as String
+        require(version in stoppedRateVersions && speedUnit(session) == 1000L)
         val generation = requireNotNull(csrfSession).generation
         val fields = listOf("hashString", "id", "magnetLink", "status", "downloadDir", "addedDate", "totalSize",
             "honorsSessionLimits", "bandwidthPriority", "peer-limit", "pieceCount", "leftUntilDone",
@@ -709,7 +710,9 @@ internal class TransmissionClient(
             bandwidthPriority = row.exactFileInteger("bandwidthPriority")?.takeIf { it in -1L..1L },
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
                 ?.let { mapOf("peers" to it) }.orEmpty(),
+            transmissionVersion = version,
             sequentialFlag = (row.opt("sequential_download") as? Boolean)?.takeIf {
+                version == NON_REMOVAL_ADMISSION_VERSION &&
                 (row.exactFileInteger("pieceCount") ?: 0L) > 1L &&
                     (row.exactFileInteger("leftUntilDone") ?: 0L) in 1..number("totalSize") &&
                     row.exactFileInteger("sequential_download_from_piece") == 0L
@@ -901,7 +904,9 @@ internal class TransmissionClient(
 
     companion object {
         const val NON_REMOVAL_ADMISSION_VERSION = "4.1.5 (004527f8d1)"
-        val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
+        private const val BETA_VERSION = "4.1.0-beta.2 (ac5c9e082d)"
+        val stoppedRateVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, BETA_VERSION)
+        val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", BETA_VERSION, "4.1.1 (56442e2929)")
         private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         private val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",
