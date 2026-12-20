@@ -91,9 +91,11 @@ internal object FeedAutoIntake {
         val window: CompletionHours? = null,
         val conditions: LocalTransferConditions = LocalTransferConditions(),
         val localClosed: Boolean = false,
-        val localFolders: Boolean = false
+        val localFolders: Boolean = false,
+        val perCheck: Int = MAX_PER_CHECK
     ) {
         init {
+            require(perCheck in 1..MAX_PER_CHECK)
             require(intervalHours in intervals && conditions.activityWindow == null)
         }
         fun inWindow(now: Long) = window?.includes(java.time.Instant.ofEpochMilli(now)
@@ -324,7 +326,7 @@ internal object FeedAutoIntake {
                     .put("unmetered", c.requireUnmetered).put("charging", c.requireCharging)
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
-            .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
+            .put("perCheck", r.perCheck).put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localFolders", r.localFolders).put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
@@ -336,7 +338,8 @@ internal object FeedAutoIntake {
                 if (o.has("device")) o.getJSONObject("device").let { d ->
                     LocalTransferConditions(d.get("wifi") as Boolean, d.get("unmetered") as Boolean,
                         d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
-                } else LocalTransferConditions(), o.opt("localClosed") == true, o.opt("localFolders") == true)
+                } else LocalTransferConditions(), o.opt("localClosed") == true, o.opt("localFolders") == true,
+                if (o.has("perCheck")) o.get("perCheck") as Int else MAX_PER_CHECK)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -480,7 +483,7 @@ internal object FeedAutoIntake {
                     is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1,
                         nextDueMillis = now + DiscoveryWatchPolicy.backoff(rule.intervalMillis, rule.failures + 1)))
                     // The per-check limit covers every feed bound to this client.
-                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, MAX_PER_CHECK - sent, ::authorized)
+                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, minOf(rule.perCheck, MAX_PER_CHECK - sent), ::authorized)
                 }
             }
             return sent
@@ -521,7 +524,7 @@ internal object FeedAutoIntake {
                 val source = if (entry.magnet != null) ClientAddSource.Magnet(exact.second) else {
                     // Only the .torrent file is downloaded, from the link's own HTTPS site. A file that is not exactly
                     // this v1 torrent is never added; a network failure leaves the item for the next check.
-                    if (downloads >= MAX_PER_CHECK || !selected()) { deferred += digest; continue }
+                    if (downloads >= rule.perCheck || !selected()) { deferred += digest; continue }
                     downloads++
                     val fetched = fetchLink(exact.second, ::selected)
                     if (!active()) { deferred += digest; continue }
