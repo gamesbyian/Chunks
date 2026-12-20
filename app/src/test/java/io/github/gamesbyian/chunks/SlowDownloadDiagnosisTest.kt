@@ -42,9 +42,10 @@ class SlowDownloadDiagnosisTest {
         at: Long, ppm: Int = 250_000, started: Boolean? = true, swarm: SwarmHealthFacts? = null,
         availability: EnvironmentAvailability = EnvironmentAvailability.LIVE, hasError: Boolean = false,
         metadataPending: Boolean? = false, peers: Int? = null, trackers: TrackerFacts? = null,
-        queued: Boolean = false, completedBytes: Long? = null
+        queued: Boolean = false, completedBytes: Long? = size * ppm / 1_000_000,
+        payloadSize: Long = size, addedAt: Long? = null
     ) = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment, availability, true, at,
-        listOf(UnifiedTransferObservation(key, "Film", "Film", size, ppm, started, 0L, 0L, peers, hasError = hasError,
+        listOf(UnifiedTransferObservation(key, "Film", "Film", payloadSize, ppm, started, 0L, 0L, peers, addedAtEpochMillis = addedAt, hasError = hasError,
             metadataPending = metadataPending, swarm = swarm, trackers = trackers,
             waitingToDownload = queued, completedPayloadBytes = completedBytes)))), null, at + 10)
 
@@ -104,6 +105,30 @@ class SlowDownloadDiagnosisTest {
         assertEquals("Connected to 5 peers, 0 of them seeds.", findings.single { it.stage == Stage.PEERS }.text)
         assertEquals(Evidence.INFERRED, findings.single { it.stage == Stage.AVAILABILITY }.evidence)
         assertEquals("Completed bytes grew by 10.0 MiB in 15s.", findings.single { it.stage == Stage.BYTES }.text)
+    }
+
+    @Test fun roundedProgressCannotProveGrowthOrAStallAndMissingCountersBreakComparison() {
+        val first = detail(0, completedBytes = null)
+        val flat = detail(12_000, completedBytes = null)
+        val larger = detail(12_000, ppm = 300_000, completedBytes = null)
+        assertEquals(Evidence.UNKNOWN, run(first, flat).single { it.stage == Stage.BYTES }.evidence)
+        assertEquals(Evidence.INFERRED, run(first, larger).single { it.stage == Stage.BYTES }.evidence)
+        assertEquals(Evidence.UNKNOWN, run(detail(0), larger).single { it.stage == Stage.BYTES }.evidence)
+        assertEquals(Evidence.UNKNOWN, run(first, detail(12_000)).single { it.stage == Stage.BYTES }.evidence)
+        val samples = listOfNotNull(SlowDownloadDiagnosis.sample(first), SlowDownloadDiagnosis.sample(flat))
+        val free = SlowDownloadDiagnosis.FreeSpace.Bytes(1024)
+        assertEquals(Evidence.INFERRED, SlowDownloadDiagnosis.diagnose(flat, samples, free)
+            .single { it.stage == Stage.STORAGE }.evidence)
+        assertNull(SlowDownloadDiagnosis.sample(detail(0, completedBytes = size + 1))?.completedBytes)
+    }
+
+    @Test fun sizeOrRegistrationChangesStartAFreshWindow() {
+        val watched = listOfNotNull(SlowDownloadDiagnosis.sample(detail(1000, addedAt = 100)))
+        for (next in listOf(detail(13000, addedAt = 200), detail(13000, payloadSize = size * 2, addedAt = 100))) {
+            val result = SlowDownloadDiagnosis.watchDetail(watched, next)
+            assertEquals(listOf(13000L), result.map { it.atEpochMillis })
+            assertFalse(SlowDownloadDiagnosis.enoughWatched(result))
+        }
     }
 
     @Test fun unreportedFactsAreUnknownNeverZero() {
