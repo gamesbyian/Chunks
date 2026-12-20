@@ -15,6 +15,44 @@ import org.junit.rules.TemporaryFolder
 class WebDavReceiptJournalTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun pendingRecoveryKeepsMismatchesAndStopsOnDenialOrRevokedAuthority() {
+        val root = temp.newFolder().toPath()
+        val journal = LocalWebDavReceiptJournal(root)
+        val place = "a".repeat(64)
+        val digest = "c".repeat(64)
+        val members = (1..4).map { index ->
+            val scope = index.toString().repeat(64)
+            val intent = LocalWebDavReceiptJournal.Intent(scope, place, "clip-$index.bin", 1, digest)
+            requireNotNull(journal.tryBegin(index.toString().repeat(32), intent)).close()
+            DeliveryFolderCheck.Member(scope, 1)
+        }
+        val checker = DeliveryFolderCheck(journal, place)
+        val plan = checker.plan(members)
+        val requests = mutableListOf<String>()
+        val results = requireNotNull(checker.recover(plan, { true },
+            { if (it == members[0]) "d".repeat(64) else digest }) {
+            requests += it.name
+            if (it.name == "clip-2.bin") Readback.DIGEST else Readback.DENIED
+        })
+        assertEquals(listOf("clip-2.bin", "clip-3.bin"), requests)
+        assertTrue(results.all { it.recovered == null })
+        assertTrue(checker.unchanged(plan))
+        var allowed = true
+        assertNull(checker.recover(plan, { allowed }, { digest }) {
+            allowed = false
+            Readback.MATCH
+        })
+        assertTrue(checker.unchanged(plan))
+        allowed = true
+        assertNull(checker.recover(plan, { allowed }, { digest }) {
+            if (it.name == "clip-2.bin") allowed = false
+            Readback.MATCH
+        })
+        val reopened = DeliveryFolderCheck(LocalWebDavReceiptJournal(root), place)
+        assertEquals(listOf(false, true, true, true), reopened.plan(members).map { it.pending != null })
+        assertNull(reopened.recover(plan, { true }, { error("Local") }) { error("Remote") })
+    }
+
     @Test fun folderChecksUniqueReceiptsOnlyAndHoldsPendingOrAmbiguousFiles() {
         val journal = LocalWebDavReceiptJournal(temp.newFolder().toPath())
         val place = "a".repeat(64)
