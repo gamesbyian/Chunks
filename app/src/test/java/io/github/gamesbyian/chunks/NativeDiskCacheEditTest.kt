@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -60,6 +62,36 @@ class NativeDiskCacheEditTest {
 
     private fun waitForText(text: String) = rule.waitUntil(10_000) {
         rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun independentDiskPresetsRestoreOnlyTheReviewedField() {
+        val pool = DiskCacheField.FILE_POOL
+        val queue = DiskCacheField.DISK_QUEUE
+        val daemon = Daemon(NativeDiskCache(mapOf(pool to 100L, queue to 1024L,
+            DiskCacheField.CHECKING_MEMORY to 32768L, DiskCacheField.CACHE_SIZE to -1L), 1024,
+            cacheIgnoredReason = "Ignored"))
+        val editor = ClientDiskCacheEditor(daemon, 2, 0)
+        rule.setContent { ChunksTheme {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(
+                androidx.compose.foundation.rememberScrollState())) {
+                NativeDiskCacheSettings("Box", "qBittorrent", editor, cacheOwner = "disk") { daemon.nativeDiskCache() }
+            }
+        } }
+        fun change(label: String, count: Int) {
+            waitForText(label)
+            rule.onNodeWithText(label).performScrollTo().performClick()
+            assertEquals(count, daemon.writes.size)
+            rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        }
+        waitForText("Review memory for checking files · 16 MiB")
+        rule.onNodeWithText("Disk cache presets").assertDoesNotExist()
+        change("Review open-file limit · 40", 0)
+        change("Review disk write queue · 512 KiB", 1)
+        change("Review previous open-file limit · 100", 2)
+        waitForText("Review previous disk write queue · 1 MiB")
+        assertEquals(listOf(pool to DiskCacheTarget.Value(40), queue to DiskCacheTarget.Value(512),
+            pool to DiskCacheTarget.Value(100)), daemon.writes)
+        assertEquals(512L, daemon.value.values.getValue(queue))
     }
 
     @Test fun cachePresetAndReturnAreSeparateReviewsForOneVerifiedAccount() {

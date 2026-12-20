@@ -108,9 +108,9 @@ internal fun NativeDiskCacheSettings(
                             editing = PortableDiskSettings.review(client, current, saved.key, saved.value)
                         }) { reviewedAuthority?.current() == true && disk === current && editing == null && !loading && !applying }
                 }
-                if (cacheOwner != null) CachePresets(current, cacheOwner) { target ->
+                if (cacheOwner != null) DiskPresets(current, cacheOwner, kind) { field, target ->
                     result = null
-                    editing = DiskCacheField.CACHE_SIZE to target
+                    editing = field to target
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DiskCacheField.entries.filter { ClientDiskCacheEditor.editable(current, it) }.forEach { candidate ->
@@ -124,9 +124,9 @@ internal fun NativeDiskCacheSettings(
                     guard.start(scope, reviewedAuthority, stillReviewed = { editing === review && disk === current && !loading },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
-                            if (cacheOwner != null && field == DiskCacheField.CACHE_SIZE &&
+                            if (cacheOwner != null && field in diskPresetValues &&
                                 outcome is SettingEditOutcome.Verified) {
-                                CacheHistory.record(cacheOwner, current, outcome.observed)
+                                CacheHistory.record(cacheOwner, field, current, outcome.observed)
                             }
                             result = diskOutcomeText(diskFieldName(field), outcome)
                             editing = null
@@ -141,45 +141,63 @@ internal fun NativeDiskCacheSettings(
     }
 }
 
-/** Only confirmed sizes, never an editor, credential or authority. Process memory only. */
-private object CacheHistory {
-    private val sizes = LinkedHashMap<String, Pair<Long, Long>>()
+private val diskPresetValues = mapOf(
+    DiskCacheField.CACHE_SIZE to listOf(4096L, 32768L),
+    DiskCacheField.FILE_POOL to listOf(40L, 100L),
+    DiskCacheField.CHECKING_MEMORY to listOf(16384L, 65536L),
+    DiskCacheField.DISK_QUEUE to listOf(512L, 2048L)
+)
 
-    fun record(owner: String, before: NativeDiskCache, after: NativeDiskCache) {
-        val old = before.values[DiskCacheField.CACHE_SIZE] ?: return
-        val new = after.values[DiskCacheField.CACHE_SIZE] ?: return
-        sizes.remove(owner)
-        if (old != new) sizes[owner] = old to new
-        if (sizes.size > 32) sizes.remove(sizes.keys.first())
+/** Only confirmed values, never an editor, credential or authority. Process memory only. */
+private object CacheHistory {
+    private val changes = LinkedHashMap<Pair<String, DiskCacheField>, Pair<Long, Long>>()
+
+    fun record(owner: String, field: DiskCacheField, before: NativeDiskCache, after: NativeDiskCache) {
+        val old = before.values[field] ?: return
+        val new = after.values[field] ?: return
+        val key = owner to field
+        changes.remove(key)
+        if (old != new) changes[key] = old to new
+        if (changes.size > 128) changes.remove(changes.keys.first())
     }
 
-    fun earlier(owner: String, current: Long) = sizes[owner]?.takeIf { it.second == current }?.first
+    fun earlier(owner: String, field: DiskCacheField, current: Long) =
+        changes[owner to field]?.takeIf { it.second == current }?.first
 }
 
 @Composable
-private fun CachePresets(disk: NativeDiskCache, owner: String, review: (DiskCacheTarget) -> Unit) {
-    val field = DiskCacheField.CACHE_SIZE
-    val current = disk.values[field] ?: return
-    fun target(value: Long) = if (value == NativeDiskCache.AUTO) DiskCacheTarget.Auto else DiskCacheTarget.Value(value)
-    fun supported(value: Long) = ClientDiskCacheEditor.representable(disk, field, target(value)) == null
-    // Never suggest replacing a native value we could not restore exactly.
-    if (!supported(current)) return
-    val earlier = CacheHistory.earlier(owner, current)?.takeIf(::supported)
-    Text("Disk cache presets", style = MaterialTheme.typography.titleSmall)
-    Text("4 MiB limits memory use. 32 MiB lets the client buffer more disk writes. " +
-        "After a verified change you can review the previous size until Chunks closes or the client setting changes.",
-        style = MaterialTheme.typography.bodySmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (size in listOf(4096L, 32768L)) {
-            if (size != current && size != earlier && supported(size)) {
-                OutlinedButton(onClick = { review(target(size)) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Review ${diskValueText(field, size)} cache")
+private fun DiskPresets(disk: NativeDiskCache, owner: String, kind: String,
+    review: (DiskCacheField, DiskCacheTarget) -> Unit) {
+    for ((field, values) in diskPresetValues) {
+        if (field != DiskCacheField.CACHE_SIZE && kind != "qBittorrent") continue
+        val current = disk.values[field] ?: continue
+        fun target(value: Long) = if (field == DiskCacheField.CACHE_SIZE && value == NativeDiskCache.AUTO)
+            DiskCacheTarget.Auto else DiskCacheTarget.Value(value)
+        fun supported(value: Long) = ClientDiskCacheEditor.representable(disk, field, target(value)) == null
+        if (!supported(current)) continue
+        val earlier = CacheHistory.earlier(owner, field, current)?.takeIf(::supported)
+        val name = if (field == DiskCacheField.CACHE_SIZE) "cache" else diskFieldName(field)
+        Text(diskFieldName(field).replaceFirstChar(Char::uppercase) + " presets", style = MaterialTheme.typography.titleSmall)
+        Text(when (field) {
+            DiskCacheField.FILE_POOL -> "A smaller pool uses fewer file handles but can require more file reopens."
+            DiskCacheField.CHECKING_MEMORY -> "More memory can help check files in parallel during a recheck."
+            DiskCacheField.DISK_QUEUE -> "A larger queue can absorb bursts of writes but uses more memory."
+            else -> "4 MiB limits memory use. 32 MiB lets the client buffer more disk writes."
+        } + " You can review the previous value while the verified setting still matches in this session.",
+            style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in values) {
+                if (value != current && value != earlier && supported(value)) {
+                    OutlinedButton(onClick = { review(field, target(value)) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        val size = diskValueText(field, value)
+                        Text(if (field == DiskCacheField.CACHE_SIZE) "Review $size cache" else "Review $name · $size")
+                    }
                 }
             }
-        }
-        if (earlier != null) {
-            OutlinedButton(onClick = { review(target(earlier)) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Review previous cache · ${diskValueText(field, earlier)}")
+            if (earlier != null) {
+                OutlinedButton(onClick = { review(field, target(earlier)) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Review previous $name · ${diskValueText(field, earlier)}")
+                }
             }
         }
     }
