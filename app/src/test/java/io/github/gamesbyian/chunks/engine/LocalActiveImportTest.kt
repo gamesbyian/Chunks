@@ -36,6 +36,12 @@ class LocalActiveImportTest {
             assertEquals(LocalCommandOutcome.REFUSED, attempt(active.copy(nativeReviewToken = "stale")))
             assertEquals(LocalCommandOutcome.REFUSED, attempt(image = partial))
             assertEquals(LocalCommandOutcome.REFUSED, attempt(allowed = false))
+            assertEquals(LocalCommandOutcome.REFUSED,
+                engine.importActivePieces(active, plan, listOf(0), bytes, { true }, { index ->
+                    assertFalse(Thread.holdsLock(engine))
+                    assertEquals(0, index)
+                    false
+                }) { intents++ })
             assertEquals(0, intents)
             assertArrayEquals(partial, file.readBytes())
             assertEquals(LocalCommandOutcome.VERIFIED, attempt())

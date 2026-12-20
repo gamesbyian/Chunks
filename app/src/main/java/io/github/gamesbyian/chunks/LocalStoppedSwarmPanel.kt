@@ -367,7 +367,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
     }
 }
 
-private class MergeProgress {
+private class MergeProgress(val importCount: Int? = null) {
+    var dispatched by mutableStateOf(0)
     var read by mutableStateOf(0L)
     var switching by mutableStateOf(false)
     var pause by mutableStateOf(false)
@@ -401,9 +402,13 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
     }
     val touch = Modifier.heightIn(min = 48.dp)
     if (run != null) {
-        Text(if (run.switching) "Checking the folder switch and verified pieces…"
+        if (run.importCount != null) {
+            Text("Native import · ${run.dispatched} of ${run.importCount} pieces released for writing. " +
+                "Pause or cancel takes effect before the next piece. A 30-second pause cancels the remainder.")
+            if (run.cancel) Text("Cancellation requested. Waiting for any submitted piece to finish.")
+        } else Text(if (run.switching) "Checking the folder switch and verified pieces…"
             else "Preparing independent copy · ${run.read} bytes read. A pause cancels after 30 seconds.")
-        if (!run.switching && !run.cancel) {
+        if (!run.switching && !run.cancel && (run.importCount == null || run.dispatched < run.importCount)) {
             OutlinedButton(modifier = touch, onClick = { run.pause = !run.pause }) {
                 Text(if (run.pause) "Continue merge" else "Pause merge")
             }
@@ -847,17 +852,34 @@ private fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalTo
     if (task != null) OutlinedButton({ task?.cancel(); notice = "Check cancelled." }, touch) { Text("Cancel check") }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val approved = review ?: return
-    Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes ${approved.missing.size} missing pieces in place. Upload-only stays on. Once submitted, the write cannot be cancelled.")
+    Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes ${approved.missing.size} missing pieces in place. Upload-only stays on. A submitted piece cannot be withdrawn. Cancelling leaves any verified pieces in place.")
     OutlinedButton({
         if (ready && allowed() && review === approved) {
             review = null
-            LocalDetailsRuns.run(row.key.infoHash, receipt) {
-                when (LocalActiveMerge.execute(app.noBackupFilesDir.canonicalFile, engine, approved) { allowed() }) {
-                    io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED -> "Verified ${match.bytes} recovered bytes."
-                    io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED -> "Active recovery refused. Refresh both transfers."
-                    else -> "Active recovery unconfirmed. Recheck files. No retry occurred."
-                }
-            }
+            val progress = MergeProgress(approved.missing.size)
+            if (!LocalDetailsRuns.run(row.key.infoHash, receipt) {
+                activeMerges[receipt] = progress
+                try {
+                    val result = LocalActiveMerge.execute(app.noBackupFilesDir.canonicalFile, engine, approved,
+                        beforePiece = { index ->
+                            if (progress.cancelled()) {
+                                progress.cancel = true
+                                false
+                            } else {
+                                progress.dispatched = index + 1
+                                true
+                            }
+                        }) { allowed() && !progress.cancel }
+                    when {
+                        result == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED ->
+                            "Verified ${match.bytes} recovered bytes."
+                        progress.cancel -> "Import cancelled. Check verified pieces before taking further action."
+                        result == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED ->
+                            "Active recovery refused. Refresh both transfers."
+                        else -> "Active recovery unconfirmed. Recheck files. No retry occurred."
+                    }
+                } finally { activeMerges.remove(receipt) }
+            }) notice = LocalDetailsRuns.LOCKED
         }
     }, touch, enabled = ready) { Text("Import missing pieces while running") }
 }

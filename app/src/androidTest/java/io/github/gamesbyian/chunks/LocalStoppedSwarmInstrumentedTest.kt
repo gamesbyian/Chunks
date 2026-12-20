@@ -485,6 +485,25 @@ class LocalStoppedSwarmInstrumentedTest {
                 stateDirectory = File(root, "state"))
             val id = LocalStoppedReconstruction.newId()
             val folder = LocalStoppedReconstruction.destination(storage, id)
+            fun verifyIndependentDownload(seed: LocalTorrentEngine, hash: String) {
+                val receive = File(root, "receive").apply { check(mkdir()) }
+                LocalTorrentEngine(config.copy(stateDirectory = if (destinationIdentity == null) null else File(root, "receiver-state"))).use { receiver ->
+                    receiver.start()
+                    val peer = java.net.InetSocketAddress("127.0.0.1", seed.listenPort())
+                    val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
+                        else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
+                    assertTrue(added is LocalAddResult.AddedStopped)
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
+                    val end = System.nanoTime() + 30_000_000_000L
+                    while (receiver.status(hash)?.progressPpm != 1_000_000 ||
+                        (seed.status(hash)?.payloadUploadedBytes ?: 0) < bytes.size) {
+                        check(System.nanoTime() < end) { "No independent peer transfer" }
+                        Thread.sleep(80)
+                    }
+                    assertTrue(receiver.flushCompletedForLibraryRead(hash))
+                    assertArrayEquals(bytes, File(receive, "data.bin").readBytes())
+                }
+            }
             val hash = LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 fun register(file: File, metadata: ByteArray): LocalStoppedSwarmReview.Job {
@@ -555,12 +574,21 @@ class LocalStoppedSwarmInstrumentedTest {
                             assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, b.readBytes())
                             return@use locator
                         }
-                        assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(storage, engine, review) { true })
+                        val checkpoints = mutableListOf<Int>()
+                        assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(storage, engine, review,
+                            beforePiece = { index ->
+                                assertFalse(Thread.holdsLock(engine))
+                                checkpoints.add(index)
+                            }) { true })
+                        assertEquals(review.missing.indices.toList(), checkpoints)
                         assertArrayEquals(bytes, b.readBytes())
                         assertArrayEquals(first, a.readBytes())
                         assertFalse(requireNotNull(engine.status(locator)).stopped)
                         assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { true })
                         assertEquals(LocalActiveMerge.Recovery.Verified(32768L), LocalActiveMerge.recover(storage, engine, running) { true })
+                        verifyIndependentDownload(engine, locator)
+                        assertEquals(0L, requireNotNull(engine.status(locator)).payloadDownloadedBytes)
+                        assertArrayEquals(first, a.readBytes())
                         assertEquals("unchanged", canary.readText())
                         return@use locator
                     }
@@ -822,23 +850,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(1_000_000, seed.recheckRegistration(row).status?.progressPpm)
                 assertEquals(0L, seed.status(hash)?.payloadDownloadedBytes)
                 assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(hash).outcome)
-                val receive = File(root, "receive").apply { check(mkdir()) }
-                LocalTorrentEngine(config.copy(stateDirectory = if (destinationIdentity == null) null else File(root, "receiver-state"))).use { receiver ->
-                    receiver.start()
-                    val peer = java.net.InetSocketAddress("127.0.0.1", seed.listenPort())
-                    val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
-                        else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
-                    assertTrue(added is LocalAddResult.AddedStopped)
-                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
-                    val end = System.nanoTime() + 30_000_000_000L
-                    while (receiver.status(hash)?.progressPpm != 1_000_000 ||
-                        (seed.status(hash)?.payloadUploadedBytes ?: 0) < bytes.size) {
-                        check(System.nanoTime() < end) { "No independent peer transfer" }
-                        Thread.sleep(80)
-                    }
-                    assertTrue(receiver.flushCompletedForLibraryRead(hash))
-                    assertArrayEquals(bytes, File(receive, "data.bin").readBytes())
-                }
+                verifyIndependentDownload(seed, hash)
             }
             assertArrayEquals(first, a.readBytes())
             checkOriginal()

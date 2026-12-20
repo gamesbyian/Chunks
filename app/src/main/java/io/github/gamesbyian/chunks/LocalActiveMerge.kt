@@ -75,7 +75,8 @@ internal object LocalActiveMerge {
 
     private fun directory(root: File) = File(root, "active-piece-imports").toPath()
 
-    fun execute(root: File, engine: LocalTorrentEngine, review: Review, current: () -> Boolean): LocalCommandOutcome {
+    fun execute(root: File, engine: LocalTorrentEngine, review: Review,
+                beforePiece: (Int) -> Boolean = { true }, current: () -> Boolean): LocalCommandOutcome {
         val refused = LocalCommandOutcome.REFUSED
         val target = review.target
         val staged = stage(engine, target, review.match, current) ?: return refused
@@ -102,7 +103,7 @@ internal object LocalActiveMerge {
                 current() && target.matchesLocalLifecycle(row) && proof.current(engine, row, review.match.source) &&
                     review.file.usableSpace >= staged.plan.size + LocalPayloadCopy.SPACE_MARGIN_BYTES &&
                     sameBacking && current()
-            }) {
+            }, beforePiece) {
                 log = ExclusiveFsyncJournal.create(folder, scope.take(32))
                 requireNotNull(log).append(intent)
             }

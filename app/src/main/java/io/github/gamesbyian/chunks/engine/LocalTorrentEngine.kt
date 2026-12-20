@@ -8136,7 +8136,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * already exclude peer requests. Never set or clear that choice on their behalf. */
     internal fun importActivePieces(
         reviewed: LocalTransferStatus, plan: StoppedPieceComparison, missing: List<Int>,
-        image: ByteArray, authorize: (Int) -> Boolean, recordIntent: () -> Unit
+        image: ByteArray, authorize: (Int) -> Boolean,
+        beforePiece: (Int) -> Boolean = { true }, recordIntent: () -> Unit
     ): LocalCommandOutcome {
         val refused = LocalCommandOutcome.REFUSED
         val uncertain = LocalCommandOutcome.UNCERTAIN
@@ -8174,6 +8175,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             isComplete = { eligible() }, requireFresh = true, invokeNative = { it.flushCache() })
         if (!flush()) return refused
         for ((index, piece) in gaps.withIndex()) {
+            // Pause only between native writes, outside the engine monitor. Revalidate on return.
+            if (!beforePiece(index)) return if (index == 0) refused else uncertain
             val payload = plan.importBytes(staged, piece)
             synchronized(this) {
                 if (index == 0) {
