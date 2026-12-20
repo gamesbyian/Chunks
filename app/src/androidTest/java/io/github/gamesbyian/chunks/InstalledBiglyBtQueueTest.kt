@@ -83,7 +83,7 @@ class InstalledBiglyBtQueueTest {
         press("Close BiglyBT queue")
         assertEquals(before, profiles.list().map { it.id })
 
-        rule.openConnectionFormIfNeeded()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-biglybt"))
         LazyComposeActions.replaceText(rule, hasText("BiglyBT XMWebUI RPC URL"), "http://127.0.0.1:19096")
         LazyComposeActions.replaceText(rule, hasText("BiglyBT WebUI username"), "chunks-fixture")
@@ -183,6 +183,8 @@ class InstalledBiglyBtQueueTest {
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES) and hasText("Files"))
                 if (raise) press("#0 · Witness-0.bin · Normal") else {
                     press("#0 · Witness-0.bin · High")
+                    // Skip is only a draft step. The relay allows just High and Normal writes.
+                    press("#0 · Witness-0.bin · Skip")
                     press("#0 · Witness-0.bin · Low")
                 }
                 reportContains(if (raise) "#0 · Witness-0.bin · High" else "#0 · Witness-0.bin · Normal")
