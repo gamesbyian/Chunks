@@ -544,6 +544,7 @@ internal class DelugeClientCore(
             NetworkField.PEX -> "utpex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
+            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_upload_slots_global"

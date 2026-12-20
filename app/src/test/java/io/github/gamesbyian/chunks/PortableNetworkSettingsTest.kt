@@ -29,6 +29,12 @@ class PortableNetworkSettingsTest {
         val client = Client.RTORRENT_NETWORK
         val current = fixed.copy(uploadSlotsPerTorrent = NativeNetwork.Limit(true, 50), transferDefaults = true)
         val values = PortableNetworkSettings.capture(client, current)
+        val downloads = current.copy(downloadSlotsPerTorrent = NativeNetwork.Limit(true, 12))
+        val report = PortableNativeSettings.export(client, PortableNetworkSettings.capture(client, downloads))
+        assertEquals(12L, PortableNativeSettings.parse(client, report)?.get("download_slots_per_torrent"))
+        assertNull(PortableNetworkSettings.review(current, "download_slots_per_torrent", 7))
+        assertEquals(NetworkField.DOWNLOAD_SLOTS_PER_TORRENT to NetworkTarget.Count(7),
+            PortableNetworkSettings.review(downloads, "download_slots_per_torrent", 7))
         val key = "upload_slots_per_torrent"
         assertEquals(50L, values[key])
         assertEquals(values, PortableNativeSettings.parse(client, PortableNativeSettings.export(client, values)))
