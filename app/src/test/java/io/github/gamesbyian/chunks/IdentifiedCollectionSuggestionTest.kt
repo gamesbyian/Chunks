@@ -35,6 +35,18 @@ class IdentifiedCollectionSuggestionTest {
             c(MediaKind.BOOK, "Carrie").copy(creators = listOf("Stephen King"))))
     }
 
+    @Test fun offersCoauthorsAndExistingGenresWithoutUnrelatedCollections() {
+        val book = c(MediaKind.BOOK, "Good Omens", listOf(
+            MediaCreatorRef("openlibrary:author:OL1A", "Terry Pratchett"),
+            MediaCreatorRef("openlibrary:author:OL2A", "Neil Gaiman")
+        ), "Open Library").copy(genres = listOf("fantasy", "Satire", "FANTASY"))
+        val registered = listOf("Fantasy", "Unrelated")
+        assertEquals(listOf("Terry Pratchett", "Neil Gaiman", "Fantasy"),
+            confirmedCollectionChoices(book, registered).map { it.collection })
+        assertEquals(emptyList<String>(), confirmedCollectionChoices(book.copy(kind = MediaKind.ADULT), registered).map { it.collection })
+        assertNull(identifiedCollectionSuggestion(c(MediaKind.TV_SERIES, "a".repeat(81))))
+    }
+
     @Test fun identitySuggestionLeadsAndDuplicatesCollapse() {
         val id = identifiedCollectionSuggestion(c(MediaKind.TV_EPISODE, "Babylon 5"))
         val all = collectionNameSuggestions("Babylon.5.S02E07.mkv", emptyList(), emptyList(), id)

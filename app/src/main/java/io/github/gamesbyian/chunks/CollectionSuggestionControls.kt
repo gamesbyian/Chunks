@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaKind
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.organize.Classifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,8 +49,33 @@ internal fun identifiedCollectionSuggestion(match: io.github.gamesbyian.chunks.m
             match.kind == io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK -> (match.creatorRefs.firstOrNull()?.name ?: return null) to "author"
         else -> return null
     }
-    val clean = name.trim().take(80).takeIf { it.isNotEmpty() } ?: return null
+    val clean = CollectionMembershipRules.cleanName(name) ?: return null
     return CollectionNameSuggestion(clean, "Confirmed identity: $what from $source.")
+}
+
+/** Provider evidence can suggest existing genre or credit groups without creating a taxonomy. */
+internal fun confirmedCollectionChoices(match: MediaCandidate?, registered: List<String>): List<CollectionNameSuggestion> {
+    if (match == null || match.kind == MediaKind.ADULT) return emptyList()
+    val source = match.attribution.providerName
+    return buildList<CollectionNameSuggestion> {
+        identifiedCollectionSuggestion(match)?.let { add(it) }
+        val role = when (match.kind) {
+            MediaKind.BOOK, MediaKind.AUDIOBOOK -> "author"
+            MediaKind.MUSIC_ALBUM -> "album artist"
+            else -> null
+        }
+        for (ref in match.creatorRefs.take(8)) {
+            val name = CollectionMembershipRules.cleanName(ref.name) ?: continue
+            val existing = registered.firstOrNull { it.equals(name, ignoreCase = true) }
+            if (role != null || existing != null) {
+                add(CollectionNameSuggestion(existing ?: name, "Confirmed ${role ?: "credit"} from $source."))
+            }
+        }
+        for (genre in match.genres.take(8)) {
+            val existing = registered.firstOrNull { it.equals(genre.trim(), ignoreCase = true) } ?: continue
+            add(CollectionNameSuggestion(existing, "Genre from $source matches this Collection."))
+        }
+    }.distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }
 }
 
 internal fun collectionNameSuggestions(originalName: String, rules: List<CollectionNameRegistry.NameRule>,
@@ -69,7 +98,10 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
                                           mediaKey: io.github.gamesbyian.chunks.media.MediaTransferKey? = null,
                                           onUse: (String) -> Unit) {
     val media = io.github.gamesbyian.chunks.media.LocalTransferMediaController.current
-    var identified by remember(scope, owner.generation, mediaKey) { mutableStateOf<CollectionNameSuggestion?>(null) }
+    val assignment = media?.assignmentRevision?.collectAsState()?.value
+    var identified by remember(scope, owner.generation, mediaKey, media, assignment, membershipRevision) {
+        mutableStateOf(emptyList<CollectionNameSuggestion>())
+    }
     val coroutine = rememberCoroutineScope()
     val currentOwner by rememberUpdatedState(owner)
     var opened by remember(scope, owner.generation) { mutableStateOf(false) }
@@ -82,12 +114,12 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
     var status by remember(scope, owner.generation) { mutableStateOf<String?>(null) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun allowed() = currentOwner.generation == owner.generation && currentOwner.current()
-    LaunchedEffect(opened, scope, membershipRevision, owner.generation, revision) {
+    LaunchedEffect(opened, scope, membershipRevision, owner.generation, revision, mediaKey, media, assignment) {
         if (opened && allowed()) {
             loading = true
             val saved = withContext(Dispatchers.IO) { registry.names(scope) to registry.nameRules(scope) }
             val fromIdentity = withContext(Dispatchers.IO) {
-                mediaKey?.let { k -> media?.let { identifiedCollectionSuggestion(it.confirmedMatch(k)) } }
+                confirmedCollectionChoices(mediaKey?.let { media?.confirmedMatch(it) }, saved.first)
             }
             if (allowed()) {
                 identified = fromIdentity
@@ -119,7 +151,8 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
         return
     }
     val (registeredNames, rules) = confirmed
-    val suggestions = collectionNameSuggestions(originalName, rules.orEmpty(), registeredNames, identified)
+    val suggestions = (identified + collectionNameSuggestions(originalName, rules.orEmpty(), registeredNames))
+        .distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (suggestions.isEmpty()) Text("No Collection suggestion matched the original torrent name or its identity.")
         suggestions.forEach { suggestion ->
