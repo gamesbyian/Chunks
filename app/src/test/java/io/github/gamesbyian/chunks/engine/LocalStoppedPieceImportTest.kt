@@ -13,6 +13,11 @@ import org.libtorrent4j.*
 class LocalStoppedPieceImportTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun nativeImportWithPartialPeerAndLateCorruptReply() {
+        DesktopLibtorrent.ensureLoaded()
+        for (family in 1..3) ActivePiecePauseFixture.exercise(temp.newFolder(), family, contention = true)
+    }
+
     @Test fun activeNativePiecePause() {
         DesktopLibtorrent.ensureLoaded()
         ActivePiecePauseFixture.run(temp)

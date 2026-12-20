@@ -8,6 +8,17 @@ class LocalFileInspectionTest {
     private fun compare(digest: String, supplied: String) =
         LocalChecksumComparison.compare(LocalChecksumComparison.Algorithm.SHA256, digest, supplied, "Release/file.bin")
 
+    @Test fun compareDocumentRequiresTheSameIndexAndBothLocalObservations() {
+        val row = LocalTransferFile(1, "file.bin", 5, 5, true)
+        val original = LocalFileInspection.Outcome.Observed(row, "a".repeat(64), null, false)
+        val changed = "b".repeat(64)
+        assertTrue(requireNotNull(original.compareDocument(original, original.sha256)).contains("match"))
+        assertTrue(requireNotNull(original.compareDocument(original, changed)).contains("differ"))
+        assertNull(original.compareDocument(original.copy(sha256 = changed), changed))
+        assertNull(original.compareDocument(original.copy(file = row.copy(index = 2)), original.sha256))
+        assertNull(original.compareDocument(LocalFileInspection.Outcome.Refused("revoked"), original.sha256))
+    }
+
     @Test fun onlyExactNamedSingleChecksumRowsAreCompared() {
         val digest = "ab".repeat(32)
         assertEquals(LocalChecksumComparison.State.MATCHES, compare(digest, digest + "  Release/file.bin"))

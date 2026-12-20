@@ -39,6 +39,32 @@ class TransmissionQueueOrderTest {
     private fun client(wire: Wire) =
         TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", ""), wire)
 
+    @Test fun restoringDormantSeedCountNeverEnablesTheQueue(): Unit = runBlocking {
+        fun read(count: Int, enabled: Boolean = false) = """{"result":"success","arguments":{"download-queue-enabled":true,
+            "download-queue-size":5,"seed-queue-enabled":$enabled,"seed-queue-size":$count}}"""
+        for (case in listOf("ok", "enabled", "stale", "ignored")) {
+            val wire = Wire(read(10), read(10, case == "stale"), """{"result":"success","arguments":{}}""",
+                read(if (case == "ignored") 10 else 7, case == "enabled"))
+            val c = client(wire)
+            val initial = requireNotNull(c.nativeQueue())
+            val editor = ClientQueueEditor(c, 1, 0)
+            val saved = QueueTarget.StoredSlots(7)
+            assertTrue(editor.apply(initial, QueueField.DOWNLOADS, saved) is SettingEditOutcome.Refused)
+            val result = editor.apply(initial, QueueField.SEEDS, saved)
+            val writes = wire.calls.filter { it.getString("method") == "session-set" }
+            if (case == "stale") {
+                assertTrue(result is SettingEditOutcome.ChangedSinceReview)
+                assertTrue(writes.isEmpty())
+            } else {
+                if (case == "ok") assertTrue(result is SettingEditOutcome.Verified)
+                else assertTrue(result is SettingEditOutcome.Pending)
+                val args = writes.single().getJSONObject("arguments")
+                assertEquals(1, args.length())
+                assertEquals(7, args.getInt("seed-queue-size"))
+            }
+        }
+    }
+
     @Test fun stalledMinutesAreSeparateFromTheExemptionAndRejectStaleReview(): Unit = runBlocking {
         fun reading(minutes: Int, on: Boolean = false) = """{"result":"success","arguments":{"download-queue-enabled":true,
             "download-queue-size":5,"seed-queue-enabled":false,"seed-queue-size":3,

@@ -45,6 +45,22 @@ class SelectedFileSearchTest {
         assertEquals(1, reads)
     }
 
+    @Test fun progressOnlySearchSeparatesUnknownAndEmptyAndCountsRepeatedPathsWithoutOverflow() = runBlocking {
+        val selected = listOf(target("one", listOf(file(1, "same"), file(2, "same", 0),
+            file(3, "same", 20), file(4, "same", 100), file(5, "empty", 0).copy(sizeBytes = 0))),
+            target("two", listOf(file(6, "same", 0).copy(sizeBytes = Long.MAX_VALUE))))
+        suspend fun search(progress: SelectedFileSearch.Progress?) = result(SelectedFileSearch.scan(
+            if (progress == null) "same" else "", selected, { true }, filters = SelectedFileSearch.Filters(progress = progress)))
+        assertEquals(listOf(1), search(SelectedFileSearch.Progress.UNKNOWN).matches.map { it.index })
+        assertEquals(listOf(2, 6), search(SelectedFileSearch.Progress.EMPTY).matches.map { it.index })
+        assertEquals(listOf(3), search(SelectedFileSearch.Progress.PARTIAL).matches.map { it.index })
+        assertEquals(listOf(4, 5), search(SelectedFileSearch.Progress.COMPLETE).matches.map { it.index })
+        val all = search(null)
+        assertEquals(1, all.unknownProgress)
+        assertEquals(Long.MAX_VALUE.toBigInteger() + 400.toBigInteger(), all.matchedBytes)
+        assertEquals(Long.MAX_VALUE.toBigInteger() + 180.toBigInteger(), all.reportedRemaining)
+    }
+
     @Test fun filtersBindAnExactOwnerAndUseOnlyObservedRows() = runBlocking {
         val first = target("Local", listOf(file(0, "movie.mkv")))
         val second = target("Other", listOf(file(8, "album.mkv/readme"), file(10, "folder/MOVIE.MKV"),

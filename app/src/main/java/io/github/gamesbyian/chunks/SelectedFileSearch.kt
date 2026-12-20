@@ -39,12 +39,27 @@ internal object SelectedFileSearch {
         val requiresDefinition: Boolean = false
     )
 
+    enum class Progress(val label: String) {
+        COMPLETE("All bytes reported"), PARTIAL("Some bytes reported"), EMPTY("No bytes completed"),
+        UNKNOWN("Completed bytes unknown");
+
+        companion object {
+            fun of(file: ClientFile) = when (file.completedBytes) {
+                null -> UNKNOWN
+                file.sizeBytes -> COMPLETE
+                0L -> EMPTY
+                else -> PARTIAL
+            }
+        }
+    }
+
     data class Filters(
         val extension: String = "",
         val minimum: String = "",
         val maximum: String = "",
         val priority: ClientFilePriority? = null,
-        val owner: UnifiedTransferKey? = null
+        val owner: UnifiedTransferKey? = null,
+        val progress: Progress? = null
     ) {
         private val lower = if (minimum.isEmpty()) 0L else minimum.toLongOrNull()
         private val upper = if (maximum.isEmpty()) Long.MAX_VALUE else maximum.toLongOrNull()
@@ -52,11 +67,12 @@ internal object SelectedFileSearch {
             (minimum + maximum).all { it in '0'..'9' } && extension.length <= 64 &&
             extension.none { it.isWhitespace() || it.isISOControl() || it in "./\\" }
         val active get() = extension.isNotEmpty() || minimum.isNotEmpty() || maximum.isNotEmpty() ||
-            priority != null || owner != null
+            priority != null || owner != null || progress != null
 
         fun accepts(file: ClientFile): Boolean {
             if (!valid || file.sizeBytes !in requireNotNull(lower)..requireNotNull(upper) ||
                 priority != null && file.priority != priority) return false
+            if (progress != null && Progress.of(file) != progress) return false
             if (extension.isEmpty()) return true
             val name = file.path.substringAfterLast('/').substringAfterLast('\\')
             return name.lastIndexOf('.') > 0 && name.substringAfterLast('.').equals(extension, ignoreCase = true)
@@ -77,6 +93,12 @@ internal object SelectedFileSearch {
         val priority: ClientFilePriority
     )
     data class Result(val matches: List<Match>, val sources: List<SourceResult>) {
+        // The same content can occur in more than one transfer. Sum reported rows, never disk usage.
+        val matchedBytes = matches.sumOf { it.sizeBytes.toBigInteger() }
+        val unknownProgress = matches.count { it.completedBytes == null }
+        val reportedRemaining = matches.sumOf { row ->
+            row.completedBytes?.let { (row.sizeBytes - it).toBigInteger() } ?: java.math.BigInteger.ZERO
+        }
         val hasCoverageGap: Boolean get() = sources.any { it.coverage != Coverage.OBSERVED }
         val pageCount: Int get() = ((matches.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
         fun page(index: Int): List<Match> {
@@ -170,9 +192,10 @@ internal object SelectedFileSearch {
             progress(sources.size, scoped.size)
         }
         currentCoroutineContext().ensureActive()
+        val result = withContext(Dispatchers.Default) { Result(matches.toList(), sources.toList()) }
         // Also revoke on a previously read owner's generation change.
         if (!viewCurrent() || targets.any { it.read != null && !it.authorized() }) return Outcome.Revoked
-        return Outcome.Observed(Result(matches.toList(), sources.toList()))
+        return Outcome.Observed(result)
     }
 
     private data class Inspected(

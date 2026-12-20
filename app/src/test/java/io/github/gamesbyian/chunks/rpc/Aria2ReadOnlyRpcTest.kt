@@ -802,6 +802,39 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(1, sends)
     }
 
+    @Test fun pausedPolicyEditsRecheckTheCompanionAndNeverAddAnAbsentSeedTime() = runBlocking {
+        for (case in listOf("ratio", "time", "timeout", "missing", "malformed", "stale", "waiting", "lost")) {
+            val row = job(gid, if (case == "waiting") "waiting" else "paused", true)
+            val fixture = Fixture(row, job("b123000000000001", "paused", false), expectedStatusFields = emptySet())
+            fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+            val options = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0")
+                .put("bt-max-peers", "55").put("seed-ratio", "1.0").put("bt-tracker-timeout", "60")
+            if (case != "missing") options.put("seed-time", if (case == "malformed") "1.5" else "20")
+            fixture.jobOptions = options
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+                .operations(hash).client as Aria2LifecycleClient
+            val before = client.transferLimits()
+            if (case == "stale") options.put("seed-time", "21")
+            fixture.lostReply = case == "lost"
+            val field = when (case) {
+                "missing", "time" -> Aria2TransferLimit.SEED_TIME
+                "timeout" -> Aria2TransferLimit.TRACKER_TIMEOUT
+                else -> Aria2TransferLimit.SEED_RATIO
+            }
+            val result = kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                client.changeLimit(hash, before, field, 225L)
+            }
+            when (case) {
+                "ratio", "time", "timeout" -> assertTrue(result is ClientOperationOutcome.Verified)
+                "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                else -> assertTrue(result is ClientOperationOutcome.Refused)
+            }
+            val expected = if (field == Aria2TransferLimit.SEED_RATIO) "2.25" else "225"
+            assertEquals(if (result is ClientOperationOutcome.Refused) emptyList() else listOf(field.key to expected),
+                fixture.writes)
+        }
+    }
+
     @Test fun waitingLimitsRequireAnUnchangedPositionAndNeverRequestStart() = runBlocking {
         for (scenario in listOf("verified", "reordered", "paused", "missing", "lost")) {
             val row = job(gid, "waiting", true)

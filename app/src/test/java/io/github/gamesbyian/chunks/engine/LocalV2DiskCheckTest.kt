@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.LocalServicePauseBudget
 import io.github.gamesbyian.chunks.FinishInOrderController
 import io.github.gamesbyian.chunks.FinishInOrderStore
 import io.github.gamesbyian.chunks.localRecordIdentity
+import io.github.gamesbyian.chunks.reviewShareMode
 import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
@@ -776,6 +777,49 @@ class LocalV2DiskCheckTest {
         second.close()
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
+    }
+
+    @Test fun detailsShareModePinsTheFullOwnerAndRestoresChoicesForBothBep52Kinds() {
+        fun restart(old: LocalTorrentEngine, state: File): LocalTorrentEngine {
+            assertTrue(old.saveResumeData() >= 1)
+            old.close()
+            engines.remove(old)
+            return engine(state).also { assertTrue(it.restoreProblems.toString(), it.restoreProblems.isEmpty()) }
+        }
+        for (pure in listOf(true, false)) {
+            val state = temp.newFolder()
+            var engine = engine(state)
+            val file = temp.newFile().apply { writeBytes(ByteArray(65536) { 42 }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val added = (engine.addStoppedChecked(bytes, temp.newFolder(), id) as LocalAddResult.AddedStopped).status
+            val key = added.infoHash
+            assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilePriority(key, requireNotNull(engine.files(key)).single(), 1))
+            fun observation() = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL,
+                requireNotNull(engine.exactStatus(id)))
+            val row = observation()
+            val port = EngineLocalDetailsPort(engine)
+            val hash = row.key.infoHash
+            assertEquals(if (pure) 64 else 40, hash.length)
+            assertEquals(null, port.reviewShareMode(hash, row.copy(localRegistration = "stale")))
+            assertEquals(null, port.reviewShareMode(hash, row.copy(reportedSaveFolder = state.path)))
+            val before = requireNotNull(port.reviewShareMode(hash, row))
+            assertTrue(!before.second.live)
+            assertEquals(LocalShareModeOutcome.ENTERED, port.enterShareMode(before.first))
+            assertTrue(requireNotNull(port.reviewShareMode(hash, row)).second.recorded)
+            engine = restart(engine, state)
+            val reopened = EngineLocalDetailsPort(engine)
+            assertEquals(null, reopened.reviewShareMode(hash, row))
+            assertEquals(LocalShareModeOutcome.NOT_STOPPED, reopened.exitShareMode(before.first))
+            val after = requireNotNull(reopened.reviewShareMode(hash, observation()))
+            assertTrue(after.second.live && after.second.recorded)
+            assertEquals(LocalShareModeOutcome.EXITED, reopened.exitShareMode(after.first))
+            engine = restart(engine, state)
+            assertEquals(listOf(1), requireNotNull(engine.files(key)).map { it.priority })
+            assertEquals(LocalShareModeStatus(false, false, true), engine.shareMode(key))
+            assertTrue(observation().started == false)
+        }
     }
 
     @Test fun superSeedRequiresTheExactReviewedFolderAndRestoresBothBep52Kinds() {

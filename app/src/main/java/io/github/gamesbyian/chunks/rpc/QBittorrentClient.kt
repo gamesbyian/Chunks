@@ -475,7 +475,7 @@ internal class QBittorrentClient(
             NetworkField.PEX -> "pex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
-            NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("No download slot default here")
+            NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connec"
             NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_uploads"
@@ -484,6 +484,7 @@ internal class QBittorrentClient(
         val json = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> json.put(key, target.on)
+            NetworkTarget.Inherit -> throw ClientRefusedException("No inherited peer limit here")
             NetworkTarget.Unlimited -> json.put(key, -1)
             is NetworkTarget.Count -> json.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent limit"))
@@ -518,7 +519,7 @@ internal class QBittorrentClient(
                 throw ClientRefusedException("Choose a number of checking transfers") else -1L
             is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
-            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }

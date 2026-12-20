@@ -82,7 +82,7 @@ internal fun Aria2TransferLimitForm(
     var editing by remember {
         mutableStateOf(proposed?.let { candidate -> before.available.singleOrNull { it.key == candidate.key } })
     }
-    var input by remember { mutableStateOf(proposed?.value?.toString().orEmpty()) }
+    var input by remember { mutableStateOf(proposed?.let { editing?.wire(it.value) }.orEmpty()) }
     var confirming by remember { mutableStateOf(proposed != null) }
     val field = editing
     val touch = Modifier.heightIn(min = 48.dp)
@@ -98,21 +98,36 @@ internal fun Aria2TransferLimitForm(
                 }
             }
         } else {
-            val target = input.toLongOrNull()?.takeIf { it in 0..field.maximum && it != before[field] }
+            val target = field.parse(input)?.takeIf { it in field.range && it != before[field] }
             if (confirming && target != null) {
                 Text("${field.label} · ${field.display(before[field])} → ${field.display(target)}")
-                if (field == Aria2TransferLimit.PEER_SPEED)
+                if (field == Aria2TransferLimit.SEED_RATIO || field == Aria2TransferLimit.SEED_TIME) {
+                    val other = if (field == Aria2TransferLimit.SEED_RATIO) Aria2TransferLimit.SEED_TIME else Aria2TransferLimit.SEED_RATIO
+                    if (other in before.available) Text("${other.label} stays at ${other.display(before[other])}.")
+                    else Text("No seed time reported. Without a ratio limit this transfer may seed indefinitely.")
+                    Text("Seeding ends when either limit is met. The transfer stays paused until started.")
+                } else if (field == Aria2TransferLimit.STOP_TIMEOUT)
+                    Text("When started, aria2 can stop this torrent after this long without download progress. Zero disables this timeout.")
+                else if (field == Aria2TransferLimit.PEER_SPEED)
                     Text("Below this speed aria2 may seek more peers for this transfer. Zero disables this threshold.")
                 else Text("Chunks will request only this limit for this transfer. Shared caps still apply.")
                 Button(onClick = { apply(field, target) }, modifier = touch) { Text("Apply transfer limit") }
             } else {
                 val units = if (field == Aria2TransferLimit.PEERS) "peers" else "bytes/s"
                 OutlinedTextField(value = input, onValueChange = { value ->
-                    if (value.length <= 10 && value.all { it in '0'..'9' }) input = value
+                    val text = if (field == Aria2TransferLimit.SEED_RATIO) value.replace(',', '.') else value
+                    if (text.length <= 10 && text.all { it in '0'..'9' ||
+                        (field == Aria2TransferLimit.SEED_RATIO && it == '.') }) input = text
                 }, label = { Text(field.label) }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                if (field == Aria2TransferLimit.PEER_SPEED) Text("Enter 0 to ${field.maximum} bytes/s.")
-                else Text("Enter 1 to ${field.maximum} $units or 0 for unlimited on this transfer.")
+                    keyboardOptions = KeyboardOptions(keyboardType = if (field == Aria2TransferLimit.SEED_RATIO) KeyboardType.Decimal else KeyboardType.Number))
+                Text(when (field) {
+                    Aria2TransferLimit.SEED_RATIO -> "Enter 0 to 1000 with up to two decimals. Zero removes the ratio limit."
+                    Aria2TransferLimit.SEED_TIME -> "Enter 0 to 525,600 minutes. Zero stops seeding after completion."
+                    Aria2TransferLimit.STOP_TIMEOUT -> "Enter 0 to 604,800 seconds. Zero disables the timeout."
+                    Aria2TransferLimit.TRACKER_CONNECT, Aria2TransferLimit.TRACKER_TIMEOUT -> "Enter 1 to 600 seconds."
+                    Aria2TransferLimit.PEER_SPEED -> "Enter 0 to ${field.maximum} bytes/s."
+                    else -> "Enter 1 to ${field.maximum} $units or 0 for unlimited on this transfer."
+                })
                 Button(onClick = { confirming = true }, enabled = target != null, modifier = touch) {
                     Text("Review transfer limit")
                 }

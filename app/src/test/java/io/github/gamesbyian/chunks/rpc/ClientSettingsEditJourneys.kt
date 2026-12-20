@@ -80,6 +80,13 @@ internal suspend fun networkEditJourney(client: TorrentClient, stage: (String) -
             current = set(current, field, if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)
         }
     }
+    reviewed.seedPeerLimit?.let { saved ->
+        val newCount = maxOf(151L, requireNotNull(reviewed.seedPeerMinimum))
+        if (newCount != saved) {
+            current = set(current, NetworkField.SEED_PEERS, NetworkTarget.Count(newCount))
+            current = set(current, NetworkField.SEED_PEERS, if (saved == -1L) NetworkTarget.Inherit else NetworkTarget.Count(saved))
+        }
+    }
     val stale = editor.apply(reviewed.copy(pex = !requireNotNull(reviewed.pex)), NetworkField.PEX, NetworkTarget.Switch(true))
     assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
     assertEquals(reviewed, requireNotNull(client.nativeNetwork()))

@@ -32,9 +32,17 @@ internal fun deliveryDocumentDigest(input: InputStream, expectedSize: Long, curr
 @Composable
 internal fun DeliveryDocumentPicker(rows: List<LocalWebDavReceiptJournal.Pending>, enabled: Boolean,
                                     current: () -> Boolean, compare: (Uri) -> Unit) {
-    var choosing by remember(rows) { mutableStateOf(false) }
-    var selected by remember(rows) { mutableStateOf<Uri?>(null) }
-    var failed by remember(rows) { mutableStateOf(false) }
+    ComparisonDocumentPicker(rows, enabled, current,
+        "Read the selected document once (${rows.first().size} bytes), verify Local and recheck ${rows.size} WebDAV copies against the receipts below.",
+        "Compare document, Local and WebDAV", compare)
+}
+
+@Composable
+internal fun ComparisonDocumentPicker(owner: Any, enabled: Boolean, current: () -> Boolean,
+                                      explanation: String, action: String, compare: (Uri) -> Unit) {
+    var choosing by remember(owner) { mutableStateOf(false) }
+    var selected by remember(owner) { mutableStateOf<Uri?>(null) }
+    var failed by remember(owner) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (choosing) {
             choosing = false
@@ -55,13 +63,13 @@ internal fun DeliveryDocumentPicker(rows: List<LocalWebDavReceiptJournal.Pending
         }) { Text("Choose another copy to compare…") }
         if (failed) Text("Choose a readable document from the Android file picker.")
     } else {
-        Text("Read the selected document once (${rows.first().size} bytes), verify Local and recheck ${rows.size} WebDAV copies against the receipts below. The document provider may download the file. No uploads or changes.")
+        Text("$explanation The document provider may download the file. No uploads or changes.")
         OutlinedButton(enabled = enabled, modifier = button, onClick = {
             if (current() && enabled && selected == file) {
                 selected = null
                 compare(file)
             }
-        }) { Text("Compare document, Local and WebDAV") }
+        }) { Text(action) }
         OutlinedButton(enabled = enabled, modifier = button, onClick = { selected = null }) { Text("Clear document") }
     }
 }
