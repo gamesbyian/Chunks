@@ -47,7 +47,8 @@ internal class RemoteAdmission private constructor(
     private val maxSeeds = limits.seeds.ceiling()
     private val categoryFull = if (target.seed) seeds.toLong() == maxSeeds else downloads.toLong() == maxDownloads
     // Registration removal needs independent evidence even when a Stop can release the same slot.
-    val stopOnly = version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
+    val legacyQB = version == QBittorrentClient.LEGACY_TRANSFER_VERSION
+    val stopOnly = legacyQB || version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
         version == QBittorrentClient.NON_REMOVAL_ADMISSION_VERSION
     val ready = countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&
         (if (target.seed) maxSeeds else maxDownloads) > 0 && (categoryFull || active.size.toLong() == total) &&
@@ -223,7 +224,14 @@ internal class RemoteAdmission private constructor(
                 val row = array.getJSONObject(i)
                 val id = row.exactFilePath("hash")
                 val reported = when (row.opt("state")) {
-                    "stoppedDL", "stoppedUP" -> State.STOPPED
+                    "pausedDL", "pausedUP" -> {
+                        require(version == QBittorrentClient.LEGACY_TRANSFER_VERSION)
+                        State.STOPPED
+                    }
+                    "stoppedDL", "stoppedUP" -> {
+                        require(version != QBittorrentClient.LEGACY_TRANSFER_VERSION)
+                        State.STOPPED
+                    }
                     "downloading", "stalledDL", "uploading", "stalledUP" -> State.ACTIVE
                     "queuedDL", "queuedUP" -> State.WAITING
                     "forcedDL", "forcedUP" -> State.FORCED

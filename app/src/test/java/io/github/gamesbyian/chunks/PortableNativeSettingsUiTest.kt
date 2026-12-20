@@ -38,6 +38,57 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+    @Test fun individualReportReturnsToAnExplicitReviewAndNeverChangesOwners() {
+        val owner = mutableStateOf("first")
+        val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK
+        val report = PortableNativeSettings.export(network, mapOf("peers_global" to 70L))
+        val reviews = mutableListOf<NativeSettingsDraft>()
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        val uri = android.net.Uri.parse("content://fixture/settings.txt")
+        shadowOf(resolver).registerInputStream(uri, report.byteInputStream())
+        var request = -1
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                    input: I, options: ActivityOptionsCompat?) { request = requestCode }
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PortableNativeSettingsControls(network, owner.value, mapOf("peers_global" to 40L),
+                            reviewable = { _, _ -> true }, onReview = { reviews.add(it) }) { true }
+                    }
+                }
+            }
+        }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun finishPicker() = rule.runOnIdle {
+            check(request >= 0)
+            registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK,
+                android.content.Intent().setData(uri))
+        }
+        val compare = PortableNativeSettings.reviewLabel(network, "peers_global", 70)
+        click("Transfer native settings")
+        rule.onNodeWithText("Share report · ${network.title}").assertExists()
+        click("Open report · ${network.title}")
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onBackground() }
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onForeground() }
+        finishPicker()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(compare).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(reviews.isEmpty())
+        click(compare)
+        assertEquals(70L, reviews.single().value)
+        click("Transfer native settings")
+        click("Open report · ${network.title}")
+        rule.runOnIdle { owner.value = "other" }
+        finishPicker()
+        click("Transfer native settings")
+        rule.onNodeWithText(compare).assertDoesNotExist()
+        assertEquals(1, reviews.size)
+    }
+
     @Test fun groupedFileSurvivesPickerReturnWithoutCarryingAnExistingReviewOrGrant() {
         val owner = mutableStateOf("first")
         val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK

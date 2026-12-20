@@ -866,10 +866,6 @@ internal class DelugeClientCore(
             val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added", "is_finished", "is_seed"))
             val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
                 searchBounded = true) as? JSONObject ?: throw IOException("Deluge queue unavailable")
-            if (daemonVersion != DELUGE_REVIEWED_QUEUE_VERSION && rows.keys().asSequence().any {
-                val job = rows.getJSONObject(it)
-                job.opt("is_seed") != false || job.opt("is_finished") != false
-            }) throw IOException("This Deluge version requires a download-only queue")
             return rows
         }
         val rows = readRows()
