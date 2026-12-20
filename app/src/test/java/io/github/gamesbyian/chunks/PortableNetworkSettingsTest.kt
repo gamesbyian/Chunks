@@ -84,6 +84,17 @@ class PortableNetworkSettingsTest {
         assertNull(PortableNetworkSettings.review(current, "download_slots_per_torrent", 7))
         assertEquals(NetworkField.DOWNLOAD_SLOTS_PER_TORRENT to NetworkTarget.Count(7),
             PortableNetworkSettings.review(downloads, "download_slots_per_torrent", 7))
+        val floors = downloads.copy(minimumUploadSlots = NativeNetwork.Limit(true, 0),
+            minimumDownloadSlots = NativeNetwork.Limit(true, 4))
+        val stored = PortableNativeSettings.export(client, PortableNetworkSettings.capture(client, floors))
+        assertEquals(0L, PortableNativeSettings.parse(client, stored)?.get("min_upload_slots"))
+        assertEquals(4L, PortableNativeSettings.parse(client, stored)?.get("min_download_slots"))
+        assertNull(PortableNetworkSettings.review(downloads, "min_download_slots", 3))
+        assertNull(PortableNetworkSettings.review(floors, "download_slots_per_torrent", 3))
+        assertNull(PortableNetworkSettings.review(floors, "min_download_slots", 13))
+        assertNull(PortableNetworkSettings.review(floors, "min_upload_slots", -1))
+        assertEquals(NetworkField.MIN_DOWNLOAD_SLOTS to NetworkTarget.Count(0),
+            PortableNetworkSettings.review(floors, "min_download_slots", 0))
         val key = "upload_slots_per_torrent"
         assertEquals(50L, values[key])
         assertEquals(values, PortableNativeSettings.parse(client, PortableNativeSettings.export(client, values)))
