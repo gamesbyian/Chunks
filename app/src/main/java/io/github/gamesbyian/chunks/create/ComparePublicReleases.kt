@@ -37,7 +37,7 @@ internal fun PublicReleaseListing.compareProfiles(entry: PublicShareManifest,
 
 @Composable
 internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<PublicPublisherProfile>,
-                                  enabled: Boolean, current: () -> Boolean) {
+                                  enabled: Boolean, current: () -> Boolean, onPublishing: (Boolean) -> Unit) {
     val context = LocalContext.current.applicationContext
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val latest by rememberUpdatedState(current)
@@ -58,7 +58,8 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     var failed by remember(entry, saved, foreground) { mutableStateOf(false) }
     Text("Enter tags for two to four different repositories. Leave others blank. Each selected site sees your IP, " +
         "repository and requests for one selected page of ten public releases and any matching detail. GitHub uses api.github.com. " +
-        "Chunks compares the tags and this draft on your device. No sign-in or publishing.")
+        "The comparison is anonymous. For a missing tag on page 1 with a visibility check, you can then sign in and " +
+        "publish this draft separately at each site. Each submission needs its own token and confirmation.")
     for (profile in saved) {
         val tag = tags[profile].orEmpty()
         Text(listOf(profile.label, profile.repository, profile.login).filter { it.isNotEmpty() }.joinToString(" · "))
@@ -93,6 +94,17 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
         }
         results?.get(profile)?.let { outcome ->
             Text(outcome.description)
+            if (readable && profile in lookups && (pageText[profile] ?: "1") == "1") {
+                key(profile, tag, foreground, entry) {
+                    ReleasePublishControls(profile.repository, profile.login, tag, 1, entry, outcome, enabled && !busy, {
+                        latest() && open && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+                            tags[profile] == tag && profile in lookups && (pageText[profile] ?: "1") == "1" &&
+                            results?.get(profile) == Result.TAG_NOT_FOUND
+                    }, onWorking = onPublishing, publishOnly = true) { verified ->
+                        results = results?.plus(profile to verified)
+                    }
+                }
+            }
             if (readable && outcome == Result.MATCH) {
                 val url = "${profile.repository}/releases/tag/$tag"
                 val digest = remember(entry, url, profile.login) {
