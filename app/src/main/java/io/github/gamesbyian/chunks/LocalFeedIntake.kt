@@ -171,7 +171,7 @@ internal class LocalFeedTarget(
             }
             if (submission !is UniversalAddSubmission.RunResult.Ran) return defer()
             val run = submission.run
-            if (!run.writeMayHaveHappened) return defer()
+            if (!run.writeMayHaveHappened) return if (folder) refused("Folder Add refused") else defer()
             if (run !is UniversalAddRun.Completed) return ClientOperationOutcome.Uncertain(hash, "Check Local transfers")
             if (run.result is LocalAddResult.Refused) return refused("Local Add refused")
             if (!minimized) LocalEngineService.start(context)
