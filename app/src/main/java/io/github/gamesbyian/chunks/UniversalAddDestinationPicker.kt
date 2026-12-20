@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * The visible Add target is a draft edit, never an execution permission. Only
@@ -40,7 +39,7 @@ internal fun eligibleUniversalAddRemote(
 
 /**
  * Compact labels may be duplicated because names are editable aliases, not keys.
- * Suffix only collisions in the visible Add selector; callbacks still receive
+ * Disambiguate collisions in the visible Add selector; callbacks still receive
  * immutable saved profile IDs, and the active remote uses its authenticated scope.
  */
 internal fun compactUniversalAddTargetLabels(
@@ -49,19 +48,32 @@ internal fun compactUniversalAddTargetLabels(
 ): Pair<String?, List<UniversalAddSavedDestination>> {
     val raw = listOfNotNull(authenticatedName) + saved.map { it.label }
     val normalized = raw.map { it.trim().ifBlank { "rTorrent" } }
-    val totals = normalized.groupingBy { it.lowercase(java.util.Locale.ROOT) }.eachCount()
-    val seen = mutableMapOf<String, Int>()
-    val distinct = normalized.map { label ->
-        val key = label.lowercase(java.util.Locale.ROOT)
-        val ordinal = (seen[key] ?: 0) + 1
-        seen[key] = ordinal
-        if (totals.getValue(key) > 1) "$label ($ordinal)" else label
+    val reserved = (normalized + "Local").toMutableList()
+    val distinct = normalized.mapIndexed { index, label ->
+        if (normalized.count { it.equals(label, true) } == 1 && !label.equals("Local", true)) label
+        else {
+            val profile = saved.getOrNull(index - if (authenticatedName == null) 0 else 1)
+            val reference = profile?.let { protocolAccountReference(it.id) }
+            if (reference != null) reserveAddLabel("$reference · $label", reserved)
+            else reserveAddLabel(label, reserved)
+        }
     }
     val active = if (authenticatedName == null) null else distinct.first()
     val offset = if (authenticatedName == null) 0 else 1
     return active to saved.mapIndexed { index, profile ->
         profile.copy(label = distinct[index + offset])
     }
+}
+
+// A user can also name another destination exactly like a generated label.
+private fun reserveAddLabel(base: String, reserved: MutableList<String>): String {
+    var candidate = base
+    var ordinal = 0
+    while (reserved.any { it.equals(candidate, ignoreCase = true) }) {
+        candidate = "$base (${++ordinal})"
+    }
+    reserved.add(candidate)
+    return candidate
 }
 
 /** Display only. Never derive an action target from a shortened account digest. */
@@ -73,13 +85,14 @@ internal fun protocolChoiceLabels(
     clients: List<UniversalAddSavedDestination>, otherLabels: List<String>
 ): List<UniversalAddSavedDestination> {
     val labels = otherLabels + clients.map { it.label }
+    val reserved = labels.map { it.trim() }.toMutableList()
     return clients.map { client ->
         if (labels.count { it.trim().equals(client.label.trim(), ignoreCase = true) } == 1) client
         else {
             val ref = protocolAccountReference(client.id)
             val peers = clients.filter { protocolAccountReference(it.id) == ref }.map { it.id }.sorted()
             val prefix = if (ref != null && peers.size == 1) ref else "Account ${peers.indexOf(client.id) + 1}"
-            client.copy(label = "$prefix · ${client.label}")
+            client.copy(label = reserveAddLabel("$prefix · ${client.label.trim()}", reserved))
         }
     }
 }
@@ -145,8 +158,8 @@ internal fun UniversalAddDestinationPicker(
                     .testTag("chunks.add.routing.use")) { Text("Use $label") }
         }
         var query by androidx.compose.runtime.remember { mutableStateOf("") }
-        val choices = protocolChoiceLabels(protocolDestinations, listOfNotNull("Local", authenticatedRemoteLabel) +
-            savedOtherProfiles.map { it.label })
+        val choices = protocolChoiceLabels(protocolDestinations, listOfNotNull("Local", activeRemoteName) +
+            otherDestinations.map { it.label })
         val typed = choices.filter { it.id == selectedProtocolId || matchesAccountSearch(query, it.label, it.clientName, it.id) }
         val saved = otherDestinations.filter { matchesAccountSearch(query, it.label, it.clientName, it.id) }
         if (choices.size + otherDestinations.size >= 3 || query.isNotEmpty()) {
@@ -163,13 +176,13 @@ internal fun UniversalAddDestinationPicker(
             activeRemoteName?.let { name ->
                 FilterChip(selected = addingRemotely && selectedProtocolId == null, enabled = enabled,
                     onClick = onAuthenticatedRemote,
-                    label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(name) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_TARGET_REMOTE))
             }
             typed.forEach { client ->
                 FilterChip(selected = selectedProtocolId == client.id, enabled = enabled,
                     onClick = { onProtocol(client.id) },
-                    label = { Text(client.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(client.label) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.target.protocol." + client.id))
             }
             saved.forEach { profile ->
@@ -177,7 +190,7 @@ internal fun UniversalAddDestinationPicker(
                 // navigates to that exact account's connection form with the draft kept.
                 FilterChip(selected = false, enabled = enabled,
                     onClick = { onConnectSaved(profile.id) },
-                    label = { Text(profile.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(profile.label) },
                     modifier = Modifier.heightIn(min = 48.dp).semantics {
                         contentDescription = "Connect to " + profile.label + " before adding"
                     })

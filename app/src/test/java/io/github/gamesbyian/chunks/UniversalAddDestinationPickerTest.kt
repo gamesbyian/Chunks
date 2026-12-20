@@ -7,6 +7,24 @@ import org.junit.Test
 
 /** Authorization is bound to one actual authenticated route + principal, not a saved label. */
 class UniversalAddDestinationPickerTest {
+    @Test fun localAndGeneratedNamesCannotHideAnotherAccountAcrossClientKinds() {
+        val accounts = listOf(
+            UniversalAddSavedDestination("a".repeat(64), "Local"),
+            UniversalAddSavedDestination("b".repeat(64), "LOCAL (1)"),
+            UniversalAddSavedDestination("c".repeat(64), "aaaaa aaaaa · Local"))
+        val (active, saved) = compactUniversalAddTargetLabels("Local", accounts)
+        assertEquals("Local (2)", active)
+        assertEquals("aaaaa aaaaa · Local (1)", saved.first().label)
+        assertEquals(accounts.map { it.id }, saved.map { it.id })
+        val other = listOfNotNull("Local", active) + saved.map { it.label }
+        val clients = listOf(UniversalAddSavedDestination("d".repeat(64), "Local (2)"),
+            UniversalAddSavedDestination("e".repeat(64), "ddddd ddddd · Local (2)"))
+        val choices = protocolChoiceLabels(clients, other)
+        val all = other + choices.map { it.label }
+        assertEquals(all.size, all.map { it.lowercase() }.distinct().size)
+        assertEquals(clients.map { it.id }, choices.map { it.id })
+    }
+
     @Test fun protocolAliasesUseTheSameShortReferenceAsConnectionsWithoutChangingTargets() {
         val clients = listOf(UniversalAddSavedDestination("a".repeat(64), "Work"),
             UniversalAddSavedDestination("b".repeat(64), "work"),
