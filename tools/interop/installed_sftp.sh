@@ -97,11 +97,19 @@ local = bytes(i % 239 for i in range(131071))
 assert (root/'quota-final').read_bytes() == local
 print('OpenSSH recovered the quota-limited payload and retained the original stage and control')
 assert (root/'local-payload').read_bytes() == local
-dav, = (root/'dav').iterdir()
+objects = sorted((root/'dav').iterdir(), key=lambda path: path.stat().st_size)
+first, second, dav = objects
+assert all(obj.is_file() and not obj.is_symlink() for obj in objects)
+assert first.read_bytes() == bytes(i % 241 for i in range(16384))
+assert second.read_bytes() == bytes(i % 251 for i in range(32768))
 assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'local-payload').read_bytes()
 requests = (root/'dav-requests').read_text().splitlines()
-assert requests == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
+assert requests[:4] == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
                     'PROPFIND /collection/ -', f'GET /collection/{dav.name} -'], requests
+assert len(requests) == 9 and requests[4] == 'PROPFIND /collection/ -', requests
+assert sorted(requests[5:7]) == sorted(f'PUT /collection/{obj.name} *' for obj in (first, second)), requests
+assert sorted(requests[7:]) == sorted(f'GET /collection/{obj.name} -' for obj in (first, second)), requests
+print('WebDAV folder matched both files with one conditional PUT and one GET per member')
 print('WebDAV matched all 131071 OpenSSH hybrid bytes with one conditional PUT and one GET across restart')
 assert (root/'local-partial').read_bytes() == local[:16384]
 print('Local hybrid delivery and retained prefix matched', hashlib.sha256(local).hexdigest())
