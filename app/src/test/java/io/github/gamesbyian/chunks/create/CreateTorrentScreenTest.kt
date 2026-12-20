@@ -110,6 +110,13 @@ class CreateTorrentScreenTest {
         val built = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(picked.name, picked.entries,
             listOf(listOf("udp://tracker.example:6969/announce"))))
         val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        rule.onNodeWithText("Cancel").performClick()
+        rule.runOnIdle { assertTrue(clipboard.primaryClip?.getItemAt(0)?.text != built.magnet) }
+        rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
+        rule.onNodeWithText("Copy without trackers").performClick()
+        rule.runOnIdle { assertEquals(built.magnet?.substringBefore("&tr="), clipboard.primaryClip?.getItemAt(0)?.text) }
+        rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
+        rule.onNodeWithText("Copy with trackers").performClick()
         rule.runOnIdle {
             assertEquals(built.magnet, clipboard.primaryClip?.getItemAt(0)?.text)
             assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
