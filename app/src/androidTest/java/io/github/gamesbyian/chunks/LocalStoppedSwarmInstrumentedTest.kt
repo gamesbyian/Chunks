@@ -382,6 +382,51 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun uploadOnlyPureV2ImportsTwoPieces() =
         reconstruct(false, false, targetV2 = true, active = true, activeMerge = true)
 
+    @Test fun activeProductionDeath() {
+        val args = InstrumentationRegistry.getArguments()
+        val phase = args.getString("chunksActivePhase")
+        org.junit.Assume.assumeTrue(phase == "dispatch" || phase == "recover")
+        val nonce = requireNotNull(args.getString("chunksActiveRun"))
+        require(nonce.matches(Regex("[0-9a-f-]{36}")))
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = File(parent, "production-$nonce").canonicalFile
+        if (phase == "dispatch") {
+            check(root.mkdir())
+            reconstruct(true, false, targetV2 = true, hybridTarget = true, active = true,
+                activeMerge = true, interrupt = true, deathRoot = root)
+            fail("Expected termination between pieces")
+        } else {
+            val (pid, hash) = File(root, "checkpoint").readLines()
+            assertNotEquals(android.os.Process.myPid(), pid.toInt())
+            val storage = File(root, "private")
+            val journal = requireNotNull(File(storage, "active-piece-imports").listFiles()).single()
+            val intent = journal.readLines().single()
+            val bytes = ByteArray(65536).also { java.util.Random(39).nextBytes(it) }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
+                stateDirectory = File(root, "state"))
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val deadline = System.nanoTime() + 30_000_000_000L
+                while (cold.hasVerifiedPiece(hash, 0) != true) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(50)
+                }
+                val row = requireNotNull(cold.status(hash))
+                assertTrue(row.uploadOnlyChosen)
+                val target = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                    io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, row)
+                assertEquals(LocalActiveMerge.Recovery.Partial(16384),
+                    LocalActiveMerge.recover(storage, cold, target) { true })
+                assertEquals(false, cold.hasVerifiedPiece(hash, 1))
+            }
+            assertEquals(intent, journal.readLines().single())
+            assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, File(root, "b/data.bin").readBytes())
+            assertArrayEquals(bytes.copyOf().apply { fill(0, 32768, size) }, File(root, "a/data.bin").readBytes())
+            assertEquals("unchanged", File(root, "b/other.bin").readText())
+            check(root.deleteRecursively())
+        }
+    }
+
     @Test fun uploadOnlyHybridInterruptsBetweenPieces() =
         reconstruct(true, false, targetV2 = true, hybridTarget = true, active = true, activeMerge = true, interrupt = true)
 
@@ -389,9 +434,10 @@ class LocalStoppedSwarmInstrumentedTest {
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
                             activeMerge: Boolean = false, interrupt: Boolean = false, startPartial: Boolean = false, shortDonor: Boolean = false,
-                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false) {
+                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false,
+                            deathRoot: File? = null) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
-        val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
+        val root = deathRoot ?: Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
             val bytes = ByteArray(if (partial) 98_304 else 65_536).also { java.util.Random(39).nextBytes(it) }
             val donor = if (reordered) bytes.copyOfRange(32_768, bytes.size) + bytes.copyOfRange(0, 32_768)
@@ -496,7 +542,14 @@ class LocalStoppedSwarmInstrumentedTest {
                         checkOriginal()
                         if (interrupt) {
                             assertEquals(LocalCommandOutcome.UNCERTAIN, LocalActiveMerge.execute(storage, engine, review) {
-                                engine.hasVerifiedPiece(locator, 0) == false
+                                val waiting = engine.hasVerifiedPiece(locator, 0) == false
+                                if (!waiting && deathRoot != null) {
+                                    val pid = android.os.Process.myPid()
+                                    File(deathRoot, "checkpoint").writeText("$pid\n$locator")
+                                    android.os.Process.killProcess(pid)
+                                    error("Expected process termination")
+                                }
+                                waiting
                             })
                             assertEquals(LocalActiveMerge.Recovery.Partial(16384), LocalActiveMerge.recover(storage, engine, running) { true })
                             assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, b.readBytes())

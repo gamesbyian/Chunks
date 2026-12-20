@@ -30,7 +30,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
   [[ "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
   [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
   nonce="$(cat /proc/sys/kernel/random/uuid)"
-  for family in V1 V2 Hybrid; do
+  for family in V1 V2 Hybrid Production; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#active${family}Death"
     args=(-e class "$active" -e chunksActiveRun "$nonce")
     raw="$RUNNER_TEMP/active-death-$family.txt"
