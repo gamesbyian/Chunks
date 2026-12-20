@@ -123,7 +123,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     fun lease(): Lease = Lease(this, generation, parent?.lease())
 
     class Lease(private val traffic: WebTraffic, private val revision: Long, private val inherited: Lease?) {
-        fun current() = !traffic.failed && revision == traffic.generation && inherited?.current() != false
+        fun current(): Boolean = !traffic.failed && revision == traffic.generation && inherited?.current() != false
         fun route(): WebProxyRoute? = try {
             val raw = traffic.raw()
             check(current())
