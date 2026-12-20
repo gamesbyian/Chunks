@@ -50,6 +50,11 @@ internal object ActivePiecePauseFixture {
                 try {
                     val params = AddTorrentParams().apply {
                         setTorrentInfo(TorrentInfo.bdecode(definition))
+                        if (id.v2 != null) {
+                            // setTorrentInfo alone drops the hashes needed for partial v2 checks.
+                            checkNotNull(LocalResumeIdentity.verifyV2Definition(definition, torrentInfo!!))
+                            check(LocalResumeIdentity.installPieceLayers(this, definition, id))
+                        }
                         setSavePath(target.parent)
                         setFlags(torrent_flags_t().or_(TorrentFlags.PAUSED).or_(TorrentFlags.DUPLICATE_IS_ERROR))
                     }
