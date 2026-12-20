@@ -174,6 +174,7 @@ internal fun AddFileChoice(
     onPriorityChange: (Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority?) -> Unit = { _, _ -> },
     localStorage: LocalAddStoragePreflight? = null,
     filterLocalFiles: Boolean = false,
+    snapshotChoices: io.github.gamesbyian.chunks.snapshots.SnapshotAddChoices? = null,
     onSkippedChange: (Set<Int>) -> Unit
 ) {
     val selection = androidx.compose.runtime.remember(files, skipped) { AddFileChoices.selection(files, skipped) }
@@ -212,6 +213,22 @@ internal fun AddFileChoice(
             Text("This torrent has ${files.size} files. Add it stopped, then choose files in its Details before starting.",
                 style = MaterialTheme.typography.bodySmall)
             return@Column
+        }
+        if (snapshotChoices != null) {
+            val suggestion = remember(snapshotChoices, files, priorityLevels) { snapshotChoices.match(files, priorityLevels) }
+            if (suggestion == null) Text("The saved file choices don’t match this layout or client. Choose files here.")
+            else {
+                val changed = skipped != suggestion.skipped || priorities != suggestion.priorities
+                Text("Snapshot · ${suggestion.skipped.size} skipped · ${suggestion.priorities.size} with Low or High priority. " +
+                    "Using these choices replaces the current file selection in this draft.")
+                OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    onSkippedChange(suggestion.skipped)
+                    for (index in priorities.keys + suggestion.priorities.keys) {
+                        if (index !in suggestion.skipped && priorities[index] != suggestion.priorities[index])
+                            onPriorityChange(index, suggestion.priorities[index])
+                    }
+                }) { Text(if (changed) "Use saved file choices" else "File choices match snapshot") }
+            }
         }
         Text("Untick files you do not want. Shared pieces can still save parts of a skipped file. Review your choices later in Details.",
             style = MaterialTheme.typography.bodySmall)

@@ -157,7 +157,13 @@ In **Inspect transfer snapshot**, choose **Review in Add** for one verified .tor
 Chunks checks the original bytes and full identity again and opens a new draft
 with this device selected. Choose the client, folder and Start behavior in Add.
 A remote Add sends the original definition, which can include private passkeys.
-No source grant, priority or historical folder carries over. The ordinary
+The draft has no source grant or historical folder. Files start selected at Normal.
+Expand **Files to download** and choose **Use saved file choices** to replace
+the draft selection with the snapshot’s skips and priorities. Review and edit
+them before confirming Add. This requires 2–300 payload files with matching
+paths, sizes and order, at least one wanted file and a target supporting all
+saved levels. A destination without file selection cannot apply these choices.
+The ordinary
 action leaves the display name blank. For a definition or eligible magnet,
 **Review in Add with saved display name** also fills the editable Chunks name
 from that record. Check the name and any routing suggestions before confirming.
