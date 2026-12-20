@@ -25,9 +25,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
-internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -> Unit) {
+internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map<String, Long>?, close: () -> Unit) {
     val rpc = remember(account) { BiglyBtRpc(account.credentials) }
     val comparisonReport = rememberSettingsComparison(rpc, "BiglyBT")
+    LaunchedEffect(rpc) { comparisonReport.value = report }
     val scope = rememberCoroutineScope()
     val ticket = remember(rpc) { RemoteCredentialLock.capture() }
     val privacy = remember(rpc) { TransferPrivacyPolicyStore.revision }

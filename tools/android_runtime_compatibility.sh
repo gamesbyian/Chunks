@@ -217,6 +217,7 @@ if [[ "$scope" == cross-seed-copy ]]; then
            'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd'
            'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures'
            'LocalDetailsOperationsInstrumentedTest#hybridToReorderedV1UsesEntireEqualLengthMemberSignatures'
+           'LocalDetailsOperationsInstrumentedTest#hybridToReorderedV1PreservesExplicitPaddingWithoutCopyingIt'
            'LocalDetailsOperationsInstrumentedTest#mappedPureV2MemberCopiesOnlyItsConfirmedBacking'
            'LocalDetailsOperationsInstrumentedTest#mappedHybridMemberCopiesOnlyItsConfirmedBacking')
 fi

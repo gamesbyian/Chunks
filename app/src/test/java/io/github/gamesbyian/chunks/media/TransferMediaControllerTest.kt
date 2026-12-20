@@ -747,7 +747,7 @@ class TransferMediaControllerTest {
         val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
             "Babylon 5", 1993, season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC", null), artwork = listOf(
                 ArtworkCandidate("tvmaze", "https://static.tvmaze.com/main.jpg", ArtworkRole.POSTER), alt, s1),
-            creatorRefs = listOf(MediaCreatorRef("tvmaze:person:73284", "Peter David")))
+            creatorRefs = listOf(MediaCreatorRef("tvmaze:person:73284", "Peter David"), MediaCreatorRef("tvmaze:director:99001", "Example Director")))
         c.choose(k(1), show); c.choosePoster(k(1), alt)
         c.applyChoiceTo(k(1), listOf(k(2)))
         assertNull(e2.value.assignment!!.userPosterUrl) // not without the explicit option
