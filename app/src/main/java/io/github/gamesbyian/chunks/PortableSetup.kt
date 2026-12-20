@@ -69,7 +69,7 @@ internal object PortableSetup {
         override fun toString() = "PortableSetup.Entry(private)"
     }
 
-    data class ExportPlan(val entries: List<Entry>, val omitted: Int) {
+    data class ExportPlan(val entries: List<Entry>, val omitted: Int, val references: Map<Entry, String> = emptyMap()) {
         override fun toString() = "PortableSetup.ExportPlan(count=${entries.size}, omitted=$omitted)"
     }
 
@@ -111,6 +111,34 @@ internal object PortableSetup {
             else Entry(entry.client, label, safeAddress)
         }.distinct().take(MAX_PROFILES)
         return ExportPlan(included, entries.size - included.size)
+    }
+
+    // Only a saved roster can distinguish identical templates. Never serialize the references.
+    fun savedExportPlan(entries: List<Entry>, ids: List<String>): ExportPlan {
+        if (ids.size != entries.size) return exportPlan(entries)
+        val seen = mutableSetOf<Pair<RemoteBackendKind, String>>()
+        val rows = entries.mapIndexedNotNull { index, raw ->
+            val entry = exportPlan(listOf(raw)).entries.singleOrNull() ?: return@mapIndexedNotNull null
+            val id = ids[index]
+            if (!seen.add(entry.client to id)) return@mapIndexedNotNull null
+            entry to protocolAccountReference(id)
+        }
+        val counts = rows.groupingBy { it.first }.eachCount()
+        val names = rows.map { it.first.label }.toMutableList()
+        val references = mutableMapOf<Entry, String>()
+        val included = rows.take(MAX_PROFILES).map { (entry, reference) ->
+            if (counts[entry] == 1) return@map entry
+            var number = 0
+            var name: String
+            do {
+                val suffix = " (${++number})"
+                name = entry.label.take(100 - suffix.length).dropLastWhile { it.isHighSurrogate() }
+                    .trimEnd() + suffix
+            } while (names.any { it.equals(name, true) })
+            names.add(name)
+            entry.copy(label = name).also { references[it] = reference ?: "Unavailable" }
+        }
+        return ExportPlan(included, entries.size - included.size, references)
     }
 
     fun export(entries: List<Entry>): String {
@@ -223,10 +251,11 @@ internal fun PortableSetupPanel(
     additionalProtocols: Boolean,
     review: SetupImportReview? = null,
     canUse: Boolean = true,
+    savedIds: List<String> = emptyList(),
     onUse: (PortableSetup.Entry) -> Unit
 ) {
     val context = LocalContext.current
-    var exporting by remember(saved) { mutableStateOf(false) }
+    var exporting by remember(saved, savedIds) { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
     // Untrusted paste may contain secrets even though exported setup does not.
     // Do not persist its raw text through the Activity saved-state mechanism.
@@ -236,6 +265,7 @@ internal fun PortableSetupPanel(
     var reading by remember { mutableStateOf(false) }
     var sharingFile by remember { mutableStateOf(false) }
     val retained = review?.templates
+    val latestIds by rememberUpdatedState(savedIds)
     val latestSaved by rememberUpdatedState(saved)
     val scope = rememberCoroutineScope()
     val contract = remember {
@@ -260,7 +290,7 @@ internal fun PortableSetupPanel(
             }
         }
     }
-    val exportPlan = remember(saved) { PortableSetup.exportPlan(saved) }
+    val exportPlan = remember(saved, savedIds) { PortableSetup.savedExportPlan(saved, savedIds) }
     Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
@@ -309,7 +339,11 @@ internal fun PortableSetupPanel(
                     Text(if (all) "Clear selection" else "Select all clients")
                 }
             }
+            if (exportPlan.references.isNotEmpty()) Text(
+                "Identical profiles have numbered names in this export only. Account references stay on this device.",
+                style = MaterialTheme.typography.bodySmall)
             exportPlan.entries.forEachIndexed { index, entry ->
+                exportPlan.references[entry]?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
                 val label = "${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}"
                 Row(Modifier.fillMaxWidth()) {
                     if (exportPlan.entries.size > 1) Checkbox(checked = entry in selected, enabled = !sharingFile, onCheckedChange = { include ->
@@ -342,7 +376,7 @@ internal fun PortableSetupPanel(
                 val policy = TransferPrivacyPolicyStore.revision
                 val lifecycle = TransferPrivacyRuntime.lifecycleRevision
                 val credential = RemoteCredentialLock.capture()
-                fun current() = exporting && selected == selection && latestSaved == sourceRoster &&
+                fun current() = exporting && selected == selection && latestSaved == sourceRoster && latestIds == savedIds &&
                     policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
                     RemoteCredentialLock.current(credential)
                 sharingFile = true
