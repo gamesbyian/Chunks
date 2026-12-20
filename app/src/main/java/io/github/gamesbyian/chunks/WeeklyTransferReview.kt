@@ -19,20 +19,21 @@ import kotlinx.coroutines.*
 
 /** An in-app offer for one UTC day. No background polling, job mutation or saved transfer list. */
 internal data class WeeklyTransferReview(
-    val id: UUID, val days: Set<DayOfWeek>, val attention: Boolean, val minimum: Int, val handled: Long = -1,
-    val paused: Boolean = false
+    val id: UUID, val days: Set<DayOfWeek>, val filter: UnifiedTransferFilter, val minimum: Int, val handled: Long = -1,
+    val paused: Boolean = false, val startMinute: Int = 0
 ) {
     init { require(days.isNotEmpty() && minimum in 1..500 && handled in -1L..(Long.MAX_VALUE / DAY)) }
-    val label get() = if (attention) "Needs attention" else "Stopped"
-    val filter get() = if (attention) UnifiedTransferFilter.ATTENTION else UnifiedTransferFilter.STOPPED
+    init { require(filter != UnifiedTransferFilter.ALL && startMinute in 0..1439) }
+    val label get() = reviewLabel(filter)
+    val time get() = java.time.LocalTime.ofSecondOfDay(startMinute * 60L).toString()
 
     fun matches(snapshot: EnvironmentTransferSnapshot, now: Long): Int? {
         val date = now / DAY
         val observed = snapshot.observedAtEpochMillis ?: return null
         if (paused || snapshot.environment != EnvironmentSnapshots.LOCAL || !snapshot.canClaimCompleteLiveInventory ||
-            observed !in (now - 15_000)..now || observed / DAY != date ||
+            observed !in (now - 15_000)..now || observed / DAY != date || observed % DAY < startMinute * 60_000L ||
             date <= handled || LocalDate.ofEpochDay(date).dayOfWeek !in days) return null
-        return snapshot.transfers.count { if (attention) it.hasError else it.started == false }.takeIf { it >= minimum }
+        return snapshot.transfers.count { filter.includes(it) }.takeIf { it >= minimum }
     }
 
     companion object {
@@ -44,7 +45,7 @@ internal data class WeeklyTransferReview(
             if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
             return DataInputStream(file.openRead()).use { input ->
                 val version = input.readInt()
-                check(version in 1..2)
+                check(version in 1..3)
                 val result = if (!input.readBoolean()) null else {
                     val id = UUID(input.readLong(), input.readLong())
                     val value = input.readInt()
@@ -52,8 +53,11 @@ internal data class WeeklyTransferReview(
                         check(value in 1..127)
                         DayOfWeek.values().filter { value and (1 shl it.ordinal) != 0 }.toSet()
                     }
-                    WeeklyTransferReview(id, days, input.readBoolean(), input.readInt(), input.readLong(),
-                        paused = version == 2 && input.readUnsignedByte().also { check(it in 0..1) } == 1)
+                    val filter = if (version >= 3) UnifiedTransferFilter.valueOf(input.readUTF())
+                        else if (input.readBoolean()) UnifiedTransferFilter.ATTENTION else UnifiedTransferFilter.STOPPED
+                    WeeklyTransferReview(id, days, filter, input.readInt(), input.readLong(),
+                        paused = version >= 2 && input.readUnsignedByte().also { check(it in 0..1) } == 1,
+                        startMinute = if (version >= 3) input.readInt() else 0)
                 }
                 check(input.read() == -1)
                 result
@@ -67,16 +71,17 @@ internal data class WeeklyTransferReview(
             val stream = file.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                out.writeInt(2)
+                out.writeInt(3)
                 out.writeBoolean(after != null)
                 if (after != null) {
                     out.writeLong(after.id.mostSignificantBits)
                     out.writeLong(after.id.leastSignificantBits)
                     out.writeInt(after.days.fold(0) { bits, day -> bits or (1 shl day.ordinal) })
-                    out.writeBoolean(after.attention)
+                    out.writeUTF(after.filter.name)
                     out.writeInt(after.minimum)
                     out.writeLong(after.handled)
                     out.writeBoolean(after.paused)
+                    out.writeInt(after.startMinute)
                 }
                 out.flush()
                 stream.fd.sync()
@@ -164,7 +169,7 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
         "Only while viewing Transfers with Local visible. Missed days are skipped. No job will start or stop.")
     var editing by remember(before) { mutableStateOf(false) }
     if (before != null && !editing) {
-        Text(before.days.sorted().joinToString() + " UTC · ${before.label} · at least ${before.minimum}")
+        Text(before.days.sorted().joinToString() + " from ${before.time} UTC · ${before.label} · at least ${before.minimum}")
         if (before.handled >= 0) Text("Last reviewed or skipped · ${LocalDate.ofEpochDay(before.handled)} UTC")
         OutlinedButton({ change(before.copy(paused = !before.paused)) }, button, enabled = !busy) {
             Text(if (before.paused) "Resume weekly review" else "Pause weekly review")
@@ -176,11 +181,21 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     }
 }
 
+private fun reviewLabel(filter: UnifiedTransferFilter) = when (filter) {
+    UnifiedTransferFilter.STOPPED -> "Stopped"
+    UnifiedTransferFilter.ATTENTION -> "Needs attention"
+    UnifiedTransferFilter.STARTED -> "Started"
+    UnifiedTransferFilter.COMPLETE -> "100% reported progress"
+    UnifiedTransferFilter.TRANSFERRING -> "Uploading or downloading"
+    UnifiedTransferFilter.ALL -> error("Choose a condition")
+}
+
 @Composable
 private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, cancel: () -> Unit,
                                save: (WeeklyTransferReview) -> Unit) {
     var days by remember { mutableStateOf(before?.days ?: setOf(DayOfWeek.MONDAY)) }
-    var attention by remember { mutableStateOf(before?.attention ?: false) }
+    var filter by remember { mutableStateOf(before?.filter ?: UnifiedTransferFilter.STOPPED) }
+    var time by remember { mutableStateOf(before?.time ?: "00:00") }
     var threshold by remember { mutableStateOf(before?.minimum?.toString() ?: "1") }
     val button = Modifier.heightIn(min = 48.dp)
     Text("When · Select one or more UTC days")
@@ -188,8 +203,13 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
         FilterChip(day in days, { days = if (day in days) days - day else days + day },
             label = { Text(day.name) }, modifier = button, enabled = !busy)
     }
-    OutlinedButton({ attention = !attention }, button, enabled = !busy) {
-        Text(if (attention) "If needs attention · Change" else "If stopped · Change")
+    val minute = time.takeIf { it.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")) }
+        ?.let { java.time.LocalTime.parse(it).toSecondOfDay() / 60 }
+    OutlinedTextField(time, { time = it.take(5) }, enabled = !busy, singleLine = true, isError = minute == null,
+        label = { Text("From UTC time (HH:mm) until midnight") })
+    Text("If at least this many Local jobs match")
+    for (choice in UnifiedTransferFilter.values().filterNot { it == UnifiedTransferFilter.ALL }) {
+        FilterChip(filter == choice, { filter = choice }, label = { Text(reviewLabel(choice)) }, enabled = !busy)
     }
     OutlinedTextField(threshold, { threshold = it.take(3) }, enabled = !busy, singleLine = true,
         label = { Text("Minimum jobs (1–500)") })
@@ -197,9 +217,9 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
     Text("Then · Offer the matching Local filter")
     if (before?.paused == true) Text("Saving keeps this review paused.")
     OutlinedButton({
-        save(before?.copy(days = days, attention = attention, minimum = minimum)
-            ?: WeeklyTransferReview(UUID.randomUUID(), days, attention, minimum))
-    }, button, enabled = !busy && days.isNotEmpty() && minimum in 1..500) {
+        if (minute != null) save(WeeklyTransferReview(before?.id ?: UUID.randomUUID(), days, filter, minimum,
+            before?.handled ?: -1L, before?.paused ?: false, minute))
+    }, button, enabled = !busy && minute != null && days.isNotEmpty() && minimum in 1..500) {
         Text(if (before == null) "Enable weekly review" else "Save review changes")
     }
     if (before != null) OutlinedButton(cancel, button, enabled = !busy) { Text("Cancel edit") }

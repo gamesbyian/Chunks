@@ -174,6 +174,17 @@ sealed class EnvironmentViewScope {
 }
 
 enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING, ATTENTION }
+
+internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): Boolean = when (this) {
+    UnifiedTransferFilter.ALL -> true
+    UnifiedTransferFilter.STARTED -> item.started == true
+    UnifiedTransferFilter.STOPPED -> item.started == false
+    UnifiedTransferFilter.COMPLETE -> item.progressPpm == 1_000_000
+    UnifiedTransferFilter.TRANSFERRING ->
+        (item.downloadBytesPerSecond ?: 0) > 0 ||
+        (item.uploadBytesPerSecond ?: 0) > 0
+    UnifiedTransferFilter.ATTENTION -> item.hasError
+}
 enum class UnifiedSortKey { NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS }
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
@@ -314,16 +325,7 @@ object UnifiedTransferCatalog {
             val matches = searchMatches?.contains(item.key)
                 ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { item.privateRecordKey?.let(mediaTitle) }
             matches && include?.invoke(item.key) != false &&
-                when (query.filter) {
-                    UnifiedTransferFilter.ALL -> true
-                    UnifiedTransferFilter.STARTED -> item.started == true
-                    UnifiedTransferFilter.STOPPED -> item.started == false
-                    UnifiedTransferFilter.COMPLETE -> item.progressPpm == 1_000_000
-                    UnifiedTransferFilter.TRANSFERRING ->
-                        (item.downloadBytesPerSecond ?: 0) > 0 ||
-                        (item.uploadBytesPerSecond ?: 0) > 0
-                    UnifiedTransferFilter.ATTENTION -> item.hasError
-                }
+                query.filter.includes(item)
         }
         // Normalize only the selected, filtered names, once per distinct spelling.
         // Query-local storage cannot survive an alias change or a client/scope change.

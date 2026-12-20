@@ -11,7 +11,7 @@ import org.junit.Test
 class WeeklyTransferReviewTest {
     private val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     private val local = EnvironmentSnapshots.LOCAL
-    private val rule = WeeklyTransferReview(UUID.randomUUID(), setOf(DayOfWeek.MONDAY), false, 1)
+    private val rule = WeeklyTransferReview(UUID.randomUUID(), setOf(DayOfWeek.MONDAY), UnifiedTransferFilter.STOPPED, 1)
     private val now = 4 * WeeklyTransferReview.DAY + 1000L
     private val stopped = UnifiedTransferObservation(UnifiedTransferKey.of(local, "a".repeat(40)),
         "Example", "Example", 5, 0, false, null, null, null)
@@ -20,8 +20,8 @@ class WeeklyTransferReviewTest {
     @Test fun sameDayFreshLocalOnlyAndNoMissedWeekReplay() {
         assertEquals(1, rule.matches(snapshot, now))
         assertNull(rule.copy(minimum = 2).matches(snapshot, now))
-        assertNull(rule.copy(attention = true).matches(snapshot, now))
-        assertEquals(1, rule.copy(attention = true).matches(snapshot.copy(transfers = listOf(stopped.copy(hasError = true))), now))
+        assertNull(rule.copy(filter = UnifiedTransferFilter.ATTENTION).matches(snapshot, now))
+        assertEquals(1, rule.copy(filter = UnifiedTransferFilter.ATTENTION).matches(snapshot.copy(transfers = listOf(stopped.copy(hasError = true))), now))
         assertNull(rule.matches(snapshot.copy(transfers = listOf(stopped.copy(started = null))), now))
         assertNull(rule.matches(snapshot.copy(inventoryComplete = false), now))
         assertNull(rule.matches(snapshot.copy(availability = EnvironmentAvailability.STALE), now))
@@ -29,6 +29,22 @@ class WeeklyTransferReviewTest {
         assertNull(rule.matches(snapshot, now + 16000))
         val tomorrow = now + WeeklyTransferReview.DAY
         assertNull(rule.matches(snapshot.copy(observedAtEpochMillis = tomorrow), tomorrow))
+    }
+
+    @Test fun requiresAnObservationAtOrAfterTheSelectedMinuteAndUsesTheTransfersFilter() {
+        val start = 4 * WeeklyTransferReview.DAY + 13 * 3600000L
+        val due = rule.copy(startMinute = 780, filter = UnifiedTransferFilter.TRANSFERRING)
+        assertTrue(WeeklyTransferReview.change(context, null, due) { true })
+        val restored = requireNotNull(WeeklyTransferReview.read(context))
+        assertEquals("13:00", restored.time)
+        fun sample(at: Long) = snapshot.copy(observedAtEpochMillis = at,
+            transfers = listOf(stopped.copy(started = true, uploadBytesPerSecond = 1)))
+        assertNull(restored.matches(sample(start - 1), start))
+        assertEquals(1, restored.matches(sample(start), start))
+        assertEquals(1, restored.copy(filter = UnifiedTransferFilter.STARTED).matches(sample(start), start))
+        val complete = restored.copy(filter = UnifiedTransferFilter.COMPLETE)
+        assertNull(complete.matches(sample(start), start))
+        assertEquals(1, complete.matches(sample(start).copy(transfers = listOf(stopped.copy(progressPpm = 1_000_000))), start))
     }
 
     @Test fun migrateSingleDayAndEditPausedReviewWithoutLosingTodaysDismissal() {
