@@ -10,13 +10,25 @@ internal interface Aria2LimitOwner {
 }
 
 /** Native per-GID settings, separate from daemon-wide defaults and aggregate rate caps. */
-internal enum class Aria2TransferLimit(val key: String, val label: String, val maximum: Long) {
+internal enum class Aria2TransferLimit(val key: String, val label: String, val maximum: Long,
+    val pausedOption: Aria2Limit? = null) {
     DOWNLOAD("max-download-limit", "Download limit", Int.MAX_VALUE.toLong()),
     UPLOAD("max-upload-limit", "Upload limit", Int.MAX_VALUE.toLong()),
     PEERS("bt-max-peers", "Peer limit", 10_000L),
-    PEER_SPEED("bt-request-peer-speed-limit", "Peer search threshold", Int.MAX_VALUE.toLong());
+    PEER_SPEED("bt-request-peer-speed-limit", "Peer search threshold", Int.MAX_VALUE.toLong()),
+    SEED_RATIO("Seed ratio", Aria2Limit.SEED_RATIO),
+    SEED_TIME("Seed time", Aria2Limit.SEED_TIME),
+    STOP_TIMEOUT("Download inactivity timeout", Aria2Limit.STOP_TIMEOUT),
+    TRACKER_CONNECT("Tracker connection timeout", Aria2Limit.TRACKER_CONNECT),
+    TRACKER_TIMEOUT("Tracker timeout", Aria2Limit.TRACKER_TIMEOUT);
 
-    fun display(value: Long) = when {
+    constructor(label: String, option: Aria2Limit) : this(option.key, label, option.range.last, option)
+
+    val range get() = pausedOption?.range ?: 0L..maximum
+    fun wire(value: Long) = pausedOption?.wire(value) ?: value.toString()
+    fun parse(text: String) = if (pausedOption != null) pausedOption.parse(text) else text.toLongOrNull()
+
+    fun display(value: Long) = pausedOption?.display(value) ?: when {
         this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
         this == PEERS -> "$value peers"
@@ -49,9 +61,26 @@ internal class Aria2TransferLimits private constructor(
                 val raw = requireNotNull(options.opt(key) as? String)
                 return requireNotNull(raw.toLongOrNull()?.takeIf { it in 0..max && it.toString() == raw })
             }
-            return Aria2TransferLimits(row, binding,
-                Aria2TransferLimit.entries.filter { it != Aria2TransferLimit.PEER_SPEED || job.has(it.key) }
-                    .associateWith { number(job, it.key, it.maximum) },
+            val values = buildMap<Aria2TransferLimit, Long> {
+                for (field in Aria2TransferLimit.entries) {
+                    if (field.pausedOption != null) {
+                        // Reserved-only options must not be sent to running or advancing jobs.
+                        if (row.state != Aria2Rpc.State.PAUSED) continue
+                        val raw = job.opt(field.key) as? String ?: continue
+                        field.parse(raw)?.takeIf { it in field.range }?.let { put(field, it) }
+                    } else if (field != Aria2TransferLimit.PEER_SPEED || job.has(field.key)) {
+                        put(field, number(job, field.key, field.maximum))
+                    }
+                }
+                // Either seed condition can end seeding. Never edit one around a malformed companion.
+                val ratio = Aria2TransferLimit.SEED_RATIO
+                val time = Aria2TransferLimit.SEED_TIME
+                if (ratio !in this || (job.has(time.key) && time !in this)) {
+                    remove(ratio)
+                    remove(time)
+                }
+            }
+            return Aria2TransferLimits(row, binding, values,
                 number(global, Aria2Limit.DOWNLOAD.key, Aria2Limit.DOWNLOAD.range.last),
                 number(global, Aria2Limit.UPLOAD.key, Aria2Limit.UPLOAD.range.last))
         }

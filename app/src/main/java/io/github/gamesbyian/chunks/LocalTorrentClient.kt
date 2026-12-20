@@ -127,7 +127,7 @@ internal class LocalTorrentClient(
         val count = when (target) {
             QueueTarget.Unlimited -> -1
             is QueueTarget.Slots -> target.count.toInt()
-            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a limit")
+            is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a limit")
         }
         write { running ->
             if (!save(running, observed, slot, count))

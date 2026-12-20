@@ -518,7 +518,7 @@ internal class QBittorrentClient(
                 throw ClientRefusedException("Choose a number of checking transfers") else -1L
             is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
-            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }

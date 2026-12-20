@@ -183,6 +183,11 @@ private fun QueueEditReview(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { target = proposed }, enabled = valid,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(if (interval) "Review interval" else "Review limit") }
+            if (ClientQueueEditor.storedSlots(reviewed, field) != null) {
+                OutlinedButton(onClick = { target = QueueTarget.StoredSlots(requireNotNull(count)) },
+                    enabled = valid && count != ClientQueueEditor.storedSlots(reviewed, field),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review saved count only") }
+            }
             if (ClientQueueEditor.representable(reviewed, field, QueueTarget.Unlimited) == null) {
                 OutlinedButton(onClick = { target = QueueTarget.Unlimited },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
@@ -192,6 +197,7 @@ private fun QueueEditReview(
     } else {
         val value = when (chosen) {
             QueueTarget.Unlimited -> "unlimited"
+            is QueueTarget.StoredSlots -> "unlimited (save ${chosen.count} slots for later)"
             is QueueTarget.Minutes -> "${chosen.count} minutes"
             is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
             is QueueTarget.Switch -> if (field == QueueField.EXEMPT_SLOW) {

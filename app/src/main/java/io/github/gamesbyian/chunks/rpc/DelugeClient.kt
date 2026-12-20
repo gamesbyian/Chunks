@@ -639,7 +639,7 @@ internal class DelugeClientCore(
             QueueTarget.Unlimited -> -1L
             is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid Deluge active limit")
-            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())

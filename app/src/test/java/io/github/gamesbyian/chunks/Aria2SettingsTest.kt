@@ -115,6 +115,31 @@ class Aria2SettingsTest {
         assertEquals(io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.DOWNLOAD to 2048L, sentTransfer)
     }
 
+    @Test fun portableSeedRatioUsesHundredthsAndExplicitConfirmation() {
+        val row = io.github.gamesbyian.chunks.rpc.Aria2Rpc.Torrent(
+            "1".repeat(16), "a".repeat(40), "test", "/tmp",
+            io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED, false, 128L, 0, 0, 0, 0)
+        val options = JSONObject().put("max-download-limit", "4096").put("max-upload-limit", "0")
+            .put("bt-max-peers", "50").put("seed-ratio", "1.0").put("seed-time", "20")
+        val global = JSONObject().put("max-overall-download-limit", "10000").put("max-overall-upload-limit", "20000")
+        val before = io.github.gamesbyian.chunks.rpc.Aria2TransferLimits.from(row, Any(), options, global)
+        val type = PortableNativeSettings.Client.ARIA2_TRANSFER
+        val text = PortableNativeSettings.export(type, PortableNativeSettings.capture(before))
+        assertEquals(100L, PortableNativeSettings.parse(type, text)?.get("seed-ratio"))
+        var sentTransfer: Pair<io.github.gamesbyian.chunks.rpc.Aria2TransferLimit, Long>? = null
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Aria2TransferLimitForm(before, "Studio", {}, NativeSettingsDraft("seed-ratio", 225L)) { field, target ->
+                    sentTransfer = field to target
+                }
+            }
+        } }
+        rule.onNodeWithText("Seed ratio · 1 → 2.25").assertExists()
+        assertNull(sentTransfer)
+        click("Apply transfer limit")
+        assertEquals(io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.SEED_RATIO to 225L, sentTransfer)
+    }
+
     @Test fun blockerNavigationUsesOriginalPagesAndWraps() {
         val reasons = List(18) { if (it == 0 || it == 17) listOf("Waiting") else emptyList() }
         val pages = mutableListOf<Int>()

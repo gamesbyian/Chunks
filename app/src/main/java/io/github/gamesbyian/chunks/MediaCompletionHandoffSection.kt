@@ -42,6 +42,8 @@ import io.github.gamesbyian.chunks.media.MediaManagerImport
 import io.github.gamesbyian.chunks.media.MediaManagerKind
 import io.github.gamesbyian.chunks.media.PlexLibraryScan
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -108,13 +110,7 @@ internal fun MediaCompletionHandoffSection() {
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Set up automatic handoff…") }
         if (current.journal.isNotEmpty()) {
             Text("Recent handoffs", style = MaterialTheme.typography.titleSmall)
-            val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-            current.journal.take(10).forEach { record ->
-                val webhook = current.rules.firstOrNull { it.id == record.ruleId }?.webhook == true
-                Text("${record.state.description} · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}" +
-                    if (webhook) " · event ${CompletionHandoff.eventId(record.ruleId, record.hash)}" else "",
-                    style = MaterialTheme.typography.bodySmall)
-            }
+            HandoffReceipts(current, { view === current }, { view = null; refresh++ })
             OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true) },
                 "Could not clear records.") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear handoff records") }
         }
@@ -273,4 +269,60 @@ private suspend fun savePlex(context: android.content.Context, profile: HandoffC
         MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, plexSection = section.key)
     return if (withContext(Dispatchers.IO) { CompletionHandoff.Store(context).add(rule, token) }) null
         else "The token could not be stored securely on this device, so nothing was saved."
+}
+
+internal fun CompletionHandoff.Record.receiverEvent(webhookRules: Set<String>): String? {
+    val known = when (state) {
+        CompletionHandoff.State.DELIVERED, CompletionHandoff.State.UNACKNOWLEDGED -> true
+        CompletionHandoff.State.UNCERTAIN, CompletionHandoff.State.SENDING -> ruleId in webhookRules
+        else -> false
+    }
+    return if (known) CompletionHandoff.eventId(ruleId, hash) else null
+}
+
+@Composable
+private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: () -> Unit) {
+    val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    val rows = remember(view) {
+        val hooks = view.rules.filter { it.webhook }.map { it.id }.toSet()
+        view.journal.map { it to it.receiverEvent(hooks) }
+    }
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    var query by remember(view, policy, foreground) { mutableStateOf("") }
+    var outstanding by remember(view) { mutableStateOf(false) }
+    var start by remember(view, query, outstanding) { mutableIntStateOf(0) }
+    val filtered = rows.filter { (record, event) ->
+        (!outstanding || record.state.open) && (query.isEmpty() || event == query)
+    }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh handoff history") }
+    if (rows.any { it.second != null }) {
+        Text("Look up a receiver event ID without contacting the receiver. A matching ID cannot confirm delivery.")
+        OutlinedTextField(query, { query = it.trim().take(65) }, singleLine = true,
+            label = { Text("Exact webhook event ID") }, modifier = Modifier.fillMaxWidth())
+        if (query.isNotEmpty()) TextButton(modifier = button, onClick = { query = "" }) { Text("Clear event ID") }
+    }
+    androidx.compose.material3.FilterChip(selected = outstanding, onClick = { outstanding = !outstanding },
+        label = { Text("Only sending or unconfirmed") }, modifier = button)
+    val end = minOf(start + 10, filtered.size)
+    Text(if (filtered.isEmpty()) "No matching handoff records." else "Showing ${start + 1}–$end of ${filtered.size} handoffs",
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (start > 0) OutlinedButton(onClick = { start -= 10 }, modifier = button) { Text("Previous handoffs") }
+    for ((record, event) in filtered.subList(start, end)) {
+        val label = if (event != null && record.state == CompletionHandoff.State.UNCERTAIN)
+            "Not confirmed. Check the receiver log. Chunks will not send again." else record.state.description
+        Text("$label · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+        if (event != null) {
+            val clipboard = rememberInformationClipboard(event, sensitive = true) {
+                current() && policy == TransferPrivacyPolicyStore.revision &&
+                    foreground == TransferPrivacyRuntime.lifecycleRevision
+            }
+            Text("Event $event", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { clipboard.copy(event) }, modifier = button) {
+                Text("Copy event ID for ${record.hash.take(12)}…")
+            }
+        }
+    }
+    if (end < filtered.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text("More handoffs") }
 }
