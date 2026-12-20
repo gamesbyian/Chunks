@@ -199,7 +199,8 @@ internal object SnapshotManifestV1 {
         require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
-        require(!(source.inventoryOnly || source.publicMagnetOnly) || version == 1L) { "Unsupported client inventory schema" }
+        require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
+        require(!source.publicMagnetOnly || version <= 2L) { "Unsupported magnet snapshot schema" }
         require(source != Source.QBITTORRENT || version <= 2L || version in 4L..6L) { "Unsupported qBittorrent schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
@@ -221,6 +222,7 @@ internal object SnapshotManifestV1 {
                 if ("settings" in obj) readSettings(obj["settings"]) else null
             )
         }
+        if (source.publicMagnetOnly && version == 2L) require(items.singleOrNull()?.settings?.displayAlias != null)
         val inventory = if (version < 3L) emptyList() else {
             val rows = root["bep52"] as? List<*> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
             require(rows.isNotEmpty() && rows.size + items.size <= MAX_ITEMS)
@@ -299,7 +301,7 @@ internal object SnapshotManifestV1 {
         if (manifest.source.publicMagnetOnly) {
             val item = requireNotNull(manifest.items.singleOrNull())
             require(manifest.bep52.isEmpty() && metainfo.isEmpty() && item.recovery == Recovery.MAGNET &&
-                item.infoHashV1 != "0".repeat(40) && item.settings == null && item.sourceDirectoryHint == null &&
+                item.infoHashV1 != "0".repeat(40) && item.settings?.filePriorities == null && item.sourceDirectoryHint == null &&
                 usablePublicTrackerMagnet(requireNotNull(item.magnet)))
         }
         if (manifest.source == Source.QBITTORRENT) {

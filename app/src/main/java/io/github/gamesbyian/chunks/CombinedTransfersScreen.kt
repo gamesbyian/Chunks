@@ -1250,7 +1250,7 @@ internal fun CombinedTransfersScreen(
             if (reports != null && listing.witness == biglyRead.identityWitness) {
                 val fresh = !listing.loading && !listing.failed && details.readState == TransferDetailReadState.CURRENT
                 val job = reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == focusedKey.infoHash }
-                if (job?.reportedDirectory != null && fresh) BiglyRegistrationReports(reports, job) {
+                if (job?.reportedDirectory != null && fresh) BiglyRegistrationReports(reports, job, biglyRead.aliasScope) {
                     protocolOwnerCurrent(biglyRead)
                 }
                 if (job != null && (reports.snapshot.permitsRunControl(job) || reports.snapshot.permitsSelection(job))) {

@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.RemoteCredentialLock
+import io.github.gamesbyian.chunks.TransferAliasStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
@@ -54,7 +55,7 @@ internal fun usablePublicTrackerMagnet(link: String): Boolean {
 
 internal suspend fun publicTransferSnapshot(
     source: SnapshotManifestV1.Source, selected: Pair<String, String>, created: Instant,
-    read: suspend (String) -> ClientTorrent?, fetch: suspend (String) -> ClientAddSource?, current: () -> Boolean
+    read: suspend (String) -> ClientTorrent?, fetch: suspend (String) -> ClientAddSource?, current: () -> Boolean, alias: String? = null
 ): ByteArray {
     val (hash, name) = selected
     require(source.publicMagnetOnly)
@@ -67,44 +68,47 @@ internal suspend fun publicTransferSnapshot(
     val magnet = requireNotNull(fetch(hash) as? ClientAddSource.Magnet)
     require(magnet.infoHash == hash)
     verify()
-    val item = SnapshotManifestV1.Item(hash, name, SnapshotManifestV1.Recovery.MAGNET, magnet.uri)
+    val item = SnapshotManifestV1.Item(hash, name, SnapshotManifestV1.Recovery.MAGNET, magnet.uri,
+        settings = alias?.let { SnapshotManifestV1.Settings(displayAlias = it) })
     val manifest = SnapshotManifestV1.Manifest("chunks-android", created.toString(), source, listOf(item))
     return withContext(Dispatchers.Default) {
         val bytes = SnapshotManifestV1.encode(manifest, emptyMap())
         val checked = SnapshotManifestV1.decode(bytes)
-        SnapshotAddDraft.Magnet.prepare(checked, checked.manifest.items.single())
+        SnapshotAddDraft.Magnet.prepare(checked, checked.manifest.items.single(), includeAlias = alias != null)
         bytes
     }
 }
 
 @Composable
-internal fun PublicTransferSnapshot(client: TorrentClient, ownerCurrent: () -> Boolean) {
+internal fun PublicTransferSnapshot(client: TorrentClient, aliasScope: String, ownerCurrent: () -> Boolean) {
     val source = when (client.kind) {
         TorrentClientKind.TRANSMISSION -> SnapshotManifestV1.Source.TRANSMISSION
         TorrentClientKind.DELUGE -> SnapshotManifestV1.Source.DELUGE
         else -> return
     }
-    key(client, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
-        PublicMagnetReview(client, source, ownerCurrent)
+    key(client, aliasScope, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
+        PublicMagnetReview(client, source, ownerCurrent, aliasScope)
     }
 }
 
 @Composable
-internal fun BiglyPublicSnapshot(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, ownerCurrent: () -> Boolean) {
+internal fun BiglyPublicSnapshot(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, aliasScope: String, ownerCurrent: () -> Boolean) {
     val hash = job.catalogIdentity?.v1 ?: return
-    key(reports, job.nativeId, hash, TransferPrivacyPolicyStore.revision,
+    key(reports, aliasScope, job.nativeId, hash, TransferPrivacyPolicyStore.revision,
         TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
         val client = remember { BiglyBtLifecycleClient(reports, job) }
-        PublicMagnetReview(client, SnapshotManifestV1.Source.BIGLYBT_MAGNET, ownerCurrent, hash to job.name) {
+        PublicMagnetReview(client, SnapshotManifestV1.Source.BIGLYBT_MAGNET, ownerCurrent, aliasScope, hash to job.name) {
             require(it == hash)
             reports.snapshotMagnet(job)
         }
     }
 }
 
+private class ReviewedMagnet(val at: Instant, val bytes: ByteArray, val alias: String?, val revision: Int)
+
 @Composable
 private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1.Source, ownerCurrent: () -> Boolean,
-    fixed: Pair<String, String>? = null, fetch: suspend (String) -> ClientAddSource? = client::transferSource
+    aliasScope: String, fixed: Pair<String, String>? = null, fetch: suspend (String) -> ClientAddSource? = client::transferSource
 ) {
     val context = LocalContext.current
     val guard = rememberGuardedSettingApply(client, ownerCurrent)
@@ -114,7 +118,7 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
     var chosen by remember(client) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var busy by remember(client) { mutableStateOf(false) }
     var notice by remember(client) { mutableStateOf("") }
-    var ready by remember(client) { mutableStateOf<Pair<Instant, ByteArray>?>(null) }
+    var ready by remember(client) { mutableStateOf<ReviewedMagnet?>(null) }
     val target = Modifier.heightIn(min = 48.dp)
     fun runRead(block: suspend (() -> Boolean) -> Unit) {
         val witness = readingOwner
@@ -158,31 +162,52 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         "passkeys. No payload, folder or original .torrent is included.")
     val selection = fixed ?: chosen.entries.singleOrNull()?.toPair()
     if (selection != null && readingOwner.current()) {
-        suspend fun prepare(at: Instant, current: () -> Boolean) =
-            publicTransferSnapshot(source, selection, at, client::torrent, fetch, current)
-        OutlinedButton(enabled = !busy, modifier = target, onClick = {
+        suspend fun prepare(at: Instant, alias: String?, current: () -> Boolean) =
+            publicTransferSnapshot(source, selection, at, client::torrent, fetch, current, alias)
+        fun review(includeAlias: Boolean) {
             runRead { current ->
+                val revision = TransferAliasStore.revision
+                val alias = if (includeAlias) withContext(Dispatchers.IO) {
+                    TransferAliasStore(context).get(aliasScope, selection.first)
+                } else null
+                if (includeAlias && alias == null) {
+                    notice = "No saved Chunks display name for this transfer. Review the tracker snapshot without a name override."
+                    return@runRead
+                }
+                fun valid() = current() && (!includeAlias || TransferAliasStore.revision == revision)
                 val at = Instant.now()
-                val bytes = prepare(at, current)
-                check(current())
-                ready = at to bytes
+                val bytes = prepare(at, alias, ::valid)
+                check(valid())
+                ready = ReviewedMagnet(at, bytes, alias, revision)
                 notice = ""
             }
-        }) { Text("Review snapshot with tracker addresses") }
+        }
+        OutlinedButton(enabled = !busy, modifier = target, onClick = { review(false) }) {
+            Text("Review snapshot with tracker addresses")
+        }
+        OutlinedButton(enabled = !busy, modifier = target, onClick = { review(true) }) {
+            Text("Review trackers and saved Chunks display name")
+        }
         ready?.let { reviewed ->
             AlertDialog(onDismissRequest = { if (!busy) ready = null },
                 title = { Text("Share one magnet fallback?") },
-                text = { Text("${selection.second}\n${selection.first}\n${reviewed.second.size} bytes\n" +
+                text = { Text("${selection.second}\n${selection.first}\n${reviewed.bytes.size} bytes\n" +
+                    reviewed.alias?.let { "Saved Chunks display name · $it\n" }.orEmpty() +
                     "This file includes the transfer name, v1 hash and tracker addresses that may contain passkeys. " +
                     "Choose a trusted app. Add needs peers to recover metadata and may fail.") },
                 confirmButton = {
                     TextButton(enabled = !busy, onClick = {
                         runRead { current ->
                             fun same() = current() && ready === reviewed &&
+                                (reviewed.alias == null || TransferAliasStore.revision == reviewed.revision) &&
                                 (fixed == selection || chosen[selection.first] == selection.second)
-                            check(prepare(reviewed.first, ::same).contentEquals(reviewed.second) && same())
+                            check(same())
+                            if (reviewed.alias != null) check(withContext(Dispatchers.IO) {
+                                TransferAliasStore(context).get(aliasScope, selection.first)
+                            } == reviewed.alias)
+                            check(prepare(reviewed.at, reviewed.alias, ::same).contentEquals(reviewed.bytes) && same())
                             OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire.removeSuffix("-magnet")}-magnet.chunksnap",
-                                reviewed.second, "application/octet-stream", "magnet snapshot", ::same)
+                                reviewed.bytes, "application/octet-stream", "magnet snapshot", ::same)
                             ready = null
                             notice = "Opened sharing. Saving depends on the receiving app."
                         }
