@@ -372,11 +372,15 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun emptyV1TargetRefusesGrowthAndColdSeeds() =
         reconstruct(v2 = false, hybrid = false, fullSource = true, noTargetPieces = true, empty = true)
 
+    @Test fun stoppedV2AndV1RecoverAbsentHybridAndServeColdPeer() =
+        reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true,
+            noTargetPieces = true, unstarted = true, group = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
                             startPartial: Boolean = false, shortDonor: Boolean = false,
-                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false) {
+                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -397,6 +401,13 @@ class LocalStoppedSwarmInstrumentedTest {
                 .apply { if (!hybridTarget) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val destinationIdentity = if (!targetV2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
+            val extraDefinition = if (group) torrent(16_384) else null
+            val otherHalf = bytes.copyOf().apply { fill(0, 0, 32_768) }
+            val extra = File(root, "extra/data.bin")
+            if (group) {
+                check(extra.parentFile!!.mkdir())
+                extra.writeBytes(otherHalf)
+            }
             assertTrue(original.delete())
             val first = donor.copyOf().apply { if (!fullSource) fill(0, 32_768, size) }
                 .let { if (shortDonor) it.copyOf(32_845) else it }
@@ -422,7 +433,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 engine.start()
                 fun register(file: File, metadata: ByteArray): LocalStoppedSwarmReview.Job {
                     val folderForJob = requireNotNull(file.parentFile)
-                    val expected = if (file == a) identity else destinationIdentity
+                    val expected = if (file == extra) null else if (file == a) identity else destinationIdentity
                     val added = if (expected != null) engine.addStoppedChecked(metadata, folderForJob, expected)
                         else engine.addStoppedChecked(metadata, folderForJob)
                     val row = (added as LocalAddResult.AddedStopped).status
@@ -520,8 +531,15 @@ class LocalStoppedSwarmInstrumentedTest {
                     checkOriginal()
                 }
                 var inspected = 0L
-                val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
-                assertEquals(2L * (first.size + last.size), inspected)
+                val sources = if (extraDefinition == null) listOf(source) else {
+                    val second = register(extra, extraDefinition)
+                    verifyStopped(second, listOf(false, false, true, true))
+                    assertFalse(requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) {}).recoverable)
+                    listOf(source, second)
+                }
+                fun compareAll() = LocalStoppedSwarmReview.reviewSources(engine, sources, target, { true }, fence) { inspected = it }
+                val sampled = compareAll()
+                assertEquals(2L * (first.size + last.size + if (group) otherHalf.size else 0), inspected)
                 var review = requireNotNull(sampled)
                 assertEquals(unstarted, review.b.absent)
                 if (unstarted) {
@@ -530,7 +548,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertTrue(b.isFile)
                     assertFalse(folder.exists())
                     assertTrue(b.delete())
-                    review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) {})
+                    review = requireNotNull(compareAll())
                 }
                 if (shortDonor || shortTarget || empty) {
                     val short = if (shortDonor) a else b
@@ -540,7 +558,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertFalse(folder.exists())
                     assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
                     java.io.RandomAccessFile(short, "rw").use { it.setLength(length) }
-                    review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) {})
+                    review = requireNotNull(compareAll())
                 }
                 if (reordered) {
                     assertEquals(if (noTargetPieces) mapOf(0 to 32_768, 1 to 0) else mapOf(0 to 32_768),
@@ -615,7 +633,11 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(folder.path, row.savePath)
                 val record = File(storage, "stopped-merge-receipts/$id.log")
                 if (identity != null) {
-                    assertTrue(record.readText().startsWith((if (partial) "R2 " else "V1 ") + "${identity.encode()} "))
+                    if (group) {
+                        val receipt = requireNotNull(LocalStoppedMergeReceipt.parse(record.readLines()))
+                        assertEquals(listOf(identity, io.github.gamesbyian.chunks.model.TorrentIdentity(
+                            org.libtorrent4j.TorrentInfo(requireNotNull(extraDefinition)).infoHash().toHex(), null)), receipt.sources)
+                    } else assertTrue(record.readText().startsWith((if (partial) "R2 " else "V1 ") + "${identity.encode()} "))
                     val sourceKey = identity.legacyLocator()
                     assertEquals(identity, seed.readVerifiedInfohashes(sourceKey)?.identity)
                     val coldSource = requireNotNull(seed.exactStatus(identity))
@@ -702,6 +724,7 @@ class LocalStoppedSwarmInstrumentedTest {
             assertArrayEquals(first, a.readBytes())
             checkOriginal()
             assertEquals("unchanged", canary.readText())
+            if (group) assertArrayEquals(otherHalf, extra.readBytes())
         } finally { assertTrue(root.deleteRecursively()) }
     }
 

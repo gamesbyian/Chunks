@@ -259,8 +259,12 @@ internal class StoppedPieceComparison private constructor(
     /** Never stage an unverified source or target range. Reject a zero fill that would
      * silently produce a different valid piece map than the one the user approved. */
     fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
-                    cancelled: () -> Boolean): ByteArray? {
-        if (size > LIMIT || source.size !in 1..LIMIT || target.size > size || have.size != count ||
+                    cancelled: () -> Boolean): ByteArray? =
+        reconstructFrom({ source }, target, have, evidence, cancelled)
+
+    internal fun reconstructFrom(sourceFor: (Int) -> ByteArray?, target: ByteArray, have: List<Boolean>,
+                                 evidence: Evidence, cancelled: () -> Boolean): ByteArray? {
+        if (size > LIMIT || target.size > size || have.size != count ||
             !evidence.recoverable ||
             evidence.present + evidence.missing != size) return null
         val copy = ByteArray(size)
@@ -279,6 +283,8 @@ internal class StoppedPieceComparison private constructor(
         for (piece in evidence.pieces) {
             if (cancelled() || piece !in 0 until count || expected[piece]) return null
             val length = end(piece) - start(piece)
+            val source = sourceFor(piece) ?: return null
+            if (source.size !in 1..LIMIT) return null
             val offset = evidence.shiftedOffsets[piece] ?: start(piece)
             if (offset < 0 || offset > source.size - length || offset % width != 0 ||
                 (offset != start(piece) && length != width)) return null
