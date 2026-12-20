@@ -152,18 +152,39 @@ internal object LocalZipTransferExtraction {
     }
 
     /** Free space left for saved files after a platform-like reserve of the shared volume. */
+    fun reserve(total: Long) = (total / 10).coerceIn(64L shl 20, 500L shl 20)
+
     fun fits(bytes: Long, available: Long, total: Long): Boolean =
-        bytes >= 0 && available - (total / 10).coerceIn(64L shl 20, 500L shl 20) >= bytes
+        bytes >= 0 && total > 0 && available in 0..total && available - reserve(total) >= bytes
+
+    fun downloadsSpace(): Pair<Long, Long>? = try {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        StatFs(downloads.path).let { it.availableBytes to it.totalBytes }
+            .takeIf { (free, total) -> total > 0 && free in 0..total }
+    } catch (_: Exception) { null }
+
+    fun forecast(zipBytes: Long, output: Long, room: Pair<Long, Long>?): String {
+        val staging = if (zipBytes <= io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan.CaptureBudget.DISK.selectedBytes)
+            zipBytes else 0L
+        val peak = Math.addExact(output, staging)
+        val estimate = "Extract all supported files · up to $output output bytes and $staging temporary ZIP bytes. " +
+            "Estimated peak growth if both use one volume · $peak bytes before filesystem overhead."
+        val (free, total) = room ?: return "$estimate Downloads free space unknown. Saving requires a fresh check."
+        val headroom = (free - reserve(total)).coerceAtLeast(0L)
+        val warning = when {
+            !fits(output, free, total) -> "All new outputs may not fit. Choose fewer files or free space."
+            peak > headroom -> "Temporary storage could exceed headroom. Choose fewer files or free space."
+            else -> "Estimated remaining headroom on one volume · ${headroom - peak} bytes."
+        }
+        return "$estimate At review, Downloads had $free bytes available, with ${reserve(total)} bytes reserved. $warning"
+    }
 
     fun save(context: Context, engine: LocalTorrentEngine, reviewed: Review, verified: Inspection.Verified,
              chosen: Set<String>, authorized: () -> Boolean): Outcome {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         val wanted = verified.members.filter { it.path in chosen && it.supported }
         if (wanted.isEmpty() || wanted.size != chosen.size) return Outcome.Refused("Choose supported files to save.")
-        val room = try {
-            StatFs(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path)
-                .let { it.availableBytes to it.totalBytes }
-        } catch (_: Exception) { null } ?: return Outcome.Refused("Free space in Downloads could not be read.")
+        val room = downloadsSpace() ?: return Outcome.Refused("Free space in Downloads could not be read.")
         val needed = wanted.filter { !Files.exists(journal(context, operationId(context, reviewed, verified, it)), LinkOption.NOFOLLOW_LINKS) }
             .sumOf { it.size }
         if (!fits(needed, room.first, room.second)) return Outcome.Refused("Downloads does not have enough free space.")
@@ -172,6 +193,10 @@ internal object LocalZipTransferExtraction {
         return staged.use { input ->
             if (input.sha256.singleOrNull() != verified.zipSha256)
                 return@use Outcome.Refused("The ZIP changed since it was reviewed. Review it again.")
+            // Staging may consume the same volume as Downloads. Check with the stage still held.
+            val afterStage = downloadsSpace() ?: return@use Outcome.Refused("Downloads space could not be confirmed after staging.")
+            if (!fits(needed, afterStage.first, afterStage.second))
+                return@use Outcome.Refused("Too little space after preparing the ZIP. Choose fewer files or free space.")
             val outcome = withZip(input) { path -> saveMembers(context, engine, reviewed, verified, wanted, input, path, ::cancelled) }
                 ?: return@use Outcome.Refused("The ZIP could not be read.")
             if (outcome !is Outcome.Saved) return@use outcome
