@@ -318,7 +318,7 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
         if (record.state == CompletionHandoff.State.ACCEPTED && record.scanBinding != null && record.commandId != null) {
             val rule = view.rules.singleOrNull { it.id == record.ruleId && it.kind != null }
             if (view.readable && rule != null && view.clients.any { it.id == rule.profileId && it.binding == rule.clientBinding }) {
-                key(record, policy, foreground) { CheckAcceptedScan(rule, record, current, refresh) }
+                androidx.compose.runtime.key(record, policy, foreground) { CheckAcceptedScan(rule, record, current, refresh) }
             }
         }
         if (event != null) {
