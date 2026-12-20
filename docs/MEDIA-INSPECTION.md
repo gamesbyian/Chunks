@@ -1,6 +1,12 @@
 # On-demand media inspection and previews
 
-> **Authority:** owner-approved niche media intelligence (D-NICHE-MEDIA-20261029). This contract defines read-only media/container inspection and optional thumbnails for authorized local and remote files; [EXTERNAL-FILE-ACCESS](EXTERNAL-FILE-ACCESS.md) governs the underlying byte-reader and Android Open with, [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md) governs voluntarily enriched external cover art, and [PLEX-FILENAME-REPAIR](PLEX-FILENAME-REPAIR.md) governs rename proposals. **Status:** planned, no implementation or decoder/remote acceptance implied.
+> **Authority:** owner-approved niche media intelligence (D-NICHE-MEDIA-20261029). This contract defines read-only media/container inspection and optional thumbnails for authorized local and remote files; [EXTERNAL-FILE-ACCESS](EXTERNAL-FILE-ACCESS.md) governs the underlying byte-reader and Android Open with, [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md) governs voluntarily enriched external cover art, and [PLEX-FILENAME-REPAIR](PLEX-FILENAME-REPAIR.md) governs rename proposals. **Status** — Local completed-file inspection and limited mapped-file inspection are implemented. Direct remote range access and physical-device decoder qualification remain open.
+
+## Inspect a mapped file
+
+In remote Details, open **Files on this device** for a completed transfer with a saved folder mapping. Choose **Check every v1 piece**. This reads up to 128 MiB across the mapped files. A document provider may download them. The shorter **Find on this device** check cannot enable inspection.
+
+For a supported member up to 8 MiB, choose **Review media**, then **Read and compare file**. Chunks resolves the same document again and checks its payload against the SHA-256 from the full pass. If access or content changed, repeat the full check. **Inspect media** parses the checked bytes in memory. For a video, generating a frame is a separate action. Both use the same snapshot. Closing the review or leaving the foreground ends the review.
 
 ## Purpose and scope
 
