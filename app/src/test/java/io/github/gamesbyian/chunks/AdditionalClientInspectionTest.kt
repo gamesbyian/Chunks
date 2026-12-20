@@ -35,7 +35,7 @@ class AdditionalClientInspectionTest {
         rule.setContent {
             ChunksTheme {
                 AdditionalClientInspectionDialog(load = { _, _ -> error("No new connection") },
-                    initial = inventory, close = {})
+                    initial = inventory, connectedNotice = "Connected fixture", close = {})
             }
         }
         rule.onNodeWithText("Copy reported hash for Transfer 13").assertDoesNotExist()
