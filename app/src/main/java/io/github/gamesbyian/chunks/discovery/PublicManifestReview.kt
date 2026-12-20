@@ -88,6 +88,12 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     val entries = rows
     AlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            val digestInput = expected
+            key(ticket, entries) {
+                CollectionComparisonPanel(entries, entries?.accepts(digestInput) == true) {
+                    current() && rows === entries && digestInput == expected
+                }
+            }
             if (entries == null) {
                 baseline?.let {
                     Text("Comparing with ${it.size} earlier items · SHA-256 ${it.digest}")
@@ -122,7 +128,7 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                     }, enabled = !reading, singleLine = true, label = { Text("Public HTTPS Atom URL") },
                         modifier = Modifier.fillMaxWidth())
                 } else {
-                    Text("Choose an original Chunks JSON or Atom export up to 256 KiB, or paste it below. Chunks saves nothing. A cloud document provider may download the file.")
+                    Text("Choose an original Chunks JSON or Atom export up to 256 KiB, or paste it below. Saving comparison checksums is optional. A cloud document provider may download the file.")
                     OutlinedButton(modifier = button, enabled = !reading && !choosing && text.isEmpty(), onClick = {
                         if (!current()) return@OutlinedButton
                         if (picked != null) picked = null else {
