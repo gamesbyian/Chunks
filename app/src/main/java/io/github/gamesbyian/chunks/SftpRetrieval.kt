@@ -75,6 +75,23 @@ internal object SftpRetrieval {
         return LocalWebDavDelivery.publishVerifiedRelay(journal, source, to, bytes, record.digest, ::authorized)
     }
 
+    // Serialized by LocalSftpDelivery.deliver. Keep this checkpoint separate from Downloads and WebDAV.
+    fun siblingBytes(context: Context, from: LocalSftpDelivery.FromSftp, password: String,
+                     place: String, current: () -> Boolean): ByteArray? {
+        val record = from.receipt
+        val owner = LocalSftpDelivery.owner(record) ?: return null
+        fun active() = current() && LocalWebDavDelivery.matches(from.source) && current()
+        fun authorized() = active() && record in LocalSftpDelivery.history(context, from.review) && active()
+        if (!authorized()) return null
+        val id = sha256("sftp-sibling-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}:$place"
+            .encodeToByteArray())
+        val stage = File(context.cacheDir, "sftp-$id.part")
+        val (bytes, _) = receive(from.review, record, password, owner, stage, {}, ::active) ?: return null
+        if (!authorized() || sha256(bytes) != record.digest) return null
+        stage.delete()
+        return bytes
+    }
+
     private fun receive(review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending, password: String,
                         owner: Int, stage: File, progress: (Long) -> Unit, active: () -> Boolean): Pair<ByteArray, Long>? {
         val source = review.source

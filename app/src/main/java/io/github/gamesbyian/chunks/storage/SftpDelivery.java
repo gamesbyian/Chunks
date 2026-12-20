@@ -73,6 +73,13 @@ public final class SftpDelivery {
         return true;
     }
 
+    public boolean siblingOf(SftpDelivery source) {
+        return relayDestination() && source.relayDestination() && host.equals(source.host) &&
+            port == source.port && user.equals(source.user) && pin.equals(source.pin) &&
+            !root.equals(source.root) && root.substring(0, root.lastIndexOf('/')).equals(
+                source.root.substring(0, source.root.lastIndexOf('/')));
+    }
+
     public String identity() {
         return "sftp\n" + host + "\n" + port + "\n" + user + "\n" + root + "\n" + pin;
     }
