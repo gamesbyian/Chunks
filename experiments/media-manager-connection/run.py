@@ -29,6 +29,7 @@ COMMAND = "exec 3<>/dev/tcp/127.0.0.1/18989 && cat >&3 && cat <&3"
 COMMANDS = "/api/v3/command"
 SCAN = {"Sonarr": "DownloadedEpisodesScan", "Radarr": "DownloadedMoviesScan"}
 IMPORT_FOLDER = "/chunks-library/complete/Chunks Import Fixture"
+AUTO_FOLDER = "/chunks-library/complete/Chunks Automatic Fixture"
 IMPORT = os.environ.get("CHUNKS_MANAGER_IMPORT") == "1"
 
 
@@ -70,6 +71,10 @@ def main(manager, command):
         completed.mkdir(parents=True)
         seeding = completed / "seeding-payload.bin"
         seeding.write_bytes(b"Seeding bytes the import must never move or delete")
+        automatic = completed.parent / "Chunks Automatic Fixture"
+        automatic.mkdir()
+        control = automatic / "keep.bin"
+        control.write_bytes(b"Automatic scan sentinel")
         key = secrets.token_hex(16)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::add-mask::{key}", flush=True)
@@ -171,18 +176,22 @@ def main(manager, command):
             assert marker.read_bytes() == b"Independent fixture bytes"
             assert seeding.read_bytes() == b"Seeding bytes the import must never move or delete"
             if IMPORT:
-                # Exactly one copy-only scan of exactly the fixture folder reached the manager,
-                # and the manager's own record of it is independently read back here.
-                assert posted == [{"name": SCAN[manager], "path": IMPORT_FOLDER, "importMode": "Copy"}], posted
+                assert control.read_bytes() == b"Automatic scan sentinel"
+                assert posted == [
+                    {"name": SCAN[manager], "path": IMPORT_FOLDER, "importMode": "Copy"},
+                    {"name": SCAN[manager], "path": AUTO_FOLDER, "importMode": "Copy", "downloadClientId": "A" * 40},
+                ], posted
                 code, listed = exchange(container, COMMANDS, key)
                 assert code == 200
                 scans = [row for row in json.loads(listed) if row.get("name") == SCAN[manager]]
-                assert len(scans) == 1, scans
-                assert scans[0]["body"]["path"] == IMPORT_FOLDER
-                assert scans[0]["body"].get("importMode") == "copy" or scans[0]["body"].get("importMode") == "Copy"
-                assert scans[0]["status"] in {"completed", "failed"}, scans[0]["status"]
-                print(f"CHUNKS_MANAGER_FIXTURE: native {manager} {version} copy-only scan command "
-                      f"{scans[0]['id']} {scans[0]['status']}; seeding bytes unchanged", flush=True)
+                assert len(scans) == 2 and len({row["id"] for row in scans}) == 2
+                assert {row["body"]["path"] for row in scans} == {IMPORT_FOLDER, AUTO_FOLDER}
+                for row in scans:
+                    assert row["body"].get("importMode") in {"copy", "Copy"}
+                    assert row["status"] in {"completed", "failed"}, row["status"]
+                    mode = "automatic" if row["body"]["path"] == AUTO_FOLDER else "manual"
+                    print(f"CHUNKS_MANAGER_FIXTURE: native {manager} {version} {mode} copy-only scan command "
+                          f"{row['id']} {row['status']}, seeding bytes unchanged", flush=True)
             print(f"CHUNKS_MANAGER_FIXTURE: native {manager} {version} health, library folder, authentication and original bytes verified", flush=True)
         finally:
             docker("stop", "--time", "3", container, check=False)

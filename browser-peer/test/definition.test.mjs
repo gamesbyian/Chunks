@@ -124,11 +124,28 @@ test('rebuild complete verified pieces including the one-byte tail and honor can
   const damaged = data.slice()
   damaged[0] ^= 1
   const second = new Blob([damaged])
-  const recovered = await recoverPieces(plan, first, second, () => true)
+  const recovered = await recoverPieces(plan, [first, second], () => true)
   assert.deepEqual(recovered.data, data)
-  assert.equal(recovered.replaced, 1)
-  await assert.rejects(recoverPieces(plan, first, first, () => true))
-  await assert.rejects(recoverPieces(plan, second, new Blob([data, 'x']), () => true))
+  assert.equal(recovered.used[1], 1)
+  await assert.rejects(recoverPieces(plan, [first, first], () => true))
+  await assert.rejects(recoverPieces(plan, [second, new Blob([data, 'x'])], () => true))
   let checks = 0
-  await assert.rejects(recoverPieces(plan, first, second, () => ++checks < 3))
+  await assert.rejects(recoverPieces(plan, [first, second], () => ++checks < 3))
+})
+
+test('four donors can supply disjoint pieces and a missing final byte blocks recovery', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  const files = Array.from({ length: 4 }, (_, index) => {
+    const copy = data.slice()
+    for (let i = 0; i < copy.length; i += plan.chunk)
+      if ((i / plan.chunk) % 4 !== index) copy[i] ^= 1
+    return new Blob([copy])
+  })
+  const result = await recoverPieces(plan, files, () => true)
+  assert.deepEqual(result.data, data)
+  assert.deepEqual(result.used, [3, 2, 2, 2])
+  await assert.rejects(recoverPieces(plan, files.map(f => f.slice(0, -1)), () => true), /1.*131072–131072/)
+  for (const bad of [[files[0]], [...files, files[0]]])
+    await assert.rejects(recoverPieces(plan, bad, () => true))
 })
