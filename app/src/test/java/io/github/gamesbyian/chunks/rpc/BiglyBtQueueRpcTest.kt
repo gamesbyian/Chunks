@@ -382,6 +382,7 @@ class BiglyBtQueueRpcTest {
             val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), job)
             assertFalse(snapshot.permitsRemoval(job))
             assertFalse(snapshot.permitsSelection(job))
+            assertEquals(case == "download" || case == "changed", snapshot.permitsPriorities(job))
             if (case == "changed") fixture.splitSeed = 'A'
             var writes = 0
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
