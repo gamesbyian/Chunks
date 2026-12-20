@@ -540,7 +540,8 @@ ui.completeLocal.onclick = async () => {
   ui.finishLocal.disabled = ui.start.disabled = true
   report('Checking remaining pieces offline…')
   try {
-    const result = await completeFromCopy(s.plan, s.partial.pieces, ui.lastCopy.files[0], current)
+    const [first, ...others] = ui.lastCopy.files
+    const result = await completeFromCopy(s.plan, s.partial.pieces, first, current, others)
     if (s !== session) return
     if (!current()) return stop('Session expired.')
     if (!result) return report('Pieces still missing. Progress unchanged. Try another copy or reconnect.')
@@ -560,7 +561,7 @@ ui.completeLocal.onclick = async () => {
   } catch {
     if (s !== session) return
     if (!current()) return stop('Session expired.')
-    report('Could not complete offline. Choose a readable copy no larger than the original.')
+    report('Could not complete offline. Choose one to four readable copies, each no larger than the original.')
   } finally {
     if (s === session) {
       ui.lastCopy.value = ''
