@@ -3388,7 +3388,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Read-only: whether a stopped job's whole payload can be copied, and its total size. */
-    private fun relocationLayout(key: String): Pair<MovedFolderLayout, String?> {
+    private fun relocationLayout(key: String, independentCopy: Boolean): Pair<MovedFolderLayout, String?> {
         val layout = movedFolderLayout(key) ?: return MovedFolderLayout(File(""), emptyList(), "") to
             "The transfer must be stopped with known files"
         val handle = handles[key] ?: return layout to "The transfer is no longer listed"
@@ -3401,9 +3401,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
             !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
                 !flags.and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero() &&
-                handle.swig().get_resume_data().let { it.get_renamed_files().isEmpty() && it.getPart_file_dir().isEmpty() }
+                handle.swig().get_resume_data().getPart_file_dir().isEmpty() &&
+                (independentCopy || !effectiveMaps.containsKey(key)) &&
+                mappedFolderMatches(key, handle, layout.saveFolder)
         }.getOrDefault(false)
-        if (!plain || effectiveMaps.containsKey(key)) return layout to "Transfers with renamed or reattached files cannot be moved yet"
+        if (!plain) return layout to "Transfers with renamed or reattached files cannot be moved yet"
         val complete = runCatching {
             val info = handle.torrentFile()!!.files()
             val progress = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
@@ -3433,15 +3435,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): Pair<LocalRelocationCopy?, LocalPayloadCopy.Result> {
         val key = normal(infoHash)
         var targets: List<String> = emptyList()
+        var pins: Map<String, LocalBackingIdentity> = emptyMap()
         val layout = synchronized(this) {
             synchronized(handles) {
-                val (layout, problem) = try { relocationLayout(key) } catch (_: Exception) {
+                val (layout, problem) = try { relocationLayout(key, renamed != null && owner != null) } catch (_: Exception) {
                     MovedFolderLayout(File(""), emptyList(), "") to "The transfer must be stopped with known files"
                 }
                 if (problem != null) return null to LocalPayloadCopy.Result.Refused(problem)
                 if (owner != null && !layout.matches(owner))
                     return null to LocalPayloadCopy.Result.Refused("The reviewed transfer or Place changed")
                 val paths = layout.entries.map { it.path }
+                effectiveMaps[key]?.let { record ->
+                    pins = record.identities.entries.associate { (index, id) -> record.map.getValue(index) to id }
+                }
                 targets = if (renamed == null) paths else paths.map {
                     renamed[it] ?: return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
                 }
@@ -3470,7 +3476,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         val result = LocalPayloadCopy.copy(layout.saveFolder, destination, paths, layout.entries.map { it.length },
-            targets = targets, cancelled = cancelled, progress = progress, rollback = ::rollback)
+            targets = targets, cancelled = cancelled, progress = progress, rollback = ::rollback, reviewedBacking = pins)
         if (result !is LocalPayloadCopy.Result.Copied) return null to result
         if (renamed != null) return null to result
         val target = result.destination
@@ -3769,7 +3775,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             key in indeterminateLayouts || key in unresolvedBacking || promotingMaps.containsKey(key) ||
             renameJournal?.present(key) == true) return null
         val record = effectiveMaps[key]
-        if (record != null && (!record.verified || record.prior != null || !backingMatches(File(owner.place), record)))
+        if (record != null && (!record.verified || record.prior != null || !mappedFilesIntact(File(owner.place), record)))
             return null
         val files = handle.torrentFile()?.files() ?: return null
         val indices = (0 until files.numFiles()).filterNot { files.padFileAt(it) }

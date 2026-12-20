@@ -11,6 +11,39 @@ class PortableNetworkSettingsTest {
     private val fixed = NativeNetwork(6881, NativeNetwork.Encryption.REQUIRED, true, true, false, false,
         NativeNetwork.Limit(true, 500), NativeNetwork.Limit(true, 100), false)
 
+    @Test fun attemptRateIsAnOptionalPositiveRateSeparateFromPeerCapacity() {
+        val target = fixed.copy(unlimitedPeersExpressible = true, attemptsPerSecond = NativeNetwork.Limit(true, 30))
+        val key = "attempts_per_second"
+        for (client in listOf(Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK)) {
+            val values = PortableNetworkSettings.capture(client, target)
+            assertEquals(30L, values.getValue(key))
+            val text = PortableNativeSettings.export(client, values)
+            assertEquals(values, PortableNativeSettings.parse(client, text))
+            for (bad in listOf(-1L, 0L, 101L)) {
+                assertNull(PortableNativeSettings.parse(client, text.replace("$key=30", "$key=$bad")))
+                assertNull(PortableNetworkSettings.review(target, key, bad))
+            }
+            assertNull(PortableNetworkSettings.review(target, key, 30))
+            assertNull(PortableNetworkSettings.review(fixed, key, 17))
+            assertEquals(NetworkField.ATTEMPTS_PER_SECOND to NetworkTarget.Count(17),
+                PortableNetworkSettings.review(target, key, 17))
+        }
+    }
+
+    @Test fun globalCeilingsAreDistinctFromDefaultsAndPreserveZero() {
+        val network = fixed.copy(transferDefaults = true, slotRatesKiB = 27L to 0L,
+            globalUploadCeiling = NativeNetwork.Limit(true, 7), globalDownloadCeiling = NativeNetwork.Limit(true, 0))
+        val client = Client.RTORRENT_NETWORK
+        val values = PortableNetworkSettings.capture(client, network)
+        assertEquals(7L, values.getValue("global_upload_ceiling"))
+        assertEquals(0L, values.getValue("global_download_ceiling"))
+        assertEquals(values, PortableNativeSettings.parse(client, PortableNativeSettings.export(client, values)))
+        assertEquals(NetworkField.GLOBAL_UPLOAD_CEILING to NetworkTarget.Count(0),
+            PortableNetworkSettings.review(network, "global_upload_ceiling", 0))
+        assertNull(PortableNetworkSettings.review(network, "global_upload_ceiling", -1))
+        assertNull(PortableNetworkSettings.review(network.copy(slotRatesKiB = null), "global_upload_ceiling", 0))
+    }
+
     @Test fun onlySameKindCountsAndNoDiscoveryOrPort() {
         val client = Client.TRANSMISSION_NETWORK
         val values = PortableNetworkSettings.capture(client, fixed)

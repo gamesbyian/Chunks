@@ -47,7 +47,7 @@ internal fun CompletionScenario(rule: Rule, enabled: Boolean) {
     }
     var size by remember { mutableStateOf("") }
     val bytes = size.toLongOrNull()?.takeIf { it >= 0 }
-    if (rule.minimumSelectedMiB != null) {
+    if (rule.minimumSelectedMiB != null || rule.maximumSelectedMiB != null) {
         val invalid = size.isNotEmpty() && bytes == null
         OutlinedTextField(size, { if (it.all { c -> c in '0'..'9' }) size = it },
             label = { Text("Simulated selected bytes") }, isError = invalid,

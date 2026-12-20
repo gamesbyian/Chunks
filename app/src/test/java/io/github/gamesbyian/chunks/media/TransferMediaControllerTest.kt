@@ -445,6 +445,34 @@ class TransferMediaControllerTest {
         assertNull(f2.value.assignment)
     }
 
+    @Test fun detailFocusIsIndependentPersistentUndoableAndBoundToTheChosenImage() {
+        val c = controller()
+        val name = "Blade.Runner.1982.Final.Cut.mkv"
+        val flow = c.observe(local, name)
+        val wide = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/back.jpg", ArtworkRole.BANNER)
+        val poster = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/p.jpg", ArtworkRole.POSTER)
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null), artwork = listOf(poster, wide))
+        c.choose(local, film)
+        c.choosePoster(local, poster)
+        c.chooseBanner(local, wide)
+        c.setSquareCrop(local, -1)
+        val original = flow.value.assignment!!
+        c.setDetailFocus(original, ArtworkRole.BANNER, TileFocus.encode(37))
+        c.setDetailFocus(original, ArtworkRole.POSTER, 1)
+        assertNull(flow.value.assignment!!.posterFocus)
+        c.setDetailFocus(flow.value.assignment!!, ArtworkRole.POSTER, TileFocus.encode(72))
+        val saved = controller().observe(local, name).value.assignment!!
+        assertEquals(TileFocus.encode(37), saved.bannerFocus)
+        assertEquals(TileFocus.encode(72), saved.posterFocus)
+        assertEquals(-1, saved.squareCrop)
+        c.undo(local)
+        assertNull(flow.value.assignment!!.posterFocus)
+        assertEquals(TileFocus.encode(37), flow.value.assignment!!.bannerFocus)
+        c.removeBanner(local)
+        assertNull(flow.value.assignment!!.bannerFocus)
+    }
+
     @Test fun squareCropIsAPersistedUndoablePresentationChoice() {
         val c = controller(); val flow = c.observe(local, name)
         c.setSquareCrop(local, 0)
@@ -1577,6 +1605,25 @@ class TransferMediaControllerTest {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
         c.onSettingsChanged()
         assertTrue(http.requests.isEmpty())
+    }
+
+    @Test fun localV2OptOutStillSuppressesProvidersAfterHybridBinding() {
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+        val digest = "b".repeat(64)
+        val topic = UnifiedTransferKey.of(environment, digest)
+        val full = UnifiedTransferKey.verified(environment,
+            io.github.gamesbyian.chunks.model.TorrentIdentity("a".repeat(40), digest))
+        val key = MediaTransferKey.of(full)
+        assertTrue(controller().prepareForAdd(topic, allowAutomaticLookup = false))
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
+        val restored = controller()
+        assertTrue(restored.prepareForAdd(full, allowAutomaticLookup = true))
+        assertFalse(restored.observe(key, name).value.automaticLookupEnabled)
+        kotlinx.coroutines.runBlocking { restored.enrichInventory(listOf(key to name)) }
+        restored.onSettingsChanged()
+        assertTrue(http.requests.isEmpty())
+        controller().observe(server, name)
+        assertTrue(http.requests.isNotEmpty())
     }
 
     @Test fun excludedTransferNeverQueuesProvidersAcrossObservationInventoryAndRestart() {

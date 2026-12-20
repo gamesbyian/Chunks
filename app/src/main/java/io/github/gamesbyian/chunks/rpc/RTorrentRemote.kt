@@ -231,10 +231,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             ?.let { NativeNetwork.Limit(true, it) }
         val uploadFloor = floor(8)?.takeIf { it.count <= (slots(3)?.count ?: -1L) }
         val downloadFloor = floor(9)?.takeIf { it.count <= (slots(4)?.count ?: -1L) }
+        // Both adjust_*_throttle calls divide the rate by 1024 and multiply it back.
+        fun rate(index: Int) = (single(reply[index]) as? Long)?.takeIf {
+            it in 0L..Int.MAX_VALUE.toLong() && it % 1024L == 0L
+        }?.div(1024L)
+        val rates = rate(12)?.let { up -> rate(13)?.let { down -> up to down } }
+        val ceilings = rates != null && floor(10) != null && floor(11) != null
         return NativeNetwork(port, null, null, pex, null, null, null, NativeNetwork.Limit(true, peers),
             unlimitedPeersExpressible = false,
             uploadSlotsPerTorrent = slots(3)?.takeIf { uploadFloor != null },
             downloadSlotsPerTorrent = slots(4)?.takeIf { downloadFloor != null },
+            globalUploadCeiling = floor(10)?.takeIf { ceilings },
+            globalDownloadCeiling = floor(11)?.takeIf { ceilings },
+            slotRatesKiB = rates?.takeIf { ceilings },
             minimumUploadSlots = uploadFloor, minimumDownloadSlots = downloadFloor,
             seedPeerLimit = seedPeers, seedPeerMinimum = minimum,
             normalMinimum = slots(7), seedInheritsMinimum = single(reply[6]) == -1L,
@@ -2861,7 +2870,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         /** rTorrent 0.9.8 has getters for these; DHT mode and encryption have setters only, so they are not offered. */
         private val NETWORK_GETTERS = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range", "throttle.max_uploads", "throttle.max_downloads",
-            "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
+            "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads",
+            "throttle.max_uploads.global", "throttle.max_downloads.global", "throttle.global_up.max_rate", "throttle.global_down.max_rate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }

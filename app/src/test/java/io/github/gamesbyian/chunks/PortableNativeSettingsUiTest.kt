@@ -29,6 +29,42 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+    @Test fun groupedReportOpensOneReviewAndDropsOnAccountSwitch() {
+        val owner = mutableStateOf("first")
+        val reviews = mutableListOf<NativeSettingsDraft>()
+        val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK
+        val downloads = PortableNativeSettings.Client.TRANSMISSION_DOWNLOADS
+        val report = NativeSettingsGroup.encode("Transmission", mapOf(network to mapOf("peers_global" to 70L),
+            downloads to mapOf("add_paused" to 1L)))
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupedNativeSettings("Transmission", owner.value, { true }) {
+                    PortableNativeSettingsControls(network, owner.value, mapOf("peers_global" to 40L),
+                        transferLabel = "Network report", reviewable = { _, _ -> true },
+                        onReview = { reviews.add(it) }) { true }
+                    PortableNativeSettingsControls(downloads, owner.value, mapOf("add_paused" to 0L),
+                        transferLabel = "Downloads report") { true }
+                }
+            }
+        } }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        click("Transfer several settings sections · Transmission")
+        rule.onNodeWithText("Copy 2 settings sections").assertExists()
+        rule.onNode(hasText("Paste grouped settings") and hasSetTextAction()).performScrollTo().performTextReplacement(report)
+        click("Load sections for comparison")
+        click("Network report")
+        click("Compare loaded ${network.title} section")
+        assertTrue(reviews.isEmpty())
+        click(PortableNativeSettings.reviewLabel(network, "peers_global", 70))
+        assertEquals("peers_global", reviews.single().key)
+        assertEquals(70L, reviews.single().value)
+        click("Downloads report")
+        rule.onNodeWithText("Compare loaded ${downloads.title} section").assertExists()
+        rule.runOnIdle { owner.value = "second" }
+        click("Downloads report")
+        rule.onNodeWithText("Compare loaded ${downloads.title} section").assertDoesNotExist()
+    }
+
 
     @Test fun sameNameSnapshotSelectionsStayExactAcrossPagesAndSearch() {
         val rows = ('1'..'9').map { letter ->
@@ -37,7 +73,7 @@ class PortableNativeSettingsUiTest {
         val selected = mutableStateOf(emptyMap<String, String>())
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                SnapshotSelection(rows, selected.value, true) { selected.value = it }
+                SnapshotSelection(rows.map { it.infoHashV1 to it.originalName }, selected.value, true) { selected.value = it }
             }
         } }
         val first = rows.first().infoHashV1
@@ -46,7 +82,7 @@ class PortableNativeSettingsUiTest {
         rule.onNodeWithText("Next").performScrollTo().performClick()
         rule.onNodeWithText("Pack · $last").performScrollTo().performClick()
         assertEquals(setOf(first, last), selected.value.keys)
-        rule.onNodeWithText("Find a transfer by name or v1 hash").performScrollTo().performTextReplacement("1111")
+        rule.onNodeWithText("Find a transfer by name or hash").performScrollTo().performTextReplacement("1111")
         rule.onNodeWithText("Pack · $last").assertDoesNotExist()
         rule.onNodeWithText("Pack · $first").performScrollTo().performClick()
         assertEquals(setOf(last), selected.value.keys)

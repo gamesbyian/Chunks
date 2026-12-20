@@ -71,6 +71,8 @@ internal class RTorrentClientAdapter(
                 reviewed.transferDefaults && target is NetworkTarget.Count &&
                     ClientNetworkEditor.representable(reviewed, field, target) == null -> {
                     val setter = when (field) {
+                        NetworkField.GLOBAL_UPLOAD_CEILING -> "throttle.max_uploads.global.set"
+                        NetworkField.GLOBAL_DOWNLOAD_CEILING -> "throttle.max_downloads.global.set"
                         NetworkField.MIN_DOWNLOAD_SLOTS -> "throttle.min_downloads.set"
                         NetworkField.MIN_UPLOAD_SLOTS -> "throttle.min_uploads.set"
                         NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "throttle.max_downloads.set"

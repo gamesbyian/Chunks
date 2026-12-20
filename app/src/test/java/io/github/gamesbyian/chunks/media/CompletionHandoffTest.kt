@@ -43,12 +43,15 @@ class CompletionHandoffTest {
     /** A Sonarr that accepts copy-only scans and reports them completed. */
     private class Manager : ServiceHttp {
         val scans = mutableListOf<String>()
+        var status = "completed"
+        var alternatePath: String? = null
+        var onCommand: () -> Unit = {}
         var onHealth: () -> Unit = {}
         var unreachable = false
         var loseReply = false
         var rejectPath: String? = null
-        private fun command(id: Int) = JSONObject().put("id", id).put("name", "DownloadedEpisodesScan").put("status", "completed")
-            .put("body", JSONObject().put("name", "DownloadedEpisodesScan").put("path", scans[id - 1]).put("importMode", "copy"))
+        private fun command(id: Int) = JSONObject().put("id", id).put("name", "DownloadedEpisodesScan").put("status", status)
+            .put("body", JSONObject().put("name", "DownloadedEpisodesScan").put("path", alternatePath ?: scans[id - 1]).put("importMode", "copy"))
             .toString().toByteArray()
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
             if (unreachable) throw ServiceRequestNotSent("Sonarr could not be reached")
@@ -56,7 +59,7 @@ class CompletionHandoffTest {
                 uri.rawPath == "/api/v3/system/status" -> if (headers["X-Api-Key"] == null) 401 to ByteArray(0)
                     else 200 to JSONObject().put("appName", "Sonarr").put("version", "4.0.20.3014").toString().toByteArray()
                 uri.rawPath == "/api/v3/health" -> { onHealth(); 200 to "[]".toByteArray() }
-                uri.rawPath.startsWith("/api/v3/command/") -> 200 to command(uri.rawPath.substringAfterLast('/').toInt())
+                uri.rawPath.startsWith("/api/v3/command/") -> { onCommand(); 200 to command(uri.rawPath.substringAfterLast('/').toInt()) }
                 else -> 404 to ByteArray(0)
             }
         }
@@ -152,6 +155,35 @@ class CompletionHandoffTest {
         checkClient()
         assertEquals(listOf("/data/complete/Show 6"), manager.scans)
         assertEquals(State.COMPLETED, store.journal().single().state)
+    }
+
+    @Test fun recheckAcceptedCommandAfterReopenRequiresSameFolderRuleAndReceipt() = runBlocking {
+        val client = Client()
+        manager.status = "queued"
+        suspend fun pass() = runner().tick("client-1", "binding-1", { true }) { client }
+        assertEquals(0, pass())
+        client.put(5)
+        assertEquals(1, pass())
+        store = CompletionHandoff.Store(context, keys)
+        val saved = store.rules().single()
+        val accepted = store.journal().single()
+        assertEquals(State.ACCEPTED, accepted.state)
+        assertNotNull(accepted.scanBinding)
+        assertEquals(State.ACCEPTED, runner().recheck(saved, accepted) { true })
+        manager.status = "completed"
+        manager.alternatePath = "/data/complete/Show 6"
+        assertNull(runner().recheck(saved, accepted) { true })
+        manager.alternatePath = null
+        assertNull(runner().recheck(saved, accepted.copy(commandId = 2)) { true })
+        var current = true
+        manager.onCommand = { current = false }
+        assertNull(runner().recheck(saved, accepted) { current })
+        assertEquals(accepted, store.journal().single())
+        assertEquals(State.COMPLETED, runner().recheck(saved, accepted) { true })
+        assertNull(runner().recheck(saved, accepted) { true })
+        assertEquals(State.COMPLETED, CompletionHandoff.Store(context, keys).journal().single().state)
+        assertEquals(0, pass())
+        assertEquals(listOf("/data/complete/Show 5"), manager.scans)
     }
 
     @Test fun firstCheckRecordsCompleteJobsThenEachNewCompletionIsHandedOffOnce() {
