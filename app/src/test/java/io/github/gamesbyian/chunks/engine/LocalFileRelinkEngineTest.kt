@@ -61,8 +61,16 @@ class LocalFileRelinkEngineTest {
     }
 
     /** Seed, stop, then rename the episode outside Chunks and plant a same-size canary. */
-    private fun stoppedAfterExternalRename(device: LocalTorrentEngine, f: Fixture, renamedBytes: ByteArray? = null): String {
+    private fun stoppedAfterExternalRename(device: LocalTorrentEngine, f: Fixture, renamedBytes: ByteArray? = null,
+                                             verifyOnAdd: Boolean = false): String {
         val hash = (device.addStoppedChecked(f.torrent, f.place) as LocalAddResult.AddedStopped).status.infoHash
+        if (verifyOnAdd) {
+            assertTrue(device.beginStoppedVerification(hash))
+            wait(30_000) { device.status(hash)?.let {
+                it.stopped && !it.stopsAfterCheck && it.state == LocalTransferState.SEEDING
+            } == true }
+            assertFalse(device.beginStoppedVerification(hash))
+        }
         assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
         wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
         assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
@@ -116,7 +124,8 @@ class LocalFileRelinkEngineTest {
         val f = fixture()
         val state = temp.newFolder("state")
         val device = engine(state)
-        val hash = stoppedAfterExternalRename(device, f)
+        val hash = stoppedAfterExternalRename(device, f, verifyOnAdd = true)
+        assertFalse("Start must not rearm the implicit Add check", device.beginStoppedVerification(hash))
         val index = episodeIndex(device, hash)
         val before = snapshot(f.place)
         val review = device.status(hash)!!
