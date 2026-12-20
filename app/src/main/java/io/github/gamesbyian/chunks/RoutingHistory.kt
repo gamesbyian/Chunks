@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.storage.sha256
@@ -27,7 +28,8 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     data class Entry(val id: UUID, val at: Long, val match: Match, val copy: Copy,
                      val seen: Seen = Seen.UNCHECKED, val checkedAt: Long = 0,
                      val evidence: LateRoute.Evidence? = null,
-                     val alias: TransferAliasStore.MoveAliasCarry? = null, val check: Check? = null) {
+                     val alias: TransferAliasStore.MoveAliasCarry? = null, val check: Check? = null,
+                     val art: CarriedArt? = null) {
         init {
             require(check == null || check.seen == seen)
             if (check != null && check.directory != Directory.UNKNOWN) require(check.destination != null && evidence != null)
@@ -35,9 +37,10 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
         init {
             require(evidence == null || match == Match.AUTOMATIC)
             require(match != Match.AUTOMATIC || copy != Copy.VERIFIED || evidence != null)
-            require(alias == null || copy == Copy.VERIFIED)
+            require((alias == null && art == null) || copy == Copy.VERIFIED)
         }
-        fun encode() = "${if (check == null) 2 else 3}|$id|$at|$match|$copy|$seen|$checkedAt|${alias ?: "-"}" +
+        fun encode() = (art?.let { "4|$it|" } ?: "") +
+            "${if (check == null) 2 else 3}|$id|$at|$match|$copy|$seen|$checkedAt|${alias ?: "-"}" +
             (evidence?.run { "|$revision|$kind|$confidence|$ruleDigest|$placeDigest" } ?: "") +
             (check?.run { "|${source ?: "-"}|${destination ?: "-"}|$directory" } ?: "")
     }
@@ -47,7 +50,12 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
         val revision = MutableStateFlow(0L)
 
         fun decode(raw: String): Entry {
-            val parts = raw.split('|')
+            val encoded = raw.split('|')
+            val art = if (encoded.first() == "4") {
+                require(encoded.getOrNull(2) in setOf("2", "3"))
+                CarriedArt.valueOf(encoded[1])
+            } else null
+            val parts = if (art == null) encoded else encoded.drop(2)
             val check = if (parts.first() == "3") {
                 require(parts.size == 11 || parts.size == 16)
                 fun state(field: String) = if (field == "-") null else ClientRunState.valueOf(field)
@@ -60,7 +68,7 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
                 SmartRoutingPreview.Kind.valueOf(fields[9]), fields[10].toInt(), fields[11], fields[12]) else null
             val alias = fields.getOrNull(7)?.takeUnless { it == "-" }?.let { TransferAliasStore.MoveAliasCarry.valueOf(it) }
             return Entry(UUID.fromString(fields[1]), fields[2].toLong(), Match.valueOf(fields[3]),
-                Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias, check).also {
+                Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias, check, art).also {
                 require(it.at > 0 && it.checkedAt >= 0 && (it.seen == Seen.UNCHECKED) == (it.checkedAt == 0L))
             }
         }
@@ -131,11 +139,12 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
         }.isSuccess
     }
 
-    fun settle(expected: Entry, result: Copy, alias: TransferAliasStore.MoveAliasCarry?): Boolean = synchronized(lock) {
+    fun settle(expected: Entry, result: Copy, alias: TransferAliasStore.MoveAliasCarry?,
+               art: CarriedArt? = null): Boolean = synchronized(lock) {
         runCatching {
             val active = requireNotNull(load())
             check(active.id == expected.id && active.copy == Copy.REQUESTED && result != Copy.REQUESTED)
-            save(active.copy(copy = result, alias = alias))
+            save(active.copy(copy = result, alias = alias, art = art))
         }.isSuccess
     }
 

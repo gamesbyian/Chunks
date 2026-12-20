@@ -643,6 +643,7 @@ internal fun ProtocolClientOperationsPanel(
                             }
                             receiptOwner.complete(ticket, outcome)
                             var aliasResult: TransferAliasStore.MoveAliasCarry? = null
+                            var artResult: CarriedArt? = null
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
                                     copied = VerifiedMoveCopy(target, requireNotNull(transfer), result)
@@ -660,7 +661,9 @@ internal fun ProtocolClientOperationsPanel(
                                         val art = withContext(Dispatchers.IO) {
                                             copiedJobArt(context.applicationContext, result.hash, sourceClientId, target.id, ownerCurrent)
                                         }
-                                        if (ownerCurrent() && art != null) notice = notice.orEmpty() + " " + art
+                                        artResult = art
+                                        if (ownerCurrent() && art != null && art != CarriedArt.NONE)
+                                            notice = notice.orEmpty() + " " + art.routingResult()
                                         if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
                                             notice = notice + " Its Chunks display name was not copied."
                                     }
@@ -673,7 +676,7 @@ internal fun ProtocolClientOperationsPanel(
                                         is ClientJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
                                         is ClientJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
                                         is ClientJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
-                                    }, aliasResult)
+                                    }, aliasResult, artResult)
                                 }
                                 if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
                             }
@@ -1252,9 +1255,9 @@ private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (Li
 }
 
 private suspend fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
-                         current: () -> Boolean): String? {
+                         current: () -> Boolean): CarriedArt? {
     if (!current()) return null
-    val result = try {
+    return try {
         io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller.carryJobArt(hash, source, target, current)
     } catch (cancel: CancellationException) {
         throw cancel
@@ -1264,14 +1267,5 @@ private suspend fun copiedJobArt(context: android.content.Context, hash: String,
         CarriedArt.UNCONFIRMED
     } catch (_: IllegalArgumentException) {
         CarriedArt.UNCONFIRMED
-    }
-    return when (result) {
-        CarriedArt.MATCH -> "Chosen title and identity copied."
-        CarriedArt.MATCH_WITH_IMPORT -> "Chosen title and identity copied. Imported image linked."
-        CarriedArt.IMPORT -> "Imported image linked."
-        CarriedArt.CATEGORY -> "Category tile copied."
-        CarriedArt.ALREADY_SET -> "Destination artwork settings kept."
-        CarriedArt.UNCONFIRMED -> "Artwork or identification copy unconfirmed."
-        CarriedArt.NONE -> null
     }
 }
