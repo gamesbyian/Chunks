@@ -377,7 +377,20 @@ data class DiscoveryFilter(
 }
 
 enum class DiscoverSort(val label: String) {
-    NEWEST("Newest"), SEEDERS("Most seeders"), SMALLEST("Smallest"), LARGEST("Largest"), TITLE("Title A–Z")
+    NEWEST("Newest"), SEEDERS("Most seeders"), SMALLEST("Smallest"), LARGEST("Largest"), TITLE("Title A–Z"),
+    BEST_SEEDS("Most seeders across listings"), BEST_PEERS("Most peers across listings")
+}
+
+internal enum class ListingGroupFilter(val label: String) {
+    ALL("Any"), MULTIPLE("Several subscriptions"), SIZE_DISAGREEMENT("Different reported sizes");
+
+    fun exclusion(listings: List<DiscoverListing>): String? = when (this) {
+        ALL -> null
+        MULTIPLE -> if (listings.mapNotNull { it.subscriptionId }.distinct().size < 2)
+            "fewer than two matching subscriptions" else null
+        SIZE_DISAGREEMENT -> if (listings.mapNotNull { it.entry.sizeBytes }.distinct().size < 2)
+            "no size disagreement among matching listings" else null
+    }
 }
 
 internal enum class DiscoverySourceFilter(val label: String) {
@@ -449,6 +462,14 @@ internal object DiscoveryResults {
     }
 
     internal fun sortRows(rows: List<DiscoverRow>, sort: DiscoverSort): List<DiscoverRow> = when (sort) {
+        DiscoverSort.BEST_SEEDS, DiscoverSort.BEST_PEERS -> {
+            // Reorder complete listings. Never add swarm counts or borrow another listing’s authority.
+            val order = compareByDescending<DiscoverListing> {
+                if (sort == DiscoverSort.BEST_SEEDS) it.entry.seeders else it.entry.peers
+            }.thenBy { it.earlier }.thenByDescending { it.entry.publishedAtMillis }
+            rows.map { if (it.listings.size == 1) it else it.copy(listings = it.listings.sortedWith(order)) }
+                .sortedWith { a, b -> order.compare(a.preferred, b.preferred) }
+        }
         DiscoverSort.SMALLEST -> rows.sortedWith(compareBy<DiscoverRow> { it.entry.sizeBytes == null }
             .thenBy { it.entry.sizeBytes })
         DiscoverSort.LARGEST -> rows.sortedByDescending { it.entry.sizeBytes }
@@ -462,6 +483,7 @@ internal object DiscoveryResults {
     internal fun filterRows(rows: List<DiscoverRow>, filter: DiscoveryFilter, now: Long, sort: DiscoverSort,
         providerId: String? = null, latestOnly: Boolean = false, watchOnly: Boolean = false,
         source: DiscoverySourceFilter = DiscoverySourceFilter.ALL,
+        group: ListingGroupFilter = ListingGroupFilter.ALL,
         hiddenByHistory: (DiscoverListing) -> Boolean): Pair<List<DiscoverRow>, List<Pair<DiscoverListing, String>>> {
         fun reason(listing: DiscoverListing) = when {
             providerId != null && listing.subscriptionId != providerId -> "from another subscription"
@@ -478,7 +500,13 @@ internal object DiscoveryResults {
                 if (exclusion != null) hidden += listing to exclusion
                 exclusion == null
             }
-            matching.takeIf { it.isNotEmpty() }?.let { row.copy(listings = it) }
+            if (matching.isEmpty()) return@mapNotNull null
+            val exclusion = group.exclusion(matching)
+            if (exclusion == null) row.copy(listings = matching)
+            else {
+                matching.forEach { hidden += it to exclusion }
+                null
+            }
         }
         return sortRows(filtered, sort) to hidden
     }
