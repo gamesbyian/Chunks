@@ -20,6 +20,25 @@ class LocalCompletionTemplatesTest {
     private val file get() = File(context.noBackupFilesDir, "completion-templates.bin")
     private val rule = Rule("Secret file name", true, true, false, Rule.Match.NONE, 100, true)
 
+    @Test fun selectedSizePersistsWithoutExportingSelectionOrChangingOlderTemplates() {
+        val first = requireNotNull(store.save(context, emptyList(), rule))
+        val original = file.readBytes()
+        val sized = Rule(Rule.SUGGESTED_NAME, minimumSelectedMiB = 2048, onError = true)
+        val key = LocalCompletionWatches.Key("a".repeat(40), "session", null, "/private/example")
+        val files = LocalCompletionTemplates.Selection(key, 2147483648L, listOf(1))
+        val both = requireNotNull(store.saveSelection(context, first, sized, files))
+        assertEquals(both, store.read(context))
+        assertTrue(both.last().accepts(files))
+        val json = PortableCompletionTemplate.encode(both.last().rule)
+        assertEquals(sized, PortableCompletionTemplate.decode(json))
+        assertFalse(json.contains(requireNotNull(both.last().selection)))
+        for (invalid in listOf("0", "-1", "1.5", "2147483648", "null")) {
+            assertNull(PortableCompletionTemplate.decode(json.replace("2048", invalid)))
+        }
+        assertEquals(first, store.remove(context, both, both.last()))
+        assertArrayEquals(original, file.readBytes())
+    }
+
     @Test fun reconstructsOnlyConditionsAndActionAndRejectsStaleDeleteEvenAfterRecreation() {
         val first = store.save(context, emptyList(), rule)!!
         assertEquals(rule.copy(name = Rule.SUGGESTED_NAME), store.read(context)!!.single().rule)

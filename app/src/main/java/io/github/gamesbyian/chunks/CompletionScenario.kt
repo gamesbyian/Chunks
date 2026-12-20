@@ -45,7 +45,17 @@ internal fun CompletionScenario(rule: Rule, enabled: Boolean) {
             enabled = enabled, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         if (invalid) return
     }
-    val result = rule.evaluate(rule.checks(sample.copy(batteryPercent = percent)))
+    var size by remember { mutableStateOf("") }
+    val bytes = size.toLongOrNull()?.takeIf { it >= 0 }
+    if (rule.minimumSelectedMiB != null) {
+        val invalid = size.isNotEmpty() && bytes == null
+        OutlinedTextField(size, { if (it.all { c -> c in '0'..'9' }) size = it },
+            label = { Text("Simulated selected bytes") }, isError = invalid,
+            supportingText = { Text("One MiB is 1048576 bytes. Leave blank for unknown.") },
+            enabled = enabled, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (invalid) return
+    }
+    val result = rule.evaluate(rule.checks(sample.copy(batteryPercent = percent), bytes))
     Text(when (result) {
         true -> "Simulation · Conditions would allow the rule."
         false -> "Simulation · Conditions would block the rule."

@@ -25,6 +25,7 @@ internal object PortableCompletionTemplate {
         .put("wifi", rule.requireWifi)
         .put("unmetered", rule.requireUnmetered)
         .put("minimumBattery", rule.minimumBatteryPercent ?: 0)
+        .put("minimumSelectedMiB", rule.minimumSelectedMiB)
         .put("offerDeliveryReview", rule.offerHandoff)
         .toString(2)
 
@@ -33,12 +34,18 @@ internal object PortableCompletionTemplate {
         return runCatching {
             val data = ExactRpcJson.objectBody(text.trim())
             val format = data.opt("format")
-            require(data.length() == 7 && (format == FORMAT || format == ERROR_FORMAT))
+            val size = if (data.has("minimumSelectedMiB")) {
+                val n = requireNotNull(exactWireInteger(data.opt("minimumSelectedMiB")))
+                require(n in 1L..Int.MAX_VALUE.toLong())
+                n.toInt()
+            } else null
+            require(data.length() == (if (size == null) 7 else 8) && (format == FORMAT || format == ERROR_FORMAT))
             val level = requireNotNull(exactWireInteger(data.opt("minimumBattery")))
             require(level in 0..100)
             Rule(Rule.SUGGESTED_NAME, data.get("charging") as Boolean, data.get("unmetered") as Boolean,
                 data.get("wifi") as Boolean, Rule.Match.valueOf(data.get("match") as String),
-                level.toInt().takeUnless { it == 0 }, data.get("offerDeliveryReview") as Boolean, onError = format == ERROR_FORMAT)
+                level.toInt().takeUnless { it == 0 }, data.get("offerDeliveryReview") as Boolean, onError = format == ERROR_FORMAT,
+                minimumSelectedMiB = size)
         }.getOrNull()
     }
 }

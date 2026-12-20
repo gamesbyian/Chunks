@@ -23,10 +23,13 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     var unmetered by remember { mutableStateOf(base.requireUnmetered) }
     var group by remember { mutableStateOf(base.match) }
     var battery by remember { mutableStateOf(base.minimumBatteryPercent?.toString().orEmpty()) }
+    var sizeText by remember { mutableStateOf(base.minimumSelectedMiB?.toString().orEmpty()) }
+    val size = sizeText.minimumSelectionMiB()
     var offer by remember { mutableStateOf(base.offerHandoff) }
     val level = battery.toIntOrNull()?.takeIf { it in 1..100 }
-    val valid = battery.isEmpty() || level != null
-    val conditions = charging || unmetered || wifi || level != null
+    val validBattery = battery.isEmpty() || level != null
+    val valid = validBattery && (sizeText.isEmpty() || size != null)
+    val conditions = charging || unmetered || wifi || level != null || size != null
     val button = Modifier.heightIn(min = 48.dp)
     if (active != null) {
         Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
@@ -36,6 +39,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             wifi = preset.requireWifi
             unmetered = preset.requireUnmetered
             group = preset.match
+            sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
             battery = preset.minimumBatteryPercent?.toString().orEmpty()
             offer = preset.offerHandoff
         })
@@ -45,10 +49,11 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     FilterChip(wifi, { wifi = !wifi }, { Text("Wi-Fi") }, modifier = button, enabled = enabled)
     FilterChip(unmetered, { unmetered = !unmetered }, { Text("Unmetered connection") }, modifier = button, enabled = enabled)
     OutlinedTextField(battery, { if (it.all { digit -> digit in '0'..'9' }) battery = it },
-        singleLine = true, enabled = enabled, isError = !valid,
+        singleLine = true, enabled = enabled, isError = !validBattery,
         label = { Text("Minimum battery percent") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         supportingText = { Text("Enter 1 to 100 or leave blank.") })
+    SelectionSizeField(sizeText, enabled) { sizeText = it }
     if (conditions) Rule.Match.entries.forEach { choice ->
         FilterChip(group == choice, { group = choice }, { Text(choice.label) }, modifier = button, enabled = enabled)
     }
@@ -56,14 +61,14 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (offer) Text("A separate confirmation is required to send to an app or webhook.")
     if (valid) {
         val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
-            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError)
+            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError, minimumSelectedMiB = size)
         Text(rule.templateDescription())
         if (test != null) OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
         if (conditions) CompletionScenario(rule, enabled)
         when {
             active != null && active.copy(name = Rule.SUGGESTED_NAME) == rule -> Text("No changes yet.")
             active != null -> {
-                CompareCompletionDraft(active, rule)
+                CompareCompletionDraft(active, rule, selection?.bytes)
                 OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {
                     Text("Apply to this active rule")
                 }
@@ -76,4 +81,16 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
         }
     }
     OutlinedButton(onClick = cancel, enabled = enabled, modifier = button) { Text("Cancel editing") }
+}
+
+internal fun String.minimumSelectionMiB() = toIntOrNull()?.takeIf { it > 0 }
+
+@Composable
+internal fun SelectionSizeField(text: String, enabled: Boolean, change: (String) -> Unit) {
+    val invalid = text.isNotEmpty() && text.minimumSelectionMiB() == null
+    OutlinedTextField(text, { if (it.all { c -> c in '0'..'9' }) change(it) },
+        singleLine = true, enabled = enabled, isError = invalid,
+        label = { Text("Minimum selected size in MiB") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        supportingText = { Text(if (invalid) "Enter 1 to 2147483647." else "Total of wanted files. Leave blank for any size.") })
 }
