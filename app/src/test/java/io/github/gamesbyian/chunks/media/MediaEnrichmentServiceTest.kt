@@ -537,6 +537,33 @@ class MediaEnrichmentServiceTest {
             .similar(key('a'), setOf(key('a'), key('b')))
         assertEquals("Featuring Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
 
+        // Only the explicit performer gets an album link. The second ID is ambiguous, the third
+        // identifies Various Artists, and the actor without P175 must not gain a performer role.
+        val artist = "12345678-1234-1234-1234-123456789abc"
+        val second = "22345678-1234-1234-1234-123456789abc"
+        val music = """{"results":{"bindings":[${b("Q171905", "mb", artist)},
+            ${b("Q229", "mb", second)},${b("Q229", "mb", artist)},
+            ${b("Q300", "mb", "89ad4ac3-39f7-470e-963a-56509c546377")}]}}"""
+        fun lookupCredits(body: String): MediaCandidate {
+            val musicHttp = FakeMediaHttp().on("query.wikidata.org/sparql", body = music)
+                .on("props=labels", body = labels).on("props=claims", body = body).on("wbsearchentities", body = search)
+            val result = service(musicHttp, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+            assertEquals(1, musicHttp.requests.count { it.contains("query.wikidata.org") })
+            return result
+        }
+        assertTrue(lookupCredits(claims).creatorRefs.none { it.id.startsWith("wikidata:performer:") })
+        val performance = lookupCredits(claims.replace(""""P161":""",
+            """"P175":[${item("Q171905")},${item("Q229")},${item("Q300")}],"P161":"""))
+        assertEquals(listOf("wikidata:performer:$artist"), performance.creatorRefs.map { it.id }.filter { it.startsWith("wikidata:performer:") })
+        assertTrue("Performed by: Jamie Foxx" in io.github.gamesbyian.chunks.media.ui.matchFactLines(performance))
+        val album = MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", second), MediaKind.MUSIC_ALBUM, "Album", 2005,
+            attribution = MediaAttribution("MusicBrainz", "CC0", null), creatorRefs = listOf(MediaCreatorRef("musicbrainz:artist:$artist", "Jamie Foxx")))
+        val crossMedia = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, performance),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, album))))
+            .similar(key('a'), setOf(key('a'), key('b')))
+        assertEquals("Same artist: Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(crossMedia.single(), "Local"))
+
         // A throttled query service is left alone until Retry-After passes; writers use the small fallback meanwhile.
         val clock = FakeClock()
         val provider = io.github.gamesbyian.chunks.media.providers.WikidataProvider(clock::now)
