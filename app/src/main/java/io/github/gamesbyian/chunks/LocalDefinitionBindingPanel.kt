@@ -189,7 +189,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, authorized: (
                     problem = ""
                 }) { Text("Clear selected files") }
             }
-            LocalLayerDonorPanel(engine, row, canPick, { reading = it }) { result ->
+            LocalLayerDonorPanel(engine, row, canPick, documents, ::current, { reading = it }) { result ->
                 payload = true
                 documents = emptyList()
                 problem = ""

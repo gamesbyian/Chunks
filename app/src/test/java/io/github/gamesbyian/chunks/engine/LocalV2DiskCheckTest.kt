@@ -397,6 +397,10 @@ class LocalV2DiskCheckTest {
         LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true, useLocal = true) }
     }
 
+    @Test fun preAddHybridCombinesSelectedDocumentAndStoppedLocalMember() {
+        LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true, useLocal = true, multiple = true) }
+    }
+
     @Test fun stoppedHybridCanRecoverLayersFromAnIndependentStoppedV1Member() =
         checkTrackerRecovery(null, useLocal = true)
 
@@ -461,7 +465,8 @@ class LocalV2DiskCheckTest {
                     assertNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, options()) { true })
                     assertEquals(before, tracker.starts.get())
                     copy.writeBytes(file.readBytes())
-                    val rebuilt = requireNotNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, options()) { true })
+                    val documents = listOfNotNull(otherFile?.readBytes())
+                    val rebuilt = requireNotNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, options(), documents) { true })
                     val only = receiver.list().single()
                     assertEquals(donor.infoHash, only.infoHash)
                     assertTrue(only.stopped)
@@ -529,6 +534,11 @@ class LocalV2DiskCheckTest {
                     val next = LocalStoppedSwarmReview.layerSources(receiver, row, requireNotNull(owner.v2)) { true }.single()
                     assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options()) { true })
                     assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, listOf(next)) { true })
+                    val documents = listOf(otherFile.readBytes())
+                    val mixed = requireNotNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options(), documents) { true })
+                    assertEquals(identity, mixed.identity)
+                    assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options(), listOf(file.readBytes())) { true })
+                    assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options(), List(32) { ByteArray(1) }) { true })
                     val both = listOf(next) + options()
                     assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, both) { false })
                     assertTrue(requireNotNull(receiver.exactStatus(owner)).stopped)
