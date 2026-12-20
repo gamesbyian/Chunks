@@ -93,10 +93,14 @@ class AddFileChoiceTest {
         assertNull(suggestion.matchingLayout(layout.dropLast(1)))
         var skipped by mutableStateOf(setOf(2))
         var levels by mutableStateOf(mapOf(0 to ClientFilePriority.HIGH, 1 to ClientFilePriority.HIGH))
+        var allowPriorities = false
         rule.setContent { ChunksTheme {
             AddFileChoice(layout, skipped, expanded = true, enabled = true, onExpanded = {},
                 priorityLevels = listOf(ClientFilePriority.HIGH), priorities = levels, snapshotSource = review,
-                onPriorityChange = { _, _ -> error("No priority import") },
+                onPriorityChange = { index, level ->
+                    check(allowPriorities)
+                    levels = if (level == null) levels - index else levels + (index to level)
+                },
                 onSkippedChange = { skipped = it; levels = levels - it })
         } }
         rule.onNodeWithText("Use saved file choices").assertDoesNotExist()
@@ -108,6 +112,12 @@ class AddFileChoiceTest {
         rule.onNodeWithText("File selection matches snapshot").assertIsNotEnabled()
         assertEquals(setOf(1, 5), skipped)
         assertEquals(mapOf(0 to ClientFilePriority.HIGH), levels)
+        rule.onNodeWithText("Change Low to Normal on 1", substring = true).assertExists()
+        rule.runOnIdle { allowPriorities = true }
+        rule.onNodeWithText("Use saved selection and supported priorities").performClick()
+        rule.onNodeWithText("Supported choices match").assertIsNotEnabled()
+        assertEquals(setOf(1, 5), skipped)
+        assertEquals(mapOf(2 to ClientFilePriority.HIGH), levels)
     }
 
     @Test fun openTorrentCanImportChoicesOnlyForTheSameDocumentAndRequiresConfirmation() {
