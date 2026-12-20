@@ -189,6 +189,33 @@ class LocalDetailsOperationsTest {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
 
+    @Test fun stopRetainsOnlyTheDonorHintThroughStaleReadbackOfTheSameDestination() {
+        val live = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, status.copy(stopped = false))
+        val stopped = live.copy(started = false)
+        val donor = LocalStoppedSwarmReview.Job(
+            io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, "cd".repeat(20)),
+            "donor", "/other", "candidate", 10L)
+        val row = androidx.compose.runtime.mutableStateOf<io.github.gamesbyian.chunks.model.UnifiedTransferObservation?>(live)
+        lateinit var slot: androidx.compose.runtime.MutableState<LocalStoppedSwarmReview.Job?>
+        rule.setContent { slot = rememberSwarmSource(row.value) }
+        rule.runOnIdle {
+            slot.value = donor
+            row.value = stopped
+        }
+        for (changed in listOf(stopped.copy(localRegistration = "new"),
+                stopped.copy(reportedSaveFolder = "/moved"), stopped.copy(key = donor.key), null)) {
+            rule.runOnIdle {
+                assertEquals(donor, slot.value)
+                row.value = changed
+            }
+            rule.runOnIdle {
+                assertEquals(null, slot.value)
+                row.value = stopped
+            }
+            rule.runOnIdle { slot.value = donor }
+        }
+    }
+
     @Test fun sameV1WithDifferentHybridDigestCannotOpenTheRemovalConfirmation() {
         val identity = TorrentIdentity(hash, "cd".repeat(32))
         val row = status.copy(verifiedV2Identity = identity)
