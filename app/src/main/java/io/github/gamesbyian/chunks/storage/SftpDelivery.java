@@ -16,6 +16,21 @@ import static net.schmizz.sshj.sftp.OpenMode.*;
 public final class SftpDelivery {
     private final String host, root, pin, user;
     private final int port;
+    private final int expectedOwner;
+
+    private SftpDelivery(SftpDelivery destination, int uid) {
+        if (uid <= 0) throw new IllegalArgumentException("Invalid directory owner");
+        host = destination.host;
+        root = destination.root;
+        pin = destination.pin;
+        user = destination.user;
+        port = destination.port;
+        expectedOwner = uid;
+    }
+
+    public SftpDelivery forOwner(int uid) {
+        return new SftpDelivery(this, uid);
+    }
     public static final int MAX_ATTEMPTS = 8;
 
     public SftpDelivery(String address, String user, String pin) {
@@ -27,6 +42,7 @@ public final class SftpDelivery {
                 !path.matches("(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})+") ||
                 !user.matches("[a-zA-Z0-9._-]{1,128}") || !pin.matches("SHA256:[A-Za-z0-9+/]{43}"))
             throw new IllegalArgumentException("Invalid SFTP destination");
+        expectedOwner = 0;
         this.host = uri.getHost();
         this.port = uri.getPort() == -1 ? 22 : uri.getPort();
         this.root = path;
@@ -41,10 +57,10 @@ public final class SftpDelivery {
     interface Login { void authenticate(SSHClient client, String user) throws IOException; }
     public interface Receipt {
         void beforeCreate() throws IOException;
-        void created() throws IOException;
+        void created(int uid) throws IOException;
         default String[] previousAttempts() { return new String[0]; }
         void beforeResume(String attempt) throws IOException;
-        void resumeCreated() throws IOException;
+        void resumeCreated(int uid) throws IOException;
     }
 
     // SSHClient.authPassword also answers keyboard-interactive prompts. The reviewed
@@ -160,10 +176,10 @@ public final class SftpDelivery {
                         compare(old, bytes, (int) size, current);
                         check(current.getAsBoolean());
                         receipt.beforeResume(attempt);
-                        check(current.getAsBoolean());
+                        check(inspect(sftp) == uid && current.getAsBoolean());
                         try (CopyHandle fresh = open(sftp, output, true)) {
-                            check(regular(fresh.fetchAttributes(), uid) == 0);
-                            receipt.resumeCreated();
+                            check(regular(fresh.fetchAttributes(), uid) == 0 && inspect(sftp) == uid);
+                            receipt.resumeCreated(uid);
                             check(current.getAsBoolean());
                             if (size > 0) old.copyPrefix(fresh, size);
                             compare(fresh, bytes, (int) size, current);
@@ -172,10 +188,10 @@ public final class SftpDelivery {
                     }
                 } else {
                     receipt.beforeCreate();
-                    check(current.getAsBoolean());
+                    check(inspect(sftp) == uid && current.getAsBoolean());
                     try (CopyHandle file = open(sftp, stage, true)) {
-                        check(regular(file.fetchAttributes(), uid) == 0);
-                        receipt.created();
+                        check(regular(file.fetchAttributes(), uid) == 0 && inspect(sftp) == uid);
+                        receipt.created(uid);
                         writeTail(file, bytes, 0, current);
                     }
                 }
@@ -267,7 +283,7 @@ public final class SftpDelivery {
         // A private leaf under a shared writable directory could be redirected.
         // Require a non-root owner and a protected chain up to the server root.
         int owner = attrs.getUID();
-        check(owner > 0);
+        check(owner > 0 && (expectedOwner == 0 || owner == expectedOwner));
         String parent = root;
         do {
             parent = parent.substring(0, Math.max(1, parent.lastIndexOf('/')));

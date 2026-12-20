@@ -15,7 +15,10 @@ class SftpDeliveryTest {
         val intent = LocalWebDavReceiptJournal.Pending(id, "b".repeat(64), "c".repeat(64),
             "copy-$id.bin", 10, "d".repeat(64), null)
         assertEquals(false, LocalSftpDelivery.resumable(intent, 10))
-        val ack = intent.copy(etag = "\"sftp-exclusive-create\"")
+        for (tag in listOf("sftp-exclusive-create", "sftp-exclusive-create-0", "sftp-exclusive-create-2147483648")) {
+            assertEquals(false, LocalSftpDelivery.resumable(intent.copy(etag = "\"$tag\""), 10))
+        }
+        val ack = intent.copy(etag = "\"sftp-exclusive-create-1001\"")
         assertEquals(true, LocalSftpDelivery.resumable(ack, 10))
         assertEquals(false, LocalSftpDelivery.resumable(ack, 11))
         assertEquals(false, LocalSftpDelivery.resumable(ack.copy(id = "f".repeat(32)), 10))
