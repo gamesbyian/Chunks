@@ -567,6 +567,18 @@ internal fun ProtocolClientOperationsPanel(
             moveTargets.sortedByDescending { it.id == routingSuggestion?.first }.forEach { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
+                val history = remember(sourceAliasScope, target.aliasScope, copyHash) {
+                    if (sourceAliasScope == null || target.aliasScope == null || copyHash == null) null
+                    else RoutingHistory(context.noBackupFilesDir, sourceAliasScope, target.aliasScope, copyHash)
+                }
+                if (history != null && current && target.aliasScope != null && sourceAliasScope != null && copyHash != null) {
+                    key(history, operations, target.connectionWitness) {
+                        val incoming = remember { RoutingHistory(context.noBackupFilesDir,
+                            target.aliasScope, sourceAliasScope, copyHash) }
+                        RoutingHistoryPanel(history, target, operations, copyHash, false, !busy, captureCopyOwner(target))
+                        RoutingHistoryPanel(incoming, target, operations, copyHash, true, !busy, captureCopyOwner(target))
+                    }
+                }
                 OutlinedButton(onClick = {
                     val key = targetKey ?: return@OutlinedButton
                     val ownerCurrent = captureCopyOwner(target)
@@ -580,6 +592,14 @@ internal fun ProtocolClientOperationsPanel(
                     notice = "Copying job to ${target.label}…"
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
+                            val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
+                                if (!ownerCurrent()) null else history.begin(when (routingSuggestion?.first) {
+                                    null -> RoutingHistory.Match.MANUAL
+                                    target.id -> RoutingHistory.Match.SUGGESTED
+                                    else -> RoutingHistory.Match.OVERRIDE
+                                })
+                            }
+                            if (!ownerCurrent()) return@launch
                             val transfer = try {
                                 val dst = target.createOperations()
                                 ClientJobTransfer(operations, operations.client, dst, dst.client,
@@ -631,6 +651,16 @@ internal fun ProtocolClientOperationsPanel(
                                     }
                                 }
                                 else -> notice = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
+                            }
+                            if (history != null) {
+                                val recorded = routeRecord != null && withContext(Dispatchers.IO) {
+                                    history.update(routeRecord, copy = when (result) {
+                                        is ClientJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
+                                        is ClientJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
+                                        is ClientJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
+                                    })
+                                }
+                                if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
                             }
                             if (ownerCurrent()) onChanged()
                         } finally {
