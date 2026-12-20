@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
+import io.github.gamesbyian.chunks.rpc.QueueField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -119,7 +120,9 @@ internal object PortableNativeSettings {
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
             PortableQueueSettings.fields(client).associate { field ->
                 val key = field.name.lowercase()
-                key to if (field.isSwitch)
+                key to if (field == QueueField.STALLED_MINUTES)
+                    Field(queueFieldName(field), { it in 1L..Int.MAX_VALUE.toLong() }, { "$it minutes" })
+                else if (field.isSwitch)
                     Field(if (key == "queueing") "Queueing" else queueFieldName(field), { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
                 else Field(queueFieldName(field), { it in -1L..Int.MAX_VALUE.toLong() },
                     { if (it == -1L) "Unlimited" else "$it slots" })
