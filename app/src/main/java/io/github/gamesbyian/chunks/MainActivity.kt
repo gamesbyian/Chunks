@@ -2204,7 +2204,7 @@ internal fun ChunksApp(
                 delugeDaemonHostId = connectionUi.delugeDaemonHostId,
                 onDelugeDaemonHostId = { connectionUi.delugeDaemonHostId = it; connectionUi.readOnlyBackendError = null },
                 readOnlyBackendError = connectionUi.readOnlyBackendError,
-                onConnectReadOnlyBackend = {
+                onConnectReadOnlyBackend = { showDaemons ->
                     val connectWitness = TypedConnectStageWitness.begin(context)
                     if (!loading && server == null && chosenBackend != RemoteBackendKind.RTORRENT) {
                         connectWitness?.mark(TypedConnectStageWitness.Phase.ACCEPTED)
@@ -2313,7 +2313,10 @@ internal fun ChunksApp(
                                 } else throw cancel
                             } catch (failure: Exception) {
                                 connectWitness?.mark(TypedConnectStageWitness.Phase.FAILED)
-                                if (connectionUi.readOnlyConnectJob === job) connectionUi.readOnlyBackendError = RemoteProtocolConnect.explain(failure)
+                                if (connectionUi.readOnlyConnectJob === job) {
+                                    connectionUi.readOnlyBackendError = RemoteProtocolConnect.explain(failure)
+                                    if (failure is RemoteProtocolConnect.DaemonChoice) showDaemons(failure.ids)
+                                }
                             } finally {
                                 if (connectionUi.readOnlyConnectJob === job) loading = false
                             }

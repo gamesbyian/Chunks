@@ -27,7 +27,8 @@ internal object LocalAddStorageObservation {
         target: File,
         declaredBytes: Long,
         capReader: (File) -> Long?,
-        freeReader: (File) -> Long?
+        freeReader: (File) -> Long?,
+        volumeLimit: (File) -> LocalAddStoragePreflight.VolumeProjection? = { null }
     ): LocalAddStoragePreflight {
         fun unavailable() = LocalAddStoragePlanner.assess(declaredBytes, null, null, null)
         fun directory(file: File) = Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)
@@ -50,7 +51,8 @@ internal object LocalAddStorageObservation {
             val free = volumeFolder?.let { safeRead { freeReader(it) } }
             val survey = if (rootExists) safeRead { LocalFolderInventoryProbe.measure(root) } else null
             val cap = if (rootExists) safeRead { capReader(root) } else null
-            LocalAddStoragePlanner.assess(declaredBytes, survey, cap, free)
+            val volume = volumeFolder?.let { safeRead { volumeLimit(it) } }
+            LocalAddStoragePlanner.assess(declaredBytes, survey, cap, free).copy(volumeLimit = volume)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -69,7 +71,25 @@ internal object LocalAddStorageObservation {
     fun read(context: Context, root: File, target: File, declaredBytes: Long) =
         read(root, target, declaredBytes,
             capReader = { LocalCapPreferenceStore(context).get(it) },
-            freeReader = { StatFs(it.absolutePath).availableBytes.takeIf { bytes -> bytes >= 0L } })
+            freeReader = { StatFs(it.absolutePath).availableBytes.takeIf { bytes -> bytes >= 0L } },
+            volumeLimit = { readLimit(context, it) })
+
+    private fun readLimit(context: Context, target: File): LocalAddStoragePreflight.VolumeProjection? {
+        val manager = context.getSystemService(android.os.storage.StorageManager::class.java) ?: return null
+        val id = manager.getUuidForPath(target)
+        val store = LocalCapPreferenceStore(context)
+        val limit = store.volume(id) ?: return null
+        // The target may be the parent of a not-yet-created Place. It supplies
+        // the volume ID only. Never scan it unless it is already a listed root.
+        fun scope() = LocalDownloadPlaces.storageFolders(context).map { it.root }
+            .filter { safeRead { manager.getUuidForPath(it) } == id }
+            .let { roots -> roots.firstOrNull()?.let { LocalVolumeFolders.select(it, roots) { id } } }
+        val folders = scope()
+        val measurement = folders?.let { LocalAllocatedFolderProbe.measureRoots(it.roots) }
+        if (manager.getUuidForPath(target) != id || store.volume(id) != limit) return null
+        val used = measurement?.takeIf { it.complete && scope() == folders }?.allocatedBytes
+        return LocalAddStoragePreflight.VolumeProjection(limit, used)
+    }
 }
 
 /** The state cell is replaced synchronously with every exact source/root/target

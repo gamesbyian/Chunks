@@ -38,6 +38,7 @@ import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.IOException
 import java.net.InetAddress
@@ -144,8 +145,8 @@ class ServiceRequestNotSent(message: String) : IOException(message)
 
 /** The production [ServiceHttp]: public HTTPS only, DNS pinned and checked per request, the pinned transport. */
 internal class PinnedServiceHttp(
-    private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(),
+    private val resolve: (String) -> List<InetAddress> = WebTraffic.DISCOVERY.lease().resolver { InetAddress.getAllByName(it).toList() },
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DISCOVERY),
     private val timeoutMs: Int = 15_000
 ) : ServiceHttp {
     override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> = exchange(uri, headers, null)

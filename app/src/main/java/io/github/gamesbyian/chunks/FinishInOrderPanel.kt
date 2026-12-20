@@ -95,11 +95,40 @@ internal fun FinishInOrderReview(
                 }
             }
     }
+    val withSidecars = remember(files, order) { FinishInOrderPlanner.withCompanions(files, order, false) }
+    val withExtras = remember(files, order) { FinishInOrderPlanner.withCompanions(files, order, true) }
+    if (withSidecars != order || withExtras != order || order != initialOrder) {
+        Text("These edits change the priority order only. Selected files outside it keep their own priorities.",
+            style = MaterialTheme.typography.bodySmall)
+        if (withSidecars != order) OutlinedButton(enabled = !busy, onClick = {
+            order = withSidecars
+            page = 0
+        }) { Text("Put ${withSidecars.size - order.size} matching companion files before their videos") }
+        if (withExtras != order) OutlinedButton(enabled = !busy, onClick = {
+            order = withExtras
+            page = 0
+        }) { Text("Add ${withExtras.size - order.size} selected extras at the end") }
+        if (order != initialOrder) OutlinedButton(enabled = !busy, onClick = {
+            order = initialOrder
+            page = 0
+        }) { Text("Reset order edits") }
+    }
     if (pages > 1) Text("Order page ${page + 1} of $pages (${order.size} files)",
         style = MaterialTheme.typography.bodySmall)
     order.withIndex().drop(page * REVIEW_ROWS).take(REVIEW_ROWS).forEach { (position, index) ->
         val name = byIndex[index]?.path?.substringAfterLast('/') ?: "File $index"
-        Text("${position + 1}. $name", style = MaterialTheme.typography.bodyMedium)
+        val path = byIndex[index]?.path ?: name
+        Text("${position + 1}. $path", style = MaterialTheme.typography.bodyMedium)
+        val folder = path.substringBeforeLast('/', "")
+        if (folder.isNotEmpty() && order.take(position).none {
+                byIndex[it]?.path?.substringBeforeLast('/', "") == folder
+            }) {
+            val grouped = FinishInOrderPlanner.folderFirst(files, order, index)
+            if (grouped != order) OutlinedButton(enabled = !busy, onClick = {
+                order = grouped
+                page = 0
+            }) { Text("Move folder to front · $folder") }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 order = order.toMutableList().apply { add(position - 1, removeAt(position)) }

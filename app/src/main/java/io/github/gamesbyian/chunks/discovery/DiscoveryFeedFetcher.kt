@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkResult
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.create.snapshotDigest
@@ -42,8 +43,8 @@ class DiscoveryFeedFetcher internal constructor(
     private val maxRedirects: Int = 5,
     private val timeoutMs: Int = 15_000
 ) {
-    constructor(gate: DiscoveryGate) : this(gate, defaultTorrentLinkResolver(),
-        defaultTorrentLinkTransport(), System::currentTimeMillis)
+    constructor(gate: DiscoveryGate) : this(gate, defaultTorrentLinkResolver(WebTraffic.DISCOVERY),
+        defaultTorrentLinkTransport(WebTraffic.DISCOVERY), System::currentTimeMillis)
 
     fun refresh(feedUrl: String): FeedFetch {
         val ticket = gate.begin() ?: return FeedFetch.Stopped
