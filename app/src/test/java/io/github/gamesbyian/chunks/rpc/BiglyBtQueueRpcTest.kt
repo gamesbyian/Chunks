@@ -504,6 +504,38 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun zeroTotalPermitsOnlyOneIdleFullSelectionDownloadAndNoSlotEdits() = runBlocking {
+        for (scenario in listOf("zero", "both", "seed", "mixed", "partial", "inconsistent", "oversize")) {
+            val fixture = Fixture().apply {
+                active = if (scenario == "inconsistent") 4 else 0
+                if (scenario == "both" || scenario == "inconsistent") downloads = 0
+                if (scenario == "oversize") downloads = ClientQueueEditor.MAX_SLOTS + 1
+                if (scenario == "seed") seeds = true
+                if (scenario == "mixed") splitSeed = 'B'
+                if (scenario == "partial") wanted[1] = false
+            }
+            val rpc = fixture.client()
+            val allow = scenario == "zero" || scenario == "both"
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                for (start in listOf(true, false)) {
+                    val snapshot = rpc.transfers()
+                    val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+                    val outcome = ClientOperations(client, readbackDelayMillis = 0).setStarted("a".repeat(40), start)
+                    if (!allow) {
+                        assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
+                        assertTrue(fixture.writes.isEmpty())
+                        break
+                    }
+                    assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
+                }
+                if (allow) {
+                    assertEquals(listOf("torrent-start" to 65L, "torrent-stop" to 65L), fixture.writes)
+                    assertTrue(rpc.limits().available(BiglyLimit.DOWNLOADS).isEmpty())
+                }
+            }
+        }
+    }
+
     @Test fun lifecycleRequiresAnExactIdleRosterAndOnlyTheSelectedJobCanChange() = runBlocking {
         val fixture = Fixture()
         val rpc = fixture.client()
@@ -785,6 +817,7 @@ class BiglyBtQueueRpcTest {
         var changedDuringSelectedRead = false
         var challenge = "fixture-challenge"
         var active = 4L
+        var downloads = 4L
         var downloadRate = 0L
         var uploadRate = 0L
         var missingRate = false
@@ -816,8 +849,8 @@ class BiglyBtQueueRpcTest {
                     request.csrfSession == null -> TransmissionReadOnlyRpc.Response(409,
                         mapOf("X-Transmission-Session-Id" to listOf(challenge)), "")
                     method == "session-get" && tag != 1 -> reply(tag, JSONObject(details.toString())
-                        .put("download-queue-size", 4).put("active-queue-size", active)
-                        .put("download-queue-enabled", true).put("seed-queue-size", 4 - active)
+                        .put("download-queue-size", downloads).put("active-queue-size", active)
+                        .put("download-queue-enabled", downloads > 0).put("seed-queue-size", downloads - active)
                         .put("start-added-torrents", autoStart).put("rename-partial-files", suffix)
                         .put("peer-limit-global", 400).put("peer-limit-per-torrent", 80)
                         .put("speed-limit-up", uploadRate).put("speed-limit-up-enabled", uploadRate > 0)

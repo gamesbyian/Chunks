@@ -541,8 +541,8 @@ internal class BiglyBtRpc(
             } else if (row.lifecycleState.started != !start) refuse()
             val session = try {
                 val fresh = authenticate()
-                if (start && limits(fresh, snapshot.takeIf { row.splitPosition != null })
-                        .available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
+                if (start && !limits(fresh, snapshot.takeIf { row.splitPosition != null })
+                        .permitsStart(snapshot)) refuse()
                 val now = requireNotNull(confirm(fresh, row))
                 if (now.lifecycleState != row.lifecycleState ||
                     (now.selectedCompletedBytes == now.selectedBytes) != row.wholeSeed) refuse()

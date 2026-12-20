@@ -85,6 +85,19 @@ internal data class BiglyBtLimits private constructor(
         else -> downloads..ClientQueueEditor.MAX_SLOTS
     }
 
+    // XMWebUI can couple both settings when either is set to zero. This
+    // qualifies one ordinary Start in an idle download roster, never an edit.
+    fun permitsStart(snapshot: BiglyBtRpc.Snapshot): Boolean {
+        if (available(BiglyLimit.DOWNLOADS).isNotEmpty()) return true
+        return total == 0L && downloads in 0L..ClientQueueEditor.MAX_SLOTS &&
+            queue.allStoppedAndKnown && snapshot.jobs.isNotEmpty() && snapshot.jobs.all { job ->
+                val size = job.totalBytes
+                size != null && size > 0 && job.selectedBytes == size &&
+                    job.selectedCompletedBytes?.let { it in 0 until size } == true &&
+                    job.lifecycleState == ClientRunState.STOPPED
+            }
+    }
+
     fun belongsTo(owner: Any) = binding === owner
 
     fun unchangedExcept(other: BiglyBtLimits, field: BiglyLimit) =
