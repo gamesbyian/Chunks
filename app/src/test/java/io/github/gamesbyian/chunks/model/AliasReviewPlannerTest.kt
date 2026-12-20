@@ -13,6 +13,20 @@ class AliasReviewPlannerTest {
     private fun transfer(hash: String, title: String) =
         RemoteTransfer(hash, title, 100, 50, true, "/server/library")
 
+    @Test fun laterPagesAndSearchReachPastTheBatchLimitWithoutExpandingWriteAuthority() {
+        val rows = (1..205).map { transfer("%040x".format(it), if (it == 205) "Unique.$episode" else episode) }
+        fun page(query: String, index: Int) = AliasReviewPlanner.page(rows, query, index) { it.name }
+        assertEquals(rows, (0..2).flatMap { page("", it).second })
+        assertEquals(5, page("", 12).second.size)
+        assertEquals(1 to rows.takeLast(1), page(" unique ", 1))
+        assertEquals(0, page("missing", 0).first)
+        val proposals = AliasReviewPlanner.discover(page("", 2).second, { false })
+        assertEquals(5, proposals.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            AliasReviewPlanner.prepare(proposals, mapOf(rows.first().hash to "Wrong page"))
+        }
+    }
+
     @Test fun detectsConservativeSuggestionsWithoutTouchingRemoteTransferFields() {
         val original = transfer(a, episode)
         val plans = AliasReviewPlanner.discover(listOf(

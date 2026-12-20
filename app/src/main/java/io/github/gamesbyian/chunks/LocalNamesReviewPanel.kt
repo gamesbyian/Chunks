@@ -86,16 +86,22 @@ private fun LocalNamesReview(
     val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
     val confirmed = rememberConfirmedMediaAssignments().value
     val coroutines = rememberCoroutineScope()
+    val pages = remember { NameReviewPages() }
+    val (total, shown) = remember(transfers, pages.query, pages.page) {
+        AliasReviewPlanner.page(transfers, pages.query, pages.page) { it.name }
+    }
     // Preferences reads happen off the main thread; null until the review is ready.
-    val proposals by produceState<List<AliasReviewProposal>?>(null, transfers, aliasRevision, confirmed) {
-        value = withContext(Dispatchers.IO) {
-            val items = transfers.mapNotNull { t ->
-                localTransferKey(t)?.let { k -> LocalNameItem(k.storedIdentity(), t.name, MediaTransferKey.of(k)) }
+    val proposals by androidx.compose.runtime.key(pages.query, pages.page) {
+        produceState<List<AliasReviewProposal>?>(null, shown, aliasRevision, confirmed) {
+            value = withContext(Dispatchers.IO) {
+                val items = shown.mapNotNull { t ->
+                    localTransferKey(t)?.let { k -> LocalNameItem(k.storedIdentity(), t.name, MediaTransferKey.of(k)) }
+                }
+                AliasReviewPlanner.discoverFrom(items, { it.identity }, { it.name },
+                    hasAlias = { aliasStore.get(scope, it.identity) != null },
+                    identified = { identifiedMediaNameSuggestions(confirmed[it.mediaKey], it.name) },
+                    validIdentity = ::isLocalAliasIdentity)
             }
-            AliasReviewPlanner.discoverFrom(items, { it.identity }, { it.name },
-                hasAlias = { aliasStore.get(scope, it.identity) != null },
-                identified = { identifiedMediaNameSuggestions(confirmed[it.mediaKey], it.name) },
-                validIdentity = ::isLocalAliasIdentity)
         }
     }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
@@ -121,6 +127,7 @@ private fun LocalNamesReview(
             }
         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo last batch (${undoable.size})") }
 
+        if (awaiting.isEmpty()) pages.Controls(total, !working) { selected.clear(); edits.clear(); feedback = null }
         val list = proposals
         when {
             list == null -> Text("Preparing suggestions…", style = MaterialTheme.typography.bodySmall)
@@ -139,15 +146,15 @@ private fun LocalNamesReview(
                         } else feedback = "No names were changed. One or more already have a name, or saving failed. Review again."
                     }
                 })
-            list.isEmpty() -> Text("No transfers need a suggested name. Existing names are never overwritten.",
+            list.isEmpty() -> Text("No suggestions on this page. Existing names are never overwritten.",
                 style = MaterialTheme.typography.bodySmall)
             else -> {
                 val count = list.count { selected[it.hash] == true }
-                Text("${list.size} suggestions" + if (list.size == AliasReviewPlanner.MAX_REVIEW_ITEMS) " (first 100)" else "",
+                Text("${list.size} suggestions on this page",
                     style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { list.forEach { selected[it.hash] = true }; feedback = null },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Select all") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Select shown") }
                     TextButton(onClick = { selected.clear(); feedback = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
                     Button(enabled = count > 0 && !stale, onClick = {
                         val names = list.filter { selected[it.hash] == true }.associate { it.hash to (edits[it.hash] ?: it.suggestedName) }

@@ -16,6 +16,16 @@ data class AliasReviewWrite(val hash: String, val originalName: String, val alia
 
 object AliasReviewPlanner {
     const val MAX_REVIEW_ITEMS = 100
+    internal fun lastPage(total: Int) = (total - 1).coerceAtLeast(0) / MAX_REVIEW_ITEMS
+
+    /** Filter the entire current inventory before bounding the expensive suggestion work. */
+    internal fun <T> page(items: List<T>, query: String, requested: Int, name: (T) -> String): Pair<Int, List<T>> {
+        val term = query.trim()
+        val matches = if (term.isEmpty()) items else items.filter { name(it).contains(term, ignoreCase = true) }
+        val start = requested.coerceIn(0, lastPage(matches.size)) * MAX_REVIEW_ITEMS
+        return matches.size to matches.subList(start, start + minOf(matches.size - start, MAX_REVIEW_ITEMS))
+    }
+
     private val v1Hash = Regex("[0-9a-fA-F]{40}")
 
     /**
