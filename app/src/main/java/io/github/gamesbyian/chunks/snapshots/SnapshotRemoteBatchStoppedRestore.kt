@@ -71,7 +71,7 @@ internal class SnapshotRemoteBatchStoppedRestore(
     }
 
     companion object {
-        private const val MAX_ITEMS = 32
+        const val MAX_ITEMS = 32
         private const val MAX_TOTAL_METAINFO_BYTES = 24 * 1024 * 1024
         private val v1 = Regex("[0-9a-f]{40}")
         private val observedHash = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
