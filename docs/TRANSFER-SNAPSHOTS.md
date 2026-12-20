@@ -21,6 +21,23 @@ settings and directory hints for these sources. The record supports
 inspection only. It conveys no account binding or restore authority. Older
 readers may reject these source kinds.
 
+## Transmission and Deluge magnet snapshots
+
+In Client settings, choose one transfer for a magnet snapshot. The list
+shows client identifiers, which can be shortened hashes. Selection alone
+does not verify a v1 topic. The client must confirm public metadata and
+one matching v1 topic. A tracker address is required. Deluge also reports
+the same public source on either side of the native magnet read.
+Transmission can expose only the v1 side of a hybrid. The fallback
+carries that topic alone.
+
+Review the name and hash before sharing. **Tracker addresses can include
+passkeys.** The app checks the public source again before opening the
+share sheet. There is no folder, payload or original metainfo in this
+schema 1 file. In Inspect backup, choose **Review magnet in Add** and
+check the destination, place and start choice. Stopped registration does
+not recover metadata. Starting can contact trackers and peers.
+
 ## qBittorrent client snapshot
 
 In a qBittorrent profile's **Client settings**, **Prepare qBittorrent v1

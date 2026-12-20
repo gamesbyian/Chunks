@@ -64,6 +64,59 @@ public final class SftpDelivery {
         }
     }
 
+    private static final class Stage {
+        final String path;
+        final long size;
+        Stage(String path, long size) { this.path = path; this.size = size; }
+    }
+
+    private Stage longest(SFTPClient sftp, int uid, String id, String[] attempts, BooleanSupplier current)
+            throws IOException {
+        String stage = root + "/.chunks-" + id + ".part";
+        String best = stage;
+        long size = regular(sftp.lstat(stage), uid);
+        for (String attempt : attempts) {
+            check(current.getAsBoolean() && attempt.matches("[a-f0-9]{32}"));
+            String candidate = root + "/.chunks-" + id + "-" + attempt + ".part";
+            long length = regular(sftp.lstat(candidate), uid);
+            if (length > size) {
+                size = length;
+                best = candidate;
+            }
+        }
+        return new Stage(best, size);
+    }
+
+    public static final class Progress {
+        public final long matched;
+        public final boolean published;
+        private Progress(long matched, boolean published) { this.matched = matched; this.published = published; }
+    }
+
+    /** Compare the final file or the longest acknowledged partial. Never create, copy, rename or retry. */
+    public Progress progress(String password, String id, byte[] bytes, String[] attempts, BooleanSupplier current)
+            throws IOException {
+        check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
+                bytes.length > 0 && bytes.length <= 8388608 && attempts.length <= MAX_ATTEMPTS);
+        try (SSHClient ssh = connect((client, name) -> client.authPassword(name, password), current);
+             SFTPClient sftp = ssh.newSFTPClient()) {
+            int uid = inspect(sftp);
+            check(current.getAsBoolean());
+            String target = root + "/copy-" + id + ".bin";
+            boolean published = exists(sftp, target);
+            Stage selected = published ? new Stage(target, bytes.length) : longest(sftp, uid, id, attempts, current);
+            check(selected.size <= bytes.length && regular(sftp.lstat(selected.path), uid) == selected.size &&
+                    current.getAsBoolean());
+            try (RemoteFile file = sftp.open(selected.path, EnumSet.of(READ))) {
+                check(regular(file.fetchAttributes(), uid) == selected.size);
+                compare(file, bytes, (int) selected.size, current);
+            }
+            check(current.getAsBoolean() && inspect(sftp) == uid && exists(sftp, target) == published &&
+                    regular(sftp.lstat(selected.path), uid) == selected.size && current.getAsBoolean());
+            return new Progress(selected.size, published);
+        }
+    }
+
     boolean transfer(Login login, String id, byte[] bytes, boolean resume,
                      BooleanSupplier current, Receipt receipt) throws IOException {
         check(id.matches("[a-f0-9]{32}") && bytes.length > 0 && bytes.length <= 8388608);
@@ -82,20 +135,11 @@ public final class SftpDelivery {
                     // never be reopened for writing or renamed, even after a full prefix match.
                     String[] attempts = receipt.previousAttempts();
                     check(attempts.length < MAX_ATTEMPTS);
-                    String best = stage;
-                    long size = regular(sftp.lstat(stage), uid);
-                    for (String attempt : attempts) {
-                        check(current.getAsBoolean() && attempt.matches("[a-f0-9]{32}"));
-                        String candidate = root + "/.chunks-" + id + "-" + attempt + ".part";
-                        long length = regular(sftp.lstat(candidate), uid);
-                        if (length > size) {
-                            size = length;
-                            best = candidate;
-                        }
-                    }
+                    Stage longest = longest(sftp, uid, id, attempts, current);
+                    long size = longest.size;
                     String attempt = UUID.randomUUID().toString().replace("-", "");
                     output = root + "/.chunks-" + id + "-" + attempt + ".part";
-                    try (CopyHandle old = open(sftp, best, false)) {
+                    try (CopyHandle old = open(sftp, longest.path, false)) {
                         check(size == regular(old.fetchAttributes(), uid) && size <= bytes.length);
                         compare(old, bytes, (int) size, current);
                         check(current.getAsBoolean());
