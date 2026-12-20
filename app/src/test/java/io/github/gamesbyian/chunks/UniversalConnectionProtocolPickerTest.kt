@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import org.junit.Assert.*
@@ -27,12 +28,14 @@ class UniversalConnectionProtocolPickerTest {
 
     private fun render(
         enabled: Boolean = true,
-        initial: RemoteBackendKind = RemoteBackendKind.RTORRENT
-    ) {
+        initial: RemoteBackendKind = RemoteBackendKind.RTORRENT,
+        reconnect: SavedAddProfileReconnect? = null
+    ): StateRestorationTester {
         selectedKind = initial
         remoteAttempts = 0
         rTorrentAttempts = 0
-        rule.setContent {
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
             var kind by remember { mutableStateOf(initial) }
             var endpoint by remember { mutableStateOf("") }
             var daemon by remember { mutableStateOf("") }
@@ -47,6 +50,8 @@ class UniversalConnectionProtocolPickerTest {
                     onLocalZipReview = {}, onInspectSnapshot = {}, onLocalEngine = {},
                     onEndpoint = { endpoint = it }, onUsername = {}, onPassword = {},
                     onConnect = { rTorrentAttempts++ },
+                    addLogin = reconnect,
+                    readOnlyConnectedProfileId = if (reconnect != null) "other-client" else null,
                     enableAdditionalProtocols = enabled,
                     chosenBackend = kind,
                     onChosenBackend = { kind = it; selectedKind = it },
@@ -56,6 +61,23 @@ class UniversalConnectionProtocolPickerTest {
                 )
             }
         }
+        return restoration
+    }
+
+    @Test fun savedAddLoginStaysVisibleAndReturningToRosterAbandonsItWithoutConnecting() {
+        val owner = LocalAddAttemptOwner()
+        val account = "https://example.invalid/rutorrent2/RPC2\u0000demo"
+        owner.savedAddReconnect.requestAuthentication(account)
+        val restoration = render(reconnect = owner.savedAddReconnect)
+        rule.onNodeWithText("Connect client").assertExists()
+        restoration.emulateSavedInstanceStateRestore()
+        assertTrue(owner.savedAddReconnect.awaitingAuthentication)
+        assertFalse(LocalAddAttemptOwner().savedAddReconnect.awaitingAuthentication)
+        rule.onNodeWithText("Connect client").assertExists()
+        rule.onNodeWithText("Connections").performClick()
+        rule.onNodeWithText("Connect client").assertDoesNotExist()
+        assertFalse(owner.savedAddReconnect.consumeAuthenticated(account))
+        assertEquals(0, remoteAttempts + rTorrentAttempts)
     }
 
     @Test fun legacyDefaultHasNoNewControlsAndPreservesExistingRTorrentEntry() {

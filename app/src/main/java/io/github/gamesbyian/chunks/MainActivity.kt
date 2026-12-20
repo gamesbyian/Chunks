@@ -376,7 +376,7 @@ internal fun ChunksApp(
     // The optional backend choice persists as nonsecret UI state; a password,
     // accepted read, client transport or authentication ticket never does.
     var chosenBackend by rememberSaveable { mutableStateOf(RemoteBackendKind.RTORRENT) }
-    val connectionUi = remember { ConnectionUiState() }
+    val connectionUi = remember(retainedAddOwner) { ConnectionUiState(retainedAddOwner.savedAddReconnect) }
     // The verified typed (Transmission/qBittorrent/Deluge) connection is
     // retained with the rTorrent session through recreation (A2611-02).
     var verifiedReadOnlyProfileId by remoteSession.verifiedProtocolProfileId
@@ -459,6 +459,7 @@ internal fun ChunksApp(
     var localSnapshotAddReview by remember { mutableStateOf(false) }
     LaunchedEffect(section) {
         if (section != Section.ADD_CHOOSE) localSnapshotAddReview = false
+        if (section != Section.SERVER) connectionUi.addLogin.abandon()
     }
     val artworkExpanded = retainedAddOwner.artworkExpanded
     // The Transmission/qBittorrent/Deluge attempt lives in the same app-owned owner as
@@ -693,7 +694,6 @@ internal fun ChunksApp(
     val remoteFence = remoteSession.remoteFence
     val inspectionFence = remoteSession.inspectionFence
     val mutationGate = remoteSession.mutationGate
-    val savedAddReconnect = remember { SavedAddProfileReconnect() }
 
     // A profile switch is a read-only navigation/authentication choice, but
     // it must retire the old authenticated principal before displaying the
@@ -1259,6 +1259,24 @@ internal fun ChunksApp(
             useRoutingSuggestion()
         }
     }
+    fun selectSavedRTorrentForm(profile: RememberedRemoteProfileRoster.Profile) {
+        // Explicitly choosing another saved account abandons an
+        // older Add-return promise. Re-selecting the same account
+        // while editing its login leaves that draft intact.
+        connectionUi.addLogin.abandonIfDifferent(
+            RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
+        chosenBackend = RemoteBackendKind.RTORRENT
+        connectionUi.delugeDaemonHostId = ""
+        connectionUi.readOnlyBackendError = null
+        verifiedReadOnlyProfileId = null
+        endpoint = profile.credentials.endpoint
+        rpcPath = ""
+        username = profile.credentials.username
+        password = profile.credentials.password
+        connectionName = profile.label
+        connectionDraftEdited = true
+        error = null
+    }
     val addDestinationPicker: @Composable () -> Unit = {
         UniversalAddDestinationPicker(
             addingRemotely = addTargetIsAuthenticated,
@@ -1318,30 +1336,26 @@ internal fun ChunksApp(
             onConnectSaved = { requested ->
                 val profile = savedProfiles.firstOrNull { it.id == requested }
                 if (profile != null && !loading) {
+                    routingPersonChoiceFor = routingSourceKey
                     val requestedScope = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
                     if (server != null && aliasScope == requestedScope) {
                         // The current authenticated profile already owns the
                         // target; never authenticate or switch it a second time.
-                        savedAddReconnect.abandon()
+                        connectionUi.addLogin.abandon()
                         selectAuthenticatedAddTarget()
                     } else {
                         // A saved label is not an authenticated Add target. An
                         // already connected different account must be detached,
                         // or Section.SERVER would still display its old server
                         // screen while the new credentials sat in text fields.
-                        savedAddReconnect.requestAuthentication(requestedScope)
+                        connectionUi.addLogin.requestAuthentication(requestedScope)
                         // The one-shot cold-start reconnect may still be
                         // eligible after a manual login. This explicit saved
                         // profile choice must not silently reconnect the
                         // previously remembered (possibly different) account.
                         connectionUi.startupReconnectAttempted = true
                         detachAuthenticatedRemoteSession()
-                        endpoint = profile.credentials.endpoint
-                        rpcPath = ""
-                        username = profile.credentials.username
-                        password = profile.credentials.password
-                        connectionName = profile.label
-                        connectionDraftEdited = true
+                        selectSavedRTorrentForm(profile)
                         connectionUi.credentialNotice = "Authenticate this saved connection before remote Add. Your Add source is retained."
                         section = Section.SERVER
                     }
@@ -2067,7 +2081,7 @@ internal fun ChunksApp(
             })
         } else if (connectedScreenRemote == null || section == Section.SERVER) {
             ConnectionScreen(
-                loginRequested = savedAddReconnect.awaitingAuthentication,
+                addLogin = connectionUi.addLogin,
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
                 connectedSessionName = server?.let {
@@ -2109,7 +2123,7 @@ internal fun ChunksApp(
                 onAddConnection = {
                     // Retire only the UI session; saved profiles and server jobs remain intact.
                     // Suppress the ordinary Disconnect credential refill for a NEW profile.
-                    savedAddReconnect.abandon()
+                    connectionUi.addLogin.abandon()
                     disconnectCurrentRemote(restoreSavedLogin = false)
                     endpoint = ""
                     rpcPath = ""
@@ -2149,7 +2163,7 @@ internal fun ChunksApp(
                 onCancelConnect = {
                     // A cancelled explicit Add-target login cannot route a
                     // future unrelated successful Connect back into Add.
-                    savedAddReconnect.abandon()
+                    connectionUi.addLogin.abandon()
                     // Discovery is read-only, so abandoning it changes nothing.
                     connectionUi.connectJob?.cancel()
                     connectionUi.readOnlyConnectJob?.cancel()
@@ -2171,6 +2185,7 @@ internal fun ChunksApp(
                         // right to save; a typed password never crosses types.
                         connectionUi.readOnlyConnectJob?.cancel()
                         RemoteCredentialLock.invalidate()
+                        connectionUi.addLogin.abandon()
                         chosenBackend = kind
                         password = ""
                         connectionUi.delugeDaemonHostId = ""
@@ -2346,22 +2361,7 @@ internal fun ChunksApp(
                     }
                 },
                 onSelectProfile = { profile ->
-                    // Explicitly choosing another saved account abandons an
-                    // older Add-return promise. Re-selecting the same account
-                    // while editing its login leaves that draft intact.
-                    savedAddReconnect.abandonIfDifferent(
-                        RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
-                    chosenBackend = RemoteBackendKind.RTORRENT
-                    connectionUi.delugeDaemonHostId = ""
-                    connectionUi.readOnlyBackendError = null
-                    verifiedReadOnlyProfileId = null
-                    endpoint = profile.credentials.endpoint
-                    rpcPath = ""
-                    username = profile.credentials.username
-                    password = profile.credentials.password
-                    connectionName = profile.label
-                    connectionDraftEdited = true
-                    error = null
+                    selectSavedRTorrentForm(profile)
                     connectionUi.credentialNotice = "Selected saved profile. Connect to authenticate."
                 },
                 onRenameProfile = { profile, displayLabel ->
@@ -2374,6 +2374,7 @@ internal fun ChunksApp(
                 },
                 onForgetProfile = { profile ->
                     if (!loading) {
+                        connectionUi.addLogin.abandon()
                         // Revoke pending Connect saves at the moment Forget
                         // is requested, not after its IO coroutine starts.
                         RemoteCredentialLock.invalidate()
@@ -2436,6 +2437,7 @@ internal fun ChunksApp(
                     }
                 },
                 onForgetLogin = {
+                    connectionUi.addLogin.abandon()
                     RemoteCredentialLock.invalidate()
                     rememberLogin = false
                     credentialChanges.submit(scope) { revision ->
@@ -2469,7 +2471,7 @@ internal fun ChunksApp(
                 onLocalZipReview = { openTool(Section.ARCHIVES, Section.SERVER) },
                 onInspectSnapshot = { section = Section.SNAPSHOT_INSPECT },
                 onLocalEngine = {
-                    savedAddReconnect.abandon()
+                    connectionUi.addLogin.abandon()
                     localFromCombined = false
                     section = Section.LOCAL
                 },
@@ -2574,7 +2576,8 @@ internal fun ChunksApp(
                                     // A saved-profile choice in Universal Add resumes only after THIS
                                     // exact route/principal is authenticated; no RPC is sent.
                                     when {
-                                        savedAddReconnect.consumeAuthenticated(aliasScope) ->
+                                        connectionUi.addLogin.consumeAuthenticated(aliasScope) && !automatic &&
+                                            section == Section.SERVER ->
                                             selectAuthenticatedAddTarget()
                                         startupReturn -> {
                                             // Complete the delegated reconnect without narrowing
@@ -3243,7 +3246,7 @@ internal fun ChunksApp(
                     onSeedingRules = { openTool(Section.SEEDING, Section.SERVER) },
                     environmentLabel = serverEnvironmentLabel(aliasScope),
                     onDisconnect = {
-                        savedAddReconnect.abandon()
+                        connectionUi.addLogin.abandon()
                         disconnectCurrentRemote()
                     }
                 )
@@ -3257,7 +3260,7 @@ internal fun ChunksApp(
         AuthenticatedTransfersFooter(
             optionsOpen = null,
             onTransfers = {
-                savedAddReconnect.abandon()
+                connectionUi.addLogin.abandon()
                 // One canonical catalog in local-only, remote-only and mixed
                 // modes. Its chips change view scopes only; this route grants
                 // no engine, server or per-job mutation authority.
@@ -3276,11 +3279,11 @@ internal fun ChunksApp(
                 refresh()
             },
             onAdd = {
-                savedAddReconnect.abandon()
+                connectionUi.addLogin.abandon()
                 section = Section.ADD_CHOOSE
             },
             onOptions = {
-                savedAddReconnect.abandon()
+                connectionUi.addLogin.abandon()
                 localNavigation.returnToOptionsIndexIfOpen(scope)
                 section = Section.OPTIONS
             },
@@ -3416,7 +3419,7 @@ private fun eligibleSeedingEnvironments(
     }.distinctBy { it.id }
 
 /** Composition lifetime only. Never saved or retained across Activity recreation. */
-private class ConnectionUiState {
+private class ConnectionUiState(val addLogin: SavedAddProfileReconnect) {
     var delugeDaemonHostId by mutableStateOf("")
     var readOnlyBackendError by mutableStateOf<String?>(null)
     var readOnlyConnectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
