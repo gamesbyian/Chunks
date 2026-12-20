@@ -14,6 +14,8 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
+import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -88,7 +90,22 @@ internal fun PublicTransferSnapshot(client: TorrentClient, ownerCurrent: () -> B
 }
 
 @Composable
-private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1.Source, ownerCurrent: () -> Boolean) {
+internal fun BiglyPublicSnapshot(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, ownerCurrent: () -> Boolean) {
+    val hash = job.catalogIdentity?.v1 ?: return
+    key(reports, job.nativeId, hash, TransferPrivacyPolicyStore.revision,
+        TransferPrivacyRuntime.lifecycleRevision, RemoteCredentialLock.capture()) {
+        val client = remember { BiglyBtLifecycleClient(reports, job) }
+        PublicMagnetReview(client, SnapshotManifestV1.Source.BIGLYBT_MAGNET, ownerCurrent, hash to job.name) {
+            require(it == hash)
+            reports.snapshotMagnet(job)
+        }
+    }
+}
+
+@Composable
+private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1.Source, ownerCurrent: () -> Boolean,
+    fixed: Pair<String, String>? = null, fetch: suspend (String) -> ClientAddSource? = client::transferSource
+) {
     val context = LocalContext.current
     val guard = rememberGuardedSettingApply(client, ownerCurrent)
     val readingOwner = remember(guard) { guard.capture() }
@@ -116,7 +133,7 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         }
     }
     val list = rows
-    OutlinedButton(enabled = !busy, modifier = target, onClick = {
+    if (fixed == null) OutlinedButton(enabled = !busy, modifier = target, onClick = {
         if (list != null) {
             rows = null
             chosen = emptyMap()
@@ -136,40 +153,43 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
             chosen = selected.filterKeys { it !in chosen }
             notice = ""
         }
-        val selection = chosen.entries.singleOrNull()?.toPair()
-        if (selection != null) {
-            suspend fun prepare(at: Instant, current: () -> Boolean) =
-                publicTransferSnapshot(source, selection, at, client::torrent, client::transferSource, current)
-            OutlinedButton(enabled = !busy, modifier = target, onClick = {
-                runRead { current ->
-                    val at = Instant.now()
-                    val bytes = prepare(at, current)
-                    check(current())
-                    ready = at to bytes
-                    notice = ""
-                }
-            }) { Text("Review snapshot with tracker addresses") }
-            ready?.let { reviewed ->
-                AlertDialog(onDismissRequest = { if (!busy) ready = null },
-                    title = { Text("Share one magnet fallback?") },
-                    text = { Text("${selection.second}\n${selection.first}\n${reviewed.second.size} bytes\n" +
-                        "This file includes the transfer name, v1 hash and tracker addresses that may contain passkeys. " +
-                        "Choose a trusted app. Add needs peers to recover metadata and may fail.") },
-                    confirmButton = {
-                        TextButton(enabled = !busy, onClick = {
-                            runRead { current ->
-                                fun same() = current() && ready === reviewed && chosen[selection.first] == selection.second
-                                check(prepare(reviewed.first, ::same).contentEquals(reviewed.second) && same())
-                                OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire}-magnet.chunksnap",
-                                    reviewed.second, "application/octet-stream", "magnet snapshot", ::same)
-                                ready = null
-                                notice = "Opened sharing. Saving depends on the receiving app."
-                            }
-                        }) { Text("Share snapshot file") }
-                    }, dismissButton = {
-                        TextButton(enabled = !busy, onClick = { ready = null }) { Text("Cancel") }
-                    })
+    }
+    if (fixed != null) Text("A public v1 magnet snapshot can be opened in Add. Tracker addresses may contain " +
+        "passkeys. No payload, folder or original .torrent is included.")
+    val selection = fixed ?: chosen.entries.singleOrNull()?.toPair()
+    if (selection != null && readingOwner.current()) {
+        suspend fun prepare(at: Instant, current: () -> Boolean) =
+            publicTransferSnapshot(source, selection, at, client::torrent, fetch, current)
+        OutlinedButton(enabled = !busy, modifier = target, onClick = {
+            runRead { current ->
+                val at = Instant.now()
+                val bytes = prepare(at, current)
+                check(current())
+                ready = at to bytes
+                notice = ""
             }
+        }) { Text("Review snapshot with tracker addresses") }
+        ready?.let { reviewed ->
+            AlertDialog(onDismissRequest = { if (!busy) ready = null },
+                title = { Text("Share one magnet fallback?") },
+                text = { Text("${selection.second}\n${selection.first}\n${reviewed.second.size} bytes\n" +
+                    "This file includes the transfer name, v1 hash and tracker addresses that may contain passkeys. " +
+                    "Choose a trusted app. Add needs peers to recover metadata and may fail.") },
+                confirmButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        runRead { current ->
+                            fun same() = current() && ready === reviewed &&
+                                (fixed == selection || chosen[selection.first] == selection.second)
+                            check(prepare(reviewed.first, ::same).contentEquals(reviewed.second) && same())
+                            OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire.removeSuffix("-magnet")}-magnet.chunksnap",
+                                reviewed.second, "application/octet-stream", "magnet snapshot", ::same)
+                            ready = null
+                            notice = "Opened sharing. Saving depends on the receiving app."
+                        }
+                    }) { Text("Share snapshot file") }
+                }, dismissButton = {
+                    TextButton(enabled = !busy, onClick = { ready = null }) { Text("Cancel") }
+                })
         }
     }
     if (notice.isNotEmpty()) Text(notice)

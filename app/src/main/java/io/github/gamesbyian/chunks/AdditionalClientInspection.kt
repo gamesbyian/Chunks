@@ -524,6 +524,7 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
+    io.github.gamesbyian.chunks.snapshots.BiglyPublicSnapshot(reports, job, ownerCurrent)
     RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent) {
         val hash = job.catalogIdentity?.v1
         hash != null && job.reportedHash.equals(hash, true) && reports.refresh(job).catalogIdentity == job.catalogIdentity

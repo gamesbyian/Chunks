@@ -428,6 +428,17 @@ internal class BiglyBtRpc(
             return rows.getValue(reviewed.nativeId)
         }
 
+        /** Selected public snapshot only. Do not retain tracker URLs in the inventory or copy adapter. */
+        suspend fun snapshotMagnet(row: Job): ClientAddSource.Magnet = withContext(Dispatchers.IO) {
+            val hash = requireNotNull(exact(row).catalogIdentity?.v1)
+            val session = authenticate()
+            require(confirm(session, row) != null)
+            val link = selectedRow(session, row, 26L, SELECTED_FIELDS).getString("magnetLink")
+            require(selectedRow(session, row, 27L, SELECTED_FIELDS).getString("magnetLink") == link)
+            require(confirm(session, row) != null)
+            ClientAddSource.Magnet(link).also { require(it.infoHash == hash) }
+        }
+
         suspend fun refresh(row: Job) = requireNotNull(refreshOrAbsent(row))
 
         suspend fun refreshOrAbsent(row: Job) = withContext(Dispatchers.IO) {

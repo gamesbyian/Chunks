@@ -261,6 +261,36 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun publicSnapshotRechecksTheSelectedMagnetAndExactRegistration() = runBlocking {
+        val fixture = Fixture()
+        fixture.alterSibling = { row ->
+            row.put("magnetLink", row.getString("magnetLink") + "&tr=http%3A%2F%2F127.0.0.1%3A1")
+        }
+        val rpc = fixture.client()
+        val snapshot = rpc.transfers()
+        val reports = rpc.Reports(snapshot)
+        val job = snapshot.jobs.single { it.nativeId == 66L }
+        val magnet = reports.snapshotMagnet(job)
+        assertEquals("b".repeat(40), magnet.infoHash)
+        assertTrue(magnet.uri.endsWith("&tr=http%3A%2F%2F127.0.0.1%3A1"))
+        for (change in listOf("private", "pending", "replacement", "hybrid", "tracker")) {
+            var reads = 0
+            fixture.alterSibling = { row ->
+                val original = row.getString("magnetLink")
+                reads++
+                when (change) {
+                    "private" -> row.put("isPrivate", true)
+                    "pending" -> row.put("metadataPercentComplete", 0)
+                    "replacement" -> row.put("addedDate", 99)
+                    "hybrid" -> row.put("magnetLink", original + "&xt=urn:btmh:1220" + "a".repeat(64))
+                    else -> row.put("magnetLink", original + "&tr=http%3A%2F%2F127.0.0.1%3A1%2F$reads")
+                }
+            }
+            assertTrue(change, runCatching { reports.snapshotMagnet(job) }.isFailure)
+        }
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun mixedMovesUseNativeRankAndStayInsideTheSelectedQueue() = runBlocking {
         val fixture = Fixture().apply { splitSeed = 'B' }
         val rpc = fixture.client()
