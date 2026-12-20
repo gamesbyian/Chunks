@@ -84,6 +84,12 @@ internal object PortableNativeSettings {
             put(PortableSeedingLimits.RATIO, Field("Ratio limit",
                 { it == PortableSeedingLimits.OFF || it in 1L..100_000L },
                 { if (it == PortableSeedingLimits.OFF) "Off" else java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString() }))
+            if (client != Client.QBITTORRENT_SEEDING)
+                put(PortableSeedingLimits.STORED_RATIO, Field("Stored ratio", { it in 1L..100_000L },
+                    { java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString() }))
+            if (client == Client.TRANSMISSION_SEEDING)
+                put(PortableSeedingLimits.STORED_IDLE, Field("Stored idle time",
+                    { it in 1..io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor.MAX_MINUTES }, { "$it minutes" }))
             fun minutes(label: String) = Field(label,
                 { it == PortableSeedingLimits.OFF || it in 1..io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor.MAX_MINUTES },
                 { if (it == PortableSeedingLimits.OFF) "Off" else "$it minutes" })
@@ -228,6 +234,10 @@ internal object PortableNativeSettings {
         }
         if (client == Client.TRANSMISSION_QUEUE && listOf("downloads", "seeds").any {
                 "saved_$it" in values && values[it] != -1L }) return null
+        if (client == Client.TRANSMISSION_SEEDING || client == Client.DELUGE_SEEDING) {
+            if (PortableSeedingLimits.STORED_RATIO in values && values[PortableSeedingLimits.RATIO] != PortableSeedingLimits.OFF ||
+                PortableSeedingLimits.STORED_IDLE in values && values[PortableSeedingLimits.IDLE] != PortableSeedingLimits.OFF) return null
+        }
         return values.takeIf { export(client, it) == canonical }
     }
 

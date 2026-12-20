@@ -11,7 +11,8 @@ internal data class NativeSeedingLimits(
     val ratio: Ratio?,
     val seedingMinutes: Minutes?,
     val idleMinutes: Minutes?,
-    val action: SeedLimitAction
+    val action: SeedLimitAction,
+    val storesDisabledLimits: Boolean = false
 ) {
     /** The ratio keeps its exact native decimal, so readback never rounds into a false confirmation. */
     data class Ratio(val enabled: Boolean, val value: BigDecimal)
@@ -29,9 +30,10 @@ internal enum class SeedLimitAction {
 internal enum class SeedingLimitField { RATIO, SEEDING_TIME, IDLE_TIME }
 
 internal sealed interface SeedingLimitTarget {
+    val keepOff: Boolean get() = false
     data object Off : SeedingLimitTarget
-    data class Ratio(val value: BigDecimal) : SeedingLimitTarget
-    data class Minutes(val minutes: Long) : SeedingLimitTarget
+    data class Ratio(val value: BigDecimal, override val keepOff: Boolean = false) : SeedingLimitTarget
+    data class Minutes(val minutes: Long, override val keepOff: Boolean = false) : SeedingLimitTarget
 }
 
 /** Client-wide seeding-limit edits through the shared [ClientSettingEdit] workflow. */
@@ -69,7 +71,7 @@ internal class ClientSeedingLimitEditor(
                 SeedingLimitField.RATIO -> reviewed.ratio?.let { current ->
                     reviewed.copy(ratio = when (target) {
                         SeedingLimitTarget.Off -> current.copy(enabled = false)
-                        is SeedingLimitTarget.Ratio -> NativeSeedingLimits.Ratio(true, target.value)
+                        is SeedingLimitTarget.Ratio -> NativeSeedingLimits.Ratio(!target.keepOff, target.value)
                         is SeedingLimitTarget.Minutes -> current
                     })
                 } ?: reviewed
@@ -78,7 +80,7 @@ internal class ClientSeedingLimitEditor(
                     val next = current?.let {
                         when (target) {
                             SeedingLimitTarget.Off -> it.copy(enabled = false)
-                            is SeedingLimitTarget.Minutes -> NativeSeedingLimits.Minutes(true, target.minutes)
+                            is SeedingLimitTarget.Minutes -> NativeSeedingLimits.Minutes(!target.keepOff, target.minutes)
                             is SeedingLimitTarget.Ratio -> it
                         }
                     }
@@ -97,6 +99,9 @@ internal class ClientSeedingLimitEditor(
             if (target == SeedingLimitTarget.Off) return null // Loosening never makes the client act sooner.
             if (reviewed.action.removes)
                 return "This client removes transfers that reach a seeding limit. Change that action in the client first"
+            if (target.keepOff && (!reviewed.storesDisabledLimits ||
+                    field == SeedingLimitField.SEEDING_TIME || !satisfies(reviewed, field, SeedingLimitTarget.Off)))
+                return "Review an inactive limit on a client that stores it separately"
             return when (target) {
                 is SeedingLimitTarget.Ratio -> when {
                     field != SeedingLimitField.RATIO -> "Choose a ratio for the ratio limit"
@@ -129,13 +134,13 @@ internal class ClientSeedingLimitEditor(
                     matches = (target as? SeedingLimitTarget.Minutes)?.minutes == minutes.minutes
                 }
             }
-            return if (target == SeedingLimitTarget.Off) !enabled else enabled && matches
+            return if (target == SeedingLimitTarget.Off) !enabled else enabled != target.keepOff && matches
         }
 
         fun unchangedExcept(reviewed: NativeSeedingLimits, observed: NativeSeedingLimits, field: SeedingLimitField): Boolean {
             fun sameRatio(a: NativeSeedingLimits.Ratio?, b: NativeSeedingLimits.Ratio?) =
                 (a == null && b == null) || (a != null && b != null && a.enabled == b.enabled && a.value.compareTo(b.value) == 0)
-            return observed.action == reviewed.action &&
+            return observed.action == reviewed.action && observed.storesDisabledLimits == reviewed.storesDisabledLimits &&
                 (field == SeedingLimitField.RATIO || sameRatio(observed.ratio, reviewed.ratio)) &&
                 ((observed.ratio == null) == (reviewed.ratio == null)) &&
                 (field == SeedingLimitField.SEEDING_TIME || observed.seedingMinutes == reviewed.seedingMinutes) &&
