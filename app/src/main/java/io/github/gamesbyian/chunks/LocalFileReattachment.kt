@@ -51,36 +51,47 @@ internal object LocalFileReattachment {
 
     fun reattach(
         resolver: ContentResolver, offer: Offer, port: () -> LocalDetailsPort?, cancelled: () -> Boolean = { false }
-    ): Outcome {
-        val review = offer.review
-        val documents = offer.documents
-        val status = port()?.status(review.hash)?.takeIf { it.stopped && review.current(port()) }
-            ?: return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
-        val place = offer.place
-        val document = documents.first()
-        val relative = offer.relative
-        val selected = offer.pins.first()
-        if (cancelled() || !LocalReattachmentBackingProof.stillCurrent(place, relative, selected))
-            return Outcome.Refused("The reviewed file or folder changed. Check it again.")
-        // Repeat the complete-piece comparison against a freshly opened grant.
-        val checked = LocalRenamedFileCheck.check(resolver, document, review, port, documents.drop(1),
-            expected = selected, expectedSiblings = offer.pins.drop(1), cancelled = cancelled)
-        if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
-        // The identity of the last bound descriptor is what the engine must find at its commit.
-        val bound = resolver.openFileDescriptor(document, "r")?.use { parcel ->
-            LocalReattachmentBackingProof.observe(place, relative, review.window.length, parcel.fileDescriptor)
-                ?.takeIf { it == selected }?.let { LocalBackingIdentity(it.dev, it.inode, it.size) }
-        }
-        if (bound == null || cancelled()) return Outcome.Refused("The selected file changed. Check it again.")
-        val fresh = port()?.status(review.hash)
-        if (fresh == null || !review.current(port()) || fresh.nativeReviewToken != status.nativeReviewToken)
-            return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
-        val engine = port() ?: return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
-        return when (val result = engine.relinkFiles(review.hash, status.nativeReviewToken, status.savePath,
-            mapOf(review.window.index to relative), mapOf(review.window.index to bound)) {
-                !cancelled() && LocalReattachmentBackingProof.stillCurrent(place, relative, selected)
-            }) {
-            is LocalFileRelink.Relinked -> Outcome.Reattached(relative, result.verified, result.status?.progressPpm)
+    ): Outcome = reattachAll(resolver, listOf(offer), port, cancelled)
+
+    /** One reviewed map, one native commit. Never apply a prefix if a later document changes. */
+    fun reattachAll(resolver: ContentResolver, selection: List<Offer>, port: () -> LocalDetailsPort?,
+                    cancelled: () -> Boolean = { false }): Outcome {
+        val offers = selection.toList()
+        val changed = Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
+        if (offers.size !in 1..LocalSelectedFileSearch.MAX_FILES || cancelled()) return changed
+        val hash = offers.first().review.hash
+        val status = port()?.status(hash)?.takeIf { it.stopped } ?: return changed
+        val paths = offers.associate { it.review.window.index to it.relative }
+        if (paths.size != offers.size || paths.values.distinct().size != offers.size ||
+            offers.any { it.review.hash != hash || it.documents.isEmpty() || it.pins.size != it.documents.size ||
+                offers.size > 1 && (it.documents.size != 1 || it.review.window.path == it.relative) } ||
+            offers.distinctBy { it.pins.first().let { pin -> pin.dev to pin.inode } }.size != offers.size) return changed
+        val expected = mutableMapOf<Int, LocalBackingIdentity>()
+        try {
+            for (offer in offers) {
+                val review = offer.review
+                val selected = offer.pins.first()
+                if (cancelled() || !review.current(port()) ||
+                    !LocalReattachmentBackingProof.stillCurrent(offer.place, offer.relative, selected)) return changed
+                val document = offer.documents.first()
+                val checked = LocalRenamedFileCheck.check(resolver, document, review, port, offer.documents.drop(1),
+                    expected = selected, expectedSiblings = offer.pins.drop(1), cancelled = cancelled)
+                if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
+                val pin = resolver.openFileDescriptor(document, "r")?.use { parcel ->
+                    LocalReattachmentBackingProof.observe(offer.place, offer.relative, review.window.length, parcel.fileDescriptor)
+                }
+                if (pin == null || pin != selected) return changed
+                expected[review.window.index] = LocalBackingIdentity(pin.dev, pin.inode, pin.size)
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { return Outcome.Refused("Could not reopen every selected file. Nothing was reattached.") }
+        val engine = port() ?: return changed
+        if (cancelled() || offers.any { !it.review.current(engine) } ||
+            engine.status(hash)?.nativeReviewToken != status.nativeReviewToken) return changed
+        return when (val result = engine.relinkFiles(hash, status.nativeReviewToken, status.savePath, paths, expected) {
+            !cancelled() && offers.all { LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, it.pins.first()) }
+        }) {
+            is LocalFileRelink.Relinked -> Outcome.Reattached(paths.values.joinToString(", "), result.verified, result.status?.progressPpm)
             is LocalFileRelink.Refused -> Outcome.Refused(result.reason)
             is LocalFileRelink.Uncertain -> Outcome.Uncertain(result.reason)
         }
