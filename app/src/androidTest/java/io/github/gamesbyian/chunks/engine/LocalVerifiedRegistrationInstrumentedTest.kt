@@ -509,16 +509,41 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertNull(db.boundIdentity(key))
                 assertNull(db.current(key))
             }
-            LocalTorrentEngine(config).use { engine ->
+            val pending = LocalPendingMagnets(File(fixture.state, "pending-magnets"))
+            val digest = requireNotNull(pending.witness(requireNotNull(pending.saved(key))))
+            val committed = LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 val review = proposal(engine)
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.supplyPendingDocument(review) { true })
                 assertFalse(original.exists())
                 assertEquals(LocalCommandOutcome.REFUSED, engine.supplyPendingDocument(review) { true })
                 assertEquals(0L, requireNotNull(engine.exactStatus(fixture.identity)).payloadDownloadedBytes)
+                val bytes = fixture.database().use { db ->
+                    db.rawQuery("SELECT payload FROM resumes WHERE hash=?", arrayOf(key)).use { cursor ->
+                        check(cursor.moveToFirst())
+                        cursor.getBlob(0)
+                    }
+                }
+                assertTrue("commit must pin the original request", LocalRetainedFileMap.matchesMagnetRequest(bytes, digest, false))
+                assertTrue(engine.saveResumeDataFor(key))
+                bytes
             }
-            // Simulate death after the database commit and before retiring the witnessed intent.
+            // An ordinary later checkpoint has retired the witness. Replaying an older
+            // magnet must leave a visible conflict, even for the same pair and folder.
+            fixture.store().use { store ->
+                assertFalse(LocalRetainedFileMap.matchesMagnetRequest(requireNotNull(store.current(key)), digest, false))
+            }
             original.writeBytes(request)
+            LocalTorrentEngine(config).use { stale ->
+                stale.start()
+                assertTrue(stale.restoreProblems.any { it.contains("conflicts with a restored registration") })
+                assertArrayEquals(request, original.readBytes())
+                assertTrue(requireNotNull(stale.exactStatus(fixture.identity)).stopped)
+                assertEquals(LocalCommandOutcome.REFUSED, stale.resume(key).outcome)
+            }
+            // Restore both sides of the exact post-commit, pre-retirement boundary.
+            fixture.store().use { store -> store.save(key, committed) }
+            assertArrayEquals(request, original.readBytes())
             LocalTorrentEngine(config).use { cold ->
                 cold.start()
                 assertTrue(cold.restoreProblems.isEmpty())
