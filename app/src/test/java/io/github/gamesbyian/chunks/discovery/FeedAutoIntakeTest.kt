@@ -263,6 +263,21 @@ class FeedAutoIntakeTest {
         assertEquals(0, fetches)
     }
 
+    @Test fun previewCountsEachFormatWithoutFetchingOrAdvancingTheRule() {
+        val before = store.rules()
+        val tracker = "magnet:?xt=urn:btih:${hash(2)}&tr=https%3A%2F%2Ftracker.example%2Fa"
+        val snapshot = FeedRefreshState.Updated("Sample", listOf(entry(1), entry(1), entry(2, magnet = tracker),
+            entry(3, conflicting = true), entry(4, "movie"),
+            FeedEntry("link", "ubuntu", null, "https://feeds.example/file.torrent", hash(5), null, null, null),
+            FeedEntry("offsite", "ubuntu", null, "https://other.example/file.torrent", hash(6), null, null, null)), now, true)
+        assertEquals(FeedAutoIntake.Sample(6, 1, 1), FeedAutoIntake.preview(feed, snapshot, filterText, true, true))
+        assertEquals(FeedAutoIntake.Sample(6, 2, 0), FeedAutoIntake.preview(feed, snapshot, filterText, false, false))
+        assertNull(FeedAutoIntake.preview(feed, snapshot, "", true, true))
+        assertEquals(before, store.rules())
+        assertTrue(store.journal().isEmpty())
+        assertEquals(0, fetches)
+    }
+
     @Test fun pausePreservesTheBaselineAndRevokesQueuedChecksEvenAfterResume() {
         val client = Client()
         entries = listOf(entry(1))

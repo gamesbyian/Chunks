@@ -320,6 +320,9 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("For example, 22:30-06:00 includes the start and excludes the end. Leave blank for any time. " +
                     "This limits automatic feed reads and new Add requests. Checks may miss short windows. " +
                     "Already submitted work, active downloads and separate subscription alerts can continue.")
+                val previewFilter = filter
+                if (previewFilter != null && previewFilter in usable && clients.any { it.first == client })
+                    IntakeSample(feed, previewFilter, client == "local", links)
                 Text("Saving starts again from the feed as it is now. The first check records existing items. Later checks may be delayed by connection, permission or retry limits.")
             }
         },
@@ -468,4 +471,24 @@ private fun IntakeDays(mask: Int, change: (Int, Boolean) -> Unit) {
     }
     Text(if (mask == 0) "Choose at least one day."
         else "An overnight window checks each UTC day separately. Select both days to allow checks across midnight.")
+}
+
+@Composable
+private fun IntakeSample(feed: FeedSubscription, filter: String, local: Boolean, links: Boolean) {
+    val snapshot = DiscoveryResults.states[feed.id].fromCurrentSource(feed) as? FeedRefreshState.Updated
+    if (snapshot == null) {
+        Text("Refresh this feed in Discovery to preview the rule.")
+        return
+    }
+    var sample by remember(feed, snapshot, filter, local, links) { mutableStateOf<FeedAutoIntake.Sample?>(null) }
+    LaunchedEffect(feed, snapshot, filter, local, links) {
+        val counts = withContext(Dispatchers.Default) { FeedAutoIntake.preview(feed, snapshot, filter, local, links) }
+        if (DiscoveryResults.states[feed.id].fromCurrentSource(feed) === snapshot) sample = counts
+    }
+    val counts = sample ?: return
+    Text("Offline preview · " + DateFormat.getDateTimeInstance().format(Date(snapshot.atMillis)) +
+        if (snapshot.truncated) " · partial feed" else "")
+    Text("${counts.matches} of ${snapshot.entries.size} entries matched the filter. " +
+        "Distinct v1 candidates per format · ${counts.magnets} magnets · ${counts.documents} same-site .torrent links. " +
+        "Formats can overlap. Files, duplicates, client and device conditions are checked at run time. No Adds from this preview.")
 }
