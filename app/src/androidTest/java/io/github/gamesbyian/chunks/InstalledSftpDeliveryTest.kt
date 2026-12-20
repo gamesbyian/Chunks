@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import org.junit.Rule
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -280,7 +279,7 @@ class InstalledSftpDeliveryTest {
             assertFalse(LocalSftpDelivery.send(context, recovery, password, soleWriter = true) { false })
             val transfer = requireNotNull(engine.exactStatus(identity))
             ui.setContent {
-                LocalWebDavDeliveryEntry(transfer, { engine }, true)
+                Column { LocalWebDavDeliveryEntry(transfer, { engine }, true) }
             }
             fun chooseFile(folder: String = "delivery") {
                 ui.onNodeWithText("Deliver to SFTP…").performClick()
