@@ -180,6 +180,16 @@ class DiscoveryFeedFetcher internal constructor(
     }
 
     companion object {
+        internal fun watch(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate,
+            defaultTorrentLinkResolver(WebTraffic.WATCH_FEEDS), defaultTorrentLinkTransport(WebTraffic.WATCH_FEEDS),
+            System::currentTimeMillis, indexers = DiscoveryFeedFetcher(gate,
+                defaultTorrentLinkResolver(WebTraffic.WATCH_INDEXERS), defaultTorrentLinkTransport(WebTraffic.WATCH_INDEXERS),
+                System::currentTimeMillis))
+
+        internal fun intake(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate,
+            defaultTorrentLinkResolver(WebTraffic.INTAKE_FEEDS), defaultTorrentLinkTransport(WebTraffic.INTAKE_FEEDS),
+            System::currentTimeMillis)
+
         const val SNAPSHOT_CHANGED = "The feed does not match the Chunks snapshot link. Ask the publisher for a current link."
         const val NOT_HTTPS = "Chunks reads feeds over HTTPS only. Use the feed's https:// address."
         const val CREDENTIALS = "This feed address contains a username or password. Chunks does not send those."

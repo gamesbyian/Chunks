@@ -12,8 +12,8 @@ import java.net.InetAddress
 
 /** Anonymous readback only. Never send the local feed, its digest or saved sign-ins. */
 internal class HostedAtom(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.PUBLISHING),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.PUBLISHING)
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.HOSTED_ATOM),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.HOSTED_ATOM)
 ) {
     sealed interface Check {
         data object Exact : Check

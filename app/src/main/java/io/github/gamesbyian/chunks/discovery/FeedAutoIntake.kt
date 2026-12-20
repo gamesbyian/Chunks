@@ -621,7 +621,7 @@ internal object FeedAutoIntake {
     fun runner(context: Context): Runner {
         val gate = DiscoveryRuntime.gate(context)
         val sources = DiscoveryRuntime.sources(context)
-        val fetcher = DiscoveryFeedFetcher(gate)
+        val fetcher = DiscoveryFeedFetcher.intake(gate)
         // The saved sign-ins are read from storage here, so a background process without the app open uses them too.
         val signIns = io.github.gamesbyian.chunks.DownloadSignInStore(context)
         return Runner(Store(context), gate, { sources.list() }, { DiscoverySavedFilterStore(context).list() },
