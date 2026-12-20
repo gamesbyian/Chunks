@@ -20,6 +20,8 @@ class LocalPeerTuningTest {
         assertNull(draft.copy(optimisticSeconds = "0").target())
         assertNull(draft.copy(minimumKiB = "0").target())
         assertNull(draft.copy(maximumKiB = "0").target())
+        for (value in listOf("9", "601", "010", "99999999999")) assertNull(draft.copy(reconnectSeconds = value).target())
+        for (value in listOf("0", "11", "03")) assertNull(draft.copy(failureLimit = value).target())
         assertNull(draft.copy(bufferFactor = "0").target())
         assertNull(draft.copy(minimumKiB = "32", maximumKiB = "16").target())
         assertNull(draft.copy(requestSeconds = "0").target())
@@ -35,6 +37,16 @@ class LocalPeerTuningTest {
         }
         for (bad in listOf("4", "61")) assertNull(draft.copy(connect = bad).target())
         for (bad in listOf("59", "601")) assertNull(draft.copy(idle = bad).target())
+    }
+
+    @Test fun loopbackOverridePreservesFailureLimitAndVerifiesEffectiveDelay() {
+        DesktopLibtorrent.ensureLoaded()
+        val policy = LocalPeerTuning(reconnectSeconds = 90, failureLimit = 4)
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", minReconnectSeconds = 1,
+            peerTuning = policy)).use { engine ->
+            engine.start()
+            assertEquals(policy.copy(reconnectSeconds = 1), engine.peerTuning())
+        }
     }
 
     @Test fun allSeedPreferencesRoundTripAndPresetsKeepTheRatePolicy() {
@@ -58,11 +70,11 @@ class LocalPeerTuningTest {
         for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0, knownPeers = 500, pausedPeers = 50,
             incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
             handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10,
-            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1),
+            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1, reconnectSeconds = 10, failureLimit = 1),
             LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60, knownPeers = 10000, pausedPeers = 3000,
             incomingRequests = 4000, outgoingRequests = 1000, pieceSeconds = 120, requestSeconds = 180,
             handshakeSeconds = 60, inactiveSeconds = 1800, unchokeSeconds = 120, optimisticSeconds = 180,
-            minimumKiB = 256, maximumKiB = 2048, bufferFactor = 100), LocalPeerTuning())) {
+            minimumKiB = 256, maximumKiB = 2048, bufferFactor = 100, reconnectSeconds = 600, failureLimit = 10), LocalPeerTuning())) {
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 transports = transports, peerTuning = policy)).use { engine ->
                 assertNull(engine.peerTuning())

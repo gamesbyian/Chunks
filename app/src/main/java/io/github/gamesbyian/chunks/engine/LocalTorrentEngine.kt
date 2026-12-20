@@ -85,10 +85,10 @@ data class LocalEngineConfig(
     /** Required for same-host tests where every peer is 127.0.0.1. */
     val allowMultipleConnectionsPerIp: Boolean = false,
     /**
-     * libtorrent `min_reconnect_time` in seconds; null keeps its default (60).
+     * libtorrent `min_reconnect_time` in seconds; null uses the reviewed peer policy.
      * A peer that disconnected is not retried for (failcount + 1) times this,
      * and `connect_peer` only re-adds it to that peer list. Same-host tests
-     * that stop and resume a peer set this low; the app keeps the default.
+     * that stop and resume a peer set this low; the app uses peer tuning.
      */
     val minReconnectSeconds: Int? = null,
     /**
@@ -1434,7 +1434,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
-        config.peerTuning.applyTo(pack)
+        val effectivePeers = config.minReconnectSeconds?.let { config.peerTuning.copy(reconnectSeconds = it) }
+            ?: config.peerTuning
+        effectivePeers.applyTo(pack)
         config.queuePolicy.applyTo(pack)
         if (config.countSlowTransfers)
             pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
@@ -1450,9 +1452,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
         config.announcePolicy.applyAtStart(pack)
         LocalWebSeedLimit.applyTo(pack, config.webSeedLimit)
-        config.minReconnectSeconds?.let {
-            pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
-        }
         val params = SessionParams(pack)
         if (config.diskIoMode == LocalDiskIoMode.POSIX) params.setPosixDiskIO()
         session.addListener(engineListener)
@@ -1484,7 +1483,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
-        check(peerTuning() == config.peerTuning) { "Peer tuning could not be verified" }
+        check(peerTuning() == effectivePeers) { "Peer tuning could not be verified" }
         check(queuePolicy() == config.queuePolicy) { "Queue policy could not be verified" }
         if (store != null) {
             // Only this newly started native session can complete a stranded

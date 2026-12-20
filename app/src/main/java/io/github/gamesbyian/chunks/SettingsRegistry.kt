@@ -107,6 +107,10 @@ internal object SettingsRegistry {
         "send_buffer_watermark", SettingControl.TEXT)
     val bufferFactor = tuning("peer.bufferFactor", "Recent upload rate factor (%)",
         "send_buffer_watermark_factor", SettingControl.TEXT)
+    val reconnectSeconds = tuning("peer.reconnectSeconds", "Peer reconnect delay (s)",
+        "min_reconnect_time", SettingControl.TEXT)
+    val failureLimit = tuning("peer.failureLimit", "Peer failure limit",
+        "max_failcount", SettingControl.TEXT)
     val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
         "max_paused_peerlist_size", SettingControl.TEXT)
 
@@ -115,7 +119,7 @@ internal object SettingsRegistry {
         seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers,
         incomingRequests, outgoingRequests, pieceSeconds, requestSeconds,
         handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds,
-        minimumKiB, maximumKiB, bufferFactor)
+        minimumKiB, maximumKiB, bufferFactor, reconnectSeconds, failureLimit)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",
