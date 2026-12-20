@@ -9,7 +9,7 @@ internal data class StoppedTransferRates(
     val generation: Any, val hash: String, private val added: Long, private val path: String, private val size: Long,
     val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null,
     val counts: Map<String, Long> = emptyMap(),
-    val sequential: Boolean? = null
+    val sequential: Boolean? = null, val bandwidthPriority: Long? = null
 ) {
     val step = if (transmissionId == null) 1024L else 1000L
     val allowsUnlimitedCount get() = transmissionId == null
@@ -27,6 +27,16 @@ internal data class StoppedTransferRates(
     }
 
     fun proposed(field: String, target: Long): StoppedTransferRates? {
+        if (field == "session-limits") {
+            if (transmissionId == null || honorsSession == null || target !in 0L..1L ||
+                honorsSession == (target == 1L)) return null
+            return copy(honorsSession = target == 1L)
+        }
+        if (field == "bandwidth-priority") {
+            if (transmissionId == null || bandwidthPriority == null || target !in -1L..1L ||
+                bandwidthPriority == target) return null
+            return copy(bandwidthPriority = target)
+        }
         if (field == "sequential") {
             if (target !in 0L..1L || sequential == null || sequential == (target == 1L)) return null
             return copy(sequential = target == 1L)

@@ -24,6 +24,8 @@ public class SftpRecoveryInterop {
         new Random(42).nextBytes(bytes);
         int[] writes = {0};
         var receipt = new SftpDelivery.Receipt() {
+            public void beforeResume(String id) {}
+            public void resumeCreated() {}
             public void beforeCreate() {}
             public void created() { writes[0]++; }
         };

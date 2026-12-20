@@ -56,6 +56,30 @@ class WebDavReceiptJournalTest {
         assertNull(checker.compare(page, { true }, { error("Local") }) { error("Remote") })
     }
 
+    @Test fun wholeFolderChecksAllThirtyTwoAndStopsAcrossPageBoundaries() {
+        val journal = LocalWebDavReceiptJournal(temp.newFolder().toPath())
+        val place = "a".repeat(64)
+        val digest = "b".repeat(64)
+        val members = (1..32).map { n ->
+            val scope = n.toString().padStart(64, '0')
+            val intent = LocalWebDavReceiptJournal.Intent(scope, place, "member-$n", n.toLong(), digest)
+            requireNotNull(journal.tryBegin(n.toString().padStart(32, '0'), intent)).use { }
+            assertTrue(journal.confirm(requireNotNull(journal.findPending(scope, place))))
+            DeliveryFolderCheck.Member(scope, n.toLong())
+        }
+        val folder = DeliveryFolderCheck(journal, place)
+        val plan = folder.plan(members)
+        assertEquals(528L, plan.sumOf { it.receipt!!.size })
+        val reads = mutableListOf<String>()
+        val result = folder.compare(plan, { true }, { digest }) { reads += it.source; Readback.MATCH }
+        assertEquals(32, result!!.count { it.matched })
+        assertEquals(members.map { it.scope }, reads)
+        reads.clear()
+        assertNull(folder.compare(plan, { reads.size < 6 }, { digest }) { reads += it.source; Readback.MATCH })
+        assertEquals(6, reads.size)
+        assertTrue(runCatching { folder.plan(members + DeliveryFolderCheck.Member("c".repeat(64), 1)) }.isFailure)
+    }
+
     @Test fun pageReadsOnlyExactConfirmedReceiptsAndStopsOnRevocationOrRefusal() {
         val directory = temp.newFolder().toPath()
         val journal = LocalWebDavReceiptJournal(directory)
