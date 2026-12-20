@@ -42,6 +42,19 @@ internal class TestFeedSignInKeys {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class DiscoveryFeedTest {
+    @Test fun explicitIndexerPagesKeepWordsAndCredentialsEncodedAndRejectAmbiguousOptions() {
+        val source = FeedSubscription("source", "Indexer", "https://p.example/1/api", 0,
+            FeedSubscription.Kind.TORZNAB, "k/+ey")
+        val page = IndexerPage(100, 8000)
+        assertEquals("https://p.example/1/api?t=search&q=a%26cat%3D2&apikey=k%2F%2Bey&limit=50&offset=4950&cat=8000",
+            page.request(source, "a&cat=2"))
+        assertEquals(source.searchUrl("q") + "&limit=50&offset=0", IndexerPage(1, null).request(source, "q"))
+        assertNull(page.request(source.copy(url = source.url + "?cat=2000"), "x"))
+        assertNull(page.request(source.copy(apiKey = null), "x"))
+        for (invalid in listOf(IndexerPage(0, null), IndexerPage(101, null), IndexerPage(1, 0), IndexerPage(1, 100000)))
+            assertNull(invalid.request(source, "x"))
+    }
+
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val hashA = "0123456789abcdef0123456789abcdef01234567"
     private val hashB = "89abcdef0123456789abcdef0123456789abcdef"

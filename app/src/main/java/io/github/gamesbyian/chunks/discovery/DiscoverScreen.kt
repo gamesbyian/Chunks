@@ -346,14 +346,16 @@ internal fun DiscoverScreen(
     fun selectedNow() = indexers.filter { searchIds?.contains(it.id) != false }
     val selectedIndexers = selectedNow()
 
-    fun search(query: String) {
+    fun search(query: String, page: IndexerPage? = null) {
         if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return
         if (savingSearchIds || selectedIndexers.isEmpty() || selectedNow() != selectedIndexers) return
+        if (page != null && selectedIndexers.any { page.request(it, query) == null }) return
         clearSearch()
+        DiscoveryResults.requestedPage.value = page
         DiscoveryResults.searchQuery.value = query.trim()
         selectedIndexers.forEach { sub ->
-            val url = sub.searchUrl(query) ?: return@forEach
-            request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = query.trim())
+            val url = (if (page == null) sub.searchUrl(query) else page.request(sub, query)) ?: return@forEach
+            request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = query.trim().takeIf { page == null })
         }
     }
 
@@ -639,11 +641,12 @@ internal fun DiscoverScreen(
                     if (typed != null && typed in savedSearches) OutlinedButton(onClick = { changeSavedSearch(false, typed) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.remove_search")) { Text("Remove saved search") }
                 }
+                IndexerPageControls(queryText, selectedIndexers, !savingSearchIds) { search(queryText, it) }
                 if (savedSearches.isNotEmpty()) {
                     Text("Tap a saved search to run it. Background checks need a separate review.", style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         savedSearches.forEach { saved ->
-                            androidx.compose.material3.FilterChip(selected = activeQuery == saved,
+                            androidx.compose.material3.FilterChip(selected = activeQuery == saved && DiscoveryResults.requestedPage.value == null,
                                 onClick = { queryText = saved; search(saved) },
                                 enabled = !savingSearchIds && selectedIndexers.isNotEmpty(),
                                 label = { Text("Search: $saved") },
@@ -723,6 +726,7 @@ internal fun DiscoverScreen(
         }
         item(key = "section:filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DiscoveryResults.requestedPage.value?.let { Text(it.description) }
                 Text(if (activeQuery != null) "Results for “$activeQuery”" else "Results",
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 if (shownRows.isNotEmpty() || activeSelection != null)
