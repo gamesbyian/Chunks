@@ -78,6 +78,37 @@ class PortableSetupTest {
         rule.onNodeWithTag("$tag.share_file").assertIsNotEnabled()
     }
 
+    @Test fun separateLoginsCanExportJustTheChosenTemplateWithoutAccountReferences() {
+        val entry = Entry(RemoteBackendKind.DELUGE, "Home", "https://box.example.net/json")
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        val tag = "chunks.connections.portable_setup"
+        var ids by mutableStateOf(listOf("a".repeat(64), "b".repeat(64)))
+        rule.setContent { ChunksTheme {
+            PortableSetupPanel(listOf(entry, entry), true, savedIds = ids) { error("No import") }
+        } }
+        rule.onNodeWithTag("$tag.export").performClick()
+        rule.onNodeWithText("Account · bbbbb bbbbb").assertExists()
+        rule.onNodeWithTag("$tag.include.0").performClick()
+        rule.onNodeWithTag("$tag.copy").performClick()
+        rule.runOnIdle {
+            assertEquals(PortableSetup.export(listOf(entry.copy(label = "Home (2)"))),
+                clipboard.primaryClip!!.getItemAt(0).text.toString())
+            ids = ids.reversed()
+        }
+        rule.onNodeWithTag("$tag.copy").assertDoesNotExist()
+    }
+
+    @Test fun savedNumberingReservesRealNamesAndKeepsUnicodeIntact() {
+        val entry = Entry(RemoteBackendKind.DELUGE, "a".repeat(95) + "🌊", "https://box.example.net/json")
+        val reserved = entry.copy(label = "A".repeat(95) + " (1)")
+        val plan = PortableSetup.savedExportPlan(listOf(entry, entry, reserved, entry),
+            listOf("a", "b", "c", "a").map { it.repeat(64) })
+        assertEquals(listOf("a".repeat(95) + " (2)", "a".repeat(95) + " (3)", reserved.label),
+            plan.entries.map { it.label })
+        assertEquals(1, plan.omitted)
+        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(PortableSetup.export(plan.entries)))
+    }
+
     @Test fun shareSetupFileUsesReadOnlyGrantAndExactReviewedJsonBytes() {
         val first = Entry(RemoteBackendKind.DELUGE, "Exclude", "https://other.example.net/json")
         val second = Entry(RemoteBackendKind.ARIA2, "Keep", "https://user:secret@box.example.net/jsonrpc?token=hidden")

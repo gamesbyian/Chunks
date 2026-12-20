@@ -987,11 +987,12 @@ internal fun ConnectionScreen(
                 // Nonsecret setup: saved clients' type, name and HTTPS address only.
                 val portable = remember(savedProfiles, readOnlySavedProfiles) {
                     savedProfiles.mapNotNull { p -> PortableSetup.address(p.credentials.endpoint)
-                        ?.let { PortableSetup.Entry(RemoteBackendKind.RTORRENT, p.label, it) } } +
+                        ?.let { p.id to PortableSetup.Entry(RemoteBackendKind.RTORRENT, p.label, it) } } +
                         readOnlySavedProfiles.mapNotNull { p -> PortableSetup.address(p.credentials.endpoint)
-                            ?.let { PortableSetup.Entry(p.backend, p.label, it) } }
+                            ?.let { p.id to PortableSetup.Entry(p.backend, p.label, it) } }
                 }
-                PortableSetupPanel(portable, enableAdditionalProtocols, setupImport, canUse = !loading) { entry ->
+                PortableSetupPanel(portable.map { it.second }, enableAdditionalProtocols, setupImport,
+                    canUse = !loading, savedIds = portable.map { it.first }) { entry ->
                     // Only a prefilled, unsaved form: the person signs in and connects themselves.
                     openNewConnection()
                     onChosenBackend(entry.client)
