@@ -121,6 +121,9 @@ assert requests[4:7] == ['PROPFIND /mirror/ -', f'PUT /mirror/{relayed.name} *',
 assert relayed.is_file() and not relayed.is_symlink() and relayed.read_bytes() == dav.read_bytes()
 print('Interrupted SFTP retrieval relayed all hybrid bytes to WebDAV with a single conditional create')
 requests = requests[:4] + requests[7:]
+assert len(requests) == 23 and requests[14].startswith(requests[9][:-1] + "bytes="), requests
+assert 0 < int(requests[14].split("bytes=")[1].removesuffix("-")) <= 8192, requests
+requests = requests[:14] + requests[15:]
 assert len(requests) == 22 and requests[4] == 'PROPFIND /collection/ -', requests
 assert sorted(requests[5:7]) == sorted(f'PUT /collection/{obj.name} *' for obj in (first, second)), requests
 assert sorted(requests[7:9]) == sorted(f'GET /collection/{obj.name} -' for obj in (first, second)), requests

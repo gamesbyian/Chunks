@@ -48,7 +48,7 @@ internal class DeliveryFolderSync(
                 completed += "${source.memberPath} → ${existing.name} · already present"
                 continue
             }
-            when (val outcome = LocalWebDavDelivery.relay(context, source, destination, receipt, to, ::active)) {
+            when (val outcome = LocalWebDavDelivery.relay(context, source, destination, receipt, to, current = ::active)) {
                 is LocalWebDavDelivery.Outcome.Verified -> completed += "${source.memberPath} → ${outcome.name}"
                 is LocalWebDavDelivery.Outcome.Held ->
                     return result("Check ${outcome.name} at the destination before continuing. Do not resend.")

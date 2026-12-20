@@ -17,8 +17,8 @@ import kotlinx.coroutines.*
 internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDelivery.ReviewedPlace,
                              receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean) {
     CopyToDav(source, "${from.place.collection} · ${from.place.principal}", receipt,
-        "Copy ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, _, active ->
-        LocalWebDavDelivery.relay(context, source, from, receipt, checked, active).copyMessage()
+        "Copy or resume ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, _, active ->
+        LocalWebDavDelivery.relay(context, source, from, receipt, checked, current = active).copyMessage()
     }
 }
 
