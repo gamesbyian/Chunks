@@ -501,7 +501,7 @@ internal fun CreateTorrentScreen(
                     }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_phone, stacked = false)
                 }
             }
-            ActionTile("Share or save .torrent file", ChunksColors.Blue, {
+            CreatedShareActions(finished, currentResult, resultClipboard) { active ->
                 scope.launch {
                     try {
                         val uri = withContext(Dispatchers.IO) {
@@ -510,24 +510,20 @@ internal fun CreateTorrentScreen(
                             OwnedDiagnosticExportProvider.publish(context,
                                 "chunks-created-$hash.torrent", done.torrent)
                         }
+                        if (!active()) return@launch
                         OwnedDiagnosticShare.openChooser(context, uri,
                             "application/x-bittorrent", ".torrent file")
                         message = "A new read-only .torrent is ready to share or save. " +
                             "The receiving app controls where it goes. No torrent was added or started."
-                    } catch (failure: Exception) {
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (failure: Exception) {
                         message = "Could not prepare .torrent sharing: " +
                             (failure.message ?: "Private export unavailable") +
                             ". Existing documents were left unchanged."
                     }
                 }
-            }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_document, stacked = false)
-            done.magnet?.let { magnet ->
-                ActionTile("Share magnet link", ChunksColors.Purple, {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
-                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, magnet), "Share magnet link"))
-                }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_magnet, stacked = false)
-                OutlinedButton(onClick = { resultClipboard.copy(magnet) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy magnet link") }
+            }
+            if (done.magnet != null) {
                 finished.selection?.let { choices ->
                     SelectiveMagnetPicker(choices) { resultClipboard.copy(it) }
                 }
@@ -684,4 +680,78 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
     if (selected.size == files.size) Text("For all files, use Copy magnet link above.")
     OutlinedButton(onClick = { result.selectiveMagnet(selected)?.let(copy) },
         enabled = link != null, modifier = button) { Text("Copy selective magnet link") }
+}
+
+private enum class CreatedExport { FILE, SHARE, COPY }
+
+@Composable
+private fun CreatedShareActions(finished: CreatedTorrentReview, current: () -> Boolean,
+                                clipboard: InformationClipboard, file: (() -> Boolean) -> Unit) {
+    val context = LocalContext.current
+    val request = finished.request
+    val magnet = finished.metainfo.magnet
+    val trackers = request.trackerTiers.flatten().distinct()
+    var pending by remember(finished) { mutableStateOf<CreatedExport?>(null) }
+    var lease by remember(finished) { mutableStateOf<Any?>(null) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(finished) {
+        lease = Any()
+        onPauseOrDispose { lease = null; pending = null }
+    }
+    fun send(action: CreatedExport, omit: Boolean = false) {
+        pending = null
+        val ticket = lease ?: return
+        fun active() = lease === ticket && current()
+        if (!active()) return
+        if (action == CreatedExport.FILE) {
+            file(::active)
+            return
+        }
+        val link = magnet ?: return
+        // The builder appends only tr fields after its encoded name and size.
+        val value = if (omit) link.substringBefore("&tr=") else link
+        if (action == CreatedExport.COPY) clipboard.copy(value)
+        else context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, value), "Share magnet link"))
+    }
+    fun review(action: CreatedExport) {
+        if (lease == null || !current()) return
+        if (trackers.isNotEmpty() || request.private ||
+            (action == CreatedExport.FILE && request.webSeeds.isNotEmpty())) pending = action
+        else send(action)
+    }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    ActionTile("Share or save .torrent file", ChunksColors.Blue, { review(CreatedExport.FILE) },
+        Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_document, stacked = false)
+    if (magnet != null) {
+        ActionTile("Share magnet link", ChunksColors.Purple, { review(CreatedExport.SHARE) },
+            Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_magnet, stacked = false)
+        OutlinedButton({ review(CreatedExport.COPY) }, button) { Text("Copy magnet link") }
+    }
+    val action = pending ?: return
+    val verb = if (action == CreatedExport.COPY) "Copy" else "Share"
+    androidx.compose.material3.AlertDialog(onDismissRequest = { pending = null },
+        title = { Text(if (action == CreatedExport.FILE) "Review .torrent disclosure" else "Review magnet disclosure") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (request.private) Text("This private torrent may be restricted to your account. Check the tracker’s sharing rules.")
+                if (trackers.isNotEmpty()) {
+                    Text("Full tracker addresses can include a personal passkey. Anyone who receives it may use your account.")
+                    trackers.forEach { Text(java.net.URI(it).host) }
+                }
+                if (action == CreatedExport.FILE && request.webSeeds.isNotEmpty())
+                    Text("The file includes ${request.webSeeds.size} full web seed addresses. Recipients can contact those servers.")
+                if (action != CreatedExport.FILE) {
+                    Text("Without trackers the link keeps the name, size and exact topic. Peer discovery may be limited.")
+                    OutlinedButton({ if (pending == action) send(action, omit = true) }, button) {
+                        Text("$verb without trackers")
+                    }
+                }
+            }
+        }, confirmButton = {
+            OutlinedButton({ if (pending == action) send(action) }, button) {
+                Text(if (action == CreatedExport.FILE) "Share or save reviewed file" else "$verb with trackers")
+            }
+        }, dismissButton = {
+            OutlinedButton({ pending = null }) { Text("Cancel") }
+        })
 }
