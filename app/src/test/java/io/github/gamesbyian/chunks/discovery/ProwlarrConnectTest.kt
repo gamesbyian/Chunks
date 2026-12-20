@@ -67,7 +67,7 @@ class ProwlarrConnectTest {
         {"id":4,"name":"Private Four","protocol":"torrent","enable":true,"privacy":"private"}]"""
 
     private class Http(val replies: Map<String, Pair<Int, String>>) : ServiceHttp {
-        val seen = ArrayList<Pair<URI, Map<String, String>>>()
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<URI, Map<String, String>>>()
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
             seen += uri to headers
             val (code, body) = replies[uri.toString()] ?: throw IOException("unexpected")
@@ -89,12 +89,29 @@ class ProwlarrConnectTest {
         val seen = ProwlarrClient(DiscoveryGate(Gate()), http).check(base, key) as ProwlarrCheck.Connected
         assertEquals(2, http.seen.size)
         assertEquals(listOf(1, 2), seen.indexers.map { it.id })
+        assertEquals(1, seen.skipped)
         val music = seen.indexers.first()
         assertEquals(mapOf(3000 to "Audio", 3010 to "MP3"), music.categories)
         assertTrue(music.categoriesIncomplete)
         assertEquals(true, music.textSearch)
         assertNull(music.unsupported)
         assertNotNull(seen.indexers.last().unsupported)
+    }
+
+    @Test fun refreshComparesIndexerIdsAndShowsChangedDisclosureAndCapabilities() {
+        val first = ProwlarrIndexer(3, "Old", "torrent", true, "public", mapOf(1 to "A", 2 to "B"), true)
+        val revised = first.copy(name = "New", enabled = false, privacy = "private", categories = mapOf(2 to "C", 3 to "D"),
+            textSearch = null, categoriesIncomplete = true)
+        val other = first.copy(id = 4)
+        assertTrue(compareIndexers(listOf(first, other), listOf(other, first)).isEmpty())
+        val differences = compareIndexers(listOf(first, other), listOf(revised, first.copy(id = 2)))
+        assertEquals(listOf(2, 3, 4), differences.map { it.id })
+        assertEquals(listOf("Previous name · Old", "Now disabled", "Privacy · public → private",
+            "General search · yes → unknown", "New category numbers · 3", "Absent category numbers · 1",
+            "Changed category names · 2", "Category comparison incomplete"), differences[1].changes)
+        assertFalse(differences.toString().contains("private"))
+        val invalid = org.json.JSONObject().put("id", 3).put("enable", true).put("protocol", "torr\u202eent")
+        assertNotNull(requireNotNull(readProwlarrIndexer(invalid)).unsupported)
     }
 
     @Test fun addressesAreStrict() {
@@ -442,6 +459,10 @@ class ProwlarrConnectTest {
         waitText("Private Four")
         waitText("Saved with this sign-in")
         waitText("Available to add")
+        rule.onNodeWithText("Refresh and compare now").performClick()
+        rule.waitUntil(10_000) { http.seen.size == 4 }
+        waitText("Refresh this sign-in every 15 minutes")
+        assertEquals(roster, store.list())
         rule.onNodeWithText("Refresh this sign-in every 15 minutes").performClick()
         waitText("Stop refreshing indexers")
         rule.onNodeWithTag("$PROWLARR_TAG.check").assertIsNotEnabled()
