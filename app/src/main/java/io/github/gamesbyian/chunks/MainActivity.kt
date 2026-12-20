@@ -1722,7 +1722,7 @@ internal fun ChunksApp(
         fun policiesMayRun() = policyLifecycle.currentStateFlow.value.isAtLeast(Lifecycle.State.STARTED) &&
             credentialChanges.isSettled()
 
-        LocalFeedIntakeLoop(context, retainedAddOwner.attempts, policyLifecycle, ::policiesMayRun)
+        LocalFeedIntakeLoop(context, retainedAddOwner.attempts, policyLifecycle) { credentialChanges.isSettled() }
 
         // The authenticated rTorrent owner shares the manual mutation gate.
         // The loop itself lives in RemotePolicyLoop.kt; this host exposes only current state.

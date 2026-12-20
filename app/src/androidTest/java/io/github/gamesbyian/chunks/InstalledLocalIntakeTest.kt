@@ -42,19 +42,24 @@ class InstalledLocalIntakeTest {
         var reads = 0
         val owner = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
-            val target = LocalFeedTarget(app, UniversalAddAttemptController { owner }, ChunksMedia.get(app).controller)
-            suspend fun tick(active: Boolean = true): Int {
+            val controller = UniversalAddAttemptController { owner }
+            var feedReads = 0
+            var lease: LocalEngineService.Companion.ActiveLease? = null
+            suspend fun tick(active: Boolean = true, minimized: Boolean = false): Int {
+                val target = LocalFeedTarget(app, controller, ChunksMedia.get(app).controller, minimized)
                 now += FeedAutoIntake.INTERVAL_MS + 1
                 val runner = FeedAutoIntake.Runner(FeedAutoIntake.Store(app), gate, { listOf(feed) }, { listOf("ubuntu") },
-                    { _, _, _ -> FeedFetch.Fetched(FeedParse.Parsed("Feed", items, false), now) }, clock = { now },
+                    { _, _, _ -> feedReads++; FeedFetch.Fetched(FeedParse.Parsed("Feed", items, false), now) }, clock = { now },
                     fetchLink = { url, _ ->
                         reads++
                         val source = if (url.endsWith("tracker.torrent"))
                             trackerBytes else bytes
                         TorrentLinkResult.Fetched(source, TorrentMetainfoReader.reviewLocalFile(source), "fixture")
                     })
-                return runner.tickLocal({ active }, target)
+                return runner.tickLocal({ active && (!minimized || lease?.current() == true) }, target, minimized)
             }
+            assertEquals(0, tick(minimized = true))
+            assertEquals(0, feedReads)
             assertEquals(0, tick())
             items = items + listOf(entry(2, "&tr=https%3A%2F%2Ftracker.example"), entry(3))
             assertEquals(0, tick(false))
@@ -65,6 +70,12 @@ class InstalledLocalIntakeTest {
             assertEquals(listOf(hash), engine.completeIdentityInventory())
             val row = requireNotNull(engine.status(hash))
             assertFalse(row.metadataKnown)
+            withTimeout(20000) {
+                while (LocalEngineService.activeLease?.current() != true) delay(100)
+            }
+            lease = requireNotNull(LocalEngineService.activeLease)
+            assertEquals(0, tick(minimized = true))
+            assertEquals(2, feedReads)
             assertEquals(LocalDownloadPlaces.PUBLIC_FOLDER_NAME, java.io.File(row.savePath).name)
             val receipt = store.journal().single { it.hash == hash }
             assertFalse(receipt.started)
@@ -79,7 +90,7 @@ class InstalledLocalIntakeTest {
             items = items + link("disabled")
             tick()
             assertEquals(0, reads)
-            assertTrue(store.setRule(rule.copy(localFiles = true), feed.id))
+            assertTrue(store.setRule(rule.copy(localFiles = true, localBackground = true), feed.id))
             tick()
             items = items + link("wrong", "a".repeat(40))
             tick()
@@ -91,13 +102,24 @@ class InstalledLocalIntakeTest {
             assertNull(engine.status(trackerHash))
             assertEquals(2, reads)
             items = items + link("valid")
-            tick()
+            assertEquals(0, tick(active = false, minimized = true))
+            assertNull(engine.status(fileHash))
+            assertTrue(lease?.current() == true)
+            tick(minimized = true)
             val added = requireNotNull(engine.status(fileHash))
             assertTrue(added.metadataKnown)
             assertTrue(added.stopped)
             assertFalse(store.journal().single { it.hash == fileHash }.started)
             tick()
             assertEquals(added.nativeReviewToken, engine.status(fileHash)?.nativeReviewToken)
+            val before = feedReads
+            assertTrue(store.setRule(rule, feed.id))
+            assertEquals(0, tick(minimized = true))
+            assertEquals(before, feedReads)
+            engine.pause(hash)
+            withTimeout(20000) {
+                while (lease?.current() == true) delay(100)
+            }
         } finally {
             owner.cancel()
         }
