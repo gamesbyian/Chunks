@@ -62,6 +62,16 @@ bc2caa24b8f55e0eb11369059a50e5991f4c1abf42f657dab9191c38f83f69d1  differ-jvm-0.3
 8a8169a6d154aa4f1a91c4448dee3f308bfa24b9f22055d355ab1cd323ce29ae  differ-jvm-0.3.0.pom
 PINS
   fi
+  # The debug test classpath surfaced Robolectric only on the last try
+  # after json, Roborazzi and differ. Stage its pinned files with differ.
+  if [[ ! -e "$work/robolectric.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/(org/robolectric/robolectric/4\.17/robolectric-4\.17|com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0)\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_fixture org.robolectric robolectric 4.17 pom module jar <<'PINS' || :
+91450984a7e1b6cfec9c71573372dc0cbd1ccc10a76fbc768b0de499254dae20  robolectric-4.17.pom
+bb9a5b95e2ffdf9a208426df42f16ff3f92a06d6ef53b3d1b82d01969e9ec650  robolectric-4.17.module
+69e5bc128ba8d1fbb09d36bfb8a617018d6a3a418f77d44b36e7aca6747f14ea  robolectric-4.17.jar
+PINS
+  fi
   # Gradle can surface just one blocked artifact per attempt. Stage this
   # pinned family together so sequential 429s cannot exhaust the retry budget.
   if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then

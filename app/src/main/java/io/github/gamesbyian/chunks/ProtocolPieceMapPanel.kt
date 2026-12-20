@@ -32,7 +32,6 @@ import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.ReportedPieceMap
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
-import io.github.gamesbyian.chunks.rpc.TransmissionPieceStates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -97,7 +96,7 @@ internal fun ProtocolPieceMapPanel(
 ) {
     val source = when {
         client is QBittorrentClient && sessionVersion in QBittorrentClient.pieceMapVersions -> PieceSource.QBITTORRENT
-        client is TransmissionClient && sessionVersion == TransmissionPieceStates.VERSION -> PieceSource.TRANSMISSION
+        client is TransmissionClient && sessionVersion in TransmissionClient.pieceMapVersions -> PieceSource.TRANSMISSION
         client is DelugeClient && sessionVersion == DelugePieceStates.VERSION -> PieceSource.DELUGE
         else -> return
     }

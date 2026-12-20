@@ -134,6 +134,19 @@ printf 'wrong bytes' > "${!#}"
             self.assertEqual([build, *attempted, "sleep 30", build], calls)
             self.assertNotIn("Using verified", result.stdout)
 
+    def test_robolectric_and_preceding_differ_block_are_version_scoped_and_verified(self):
+        for artifact, downloads in (
+            ("org/robolectric/robolectric/4.17/robolectric-4.17.jar", 3),
+            ("org/robolectric/robolectric/4.18/robolectric-4.18.jar", 0),
+            ("com/dropbox/differ/differ-jvm/0.3.0/differ-jvm-0.3.0.jar", 6),
+            ("com/dropbox/differ/differ-jvm/0.3.1/differ-jvm-0.3.1.jar", 0),
+        ):
+            result, calls = self.invoke(20, MAVEN_FAILURE.replace("group/library/1/library-1.jar", artifact), 21)
+            build = "gradle " + " ".join(TASKS)
+            self.assertEqual(21, result.returncode)
+            self.assertEqual([build, *(["mirror"] * downloads), "sleep 30", build], calls)
+            self.assertNotIn("Using verified", result.stdout)
+
     def test_persistent_rate_limit_backs_off_a_bounded_number_of_times(self):
         result, calls = self.invoke(22, MAVEN_FAILURE, always=True)
         self.assertEqual(22, result.returncode)
