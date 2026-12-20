@@ -422,7 +422,8 @@ private fun CompletionHandoffDialog(
 private fun DurableNoticeList(context: android.content.Context) {
     val revision by DurableDownloadNotices.revision.collectAsState()
     val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf(emptyList<DurableDownloadNotices.Entry>()) }
+    val reviewedRevision = revision
+    var entries by remember(reviewedRevision) { mutableStateOf(emptyList<DurableDownloadNotices.Entry>()) }
     var issue by remember { mutableStateOf(false) }
     LaunchedEffect(revision) {
         val loaded = withContext(Dispatchers.IO) { DurableDownloadNotices.read(context) }
@@ -436,8 +437,24 @@ private fun DurableNoticeList(context: android.content.Context) {
     entries.forEach { entry ->
         val waiting = entry.state == DurableDownloadNotices.State.WAITING
         val id = entry.id.toString().take(8)
+        Text(entry.displayName)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription(entry.fileCount))
+        entry.trigger?.let { trigger ->
+            var expanded by remember(entry) { mutableStateOf(false) }
+            OutlinedButton({ expanded = !expanded }, Modifier.heightIn(min = 48.dp)) {
+                Text(if (expanded) "Hide observation" else "Review observation $id")
+            }
+            if (expanded) {
+                val summary = trigger.summary() + "\nNotice · ${entry.state.label}"
+                val clipboard = rememberInformationClipboard(entry, sensitive = true) {
+                    expanded && reviewedRevision == DurableDownloadNotices.revision.value &&
+                        LocalCompletionNotices.activityVisible(context)
+                }
+                SelectableInformation(clipboard) { Text(summary) }
+                TextButton({ clipboard.copy(summary) }) { Text("Copy observation") }
+            }
+        }
         entry.uploadedMiB?.let { Text("At least $it MiB uploaded over the completed job’s lifetime required") }
         entry.ratioPercent?.let { Text("Completed with upload ratio of at least $it% required") }
         entry.collection?.let { Text("Also requires exact Local Collection · $it") }
@@ -486,13 +503,16 @@ private fun EditDurableNotice(context: android.content.Context, entry: DurableDo
         title = { Text("Notice $id · ${entry.state.label}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                CompletionTemplateEditor(null, null, emptyList(), !busy, cancel = { open = false },
+                var name by remember(entry) { mutableStateOf(entry.displayName) }
+                NoticeNameField(name, !busy) { name = it }
+                CompletionTemplateEditor(null, null, emptyList(), !busy && DurableDownloadNotices.validLabel(name),
+                    renamed = name != entry.displayName, cancel = { open = false },
                     test = null, active = entry.rule, durable = true, fileCount = entry.fileCount, save = { draft ->
                         if (!busy && current()) {
                             busy = true
                             scope.launch {
                                 val changed = withContext(Dispatchers.IO) {
-                                    DurableDownloadNotices.revise(context, entry, draft) {
+                                    DurableDownloadNotices.revise(context, entry, draft, name) {
                                         LocalCompletionNotices.activityVisible(context) && current()
                                     }
                                 }
