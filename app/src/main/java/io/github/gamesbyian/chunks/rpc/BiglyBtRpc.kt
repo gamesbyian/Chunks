@@ -52,7 +52,8 @@ internal class BiglyBtRpc(
         val hasError: Boolean? = null,
         val nativeState: Int? = null,
         val forced: Boolean? = null,
-        val ruleHosts: List<String>? = null
+        val ruleHosts: List<String>? = null,
+        val sequential: Boolean? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -116,7 +117,7 @@ internal class BiglyBtRpc(
     }
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
-        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced")
+        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced", "sequential")
             else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
@@ -152,6 +153,7 @@ internal class BiglyBtRpc(
                 catalogIdentity = identity,
                 ruleHosts = identity?.let { ReportedRuleHosts.bigly(row.getString("magnetLink")) },
                 nativeState = if (catalog) row.exactFileInteger("status.biglybt")?.takeIf { it in 0..255 }?.toInt() else null,
+                sequential = if (catalog) row.opt("sequential") as? Boolean else null,
                 forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
                     ?: throw IOException("No BiglyBT registration time") else null,
@@ -423,6 +425,43 @@ internal class BiglyBtRpc(
             val fresh = transfers(authenticate())
             require(fresh.instance != null && fresh.instance == snapshot.instance)
             fresh.jobs.any { it.catalogIdentity?.v1 == exact }
+        }
+
+        suspend fun changeSequential(row: Job, desired: Boolean): ClientOperationOutcome = withContext(Dispatchers.IO) {
+            val hash = requireNotNull(exact(row).catalogIdentity?.v1)
+            val context = currentCoroutineContext()
+            val boundary = context[ClientOperationWriteBoundary]
+            val refused = ClientOperationOutcome.Refused(hash, "Refresh the stopped BiglyBT queue before editing")
+            if (boundary == null || context[RemoteWriteOwnerFence] == null ||
+                !snapshot.permitsLifecycle(row) || !snapshot.permitsSelection(row) ||
+                row.sequential != !desired) return@withContext refused
+
+            fun matches(fresh: Snapshot, expected: Job): Boolean =
+                fresh.instance == snapshot.instance && fresh.jobs.size == snapshot.jobs.size &&
+                    fresh.jobs.associateBy(Job::nativeId) == snapshot.jobs.associate {
+                        it.nativeId to if (it === row) expected else it
+                    }
+
+            val session = try {
+                val current = authenticate()
+                if (!matches(transfers(current), row)) return@withContext refused
+                RemoteWriteOwnerFence.check()
+                boundary.beforeWrite()
+                current
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { return@withContext refused }
+
+            try {
+                val request = JSONObject().put("method", "torrent-set").put("tag", 28L)
+                    .put("arguments", JSONObject().put("ids", JSONArray().put(row.nativeId))
+                        .put("sequential", desired)).toString().toByteArray(Charsets.UTF_8)
+                RemoteWriteOwnerFence.check()
+                arguments(exchange(request, session.authorization, session.csrf), 28L)
+                if (matches(transfers(authenticate()), row.copy(sequential = desired)))
+                    ClientOperationOutcome.Verified(hash, null)
+                else ClientOperationOutcome.Pending(hash, null, "Sequential setting or stopped queue did not match")
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "Check the BiglyBT sequential setting") }
         }
 
         suspend fun removeStopped(row: Job) = withContext(Dispatchers.IO) {

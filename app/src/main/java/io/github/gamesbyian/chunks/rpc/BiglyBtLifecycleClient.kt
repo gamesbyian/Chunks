@@ -33,6 +33,14 @@ internal class BiglyBtLifecycleClient(
         reports.change(target, started)
     }
 
+    fun sequential(hash: String): Boolean? = target.sequential.takeIf {
+        this.hash == hash && reports.snapshot.permitsSelection(target) && reports.snapshot.permitsLifecycle(target)
+    }
+
+    suspend fun changeSequential(hash: String, desired: Boolean): ClientOperationOutcome =
+        if (sequential(hash) == !desired) reports.changeSequential(target, desired)
+        else ClientOperationOutcome.Refused(hash, "Unavailable for this BiglyBT registration")
+
     private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this BiglyBT registration")
     override suspend fun torrents(): List<ClientTorrent> = unsupported()
     override suspend fun files(hash: String): List<ClientFile> =

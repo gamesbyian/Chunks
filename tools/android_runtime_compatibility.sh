@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues|browser-sharing|cross-seed-copy|ssl-torrent) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues|browser-sharing|cross-seed-copy|ssl-torrent|sftp-delivery) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -197,6 +197,13 @@ if [[ "$scope" == cross-seed-copy ]]; then
            'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd'
            'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures')
 fi
+if [[ "$scope" == sftp-delivery ]]; then
+    cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial')
+    bash tools/interop/installed_sftp.sh start "$scratch"
+    trap 'docker stop --time 2 "$(cat "$scratch/container")" >/dev/null || true; rm -rf -- "$scratch"' EXIT
+    timeout 20s adb reverse tcp:42224 tcp:42224
+    timeout 15s adb shell -T "run-as $pkg sh -c 'umask 077; cat > sftp-fixture'" < "$scratch/login"
+fi
 if [[ "$scope" == ssl-torrent ]]; then
     cases=('LocalSslTorrentInstrumentedTest#keystoreSealedCertificateReceivesFromACertifiedSeedAndABarePeerDoesNot')
 fi
@@ -376,6 +383,9 @@ for name in "${cases[@]}"; do
         exit 1
     fi
 done
+if [[ "$scope" == sftp-delivery && "$failed" == 0 ]]; then
+    bash tools/interop/installed_sftp.sh verify "$scratch" | tee "$out/destination.txt"
+fi
 if [[ "$scope" == remote-piece-maps ]]; then
     timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
     mkdir -p "$out/rtorrent"

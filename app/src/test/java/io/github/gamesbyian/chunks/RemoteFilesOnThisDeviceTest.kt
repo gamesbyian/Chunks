@@ -103,6 +103,23 @@ class RemoteFilesOnThisDeviceTest {
         }
     }
 
+    @Test fun laterPagesAndSearchOpenOnlyTheOriginalProviderNode() {
+        val files = (1..23).map { number ->
+            val name = if (number == 22) "sequel.mkv" else "episode$number.mkv"
+            MappingCheck.Found("Series/$name", MappedTree.Node("$number", name, false, 5,
+                "content://example/document/$number", "video/x-matroska"))
+        }
+        var opened: MappingCheck.Found? = null
+        rule.setContent { MappedFileResults(files) { opened = it } }
+        rule.onNodeWithText("More mapped files").performClick()
+        rule.onNodeWithText("Open Series/episode23.mkv").performClick()
+        rule.runOnIdle { assertTrue(opened === files.last()) }
+        rule.onNodeWithTag("$tag.search").performTextReplacement("sequel")
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("$tag.open").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithTag("$tag.open").performClick()
+        rule.runOnIdle { assertTrue(opened === files[21]) }
+    }
+
     @Test fun documentReturnsDuringPrivacyReloadAndNeedsFreshConfirmation() {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }

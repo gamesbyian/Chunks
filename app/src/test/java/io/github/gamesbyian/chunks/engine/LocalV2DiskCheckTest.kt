@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.recheckDetail
 import io.github.gamesbyian.chunks.AnnotationType
 import io.github.gamesbyian.chunks.TransferAnnotation
 import io.github.gamesbyian.chunks.snapshotPriorities
@@ -655,6 +656,10 @@ class LocalV2DiskCheckTest {
         assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
         val row = requireNotNull(engine.exactStatus(id))
         val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        assertEquals(LocalCommandOutcome.REFUSED, engine.recheckDetail(expected.copy(localRegistration = "old")).outcome)
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckDetail(expected).outcome)
+        assertTrue(engine.saveResumeDataFor(row.infoHash))
+        assertEquals(true, engine.savedFolderMatches(LocalFolderOwner(id, row.nativeReviewToken, row.savePath)))
         val files = requireNotNull(engine.reviewV2Files(expected)).files
         assertEquals(List(4) { true }, engine.swarmSearchPieces(id, row.nativeReviewToken, row.savePath))
         val digest = requireNotNull(id.v2)
