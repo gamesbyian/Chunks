@@ -245,6 +245,18 @@ private fun ScopedSelectedFileSearch(
                             }
                         ) { Text(if (selecting) "Done selecting text" else "Select text") }
                     }
+                    if (selecting && matches.size > 1) {
+                        val owners = remember(matches) { matches.map { it.key }.distinct() }
+                        val paths = rememberInformationClipboard(matches, sensitive = true) {
+                            selecting && result === current && page == displayedPage && order == displayedOrder &&
+                                latestView.value() && owners.all { owner ->
+                                    latestTargets.value.singleOrNull { it.key == owner }?.authorized?.invoke() == true
+                                }
+                        }
+                        Text("One full path per line in the displayed order. The system clipboard may sync to other devices.")
+                        OutlinedButton({ paths.copy(matches.joinToString("\n") { it.path }) },
+                            Modifier.heightIn(min = 48.dp)) { Text("Copy ${matches.size} paths on this page") }
+                    }
                     matches.forEach { match ->
                         val stillCurrent = {
                             result === current && page == displayedPage && order == displayedOrder && latestView.value() && latestTargets.value.any {

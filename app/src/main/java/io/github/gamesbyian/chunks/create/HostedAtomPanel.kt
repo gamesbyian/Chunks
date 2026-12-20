@@ -102,8 +102,8 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                 Text("Difference ${index + 1} of ${rows.size} · $status")
                 Text(id)
                 OutlinedButton({ copy.copy(id) }, button, enabled = enabled && !checking) { Text("Copy share ID") }
-                if (index > 0) OutlinedButton({ index-- }, button) { Text("Previous difference") }
-                if (index < rows.lastIndex) OutlinedButton({ index++ }, button) { Text("Next difference") }
+                if (index > 0) OutlinedButton({ index = (index - 1).coerceAtLeast(0) }, button) { Text("Previous difference") }
+                if (index < rows.lastIndex) OutlinedButton({ index = (index + 1).coerceAtMost(rows.lastIndex) }, button) { Text("Next difference") }
             }
         }
         if (check == Check.Exact && digest != null) {
