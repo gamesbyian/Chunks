@@ -127,6 +127,7 @@ internal fun CompletionRuleWebhookFields(
     var endpoint by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var signingKey by remember { mutableStateOf("") }
+    var omitTime by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var reviewed by remember { mutableStateOf<CompletionWebhook.Review?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -135,8 +136,11 @@ internal fun CompletionRuleWebhookFields(
         status = null
         onReviewed(null)
     }
-    Text("After the notice, Chunks sends one POST without asking again. It contains the event type, " +
-        "UTC time and a unique ID. A lost reply is not retried. The rule and key end when Chunks restarts.")
+    Text("After the notice, Chunks sends one POST without asking again. It contains the event type and a unique ID. " +
+        "A lost reply is not retried. The rule and key end when Chunks restarts.")
+    androidx.compose.material3.FilterChip(selected = !omitTime, enabled = enabled && !checking,
+        onClick = { omitTime = !omitTime; changed() }, label = { Text("Include UTC event time") })
+    if (omitTime) Text("The receiver can still observe arrival time. Local history keeps the event time.")
     OutlinedTextField(name, { if (it.length <= 48) { name = it; changed() } },
         label = { Text("Destination name") }, singleLine = true, enabled = enabled && !checking,
         modifier = Modifier.fillMaxWidth())
@@ -158,10 +162,11 @@ internal fun CompletionRuleWebhookFields(
         val proposedName = name
         val proposedUrl = endpoint
         val proposedKey = signingKey
+        val proposedOmission = omitTime
         scope.launch {
             try {
-                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl) }
-                if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey) return@launch
+                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
+                if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey || proposedOmission != omitTime) return@launch
                 reviewed = checked
                 if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
                 onReviewed(checked?.let { LocalCompletionWatches.WebhookAction(it, proposedKey, privacyRevision, webhook) })
