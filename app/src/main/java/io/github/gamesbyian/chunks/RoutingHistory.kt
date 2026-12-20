@@ -29,7 +29,11 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
                      val seen: Seen = Seen.UNCHECKED, val checkedAt: Long = 0,
                      val evidence: LateRoute.Evidence? = null,
                      val alias: TransferAliasStore.MoveAliasCarry? = null, val check: Check? = null,
-                     val art: CarriedArt? = null) {
+                     val art: CarriedArt? = null, val pendingNames: List<PendingRouteName> = emptyList()) {
+        init {
+            require(pendingNames.size <= 32 && pendingNames.distinctBy { it.index }.size == pendingNames.size)
+            require(pendingNames.isEmpty() || (copy == Copy.VERIFIED && match != Match.AUTOMATIC))
+        }
         init {
             require(check == null || check.seen == seen)
             if (check != null && check.directory != Directory.UNKNOWN) require(check.destination != null && evidence != null)
@@ -39,7 +43,8 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
             require(match != Match.AUTOMATIC || copy != Copy.VERIFIED || evidence != null)
             require((alias == null && art == null) || copy == Copy.VERIFIED)
         }
-        fun encode() = (art?.let { "4|$it|" } ?: "") +
+        fun encode() = (if (pendingNames.isEmpty()) "" else "5|" + pendingNames.joinToString(";") { it.encode() } + "|") +
+            (art?.let { "4|$it|" } ?: "") +
             "${if (check == null) 2 else 3}|$id|$at|$match|$copy|$seen|$checkedAt|${alias ?: "-"}" +
             (evidence?.run { "|$revision|$kind|$confidence|$ruleDigest|$placeDigest" } ?: "") +
             (check?.run { "|${source ?: "-"}|${destination ?: "-"}|$directory" } ?: "")
@@ -50,7 +55,9 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
         val revision = MutableStateFlow(0L)
 
         fun decode(raw: String): Entry {
-            val encoded = raw.split('|')
+            val data = raw.split('|')
+            val names = if (data.first() == "5") data[1].split(';').map { PendingRouteName.decode(it) } else emptyList()
+            val encoded = if (names.isEmpty()) data else data.drop(2)
             val art = if (encoded.first() == "4") {
                 require(encoded.getOrNull(2) in setOf("2", "3"))
                 CarriedArt.valueOf(encoded[1])
@@ -68,7 +75,7 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
                 SmartRoutingPreview.Kind.valueOf(fields[9]), fields[10].toInt(), fields[11], fields[12]) else null
             val alias = fields.getOrNull(7)?.takeUnless { it == "-" }?.let { TransferAliasStore.MoveAliasCarry.valueOf(it) }
             return Entry(UUID.fromString(fields[1]), fields[2].toLong(), Match.valueOf(fields[3]),
-                Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias, check, art).also {
+                Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias, check, art, names).also {
                 require(it.at > 0 && it.checkedAt >= 0 && (it.seen == Seen.UNCHECKED) == (it.checkedAt == 0L))
             }
         }
@@ -140,11 +147,19 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     }
 
     fun settle(expected: Entry, result: Copy, alias: TransferAliasStore.MoveAliasCarry?,
-               art: CarriedArt? = null): Boolean = synchronized(lock) {
+               art: CarriedArt? = null, names: List<PendingRouteName> = emptyList(),
+               current: () -> Boolean = { true }): Boolean = synchronized(lock) {
         runCatching {
             val active = requireNotNull(load())
             check(active.id == expected.id && active.copy == Copy.REQUESTED && result != Copy.REQUESTED)
-            save(active.copy(copy = result, alias = alias, art = art))
+            save(active.copy(copy = result, alias = alias, art = art, pendingNames = if (current()) names else emptyList()))
+        }.isSuccess
+    }
+
+    fun forgetNames(expected: Entry, current: () -> Boolean): Boolean = synchronized(lock) {
+        runCatching {
+            check(expected.pendingNames.isNotEmpty() && load() == expected && current())
+            save(expected.copy(pendingNames = emptyList()))
         }.isSuccess
     }
 

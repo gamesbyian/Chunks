@@ -84,6 +84,28 @@ class LocalFileRenameEngineTest {
         return renameFile(source, newName)
     }
 
+    @Test fun pendingJobNamesRequireExactNativeRenamedRegistrationAndNeverMoveFiles() {
+        val f = fixture()
+        val device = engine(temp.newFolder("state"))
+        val hash = seededAndStopped(device, f)
+        val row = requireNotNull(device.status(hash))
+        val index = episodeIndex(device, hash)
+        val origin = io.github.gamesbyian.chunks.rpc.LocalJobRegistration(row.nativeReviewToken, row.savePath)
+        fun names(owner: io.github.gamesbyian.chunks.rpc.LocalJobRegistration = origin, allowed: Boolean = true) =
+            io.github.gamesbyian.chunks.PendingRouteName.capture(device, hash, owner) { allowed }
+        assertTrue(names().isEmpty())
+        val change = device.renameFile(hash, row.nativeReviewToken, row.savePath, index, plexName)
+        assertTrue(change is LocalFileRelink.Relinked && change.verified)
+        val before = snapshot(f.place)
+        assertTrue(names(origin.copy(token = "changed")).isEmpty())
+        assertTrue(names(allowed = false).isEmpty())
+        val mapping = names().single()
+        assertEquals(index, mapping.index)
+        assertEquals(declared.substringAfterLast('/'), mapping.original)
+        assertEquals(plexName, mapping.desired)
+        assertEquals(before, snapshot(f.place))
+    }
+
     @Test fun movedMappedFolderNeedsTheOriginalFileAndACheckEvenAcrossRestart() {
         val f = fixture()
         val state = temp.newFolder("state")

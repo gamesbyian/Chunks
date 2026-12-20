@@ -48,6 +48,10 @@ internal class ClientJobTransfer(
         val source: LocalJobRegistration?, val target: LocalJobRegistration?)
     private var pendingRetirement: Retirement? = null
 
+    suspend fun localOrigin(receipt: CopyResult.Copied): LocalJobRegistration? = attemptLock.withLock {
+        pendingRetirement?.takeIf { it.receipt === receipt }?.source
+    }
+
     suspend fun copy(
         hash: String,
         targetDirectory: String?,
