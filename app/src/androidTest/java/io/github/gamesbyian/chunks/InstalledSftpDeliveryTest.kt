@@ -511,9 +511,9 @@ class InstalledSftpDeliveryTest {
             assertTrue(firstOffset > checkpoint)
             assertTrue(lost is LocalWebDavDelivery.Outcome.Held)
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
-            val pending = requireNotNull(LocalWebDavReceiptJournal(context).findPending(refreshed.source.scope, mirror.place.scope))
-            assertEquals(verified.digest, pending.digest)
-            assertTrue(LocalWebDavDelivery.checkPrior(context, refreshed.source, mirror.owner, mirror, pending) { true }
+            val davPending = requireNotNull(LocalWebDavReceiptJournal(context).findPending(refreshed.source.scope, mirror.place.scope))
+            assertEquals(verified.digest, davPending.digest)
+            assertTrue(LocalWebDavDelivery.checkPrior(context, refreshed.source, mirror.owner, mirror, davPending) { true }
                 is LocalWebDavDelivery.Outcome.Verified)
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
             assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
