@@ -93,8 +93,11 @@ class DurableDownloadNoticesTest {
         assertTrue(restored.reached(complete.copy(payloadDownloadedBytes = 0, payloadUploadedBytes = 1048576)))
         val file = java.io.File(context.noBackupFilesDir, "download-notices.bin")
         val bytes = file.readBytes()
-        java.nio.ByteBuffer.wrap(bytes).putInt(4)
+        java.nio.ByteBuffer.wrap(bytes).putInt(5)
         file.writeBytes(bytes.copyOf(bytes.size - 4))
+        assertEquals(restored, store.read(context)!!.single())
+        java.nio.ByteBuffer.wrap(bytes).putInt(4)
+        file.writeBytes(bytes.copyOf(bytes.size - 8))
         assertEquals(restored.copy(uploadedMiB = null), store.read(context)!!.single())
     }
 
