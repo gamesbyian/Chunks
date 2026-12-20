@@ -48,7 +48,7 @@ internal object SftpRetrieval {
         val refused = LocalWebDavDelivery.Outcome.Refused("Check the SFTP receipt and destination history before continuing.")
         fun active() = current() && LocalWebDavDelivery.matches(source) && current()
         fun authorized() = active() && record in LocalSftpDelivery.history(context, review) && active()
-        if (!authorized() || journal.findPending(source.scope, to.place.scope) != null ||
+        if (!to.place.relayDestination() || !authorized() || journal.findPending(source.scope, to.place.scope) != null ||
             journal.verified(source.scope, to.place.scope).isNotEmpty()) return refused
         val owner = LocalSftpDelivery.owner(record) ?: return refused
         val id = sha256("sftp-dav-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}:${to.place.scope}"

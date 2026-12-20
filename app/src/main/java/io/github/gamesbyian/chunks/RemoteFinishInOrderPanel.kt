@@ -165,12 +165,14 @@ internal fun ServerFinishInOrderPanel(
     val coroutines = rememberCoroutineScope()
     val store = remember(scope) { FinishInOrderStore(context, scope) }
     var record by remember(hash, scope) { mutableStateOf<FinishInOrderRecord?>(null) }
+    var reviewLoaded by remember(hash, scope) { mutableStateOf(false) }
     var reviewing by remember(hash, scope) { mutableStateOf(false) }
     var working by remember(hash, scope) { mutableStateOf(false) }
     var message by remember(hash, scope) { mutableStateOf<String?>(null) }
     val names = remember(asLocal) { asLocal.associate { it.index to it.path } }
     LaunchedEffect(hash, scope, asLocal) {
         record = withContext(Dispatchers.IO) { store.get(hash) }
+        reviewLoaded = true
     }
 
     fun act(block: suspend () -> String?) {
@@ -210,7 +212,7 @@ internal fun ServerFinishInOrderPanel(
     val current = record
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (current == null) {
-            if (!reviewing) OutlinedButton(onClick = { reviewing = true }, enabled = !stale && !working,
+            if (!reviewing) OutlinedButton(onClick = { reviewing = true }, enabled = reviewLoaded && !stale && !working,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Finish in Order…") }
             else {
                 val suggestion = remember(asLocal) { FinishInOrderPlanner.suggest(asLocal) }
@@ -225,7 +227,7 @@ internal fun ServerFinishInOrderPanel(
                             val policy = FinishInOrderPlanner.policyFor(mode, asLocal, order)
                             val saved = FinishInOrderController.exclusive {
                                 withContext(Dispatchers.IO) {
-                                    mutationCurrent() && store.save(hash, FinishInOrderRecord(policy))
+                                    mutationCurrent() && store.saveNew(hash, FinishInOrderRecord(policy))
                                 }
                             }
                             if (!saved) "Chunks could not save Finish in Order. Nothing changed."
@@ -237,6 +239,44 @@ internal fun ServerFinishInOrderPanel(
         } else {
             Text(finishInOrderStatus(current, null, names) + " Advances while Chunks is open and connected.",
                 style = MaterialTheme.typography.bodySmall)
+            if (!current.finished && current.pending.isEmpty()) {
+                if (current.suspendedReason == null) {
+                    OutlinedButton(onClick = {
+                        act {
+                            val saved = FinishInOrderController.exclusive {
+                                withContext(Dispatchers.IO) {
+                                    store.get(hash) == current && mutationCurrent() &&
+                                        store.update(hash, current.copy(suspendedReason = USER_PAUSE))
+                                }
+                            }
+                            if (saved) "Scheduling paused. Existing priorities remain in place."
+                            else "The schedule changed. Refresh before pausing."
+                        }
+                    }, enabled = !stale && !working) { Text("Pause Finish in Order") }
+                } else if (current.suspendedReason == USER_PAUSE) {
+                    Text("Only scheduling is paused. The transfer can keep downloading. Saved edits take effect after Resume.")
+                    if (!reviewing) OutlinedButton({ reviewing = true }, enabled = !stale && !working) {
+                        Text("Edit paused order…")
+                    } else {
+                        FinishInOrderReview(asLocal, current.policy.order.map { it.index }, null, stale || working,
+                            initialMode = current.policy.mode, twoBands = twoBands, confirmLabel = "Save and stay paused",
+                            onCancel = { reviewing = false }, onConfirm = { mode, order ->
+                                reviewing = false
+                                act {
+                                    val saved = FinishInOrderController.exclusive {
+                                        withContext(Dispatchers.IO) {
+                                            val next = pausedRemoteOrder(current, asLocal, mode, order)
+                                            next != null && store.get(hash) == current && mutationCurrent() &&
+                                                store.update(hash, next)
+                                        }
+                                    }
+                                    if (saved) "Order saved. Scheduling remains paused."
+                                    else "Check the files and order again. No new priorities requested."
+                                }
+                            })
+                    }
+                }
+            }
             // The server reports no per-file completion here, so "up next" is the
             // order after the file it currently has at High; a finished file
             // chosen anyway is simply skipped by the next verified step.
@@ -284,12 +324,13 @@ internal fun ServerFinishInOrderPanel(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (current.suspendedReason != null) Button(onClick = {
+                if (current.suspendedReason != null && !reviewing) Button(onClick = {
                     act {
                         val resumed = FinishInOrderController.exclusive {
-                            store.get(hash)?.let {
-                                mutationCurrent() && store.save(hash, it.copy(suspendedReason = null))
-                            } == true
+                            withContext(Dispatchers.IO) {
+                                store.get(hash) == current && mutationCurrent() &&
+                                    store.update(hash, current.copy(suspendedReason = null))
+                            }
                         }
                         if (!resumed) "Chunks could not save the change. Nothing changed."
                         else describe(step(store))
@@ -307,4 +348,22 @@ internal fun ServerFinishInOrderPanel(
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+private const val USER_PAUSE = "Finish in Order paused by you."
+
+internal fun pausedRemoteOrder(record: FinishInOrderRecord, files: List<LocalTransferFile>,
+                               mode: FinishInOrderPlanner.Mode, indices: List<Int>): FinishInOrderRecord? {
+    if (record.suspendedReason != USER_PAUSE || record.pending.isNotEmpty() || record.finished ||
+        mode == FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK || files.distinctBy { it.index }.size != files.size ||
+        indices.size != record.policy.order.size || indices.distinct().size != indices.size) return null
+    val existing = record.policy.order.associateBy { it.index }
+    val live = files.associateBy { it.index }
+    val order = indices.map { index ->
+        val item = existing[index] ?: return null
+        val file = live[index] ?: return null
+        if (file.path != item.path || file.sizeBytes != item.sizeBytes) return null
+        item
+    }
+    return record.reordered(record.policy.copy(order = order, mode = mode))
 }

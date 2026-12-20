@@ -4,6 +4,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
+import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
+import io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
@@ -58,6 +62,44 @@ class ProtocolFinishInOrderPanelTest {
         }
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = Unit
         override suspend fun recheck(hash: String) = Unit
+    }
+
+    @Test fun pauseAndReorderRetainPinsAndNeverInvokeTheRemoteStep() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scope = FinishInOrderScopes.protocol("review-" + System.nanoTime())
+        val store = FinishInOrderStore(context, scope)
+        val files = Episodes().files.map(ClientFinishInOrderPort::asPlannerFile)
+        val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, files, listOf(1, 0, 2))
+        val before = FinishInOrderRecord(policy, pinned = setOf(2))
+        assertEquals(true, store.saveNew(hash, before))
+        var steps = 0
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column(
+                    androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+                    ServerFinishInOrderPanel(hash, scope, files, false, "Fixture", { false }, true,
+                        step = { steps++; null }, onMutationStarted = { true }, onSettled = {})
+                }
+            }
+        }
+        fun tap(text: String) {
+            rule.waitUntil(5000) { runCatching { rule.onNodeWithText(text).assertExists(); true }.getOrDefault(false) }
+            rule.onNodeWithText(text).performScrollTo().performClick()
+        }
+        tap("Pause Finish in Order")
+        tap("Edit paused order…")
+        rule.onNodeWithContentDescription("Move Show/Show S01E02.mkv earlier").performScrollTo().performClick()
+        tap("Save and stay paused")
+        rule.waitUntil(5000) { store.get(hash)?.policy?.order?.firstOrNull()?.index == 0 }
+        rule.waitForIdle()
+        val saved = requireNotNull(store.get(hash))
+        assertEquals(setOf(2), saved.pinned)
+        assertNotNull(saved.suspendedReason)
+        assertEquals(0, steps)
+        val renamed = files.map { it.copy(path = "other/" + it.path) }
+        assertEquals(null, pausedRemoteOrder(saved, renamed, policy.mode, listOf(1, 0, 2)))
+        assertEquals(null, pausedRemoteOrder(before, files, policy.mode, listOf(1, 0, 2)))
+        assertEquals(null, pausedRemoteOrder(saved, files, policy.mode, listOf(1, 1, 2)))
     }
 
     @Test fun reviewedOrderStartsWithOneVerifiedWriteAndNoLowOnATwoBandClient() {
