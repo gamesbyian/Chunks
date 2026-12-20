@@ -422,6 +422,25 @@ class InstalledSftpDeliveryTest {
             val verified = journal.verified(recovery.source.scope, place).single()
             assertEquals(expectedId, verified.id)
             assertEquals(sha256(bytes), verified.digest)
+            var saved = 0L
+            assertThrows(IOException::class.java) {
+                SftpRetrieval.copy(context, recovery, verified, password, { saved = it }) { saved == 0L }
+            }
+            assertTrue(saved in 1L until bytes.size.toLong())
+            val refreshed = LocalSftpDelivery.review(context, source(), destination)
+            assertNull(SftpRetrieval.copy(context, refreshed, verified.copy(digest = "f".repeat(64)), password) { true })
+            val copy = requireNotNull(SftpRetrieval.copy(context, refreshed, verified, password) { true })
+            try {
+                assertEquals(saved, copy.resumedAt)
+                assertFalse(copy.recovered)
+                assertArrayEquals(bytes, context.contentResolver.openInputStream(copy.uri)!!.use { it.readBytes() })
+                val recovered = requireNotNull(SftpRetrieval.copy(context, refreshed, verified, password) { true })
+                assertTrue(recovered.recovered)
+                assertEquals(copy.uri, recovered.uri)
+            } finally {
+                context.contentResolver.delete(copy.uri, null, null)
+            }
+            assertNull(SftpRetrieval.copy(context, refreshed, verified, password) { true })
             assertArrayEquals(bytes, file.readBytes())
         }
         assertTrue(work.deleteRecursively())

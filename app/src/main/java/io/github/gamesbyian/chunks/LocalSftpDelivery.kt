@@ -11,7 +11,7 @@ import org.json.JSONObject
 internal object LocalSftpDelivery {
     private val created = Regex("\"sftp-exclusive-create-([1-9][0-9]{0,9})\"")
 
-    private fun owner(row: LocalWebDavReceiptJournal.Pending) =
+    internal fun owner(row: LocalWebDavReceiptJournal.Pending) =
         created.matchEntire(row.etag.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
 
     internal fun resumable(prior: LocalWebDavReceiptJournal.Pending, size: Long) =
