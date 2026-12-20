@@ -141,7 +141,13 @@ internal class LocalFolderHistory(root: () -> File) {
         val proof = engine.readVerifiedInfohashes(key)
         require(current != null && !current.identityUnresolved && current.nativeReviewToken == owner.token &&
             current.savePath == owner.place && proof?.identity == owner.identity && proof.nativeRegistration == owner.token)
-        return records
+        if (records.isEmpty()) return records
+        val saved = when (engine.savedFolderMatches(owner)) {
+            true -> "The saved resume and live transfer name the same folder. Recheck files to verify the contents."
+            false -> "The saved resume names a different folder. Keep both copies and reopen before making changes."
+            null -> "Could not confirm the saved folder. Keep both copies."
+        }
+        return listOf("Live folder\n${owner.place}\n$saved\n\n${records.first()}") + records.drop(1)
     }
 
     fun read(owner: LocalFolderOwner): List<String> {

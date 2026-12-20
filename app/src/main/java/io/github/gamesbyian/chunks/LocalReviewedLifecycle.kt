@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.LocalCommandResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
@@ -48,3 +49,14 @@ internal fun LocalTransferFile.belongsTo(row: UnifiedTransferObservation): Boole
 internal fun LocalTransferFile.belongsTo(row: LocalTransferStatus): Boolean =
     registration != null && localTransferKey(row)?.identity == registration.identity &&
         row.nativeReviewToken == registration.token && row.savePath == registration.place
+
+/** Resolve the reviewed Place again after the asynchronous command acquires the mutation fence. */
+internal fun LocalTorrentEngine.recheckDetail(expected: UnifiedTransferObservation): LocalCommandResult {
+    val refused = LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.started != false ||
+        expected.metadataPending != false || expected.localIdentityUnresolved) return refused
+    val id = expected.key.identity
+    val row = (if (id.v2 != null) exactStatus(id) else exactStatus(id.legacyLocator())) ?: return refused
+    if (!expected.matchesLocalLifecycle(row)) return refused
+    return recheckRegistration(row)
+}

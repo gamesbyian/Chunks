@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.recheckDetail
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import java.io.File
 import java.nio.file.Files
 import kotlin.random.Random
@@ -90,6 +93,7 @@ class LocalPayloadRelocationEngineTest {
         val hash = stoppedSeed(device, f)
         val originals = snapshot(f.original)
 
+        val before = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(device.status(hash)))
         val (copy, result) = device.copyStoppedPayload(hash, f.other)
         assertTrue("$result", result is LocalPayloadCopy.Result.Copied)
         requireNotNull(copy)
@@ -103,7 +107,12 @@ class LocalPayloadRelocationEngineTest {
         assertTrue(switched.persisted)
         assertEquals(f.other.canonicalPath, File(device.status(hash)!!.savePath).canonicalPath)
         assertEquals("switching moves and deletes nothing", originals, snapshot(f.original))
-        val checked = device.recheckStopped(hash, 60_000)
+        assertEquals(LocalCommandOutcome.REFUSED, device.recheckDetail(before).outcome)
+        val now = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(device.status(hash)))
+        assertEquals(LocalCommandOutcome.REFUSED, device.recheckDetail(now.copy(localRegistration = "old")).outcome)
+        val owner = LocalFolderOwner(now.key.identity, requireNotNull(now.localRegistration), f.other.path)
+        assertEquals(true, device.savedFolderMatches(owner))
+        val checked = device.recheckDetail(now)
         assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
         assertEquals("every piece verified from the copy", 1_000_000, checked.status!!.progressPpm)
 
@@ -384,7 +393,9 @@ class LocalPayloadRelocationEngineTest {
         val owner = LocalFolderOwner(proof.identity, proof.nativeRegistration, f.original.path)
         val history = LocalFolderHistory(temp.root)
         history.copy(owner, f.other) { device.copyReviewedPayload(hash, f.other, { false }, {}, owner) }
-        assertTrue(history.review(owner, device).single().contains("Copied 2 files"))
+        val record = history.review(owner, device).single()
+        assertTrue(record.contains("Copied 2 files"))
+        assertTrue(record.contains("Could not confirm the saved folder"))
         assertTrue(runCatching { history.review(owner.copy(token = "old"), device) }.isFailure)
         val hybrid = owner.copy(identity = owner.identity.copy(v2 = "c".repeat(64)))
         assertTrue(runCatching { history.review(hybrid, device) }.isFailure)
