@@ -19,7 +19,8 @@ internal class LanSeedTracker private constructor(
     private val listener: ServerSocket,
     private val allowed: () -> Boolean,
     private val elapsedMillis: () -> Long,
-    val singleReply: Boolean
+    val singleReply: Boolean,
+    private val permitted: Set<Inet4Address>?
 ) : Closeable {
     class Invitation internal constructor(
         val address: Inet4Address,
@@ -51,6 +52,21 @@ internal class LanSeedTracker private constructor(
                 val mask = (0xff shl (8 - bits)) and 0xff
                 (local[index].toInt() and mask) == (remote[index].toInt() and mask)
             }
+        }
+
+        /** Never resolve a peer name or trust an address supplied in an announce. */
+        fun peerList(input: String): Set<Inet4Address>? {
+            if (input.length !in 1..160) return null
+            val items = input.split(',')
+            if (items.size !in 1..8) return null
+            val peers = linkedSetOf<Inet4Address>()
+            for (item in items) {
+                val parts = item.trim().split('.')
+                if (parts.size != 4 || parts.any { !it.matches(Regex("0|[1-9][0-9]{0,2}")) || it.toInt() > 255 }) return null
+                val peer = java.net.InetAddress.getByAddress(ByteArray(4) { parts[it].toInt().toByte() }) as Inet4Address
+                if (peer == address || !permitsPeer(peer) || !peers.add(peer)) return null
+            }
+            return peers
         }
 
         internal fun announce(target: String): Reply? {
@@ -108,7 +124,8 @@ internal class LanSeedTracker private constructor(
                     }
                     try {
                         val peer = connection.inetAddress as? Inet4Address
-                        if (peer != null && invitation.permitsPeer(peer) && authorized()) respond(connection)
+                        if (peer != null && invitation.permitsPeer(peer) &&
+                            (permitted == null || peer in permitted) && authorized()) respond(connection)
                     } catch (_: IOException) {
                         // One disconnected or slow peer does not affect availability for the next peer.
                     } finally {
@@ -195,14 +212,15 @@ internal class LanSeedTracker private constructor(
         }
 
         fun start(invitation: Invitation, allowed: () -> Boolean, elapsedMillis: () -> Long,
-                  singleReply: Boolean = false): LanSeedTracker? {
+                  singleReply: Boolean = false, peerList: String? = null): LanSeedTracker? {
+            val permitted = if (peerList == null) null else invitation.peerList(peerList) ?: return null
             if (!runCatching(allowed).getOrDefault(false)) return null
             val listener = try { ServerSocket() } catch (_: IOException) { return null }
             return try {
                 listener.soTimeout = 500
                 listener.bind(InetSocketAddress(invitation.address, invitation.trackerPort), 8)
                 check(allowed())
-                LanSeedTracker(invitation, listener, allowed, elapsedMillis, singleReply).also { tracker ->
+                LanSeedTracker(invitation, listener, allowed, elapsedMillis, singleReply, permitted).also { tracker ->
                     Thread(tracker::serve, "Chunks LAN tracker").apply { isDaemon = true }.start()
                 }
             } catch (_: Exception) {
