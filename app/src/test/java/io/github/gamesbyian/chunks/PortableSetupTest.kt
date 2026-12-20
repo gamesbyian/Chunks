@@ -224,6 +224,37 @@ class PortableSetupTest {
         assertEquals(second, chosen)
     }
 
+    @Test fun anotherAccountAtTheSameAddressGetsAnExplicitUniqueNameAndRetainedTemplate() {
+        val saved = Entry(RemoteBackendKind.DELUGE, "Studio", "https://box.example.com/json")
+        val other = saved.copy(label = "Office", client = RemoteBackendKind.TRANSMISSION)
+        val review = SetupImportReview().apply { templates = Parsed.Ok(listOf(saved, other), 0) }
+        val tag = "chunks.connections.portable_setup"
+        val chosen = mutableListOf<Entry>()
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    PortableSetupPanel(listOf(saved), true, review) { chosen.add(it) }
+                }
+            }
+        }
+        rule.onNodeWithTag("$tag.resume").performClick()
+        rule.onNodeWithText("Set up Studio…").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Choose another name for Studio").performScrollTo().performClick()
+        for (invalid in listOf("studio", " OFFICE ", " ")) {
+            rule.onNodeWithTag("$tag.new_name").performScrollTo().performTextReplacement(invalid)
+            rule.onNodeWithText("Set up with new name…").assertIsNotEnabled()
+        }
+        rule.onNodeWithTag("$tag.new_name").performScrollTo().performTextReplacement(" Second login ")
+        rule.runOnIdle { assertTrue(chosen.isEmpty()); assertEquals(saved, review.templates!!.entries.first()) }
+        rule.onNodeWithText("Set up with new name…").performScrollTo().assertIsEnabled().performClick()
+        val second = saved.copy(label = "Second login")
+        rule.runOnIdle {
+            assertEquals(listOf(second), chosen)
+            assertEquals(listOf(second, other), review.templates!!.entries)
+        }
+    }
+
     @Test fun ambiguousVersionOrLabelCannotBecomeARetainedTemplate() {
         for (version in listOf("1.9", "\"1\"", "2,\"version\":1")) {
             assertTrue(PortableSetup.parse("""{"format":"chunks-setup","version":$version,"profiles":[]}""") is Parsed.Refused)
