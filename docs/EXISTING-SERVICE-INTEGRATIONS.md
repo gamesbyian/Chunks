@@ -44,6 +44,8 @@ For pending receipts, review the displayed names and total bytes, then choose **
 
 If the page contains both saved and pending copies, choose **Compare saved copies and confirm pending deliveries** to check both groups once. Review the combined read limit first. When every displayed file matches and names are unique and safe, you can copy or compare the SHA256SUMS list immediately. A failed or incomplete check leaves the list unavailable.
 
+After a check, review the matched byte count and any unresolved files. **Next file needing review** steps through conflicts, unverified files and skipped entries. **Review this file separately** opens the individual review. Check the reason before deciding whether to make another copy. Access failures and missing responses leave the contents unknown.
+
 ## Storage copy and optional synchronization UX
 
 **Entry:** `Places → selected folder → More → Copy / Sync`, with **Copy once** first (opens [CROSS-SEED-AND-PAYLOAD-COPY](CROSS-SEED-AND-PAYLOAD-COPY.md)) and a secondary **Set up synchronization…** option. Also `Settings → Connections → Storage adapters` to manage credentials and authorized roots. No permanent global Sync tab, no server-management tile on Transfers and no default scan of remote homes.
