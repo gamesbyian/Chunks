@@ -451,7 +451,10 @@ class TransferMediaControllerTest {
         assertEquals(TransferMediaController.CarriedArt.UNCONFIRMED, carry(false))
         assertNull(target.value.assignment)
         assertEquals(TransferMediaController.CarriedArt.IMPORT, carry(true))
-        assertEquals(Color.GREEN, target.value.artwork!!.getPixel(192, 192))
+        // The persistent import is a quality-88 JPEG. Compare every decoded pixel with a cold source read.
+        val durable = controller().observe(local, name).value
+        assertEquals(durable.artworkSource, target.value.artworkSource)
+        assertTrue(durable.artwork!!.sameAs(target.value.artwork!!))
         assertNull(target.value.assignment?.match)
         c.removeUserImage(local)
         assertNotNull(controller().observe(server, name).value.artwork)
