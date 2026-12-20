@@ -153,12 +153,15 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val filter = savedFilters.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
+                    if (rule.baseline == null && rule.failures > 0)
+                        Text("Waiting for a complete first check. Check access and use a feed with at most 500 items.")
                     val resume = rule.paused
                     var skipListed by remember(rule) { mutableStateOf(false) }
                     if (resume && rule.baseline != null) {
                         SwitchRow("Skip items listed at the next successful check", skipListed) { skipListed = it }
                     }
-                    if (resume) Text((if (skipListed || rule.baseline == null)
+                    val reviewedSkip = skipListed
+                    if (resume) Text((if (reviewedSkip || rule.baseline == null)
                         "The first successful check records all listed items without adding them. Later arrivals may qualify. "
                         else "Matching entries published while paused may be added automatically. ") +
                         "Filter · ${filter ?: "Unavailable"}" + if (rule.links) " · Includes .torrent links" else "")
@@ -166,11 +169,11 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     OutlinedButton(onClick = {
                         save({
                             (!resume || !rule.localDownloads || localVisible(context)) &&
-                                FeedAutoIntake.Store(context).togglePause(rule, skipListed)
+                                FeedAutoIntake.Store(context).togglePause(rule, reviewedSkip)
                         }, "Could not confirm this change. Check the current rule.")
                     }, enabled = !resume || (settings.automaticIntake && client != null && filter != null),
                         modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (skipListed) "Resume and skip listed items" else if (resume) "Resume automatic intake" else "Pause automatic intake")
+                        Text(if (reviewedSkip) "Resume and skip listed items" else if (resume) "Resume automatic intake" else "Pause automatic intake")
                     }
                     if (!resume && rule.nextDueMillis < System.currentTimeMillis() + 24 * FeedAutoIntake.INTERVAL_MS) {
                         Text("Postponing keeps the last check. Items still listed later can qualify.")

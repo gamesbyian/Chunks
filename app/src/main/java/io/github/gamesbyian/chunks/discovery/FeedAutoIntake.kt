@@ -569,7 +569,12 @@ internal object FeedAutoIntake {
             val baseline = rule.baseline
             val now = clock()
             if (baseline == null) {
-                // First check: record the feed as it is. Nothing already listed is added.
+                // A partial first sample cannot establish which items were already listed.
+                if (result.parse.truncated) {
+                    store.advance(rule, rule.copy(failures = rule.failures + 1,
+                        nextDueMillis = now + DiscoveryWatchPolicy.backoff(rule.intervalMillis, rule.failures + 1)))
+                    return 0
+                }
                 val present = digests.distinct()
                 val exclusions = (present + rule.priorBaseline.orEmpty()).distinct().take(maxOf(MAX_BASELINE, present.size))
                 store.advance(rule, rule.copy(baseline = exclusions, priorBaseline = null,

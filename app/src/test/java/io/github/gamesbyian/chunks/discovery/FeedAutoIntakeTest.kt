@@ -74,6 +74,7 @@ class FeedAutoIntakeTest {
     private lateinit var gateStore: MemoryGate
     private lateinit var gate: DiscoveryGate
     private var entries = listOf<FeedEntry>()
+    private var truncated = false
     private var fetches = 0
 
     @Before fun setUp() {
@@ -89,7 +90,7 @@ class FeedAutoIntakeTest {
     private fun runner() = FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) }, { _, ticket, active ->
         fetches++
         if (!active() || !gate.stillAllowed(ticket)) FeedFetch.Stopped
-        else FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now)
+        else FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, truncated), now)
     }, clock = { now }, device = { observations })
 
     private fun tick(client: Client, owner: () -> Boolean = { true }) = runBlocking {
@@ -276,6 +277,23 @@ class FeedAutoIntakeTest {
         assertEquals(before, store.rules())
         assertTrue(store.journal().isEmpty())
         assertEquals(0, fetches)
+    }
+
+    @Test fun truncatedInitialCheckCannotLetAnExistingItemThrough() {
+        val client = Client()
+        truncated = true
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        val waiting = store.rules().getValue(feed.id)
+        assertNull(waiting.baseline)
+        assertTrue(waiting.nextDueMillis > now)
+        now = waiting.nextDueMillis
+        truncated = false
+        entries = listOf(entry(2), entry(1))
+        assertEquals(0, tick(client))
+        later()
+        assertEquals(0, tick(client))
+        assertTrue(client.adds.isEmpty())
     }
 
     @Test fun postponementAndSkipResumeKeepOldExclusionsAndDoNotReplayTheBacklog() {
