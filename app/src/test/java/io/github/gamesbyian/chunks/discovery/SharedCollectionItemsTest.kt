@@ -36,9 +36,17 @@ class SharedCollectionItemsTest {
         rule.onNodeWithText("Show titles no longer listed").performClick()
         rule.onNodeWithText("Earlier item · Removed").assertExists()
         rule.onNodeWithText(v1).assertDoesNotExist()
+        rule.onNodeWithText("Only revised text").performClick()
+        rule.onNodeWithText("Review item 1 in Add").assertDoesNotExist()
+        rule.onNodeWithText("Compare earlier text for item 2").performClick()
+        rule.onNodeWithText("Earlier description · description").assertExists()
+        rule.onNodeWithText("Copy description for item 2").assertIsNotEnabled()
+        rule.onNodeWithText("Only new identities").performClick()
+        rule.onNodeWithText("Review item 2 in Add").assertDoesNotExist()
         val add = rule.onNodeWithText("Review item 1 in Add")
         add.assertIsNotEnabled()
         rule.runOnIdle { expected.value = next.digest }
+        rule.onNodeWithText("Copy title for item 1").assertIsEnabled()
         add.performClick()
         rule.runOnIdle { assertSame(fresh, chosen) }
     }
