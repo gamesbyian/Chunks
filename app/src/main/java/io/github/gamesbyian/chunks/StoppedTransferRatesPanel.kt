@@ -27,7 +27,7 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
     val format = when {
         client is TransmissionClient && version in TransmissionClient.stoppedRateVersions ->
             PortableNativeSettings.Client.TRANSMISSION_TRANSFER
-        client is DelugeClient && version == DELUGE_REVIEWED_QUEUE_VERSION ->
+        client is DelugeClient && version in delugeTransferSettingsVersions ->
             PortableNativeSettings.Client.DELUGE_TRANSFER
         else -> return
     }
@@ -52,12 +52,10 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                     try {
                         val result = withContext(RemoteWriteOwnerFence(::current)) {
                             when (client) {
-                                is TransmissionClient -> client.stoppedRates(hash).also {
-                                    require(it.transmissionVersion == version)
-                                }
+                                is TransmissionClient -> client.stoppedRates(hash)
                                 is DelugeClient -> client.stoppedRates(hash)
                                 else -> error("Unavailable client")
-                            }
+                            }.also { require(it.settingsVersion == version) }
                         }
                         if (current()) review = result
                     } catch (cancel: CancellationException) {

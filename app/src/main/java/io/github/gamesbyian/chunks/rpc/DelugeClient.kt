@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
+internal val delugeTransferSettingsVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 private const val DELUGE_SLOW = "dont_count_slow_torrents"
@@ -400,7 +401,7 @@ internal class DelugeClientCore(
 
     suspend fun stoppedRates(hash: String): StoppedTransferRates {
         val exact = ClientHashes.requireHash(hash)
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(transferSettings = true)
         require("core.set_torrent_options" in daemonMethods.orEmpty())
         val generation = admissionGeneration
         suspend fun read(): StoppedTransferRates {
@@ -433,12 +434,13 @@ internal class DelugeClientCore(
                 },
                 normalFiles = normal?.length()?.takeIf { incomplete && wanted == total },
                 edgeFlag = edges,
+                settingsVersion = daemonVersion,
                 sequentialFlag = sequential?.takeIf { incomplete })
         }
         val before = read()
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as String
         require(ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet) && read() == before)
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(transferSettings = true)
         require(admissionGeneration === generation)
         return before
     }
@@ -946,10 +948,13 @@ internal class DelugeClientCore(
         if (remove && result != true) throw IOException("Deluge did not confirm removal")
     }
 
-    private suspend fun requireDedicatedQueueHost() {
+    private suspend fun requireDedicatedQueueHost(transferSettings: Boolean = false) {
         connect()
         val status = selectedHostStatus()
-        if (!isConnected(status) || status.opt(2) != DELUGE_REVIEWED_QUEUE_VERSION ||
+        val version = status.opt(2) as? String
+        val supported = if (transferSettings) version == daemonVersion && version in delugeTransferSettingsVersions
+            else version == DELUGE_REVIEWED_QUEUE_VERSION
+        if (!isConnected(status) || !supported ||
             !daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.queue_top",
                 "core.queue_up", "core.queue_down", "core.queue_bottom")))
             throw IOException("This Deluge connection cannot verify native queue order")

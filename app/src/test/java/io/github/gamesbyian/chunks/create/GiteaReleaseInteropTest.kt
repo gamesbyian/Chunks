@@ -16,17 +16,17 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Disposable Gitea with ROOT_URL=https://code.example/ and an initialized public chunksfixture/share.
+/** Disposable Gitea with ROOT_URL=https://git.example.test/ and an initialized public chunksfixture/share.
  * Only the fixture editor gets a test password. Both Android readers use anonymous HTTP on loopback. */
 class GiteaReleaseInteropTest {
     @Test fun publisherAndRecipientAgreeOnLiveReleaseThenDetectEditAndWithdrawal() {
         val password = System.getenv("CHUNKS_GITEA_FIXTURE_PASSWORD").orEmpty()
-        assumeTrue("Requires disposable Gitea on 127.0.0.1:13976", password.isNotEmpty())
+        assumeTrue("Requires disposable Gitea on 127.0.0.1:3300", password.isNotEmpty())
         val client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(5)).build()
-        val loopback = "http://127.0.0.1:13976"
+        val loopback = "http://127.0.0.1:3300"
         val author = "chunksfixture"
-        val repo = "https://code.example/$author/share"
+        val repo = "https://git.example.test/$author/share"
         val base = "/api/v1/repos/$author/share/releases"
         val tag = "chunks-${java.util.UUID.randomUUID()}"
         val url = "$repo/releases/tag/$tag"
@@ -54,7 +54,7 @@ class GiteaReleaseInteropTest {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop = error("unexpected")
             override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                    headers: Map<String, String>): TorrentLinkHop {
-                require(uri.scheme == "https" && uri.host == "code.example" && uri.path.startsWith(base))
+                require(uri.scheme == "https" && uri.host == "git.example.test" && uri.path.startsWith(base))
                 assertEquals(setOf("Accept", "Cache-Control"), headers.keys)
                 val call = HttpRequest.newBuilder(URI(loopback + uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")))
                     .timeout(Duration.ofMillis(timeoutMs.toLong()))
@@ -78,6 +78,7 @@ class GiteaReleaseInteropTest {
         assertNull(recipient.receive(url, "other") { true })
         val first = requireNotNull(recipient.receive(url, author) { true })
         assertEquals(entry.magnet, first.magnet)
+        assertEquals("Summary", first.description)
         assertTrue(first.accepts(PublicReleaseListing.revision(url, author, entry.title, body)))
         val revision = body.replace("Summary", "Revised summary")
         edit(revision, id)
@@ -85,6 +86,8 @@ class GiteaReleaseInteropTest {
         val changed = requireNotNull(recipient.receive(url, author) { true })
         assertEquals(first.magnet, changed.magnet)
         assertFalse(changed.accepts(first.revision))
+        assertEquals("Revised summary", changed.description)
+        assertTrue(changed.changesSince(first).contains("description changed"))
         edit(revision, id, draft = true)
         assertEquals(Result.ABSENT, publisher.inspect(repo, author, tag, entry) { true })
         assertEquals(Result.TAG_NOT_FOUND, publisher.inspect(repo, author, tag, entry, checkMissingTag = true) { true })

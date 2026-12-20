@@ -74,6 +74,20 @@ class TransmissionReadOnlyRpcTest {
         }
     }
 
+    @Test fun reviewedTransmission41BuildsKeepBothStoppedReadsAndRejectDrift() = runBlocking {
+        for (version in listOf("4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)", "4.1.5 (004527f8d1)")) {
+            for (replacement in listOf(false, true)) {
+                val script = Scripted(legacyTorrents(stoppedPieceReport()),
+                    legacyTorrents(stoppedPieceReport(id = if (replacement) 43 else 42)))
+                val actual = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+                    .readPieceMap(hashA, version)
+                if (replacement) assertNull(actual)
+                else assertEquals(listOf(1, 0, 1), requireNotNull(actual).ranges.map { it.downloaded })
+                assertEquals(2, script.seen.size)
+            }
+        }
+    }
+
     @Test fun pieceReportRefusesUncheckedPiecesInvalidPaddingAndChangedRegistration() = runBlocking {
         val row = stoppedPieceReport()
         val cases = listOf(
