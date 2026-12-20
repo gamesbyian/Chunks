@@ -108,6 +108,8 @@ A phone-only observer may stop working while Android kills/backgrounds Chunks; c
 
 ## Implementation/evidence status and related artifacts
 
-Specification only; no tested automation runner or webhook proof is claimed. Record each adapter's exact evidence in [SPEC-COVERAGE](SPEC-COVERAGE.md) and [QUALITY-LEDGER](QUALITY-LEDGER.md). Execution slices in [WORK-QUEUE](WORK-QUEUE.md).
+Saved one-shot Local notices survive a restart and wait for fresh observations of the selected jobs. Use Options to edit or pause a waiting rule. A posted notice may offer an app or webhook handoff. Confirm the recipient each time for an offer. Standing webhook permission is separate. If delivery is uncertain, check the receiver before taking further action.
+
+Weekly reviews use selected weekdays in UTC. Open Transfers to see the offer when enough Local jobs are stopped or need attention. Accepting filters the list without changing any jobs. Missed days do not create a backlog. See [O113 and O114](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) for adapter-specific evidence and limits. Record each adapter's exact evidence in [SPEC-COVERAGE](SPEC-COVERAGE.md) and [QUALITY-LEDGER](QUALITY-LEDGER.md). Execution slices in [WORK-QUEUE](WORK-QUEUE.md).
 
 [PRODUCT](PRODUCT.md) · [UX](UX.md) · [ARCHITECTURE](ARCHITECTURE.md) · [SECURITY](SECURITY.md) · [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md) · [INTAKE-QUEUE-AND-POLICIES](INTAKE-QUEUE-AND-POLICIES.md) · [REMOTE-INTEGRATIONS-AND-PREFERENCES](REMOTE-INTEGRATIONS-AND-PREFERENCES.md)
