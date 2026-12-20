@@ -1,13 +1,15 @@
 package io.github.gamesbyian.chunks.rpc
 
 /** One client-wide queue limit a person can change. */
-internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING }
+internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING, EXEMPT_SLOW;
+    val isSwitch get() = this == QUEUEING || this == EXEMPT_SLOW
+}
 
 /** The requested state of ONE queue limit. */
 internal sealed interface QueueTarget {
     data object Unlimited : QueueTarget
     data class Slots(val count: Long) : QueueTarget
-    /** Only for [QueueField.QUEUEING], the master switch of clients that have one (qBittorrent). */
+    /** Master queueing or the separate slow-transfer exemption. */
     data class Switch(val on: Boolean) : QueueTarget
 }
 
@@ -42,16 +44,22 @@ internal class ClientQueueEditor(
             QueueField.DOWNLOADS -> queue.downloads
             QueueField.SEEDS -> queue.seeds
             QueueField.TOTAL -> queue.total
-            QueueField.QUEUEING -> null
+            QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> null
             QueueField.CHECKING -> queue.checking
         }
 
+        fun switchOf(queue: NativeQueue, field: QueueField) = when (field) {
+            QueueField.QUEUEING -> queue.queueing
+            QueueField.EXEMPT_SLOW -> queue.exemptSlow
+            else -> null
+        }
+
         fun present(queue: NativeQueue, field: QueueField): Boolean =
-            if (field == QueueField.QUEUEING) queue.queueing != null else limitOf(queue, field) != null
+            if (field.isSwitch) switchOf(queue, field) != null else limitOf(queue, field) != null
 
         fun representable(reviewed: NativeQueue, field: QueueField, target: QueueTarget): String? {
-            if (field == QueueField.QUEUEING) return when {
-                reviewed.queueing == null -> "This client has no queueing switch"
+            if (field.isSwitch) return when {
+                !present(reviewed, field) -> "This client did not report that queue switch"
                 target !is QueueTarget.Switch -> "Choose on or off"
                 else -> null
             }
@@ -73,7 +81,7 @@ internal class ClientQueueEditor(
         }
 
         fun satisfies(observed: NativeQueue, field: QueueField, target: QueueTarget): Boolean {
-            if (field == QueueField.QUEUEING) return (target as? QueueTarget.Switch)?.on?.let { it == observed.queueing } == true
+            if (field.isSwitch) return target is QueueTarget.Switch && target.on == switchOf(observed, field)
             val limit = limitOf(observed, field) ?: return false
             return when (target) {
                 QueueTarget.Unlimited -> !limit.limited
@@ -84,6 +92,9 @@ internal class ClientQueueEditor(
 
         fun unchangedExcept(reviewed: NativeQueue, observed: NativeQueue, field: QueueField): Boolean =
             observed.localActivity?.session === reviewed.localActivity?.session &&
+                observed.stalledMinutes == reviewed.stalledMinutes &&
+                (field == QueueField.EXEMPT_SLOW || observed.exemptSlow == reviewed.exemptSlow) &&
+                ((observed.exemptSlow == null) == (reviewed.exemptSlow == null)) &&
                 (field == QueueField.QUEUEING || observed.queueing == reviewed.queueing) &&
                 ((observed.queueing == null) == (reviewed.queueing == null)) &&
                 (field == QueueField.DOWNLOADS || observed.downloads == reviewed.downloads) &&

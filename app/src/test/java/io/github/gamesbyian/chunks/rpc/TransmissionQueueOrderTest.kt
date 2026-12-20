@@ -39,6 +39,21 @@ class TransmissionQueueOrderTest {
     private fun client(wire: Wire) =
         TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", ""), wire)
 
+    @Test fun stalledExemptionKeepsTheIntervalAndSlotCounts(): Unit = runBlocking {
+        fun reading(on: Boolean) = """{"result":"success","arguments":{"download-queue-enabled":true,
+            "download-queue-size":5,"seed-queue-enabled":false,"seed-queue-size":3,
+            "queue-stalled-enabled":$on,"queue-stalled-minutes":30}}"""
+        val wire = Wire(reading(false), reading(false), """{"result":"success","arguments":{}}""", reading(true))
+        val c = client(wire)
+        val before = requireNotNull(c.nativeQueue())
+        assertEquals(30L, before.stalledMinutes)
+        val result = ClientQueueEditor(c, 1, 0).apply(before, QueueField.EXEMPT_SLOW, QueueTarget.Switch(true))
+        assertTrue(result is SettingEditOutcome.Verified)
+        val args = wire.calls.single { it.getString("method") == "session-set" }.getJSONObject("arguments")
+        assertEquals(1, args.length())
+        assertEquals(true, args.get("queue-stalled-enabled"))
+    }
+
     @Test fun numberedMoveUsesOneZeroBasedWriteAndRequiresTheEntireExpectedOrder(): Unit = runBlocking {
         val d = "d".repeat(40)
         val initial = roster(row(a, 0), row(b, 1), row(c, 2), row(d, 3))

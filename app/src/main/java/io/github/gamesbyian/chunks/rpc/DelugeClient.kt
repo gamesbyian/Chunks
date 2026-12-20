@@ -17,6 +17,7 @@ import org.json.JSONObject
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
+private const val DELUGE_SLOW = "dont_count_slow_torrents"
 /** Ordered as [QueueField]: downloading, seeding, overall. */
 private val DELUGE_QUEUE_KEYS = listOf("max_active_downloading", "max_active_seeding", "max_active_limit")
 private val DELUGE_QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)
@@ -608,25 +609,31 @@ internal class DelugeClientCore(
     override suspend fun nativeQueue(): NativeQueue? {
         connect()
         if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
-        val result = call("core.get_config_values", JSONArray().put(JSONArray(DELUGE_QUEUE_KEYS)))
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(DELUGE_QUEUE_KEYS + DELUGE_SLOW)))
             as? JSONObject ?: return null
-        if (result.length() != DELUGE_QUEUE_KEYS.size) return null
+        if (result.keys().asSequence().any { it !in DELUGE_QUEUE_KEYS && it != DELUGE_SLOW }) return null
         fun limit(key: String): NativeQueue.Limit? = exactWireInteger(result.opt(key))
             ?.takeIf { it in -1..Int.MAX_VALUE.toLong() }?.let { NativeQueue.Limit(it >= 0, it) }
         return NativeQueue(null, limit(DELUGE_QUEUE_KEYS[0]) ?: return null,
-            limit(DELUGE_QUEUE_KEYS[1]) ?: return null, limit(DELUGE_QUEUE_KEYS[2]) ?: return null)
+            limit(DELUGE_QUEUE_KEYS[1]) ?: return null, limit(DELUGE_QUEUE_KEYS[2]) ?: return null,
+            exemptSlow = result.opt(DELUGE_SLOW) as? Boolean)
     }
 
-    /** One `core.set_config` of exactly one active-limit key (-1 = unlimited). */
+    /** One `core.set_config` of one slot count or the slow-transfer exemption. */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
         val key = when (field) {
             QueueField.DOWNLOADS -> DELUGE_QUEUE_KEYS[0]
             QueueField.SEEDS -> DELUGE_QUEUE_KEYS[1]
             QueueField.TOTAL -> DELUGE_QUEUE_KEYS[2]
+            QueueField.EXEMPT_SLOW -> DELUGE_SLOW
             QueueField.QUEUEING -> throw ClientRefusedException("Deluge has no queueing switch")
             QueueField.CHECKING -> throw ClientRefusedException("Deluge has no checking limit")
         }
-        val value = when (target) {
+        val value: Any = if (field == QueueField.EXEMPT_SLOW) {
+            if (reviewed.exemptSlow == null || target !is QueueTarget.Switch)
+                throw ClientRefusedException("Review the slow torrent setting first")
+            target.on
+        } else when (target) {
             QueueTarget.Unlimited -> -1L
             is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid Deluge active limit")
@@ -821,9 +828,7 @@ internal class DelugeClientCore(
                 ?: throw IOException("Missing Deluge topic")
             require(ReviewedQueueRoster.hasOnlyReportedV1Topic(id, magnet))
         }
-        val slow = "dont_count_slow_torrents"
-        val config = call("core.get_config_values", JSONArray().put(JSONArray().put(slow))) as? JSONObject
-        val exempt = requireNotNull(config?.opt(slow) as? Boolean)
+        val exempt = requireNotNull(limits.exemptSlow)
         requireDedicatedQueueHost()
         // Checking every magnet can take long enough for a job to finish or be replaced.
         val initial = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, rows)

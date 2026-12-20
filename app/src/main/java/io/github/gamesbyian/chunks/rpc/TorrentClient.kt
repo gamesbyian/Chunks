@@ -281,7 +281,9 @@ internal data class NativeQueue(
     /** Torrents hashing at once; only clients that expose it. */
     val checking: Limit? = null,
     /** In-process review witness, never serialized or used for remote limits. */
-    val localActivity: io.github.gamesbyian.chunks.engine.LocalQueueActivity? = null
+    val localActivity: io.github.gamesbyian.chunks.engine.LocalQueueActivity? = null,
+    val exemptSlow: Boolean? = null,
+    val stalledMinutes: Long? = null
 ) {
     data class Limit(val limited: Boolean, val slots: Long)
 }

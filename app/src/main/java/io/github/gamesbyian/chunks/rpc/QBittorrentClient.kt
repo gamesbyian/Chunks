@@ -153,7 +153,8 @@ internal class QBittorrentClient(
             limit("max_active_torrents") ?: return null,
             // Absent on qBittorrent before 4.4: then there is no checking limit to show or change.
             if (preferences.has("max_active_checking_torrents"))
-                limit("max_active_checking_torrents") ?: return null else null)
+                limit("max_active_checking_torrents") ?: return null else null,
+            exemptSlow = preferences.opt("dont_count_slow_torrents") as? Boolean)
     }
 
     private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean,
@@ -501,6 +502,12 @@ internal class QBittorrentClient(
             QueueField.TOTAL -> "max_active_torrents"
             QueueField.CHECKING -> if (reviewed.checking != null) "max_active_checking_torrents"
                 else throw ClientRefusedException("This qBittorrent has no checking limit")
+            QueueField.EXEMPT_SLOW -> {
+                if (reviewed.exemptSlow == null || target !is QueueTarget.Switch)
+                    throw ClientRefusedException("Review the slow torrent setting first")
+                form("app/setPreferences", "json" to JSONObject().put("dont_count_slow_torrents", target.on).toString())
+                return
+            }
             QueueField.QUEUEING -> error("handled above")
         }
         val value = when (target) {

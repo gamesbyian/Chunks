@@ -115,8 +115,8 @@ internal object PortableNativeSettings {
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
             PortableQueueSettings.fields(client).associate { field ->
                 val key = field.name.lowercase()
-                key to if (field == io.github.gamesbyian.chunks.rpc.QueueField.QUEUEING)
-                    Field("Queueing", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
+                key to if (field.isSwitch)
+                    Field(if (key == "queueing") "Queueing" else queueFieldName(field), { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
                 else Field(queueFieldName(field), { it in -1L..Int.MAX_VALUE.toLong() },
                     { if (it == -1L) "Unlimited" else "$it slots" })
             }
