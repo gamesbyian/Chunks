@@ -53,7 +53,7 @@ internal class HostedAtom(
     }
 
     /** Recipient preview only. A hosted JSON file or a generic Atom feed is not a Chunks snapshot. */
-    fun receive(address: String, current: () -> Boolean): List<PublicShareManifest.Preview>? {
+    fun receive(address: String, current: () -> Boolean): PublicShareManifest.CollectionPreview? {
         val bytes = download(address, current, PublicShareManifest.MAX_INPUT) ?: return null
         if (!current() || bytes.size > PublicShareManifest.MAX_INPUT) return null
         val xml = bytes.decodeToString(throwOnInvalidSequence = true)
