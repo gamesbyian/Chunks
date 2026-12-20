@@ -396,6 +396,7 @@ internal object LocalStoppedSwarmReview {
                          val absent: Boolean) {
         val root = File(job.place)
         val backing = File(root, file.path)
+        val v1MemberKey by lazy { plan.v1MemberKey() }
         fun unchanged(other: Sample?) = other != null && job == other.job && file == other.file &&
             have == other.have && absent == other.absent && physical == other.physical
 
@@ -535,14 +536,29 @@ internal object LocalStoppedSwarmReview {
         }
     }
 
-    /** A v1-only source cannot select between two different BEP 52 roots of equal size. */
+    /** A hybrid can link an unpadded v1 piece sequence to exactly one file root.
+     * Grouping only routes candidates. Every assembled file must still pass all definitions. */
     fun partialGroups(partial: List<Sample>): List<List<Sample>>? {
         val groups = partial.groupBy { it.plan.size }.values.flatMap { sameLength ->
-            val byRoot = sameLength.groupBy { it.plan.memberRoot }
-            when {
-                byRoot.keys.filterNotNull().size <= 1 -> listOf(sameLength)
-                null in byRoot -> return null
-                else -> byRoot.values
+            val roots = sameLength.mapNotNull { it.plan.memberRoot }.distinct()
+            val sequences = sameLength.mapNotNull { it.v1MemberKey }.distinct()
+            // Retain mixed-grid recovery when the definitions do not distinguish multiple files.
+            if (roots.size <= 1 && sequences.distinctBy { it.first }.size == sequences.size) {
+                listOf(sameLength)
+            } else {
+                val byRoot = sameLength.filter { it.plan.memberRoot != null }
+                    .groupBy { it.plan.memberRoot }.mapValues { it.value.toMutableList() }
+                val separate = mutableListOf<List<Sample>>()
+                for ((key, members) in sameLength.filter { it.plan.memberRoot == null }.groupBy { it.v1MemberKey }) {
+                    if (key == null) return null
+                    val matches = byRoot.values.filter { files -> files.any { it.v1MemberKey == key } }
+                    when (matches.size) {
+                        0 -> separate.add(members)
+                        1 -> matches.single().addAll(members)
+                        else -> return null
+                    }
+                }
+                byRoot.values + separate
             }
         }
         return groups.takeIf { all -> all.all { group ->
