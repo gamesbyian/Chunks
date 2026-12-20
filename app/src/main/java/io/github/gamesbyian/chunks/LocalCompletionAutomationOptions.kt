@@ -245,7 +245,10 @@ private fun ActiveCompletionRuleDetails(
             }
             add("Then · Post one Android notification")
             reviewed.collection?.let { add("Then · Add to Collection on this device · ${it.name}") }
-            reviewed.webhook?.let { add("Then · Send one webhook POST · ${it.review.label}") }
+            reviewed.webhook?.let {
+                add("Then · Send one webhook POST · ${it.review.label}")
+                add(if (it.review.omitTime) "UTC event time omitted" else "Includes UTC event time")
+            }
             if (rule.offerHandoff) add("Then · Offer an app or webhook delivery for foreground confirmation")
         }.joinToString("\n")
     }

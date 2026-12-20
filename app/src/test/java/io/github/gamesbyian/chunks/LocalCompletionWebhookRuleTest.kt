@@ -37,6 +37,7 @@ class LocalCompletionWebhookRuleTest {
             check(current())
             // The receipt is durable and uncertain before the only request.
             assertEquals(Outcome.WEBHOOK_UNCERTAIN, LocalCompletionHistoryStore(context).read().first().outcome)
+            assertEquals(CompletionWebhook.preview(LocalCompletionHistoryStore(context).read().first()), String(body, Charsets.UTF_8))
             assertFalse(String(body, Charsets.UTF_8).contains("Synthetic") || headers.values.any { it.contains("rule-key") })
             assertTrue(headers.getValue("X-Chunks-Signature").matches(Regex("sha256=[0-9a-f]{64}")))
             bodies += String(body, Charsets.UTF_8)
@@ -56,9 +57,9 @@ class LocalCompletionWebhookRuleTest {
             NotificationChannel(LocalEngineService.CHANNEL_ID, "Local transfers", NotificationManager.IMPORTANCE_LOW))
     }
 
-    private fun action(receiver: Receiver): LocalCompletionWatches.WebhookAction {
+    private fun action(receiver: Receiver, omitTime: Boolean = false): LocalCompletionWatches.WebhookAction {
         val webhook = CompletionWebhook({ listOf(address) }, receiver)
-        val review = requireNotNull(webhook.review("Receiver", "https://receiver.example/hook"))
+        val review = requireNotNull(webhook.review("Receiver", "https://receiver.example/hook", omitTime))
         return LocalCompletionWatches.WebhookAction(review, "rule-key", TransferPrivacyPolicyStore.revision, webhook)
     }
 
@@ -91,11 +92,29 @@ class LocalCompletionWebhookRuleTest {
         assertEquals(Outcome.DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(start)])
     }
 
-    @Test fun verifiedCompletionSendsOneSignedPostAfterTheDurableReceiptAndNeverReplays() {
+    @Test fun approvedTimeOmissionMatchesReservedSignedBodyAndSurvivesLostResponse() {
+        val context = context()
+        val receiver = Receiver(context, lose = true)
+        val start = row("time-omitted")
+        assertTrue(LocalCompletionNotices.watches.watch(start, selected, webhook = action(receiver, true)))
+        repeat(2) {
+            LocalCompletionNotices.observe(context, listOf(start.done())) { LocalCompletionObservation(start.done(), selected, true) }
+        }
+        assertEquals(Outcome.WEBHOOK_UNCERTAIN, settle(LocalCompletionWatches.key(start)))
+        val saved = LocalCompletionHistoryStore(context).read().first()
+        assertTrue(saved.omitTime)
+        assertEquals(CompletionWebhook.preview(saved), receiver.bodies.single())
+        assertFalse(receiver.bodies.single().contains("\"time\""))
+    }
+
+    @Test fun acknowledgedOmissionSurvivesHistoryRefresh() = acknowledged(true)
+    @Test fun verifiedCompletionSendsOneSignedPostAfterTheDurableReceiptAndNeverReplays() = acknowledged(false)
+
+    private fun acknowledged(omitTime: Boolean) {
         val context = context()
         val receiver = Receiver(context)
         val start = row("acknowledged")
-        assertTrue(LocalCompletionNotices.watches.watch(start, selected, webhook = action(receiver)))
+        assertTrue(LocalCompletionNotices.watches.watch(start, selected, webhook = action(receiver, omitTime)))
         var reads = 0
         repeat(2) {
             LocalCompletionNotices.observe(context, listOf(start.done())) { reads++; LocalCompletionObservation(start.done(), selected, true) }
@@ -106,6 +125,8 @@ class LocalCompletionWebhookRuleTest {
         assertEquals(1, receiver.bodies.size)
         val receipt = LocalCompletionHistoryStore(context).read().first()
         assertEquals(Outcome.WEBHOOK_ACKNOWLEDGED, receipt.outcome)
+        assertEquals(omitTime, receipt.omitTime)
+        assertEquals(!omitTime, receiver.bodies.single().contains("\"time\""))
         assertEquals(CompletionWebhook.preview(receipt), receiver.bodies.single())
         LocalCompletionNotices.observe(context, listOf(start.done())) { error("No replay") }
         assertEquals(1, receiver.bodies.size)

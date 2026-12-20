@@ -184,7 +184,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
     data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null,
-        val offerHandoff: Boolean = false, val onError: Boolean = false)
+        val offerHandoff: Boolean = false, val onError: Boolean = false, val omitTime: Boolean = false)
     data class CollectionAction(val name: String, val privacyRevision: Int) {
         init { require(CollectionMembershipRules.cleanName(name) == name) }
         override fun toString() = "Reviewed Collection"
@@ -210,9 +210,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     private data class Watch(
         val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule, val collection: CollectionAction?,
-        val webhook: WebhookAction? = null
+        val webhook: WebhookAction? = null, val omitTime: Boolean = false
     ) {
-        fun entry() = Entry(id, outcome, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
+        fun entry() = Entry(id, outcome, omitTime = omitTime, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
     }
 
     private var nextId = 1L
@@ -410,7 +410,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                     // Recorded as uncertain before any request. The task alone carries the key onward.
                     sent && awaitingDelivery.webhook != null -> {
                         queueWebhook(WebhookDelivery(awaitingDelivery.id, key, requireNotNull(evidence[key]), awaitingDelivery.webhook))
-                        awaitingDelivery.copy(outcome = Outcome.WEBHOOK_UNCERTAIN, webhook = null)
+                        awaitingDelivery.copy(outcome = Outcome.WEBHOOK_UNCERTAIN, webhook = null,
+                            omitTime = awaitingDelivery.webhook.review.omitTime)
                     }
                     !awaitingDelivery.rule.onError && sent -> awaitingDelivery.copy(outcome = Outcome.DELIVERED)
                     else -> awaitingDelivery.copy(webhook = null)
@@ -532,7 +533,7 @@ internal object LocalCompletionNotices {
             return@synchronized
         try {
             val receipts = entries.map {
-                LocalCompletionHistoryStore.Receipt("$sessionId.${it.id}", it.recordedAt, it.outcome)
+                LocalCompletionHistoryStore.Receipt("$sessionId.${it.id}", it.recordedAt, it.outcome, it.omitTime)
             }
             val saved = LocalCompletionHistoryStore(context).append(receipts,
                 retryUnconfirmedWrite = retryHistoryAt != 0L,
@@ -642,7 +643,8 @@ internal object LocalCompletionNotices {
     ) {
         val entry = watches.centre.value.singleOrNull { it.id == task.id &&
             it.outcome == LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN } ?: return
-        val receipt = LocalCompletionHistoryStore.Receipt("$sessionId.${task.id}", entry.recordedAt, entry.outcome)
+        if (entry.omitTime != task.action.review.omitTime) return
+        val receipt = LocalCompletionHistoryStore.Receipt("$sessionId.${task.id}", entry.recordedAt, entry.outcome, entry.omitTime)
         fun current() = engineCurrent() && TransferPrivacyPolicyStore.revision == task.action.privacyRevision &&
             activityVisible(context) && liveEntry(receipt) != null && receipt.currentAt(System.currentTimeMillis())
         // Without a durable reservation the request could repeat after a crash. Never send it.
