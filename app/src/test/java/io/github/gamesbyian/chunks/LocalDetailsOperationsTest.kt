@@ -333,7 +333,7 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Remove from this device: Show S01")
         rule.onNodeWithText("Infohash: $hash").assertExists()
-        rule.onNodeWithText("Remove transfer, keep data").performClick()
+        rule.onNodeWithText("Remove transfer, keep data").performScrollTo().assertIsDisplayed().performClick()
         waitText("Removed from this device. Downloaded files were kept.")
         assertEquals(listOf("remove:$hash:Show S01:/storage/Download/Chunks Downloads:gen-7"), port.calls.toList())
         settleFence()
@@ -359,7 +359,7 @@ class LocalDetailsOperationsTest {
         waitText("A payload file has multiple hardlinks")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertIsNotEnabled()
         assertTrue(port.calls.isEmpty())
-        rule.onNodeWithText("Remove transfer, keep data").performClick()
+        rule.onNodeWithText("Remove transfer, keep data").performScrollTo().assertIsDisplayed().performClick()
         waitText("Removed from this device. Downloaded files were kept.")
         assertEquals(listOf("remove:$hash:Show S01:/storage/Download/Chunks Downloads:gen-7"), port.calls.toList())
         settleFence()
@@ -769,7 +769,7 @@ class LocalDetailsOperationsTest {
         waitText("received 3.0 MiB (2.0 MiB file data, 1.0 MiB protocol overhead)")
         waitText("Discarded after failing a piece check: 32.0 KiB.")
         assertEquals(1, port.counterReads)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { port.counterReads == 2 }
         assertTrue("reading statistics changes nothing", port.calls.isEmpty())
     }
