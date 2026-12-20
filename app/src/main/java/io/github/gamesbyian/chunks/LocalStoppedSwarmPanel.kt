@@ -392,6 +392,8 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
         history.forEach { Text(it) }
         val reviewed = pending
         if (reviewed != null && observation.started == false && access != null && run == null) {
+            if (reviewed.originalFolder) Text("Verify the original file in ${reviewed.place} and keep this folder. " +
+                "The independent copy stays separate. The switch will not be repeated.")
             Text("Save the current ${reviewed.verifiedBytes} verified bytes in the stopped transfer’s resume data. " +
                 "Chunks will check the pieces again. No files will be copied or switched.")
             OutlinedButton(onClick = {
