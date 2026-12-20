@@ -413,7 +413,16 @@ class LocalDonorGroupTest {
                 val added = engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped
                 return requireNotNull(engine.recheckRegistration(added.status).status)
             }
-            val seed = register(donor, source)
+            // A stopped check does not discharge a checked Add's first Start survey.
+            val initial = register(donor, source)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(initial).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (engine.status(initial.infoHash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline) { "Waiting for the checked source seed" }
+                Thread.sleep(40)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(initial.infoHash).outcome)
+            val seed = requireNotNull(engine.status(initial.infoHash))
             val target = register(receiver, targetRoot)
             val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
             val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observation) { true }).single()
