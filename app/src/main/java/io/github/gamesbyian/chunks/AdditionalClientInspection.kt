@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import io.github.gamesbyian.chunks.rpc.lifecycleState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -617,6 +618,8 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
+    if (job.catalogIdentity != null && job.lifecycleState in setOf(io.github.gamesbyian.chunks.rpc.ClientRunState.DOWNLOADING,
+            io.github.gamesbyian.chunks.rpc.ClientRunState.SEEDING)) BiglyPeerActivity(reports, job, ownerCurrent)
     io.github.gamesbyian.chunks.snapshots.BiglyPublicSnapshot(reports, job, aliasScope, ownerCurrent)
     RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent) {
         val hash = job.catalogIdentity?.v1
