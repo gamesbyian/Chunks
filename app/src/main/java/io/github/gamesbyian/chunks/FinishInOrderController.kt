@@ -168,6 +168,26 @@ internal class FinishInOrderStore(
         prefs.edit().putBoolean(DEFAULT_NEW_ADDS + scope, enabled).commit()
     } catch (_: RuntimeException) { false }
 
+    private fun categoryKey(category: FinishOrderCategory) = "category_v1:$scopeDigest:${category.name}"
+
+    fun categoryDefault(category: FinishOrderCategory): Boolean? = try {
+        prefs.all[categoryKey(category)] as? Boolean
+    } catch (_: RuntimeException) { null }
+
+    fun forReview(category: FinishOrderCategory?, fallback: Boolean): Boolean =
+        category?.let(::categoryDefault) ?: fallback
+
+    fun saveCategoryDefault(category: FinishOrderCategory, expected: Boolean?, next: Boolean?): Boolean =
+        synchronized(policyLock) {
+            try {
+                val key = categoryKey(category)
+                if (prefs.all[key] != expected) return@synchronized false
+                val edit = prefs.edit()
+                if (next == null) edit.remove(key) else edit.putBoolean(key, next)
+                edit.commit() && categoryDefault(category) == next
+            } catch (_: RuntimeException) { false }
+        }
+
     internal data class ScheduledPolicies(
         val unattributed: Boolean,
         val ownerDigests: Set<String>

@@ -111,4 +111,27 @@ class FinishInOrderDefaultTest {
         assertEquals(pending, reopened.get(owner))
         assertTrue(reopened.remove(owner))
     }
+
+    @Test fun categoryOverridesAreScopedReversibleAndOnlyApplyToClearFileSets() {
+        val tv = FinishOrderCategory.EPISODES
+        assertEquals(tv, FinishOrderCategory.classify(listOf("Show.S01E01.mkv", "Show.S01E01.srt", "Show.S01E02.mkv")))
+        assertNull(FinishOrderCategory.classify(listOf("Show.S01E01.mkv", "Show.S01E01.srt")))
+        assertNull(FinishOrderCategory.classify(listOf("1.mp3", "2.mkv")))
+        assertNull(FinishOrderCategory.classify(listOf("1.mp3", "2.mp3", "tool.exe")))
+        assertEquals(FinishOrderCategory.AUDIO, FinishOrderCategory.classify(listOf("1.mp3", "2.flac")))
+        val store = FinishInOrderStore(context)
+        assertTrue(store.saveCategoryDefault(tv, null, true))
+        val reopened = FinishInOrderStore(context)
+        assertTrue(reopened.forReview(tv, false))
+        assertFalse(reopened.forReview(null, false))
+        assertFalse(FinishInOrderStore(context, "server").forReview(tv, false))
+        assertFalse(store.saveCategoryDefault(tv, null, false))
+        assertTrue(store.saveCategoryDefault(tv, true, false))
+        assertFalse(reopened.forReview(tv, true))
+        assertTrue(reopened.saveCategoryDefault(tv, false, null))
+        assertTrue(store.forReview(tv, true))
+        assertFalse(store.forReview(tv, false))
+        assertNull(store.get(hash))
+        assertTrue(store.afterMetadataRequests().isEmpty())
+    }
 }
