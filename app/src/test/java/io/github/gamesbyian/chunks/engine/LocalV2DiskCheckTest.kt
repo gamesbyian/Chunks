@@ -121,7 +121,9 @@ class LocalV2DiskCheckTest {
                 (0 until files.numFiles()).last { !files.padFileAt(it) }
             }
             val key = requireNotNull(id.v1)
-            val magnet = "magnet:?xt=urn:btih:$key&so=$index" + if (mode >= 2) "&xt=urn:btmh:1220${id.v2}" else ""
+            val originalSources = if (mode == 1) "" else
+                "&ws=http%3A%2F%2F127.0.0.1%3A9%2Fmirror%2F&tr=http%3A%2F%2F127.0.0.1%3A8%2Foriginal"
+            val magnet = "magnet:?xt=urn:btih:$key&so=$index" + originalSources + if (mode >= 2) "&xt=urn:btmh:1220${id.v2}" else ""
             val order = "f".repeat(32)
             val first = engine(state)
             val initial = (first.addMagnet(magnet, place, orderId = order) as LocalAddResult.FetchingMetadata).status
@@ -162,6 +164,13 @@ class LocalV2DiskCheckTest {
                 val current = requireNotNull(device.status(key))
                 assertTrue(current.stopped && current.metadataKnown && current.nativeReviewToken != row.nativeReviewToken)
                 assertEquals(0L, current.payloadDownloadedBytes)
+                val count = if (mode == 1) 0 else 1
+                assertEquals(count, requireNotNull(device.trackerEntries(key)).size)
+                assertEquals(count, requireNotNull(device.webSeedView(key)).seeds.size)
+                if (mode == 0) {
+                    val emitted = String(requireNotNull(device.exportTorrentFile(key)), Charsets.ISO_8859_1)
+                    assertTrue(emitted.contains("/mirror/") && emitted.contains("/original") && !emitted.contains("never-import"))
+                }
                 assertEquals(order, device.confirmedOrderId(current))
                 assertEquals(id, device.readVerifiedInfohashes(key)?.identity)
                 assertEquals(listOf(index), requireNotNull(device.files(key)).filter { it.wanted }.map { it.index })

@@ -172,7 +172,7 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
     val review = proposal ?: return
     Text("${review.name} · ${review.size} bytes\n$place")
     review.identity.v2?.let { Text("Verified v2 · $it") }
-    Text("Replace the pending magnet with this stopped definition in the same folder. Keep the magnet’s trackers and requested file numbers. Ignore the document’s trackers and web seeds. Existing files stay in place.")
+    Text("Replace the pending magnet with this stopped definition in the same folder. Keep the magnet’s trackers, web seeds and requested file numbers. Those addresses may be contacted after Start. Ignore the document’s trackers and web seeds. Existing files stay in place.")
     OutlinedButton(onClick = {
         if (allowed() && proposal === review) {
             proposal = null
