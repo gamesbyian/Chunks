@@ -55,8 +55,12 @@ internal class RemoteAdmission private constructor(
 
     // A download can displace an active seed at a binding overall cap, even in last position.
     val deluge get() = owner is DelugeClient
-    val canForce = ready && !deluge && (transmission || (!target.seed && seeds == 0))
-    val canWait = (canForce || deluge && ready && categoryFull && !target.seed && jobs.last() === target) &&
+    private val rankedStart = ready && !deluge && (transmission || (!target.seed && seeds == 0))
+    // Forced mode bypasses scheduling without assigning a seed a fictitious queue position.
+    // Only expand the verified full-category case. A normal queued Start can still displace a seed.
+    val canForce = rankedStart || (ready && categoryFull && owner is QBittorrentClient &&
+        version in QBittorrentClient.admissionVersions)
+    val canWait = (rankedStart || deluge && ready && categoryFull && !target.seed && jobs.last() === target) &&
         active.all { it.seed != target.seed || it.key.priority < target.key.priority }
 
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
