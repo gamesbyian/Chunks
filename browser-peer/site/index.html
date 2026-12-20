@@ -70,9 +70,9 @@
       /></label>
       <div id="expectedRow" hidden>
         <label>Expected file SHA-256 (optional)
-          <input id="expected" autocomplete="off" autocapitalize="none" spellcheck="false" />
+          <textarea id="expected" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
         </label>
-        <p>Get all 64 characters from the sender over a trusted channel. Seed and Verify check before connecting or exporting. Receive checks before both downloads, after peers may have received pieces.</p>
+        <p>Use a trusted channel. Paste 64 hexadecimal digits or SHA256SUMS rows with the exact public filename, up to 4,096 characters. Seed and Verify check before connecting or exporting. Receive checks before both downloads, after peers may have received pieces.</p>
       </div>
       <label id="pick" hidden
         >File to check<input id="payload" type="file"
@@ -134,8 +134,8 @@
       <p>File SHA-256</p>
       <code id="digest"></code>
       <p>Ask the other person for their file SHA-256 over a trusted channel. This check stays here. A match cannot prove delivery or file safety.</p>
-      <label>Other file SHA-256
-        <input id="otherDigest" autocomplete="off" spellcheck="false" maxlength="128" />
+      <label>Other file SHA-256 or SHA256SUMS
+        <textarea id="otherDigest" rows="2" autocomplete="off" spellcheck="false"></textarea>
       </label>
       <p id="compared" role="status"></p>
     </section>

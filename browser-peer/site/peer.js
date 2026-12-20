@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -151,9 +151,9 @@ function showDigest(digest) {
 }
 
 ui.otherDigest.oninput = () => {
-  const other = ui.otherDigest.value.trim().toLowerCase()
-  ui.compared.textContent = !other ? ''
-    : !/^[a-f0-9]{64}$/.test(other) ? 'Enter all 64 hexadecimal characters.'
+  const other = expectedChecksum(ui.otherDigest.value, session?.plan?.name)
+  ui.compared.textContent = other === '' ? ''
+    : other === null ? 'Enter 64 hexadecimal digits or unique SHA256SUMS rows including this public filename.'
     : other === session?.digest ? 'The file SHA-256 values match.'
     : 'Different file SHA-256 values. Check both files before using them.'
 }
@@ -249,10 +249,8 @@ ui.review.onclick = async () => {
   const offline = creating || inspecting || ui.role.value === 'verify'
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
-  const expected = !ui.expectedRow.hidden ? ui.expected.value.trim().toLowerCase() : ''
-  if (expected && !/^[a-f0-9]{64}$/.test(expected))
-    return report('Enter all 64 hexadecimal characters of the expected file SHA-256 or leave it empty.')
-  const s = (session = { expected })
+  const supplied = ui.expectedRow.hidden ? '' : ui.expected.value
+  const s = (session = { expected: '' })
   ui.inputs.disabled = true
   ui.stop.hidden = false
   report('Checking locally…')
@@ -296,6 +294,10 @@ ui.review.onclick = async () => {
     }
     if (session !== s) return
     const { name, length, hash } = s.plan
+    const expected = expectedChecksum(supplied, name)
+    if (expected === null)
+      return stop('Enter 64 hexadecimal digits or unique SHA256SUMS rows including the exact public filename.')
+    s.expected = expected
     if (inspecting) {
       s.inspecting = true
       offerSharing(s, null, toCode(s.plan))

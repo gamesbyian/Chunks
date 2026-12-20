@@ -149,3 +149,19 @@ export function definitionLink(page, code) {
   fromCode(code)
   return page + '#' + code
 }
+
+// A named checksum is an exact public filename, never a path to resolve or fetch.
+// Empty means optional. Null refuses the whole input, including unrelated malformed rows.
+export function expectedChecksum(input, name) {
+  if (input.length > 4096) return null
+  if (!input.trim()) return ''
+  if (/^[0-9a-f]{64}$/i.test(input.trim())) return input.trim().toLowerCase()
+  const rows = new Map()
+  for (const line of input.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (!line) continue
+    const row = /^([a-fA-F0-9]{64}) [ *]([^/\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+)$/u.exec(line)
+    if (!row || !row[2].trim() || /^\.{1,2}$/.test(row[2]) || rows.has(row[2])) return null
+    rows.set(row[2], row[1].toLowerCase())
+  }
+  return rows.get(name) ?? null
+}
