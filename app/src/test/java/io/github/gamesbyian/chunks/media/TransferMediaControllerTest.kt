@@ -1637,6 +1637,21 @@ class TransferMediaControllerTest {
         assertTrue(http.requests.isNotEmpty())
     }
 
+    @Test fun lateCopyPersistsOnlyExclusionBeforeObservationAndDoesNotLiftPriorOptOut() {
+        val hash = "a".repeat(40)
+        val remote = "rtorrent:seedbox-2"
+        val c = controller()
+        assertTrue(c.setAutomaticLookupEnabled(local, false))
+        assertTrue(c.prepareLateCopy(hash, remote))
+        assertTrue(c.setAutomaticLookupEnabled(local, true))
+        assertTrue(c.prepareLateCopy(hash, remote))
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
+        controller().observe(server, name)
+        assertTrue(http.requests.isEmpty())
+        controller().observe(local, name)
+        assertTrue(http.requests.isNotEmpty())
+    }
+
     @Test fun excludedTransferNeverQueuesProvidersAcrossObservationInventoryAndRestart() {
         val c = controller()
         assertTrue(c.setAutomaticLookupEnabled(local, false))

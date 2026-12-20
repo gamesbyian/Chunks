@@ -364,13 +364,13 @@ class LocalTorrentClientTest {
         val policy = SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true, rules = listOf(rule)))
         fun grant(ok: Boolean = true, selected: SmartRoutingPreview.Rule = rule, token: String = owner.token) =
             LateRoute(hash, owner.copy(token = token), "other", target.place.path,
-                policy.copy(policy = policy.policy.copy(rules = listOf(selected)))) { ok }
+                policy.copy(policy = policy.policy.copy(rules = listOf(selected))), prepareLookup = { true }) { ok }
         val exact = rule.copy(conditions = listOf(RoutingCondition.Extension("mp3"),
             RoutingCondition.MinimumBytes(1024), RoutingCondition.MaximumBytes(1024), RoutingCondition.NameContains("song")))
         val earlier = rule.copy(id = "other-rule", priority = 1, kind = SmartRoutingPreview.Kind.TV)
         fun ordered(first: SmartRoutingPreview.Rule) = policy.copy(policy = policy.policy.copy(rules = listOf(exact, first)))
-        fun choose(first: SmartRoutingPreview.Rule) = LateRoute(hash, owner, "other", target.place.path,
-            ordered(first), exact.id) { true }
+        fun choose(first: SmartRoutingPreview.Rule, persist: Boolean = true) = LateRoute(hash, owner, "other", target.place.path,
+            ordered(first), exact.id, prepareLookup = { persist }) { true }
         val incomplete = ordered(earlier.copy(conditions = listOf(RoutingCondition.TrackerHost("example.org"))))
         assertTrue(LateRoute.eligible(incomplete, "other").isEmpty())
         val once = choose(earlier)
@@ -400,6 +400,9 @@ class LocalTorrentClientTest {
             recordMatch = { false }) is ClientJobTransfer.CopyResult.Refused)
         assertNull(target.client.torrent(hash))
         assertEquals(0, recorded)
+        val blocked = move.copy(hash, target.place.path, false, late = choose(earlier, false), recordMatch = { true })
+        assertTrue(blocked is ClientJobTransfer.CopyResult.NotCopied)
+        assertNull(target.client.torrent(hash))
         val result = copy(once)
         assertEquals(1, recorded)
         assertTrue("$result", result is ClientJobTransfer.CopyResult.Copied)
