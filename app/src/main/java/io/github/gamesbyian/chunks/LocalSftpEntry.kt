@@ -158,8 +158,12 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                     val job = currentCoroutineContext()
                                     fun active() = job.isActive && current() && batch === rows &&
                                         engine() === rows.first().review.source.engine
-                                    if (download) SftpRetrieval.copyFolder(context, rows, secret, {}, ::active)
-                                    else LocalSftpDelivery.sync(context, rows, secret, true, {}, ::active)
+                                    var verified = 0
+                                    fun report(count: Int) {
+                                        if (active()) status = "Verified $count of ${rows.size} files"
+                                    }
+                                    if (download) SftpRetrieval.copyFolder(context, rows, secret, { report(++verified) }, ::active)
+                                    else LocalSftpDelivery.sync(context, rows, secret, true, ::report, ::active)
                                 }
                                 status = "$count of ${rows.size} copies verified" + (if (download) " in Downloads." else " on SFTP.") +
                                     if (count < rows.size) " Reopen to check individual receipts before continuing." else ""
@@ -262,10 +266,18 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                     val job = currentCoroutineContext()
                                     fun active() = job.isActive && current() && engine() === review.source.engine
                                     if (retrieve && record != null) {
-                                        copy = SftpRetrieval.copy(context, review, record, credential, current = ::active)
+                                        copy = SftpRetrieval.copy(context, review, record, credential, { count ->
+                                            if (job.isActive) status = "Checked in private cache · $count of ${record.size} bytes"
+                                        }, ::active)
                                         copy != null
                                     } else if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
-                                    else if (record == null) LocalSftpDelivery.deliver(context, review, credential, soleWriter, from, ::active)
+                                    else if (record == null) {
+                                        var prefix = 0
+                                        LocalSftpDelivery.deliver(context, review, credential, soleWriter, from, { phase, count ->
+                                            if (phase == SftpDelivery.Phase.PREFIX) prefix = count
+                                            if (job.isActive) status = sftpProgress(phase, count, prefix, review.source.size)
+                                        }, ::active)
+                                    }
                                     else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
                                 val saved = copy
@@ -410,3 +422,11 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     }
     OutlinedButton(enabled = !busy, onClick = back) { Text("Back to individual files") }
 }
+
+internal fun sftpProgress(phase: SftpDelivery.Phase, count: Int, prefix: Int, total: Long): String =
+    when (phase) {
+        SftpDelivery.Phase.PREFIX -> "Reused and checked $count of $total bytes on the server"
+        SftpDelivery.Phase.WRITE -> "Server acknowledged $count new bytes · $prefix reused · $total total. Verification pending."
+        SftpDelivery.Phase.STAGE_CHECK -> "Checking partial file · $count of $total bytes"
+        SftpDelivery.Phase.FINAL_CHECK -> "Checking published copy over a new connection · $count of $total bytes"
+    }

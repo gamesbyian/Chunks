@@ -85,7 +85,10 @@ public final class SftpDelivery {
     }
 
     interface Login { void authenticate(SSHClient client, String user) throws IOException; }
+    public enum Phase { PREFIX, WRITE, STAGE_CHECK, FINAL_CHECK }
+
     public interface Receipt {
+        default void progress(Phase phase, int count) {}
         void beforeCreate() throws IOException;
         void created(int uid) throws IOException;
         default String[] previousAttempts() { return new String[0]; }
@@ -245,7 +248,8 @@ public final class SftpDelivery {
                             check(current.getAsBoolean());
                             if (size > 0) old.copyPrefix(fresh, size);
                             compare(fresh, bytes, (int) size, current);
-                            writeTail(fresh, bytes, (int) size, current);
+                            receipt.progress(Phase.PREFIX, (int) size);
+                            writeTail(fresh, bytes, (int) size, current, receipt);
                         }
                     }
                 } else {
@@ -254,10 +258,10 @@ public final class SftpDelivery {
                     try (CopyHandle file = open(sftp, stage, true)) {
                         check(regular(file.fetchAttributes(), uid) == 0 && inspect(sftp) == uid);
                         receipt.created(uid);
-                        writeTail(file, bytes, 0, current);
+                        writeTail(file, bytes, 0, current, receipt);
                     }
                 }
-                verify(sftp, output, uid, bytes, current);
+                verify(sftp, output, uid, bytes, current, n -> receipt.progress(Phase.STAGE_CHECK, n));
                 check(inspect(sftp) == uid && !exists(sftp, target) && current.getAsBoolean());
                 // Ordinary v3 RENAME only. The OpenSSH POSIX extension would replace bystanders.
                 sftp.rename(output, target);
@@ -265,7 +269,7 @@ public final class SftpDelivery {
             check(current.getAsBoolean());
             try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
                 check(inspect(remote) == uid && (resume || !exists(remote, stage)));
-                verify(remote, target, uid, bytes, current);
+                verify(remote, target, uid, bytes, current, n -> receipt.progress(Phase.FINAL_CHECK, n));
                 return current.getAsBoolean();
             }
         }
@@ -284,13 +288,15 @@ public final class SftpDelivery {
         check(unit > 0 && available >= 1 + (bytes - 1) / unit);
     }
 
-    private static void writeTail(RemoteFile file, byte[] bytes, int offset, BooleanSupplier current)
+    private static void writeTail(RemoteFile file, byte[] bytes, int offset, BooleanSupplier current, Receipt receipt)
             throws IOException {
+        int start = offset;
         while (offset < bytes.length) {
             int count = Math.min(16384, bytes.length - offset);
             check(file.length() == offset && current.getAsBoolean());
             file.write(offset, bytes, offset, count);
             offset += count;
+            receipt.progress(Phase.WRITE, offset - start);
         }
     }
 
@@ -381,14 +387,24 @@ public final class SftpDelivery {
 
     private static void verify(SFTPClient sftp, String path, int uid, byte[] bytes,
                                BooleanSupplier current) throws IOException {
+        verify(sftp, path, uid, bytes, current, ignored -> {});
+    }
+
+    private static void verify(SFTPClient sftp, String path, int uid, byte[] bytes, BooleanSupplier current,
+                               java.util.function.IntConsumer progress) throws IOException {
         check(regular(sftp.lstat(path), uid) == bytes.length);
         try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
             check(regular(file.fetchAttributes(), uid) == bytes.length);
-            compare(file, bytes, bytes.length, current);
+            compare(file, bytes, bytes.length, current, progress);
         }
     }
 
     private static void compare(RemoteFile file, byte[] bytes, int length, BooleanSupplier current) throws IOException {
+        compare(file, bytes, length, current, ignored -> {});
+    }
+
+    private static void compare(RemoteFile file, byte[] bytes, int length, BooleanSupplier current,
+                                java.util.function.IntConsumer progress) throws IOException {
         byte[] buffer = new byte[16384];
         for (int offset = 0; offset < length;) {
             check(current.getAsBoolean());
@@ -396,6 +412,7 @@ public final class SftpDelivery {
             check(count > 0 && count <= length - offset);
             for (int i = 0; i < count; i++) check(buffer[i] == bytes[offset + i]);
             offset += count;
+            progress.accept(offset);
         }
         check(file.read(length, buffer, 0, 1) == -1 && file.length() == length);
     }
