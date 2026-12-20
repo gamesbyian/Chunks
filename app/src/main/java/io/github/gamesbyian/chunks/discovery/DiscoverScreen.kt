@@ -108,6 +108,7 @@ internal fun DiscoverScreen(
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var matchesOnly by remember { mutableStateOf(false) }
     var hideSeen by rememberSaveable { mutableStateOf(false) }
+    var groupFilter by rememberSaveable { mutableStateOf(ListingGroupFilter.ALL) }
     var sourceFilter by rememberSaveable { mutableStateOf(DiscoverySourceFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
     var queryText by rememberSaveable { mutableStateOf("") }
@@ -371,8 +372,8 @@ internal fun DiscoverScreen(
     var providerId by remember(activeQuery, providers) { mutableStateOf<String?>(null) }
     var latestOnly by remember(activeQuery) { mutableStateOf(false) }
     val (shownRows, filteredOut) = remember(allRows, filter, now, watchOnly, hideSeen, seenRevision, seenStore,
-        sort, sourceFilter, providerId, latestOnly) {
-        DiscoveryResults.filterRows(allRows, filter, now, sort, providerId, latestOnly, watchOnly, sourceFilter) {
+        sort, sourceFilter, providerId, latestOnly, groupFilter) {
+        DiscoveryResults.filterRows(allRows, filter, now, sort, providerId, latestOnly, watchOnly, sourceFilter, groupFilter) {
             hideSeen && seenStore?.isSeen(it.reviewKey) == true
         }
     }
@@ -743,6 +744,12 @@ internal fun DiscoverScreen(
                         label = { Text("Hide earlier results after a failed refresh") }, modifier = Modifier.heightIn(min = 48.dp))
                 }
                 DiscoverySourceOptions(sourceFilter) { sourceFilter = it }
+                if (sort == DiscoverSort.BEST_SEEDS || sort == DiscoverSort.BEST_PEERS) {
+                    Text("Shows the highest reported count among matching listings for each magnet. Counts can be stale. Compare listings before adding.")
+                }
+                if (groupFilter != ListingGroupFilter.ALL || allRows.any { it.listings.size > 1 }) {
+                    ListingGroupOptions(groupFilter) { groupFilter = it }
+                }
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
                     label = { Text("Filter results") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
@@ -1480,4 +1487,18 @@ private fun ListingPicker(row: DiscoverRow, current: Int, choose: (Int) -> Unit)
     }, confirmButton = {
         TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
     })
+}
+
+@Composable
+private fun ListingGroupOptions(current: ListingGroupFilter, select: (ListingGroupFilter) -> Unit) {
+    Text("Compare matching listings", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ListingGroupFilter.entries.forEach { option ->
+            FilterChip(selected = current == option, onClick = { select(option) },
+                label = { Text(option.label) }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+    if (current != ListingGroupFilter.ALL) Text(
+        "Only listings that pass the other filters count. Saved filters and alerts are unchanged.",
+        style = MaterialTheme.typography.bodySmall)
 }
