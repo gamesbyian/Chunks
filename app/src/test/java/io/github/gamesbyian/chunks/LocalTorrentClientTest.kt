@@ -410,10 +410,6 @@ class LocalTorrentClientTest {
         val wrongLayout = LateRoute(hash, owner, "other", target.place.path, policy,
             folder = !folder, prepareLookup = { true }) { true }
         assertTrue(copy(wrongLayout) is ClientJobTransfer.CopyResult.Refused)
-        if (folder) {
-            assertFalse(source.client.stoppedRouteOwner(hash, owner, 512))
-            assertTrue(source.client.stoppedRouteOwner(hash, owner, 1024))
-        }
         for (result in listOf(copy(grant(false)), copy(grant(), true), copy(grant(token = "replaced")),
                 copy(grant(selected = rule.copy(conditions = listOf(RoutingCondition.MinimumBytes(1025))))),
                 copy(choose(earlier.copy(kind = rule.kind))),
@@ -437,6 +433,12 @@ class LocalTorrentClientTest {
         if (folder) {
             assertEquals(listOf("songs/song.mp3", "songs/next.mp3"), exported.preview.files.map { it.path })
             assertEquals(0L, target.engine.status(hash)?.payloadDownloadedBytes)
+            val layout = exported.preview.files
+            assertTrue(source.client.stoppedRouteOwner(hash, owner, layout))
+            assertFalse(source.client.stoppedRouteOwner(hash, owner, layout.reversed()))
+            source.engine.setFileWanted(hash, 1, false)
+            waitFor { source.engine.readFilePriorities(hash, 32)?.last()?.wanted == false }
+            assertFalse(source.client.stoppedRouteOwner(hash, owner, layout))
         }
         assertTrue(copy(once) is ClientJobTransfer.CopyResult.Refused)
         assertEquals(owner, source.client.torrent(hash)?.localRegistration)

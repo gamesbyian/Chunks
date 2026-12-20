@@ -307,13 +307,26 @@ internal class LocalTorrentClient(
         return row
     }
 
-    internal suspend fun stoppedRouteOwner(hash: String, registration: LocalJobRegistration, wanted: Long? = null): Boolean = withContext(io) {
+    internal suspend fun stoppedRouteOwner(hash: String, registration: LocalJobRegistration,
+        layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>? = null): Boolean = withContext(io) {
         val running = engine() ?: return@withContext false
-        val row = running.exactStatus(hash) ?: return@withContext false
-        row.metadataKnown && row.stopped && !row.stopsAfterCheck && row.error == null &&
-            !row.identityUnresolved && row.verifiedV2Identity == null && row.infoHash == hash &&
-            (wanted == null || row.wantedBytes == wanted) &&
-            torrentOf(row).localRegistration == registration && running.registrationCurrent(row) && engine() === running
+        fun sameStoppedJob(): Boolean {
+            val row = running.exactStatus(hash) ?: return false
+            return row.metadataKnown && row.stopped && !row.stopsAfterCheck && row.error == null &&
+                !row.identityUnresolved && row.verifiedV2Identity == null && row.infoHash == hash &&
+                torrentOf(row).localRegistration == registration && running.registrationCurrent(row)
+        }
+        synchronized(running) {
+            if (!sameStoppedJob()) return@synchronized false
+            if (layout == null) return@synchronized true
+            // A skipped neighbor can share a wanted piece. Never infer file selection from total bytes.
+            val native = running.readFilePriorities(hash, 32) ?: return@synchronized false
+            native.size == layout.size && layout.size in 2..32 && native.indices.all { i ->
+                val file = native[i]
+                file.index == i && file.wanted && file.priority in 1..7 &&
+                    file.path == layout[i].path && file.sizeBytes == layout[i].sizeBytes
+            } && sameStoppedJob()
+        } && engine() === running
     }
 
     override suspend fun setStartedReviewed(hash: String, started: Boolean, registration: LocalJobRegistration?) {
