@@ -3747,6 +3747,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == reviewToken }
                 ?: return LocalFileRelink.Refused("The full transfer identity could not be confirmed")
             val move = rename?.let { (source, name) ->
+                if (prior != null && !mappedFilesIntact(root, prior))
+                    return LocalFileRelink.Refused(UNRESOLVED_BACKING)
                 val index = source.index
                 if (proof.identity != source.owner.identity)
                     return LocalFileRelink.Refused("The torrent identity changed since review")
@@ -3867,7 +3869,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (move != null) {
                 val (renamed, outcome) = renameAndCommit(
-                    store, key, handle, base, replacement, move.first, move.second, root, pendingClaim, merged, drainTimeoutMs, requireNotNull(rename).first.changed)
+                    store, key, handle, base, replacement, move.first, move.second, root, prior, pendingClaim, merged, drainTimeoutMs, requireNotNull(rename).first.changed)
                 return@relink renamed ?: return requireNotNull(outcome)
             }
             // Repeat the identity check at the commit boundary, with the old handle fenced.
@@ -4023,7 +4025,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun renameAndCommit(
         store: LocalResumeStore, key: String, handle: TorrentHandle, base: ByteArray, replacement: ByteArray,
         entry: LocalRenameJournal.Entry, observed: LocalExclusiveRename.Observed, root: File,
-        claimedPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long, changed: java.time.Instant
+        prior: LocalRetainedFileMap.Record?, claimedPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long, changed: java.time.Instant
     ): Pair<TorrentHandle?, LocalFileRelink?> {
         val journal = requireNotNull(renameJournal)
         val restart = "The rename did not finish; restart the app's engine to reconcile the file name"
@@ -4047,7 +4049,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return null to LocalFileRelink.Uncertain(restart)
             }
         }
-        val parent = if (fileRenamePlaceProblem(root.path) == null)
+        // Native drain can outlive the initial survey. Recheck the entire old map,
+        // including the source, before the first filesystem mutation.
+        val parent = if (fileRenamePlaceProblem(root.path) == null && (prior == null || mappedFilesIntact(root, prior)))
             LocalExclusiveRename.exactFolder(root.toPath(), entry.from.substringBeforeLast('/', ""), entry.folder)
         else null
         val physical = if (parent == null) LocalExclusiveRename.Result.Refused("The file's folder changed since review; nothing was renamed")
