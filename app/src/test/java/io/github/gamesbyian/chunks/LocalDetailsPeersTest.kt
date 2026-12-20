@@ -87,6 +87,7 @@ class LocalDetailsPeersTest {
         rule.onNodeWithText("uTP · IPv4").assertExists()
         rule.onNodeWithText("Transport unknown · IPv4").assertExists()
         rule.onNodeWithText("IPv4 2 · IPv6 0").assertExists()
+        rule.onNodeWithText("Peer encryption unknown 2").assertExists()
         rule.onNodeWithText("203.0.113.7 · qBittorrent 4.6 · Chunks connected to it · ↓ 2 KiB/s ↑ 0 B/s").assertExists()
         rule.onNodeWithText("198.51.100.9 · unnamed client · it connected to Chunks", substring = true).assertExists()
 

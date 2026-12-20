@@ -2078,7 +2078,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val socket = LocalPeerSocket.observe(peer)
             if (socket == LocalPeerSocket.PENDING) return@mapNotNull null
             LocalConnectedPeer(host, port, peer.client().orEmpty().take(64), peer.downSpeed(), peer.upSpeed(),
-                outgoing = peer.flags() and outgoing != 0, socket = socket)
+                outgoing = peer.flags() and outgoing != 0, socket = socket, protection = LocalPeerProtection.observe(peer))
         }.sortedWith(compareByDescending<LocalConnectedPeer> { it.downBytesPerSecond + it.upBytesPerSecond }
             .thenBy { it.address })
     }

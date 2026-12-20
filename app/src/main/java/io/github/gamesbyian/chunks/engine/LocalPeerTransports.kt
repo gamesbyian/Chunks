@@ -66,3 +66,30 @@ enum class LocalPeerSocket(val label: String) {
         }
     }
 }
+
+/** Native peer flags only. A completed protocol handshake does not authenticate the peer. */
+enum class LocalPeerProtection(val label: String) {
+    UNKNOWN("Peer encryption unknown"),
+    UNREPORTED("No peer encryption reported"),
+    HEADER("MSE handshake · plaintext payload"),
+    STREAM("MSE · RC4 payload"),
+    TLS("TLS socket reported");
+
+    companion object {
+        @JvmStatic fun observe(peer: org.libtorrent4j.PeerInfo): LocalPeerProtection {
+            val socket = LocalPeerSocket.observe(peer)
+            if (socket != LocalPeerSocket.TCP && socket != LocalPeerSocket.UTP) return UNKNOWN
+            val flags = peer.flags()
+            val tls = flags and org.libtorrent4j.swig.peer_info.ssl_socket.to_int() != 0
+            val stream = flags and org.libtorrent4j.swig.peer_info.rc4_encrypted.to_int() != 0
+            val header = flags and org.libtorrent4j.swig.peer_info.plaintext_encrypted.to_int() != 0
+            return when {
+                tls -> TLS
+                stream && header -> UNKNOWN
+                stream -> STREAM
+                header -> HEADER
+                else -> UNREPORTED
+            }
+        }
+    }
+}

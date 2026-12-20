@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalVerifiedPieceMapTest {
+    @Test fun recoveryCountsOnlyVerifiedFileSpansAndSeparatesSkippedBytesAndPadding() {
+        val layout = requireNotNull(LocalPieceLayoutEvidence.from(
+            LocalSharedPieces.Layout(16, 4, longArrayOf(0, 20, 32, 48, 53),
+                longArrayOf(20, 12, 16, 5, 11), booleanArrayOf(false, false, false, false, true))
+        ) { it == 0 || it == 3 })
+        val map = requireNotNull(LocalVerifiedPieceMap.observe(4, layout = layout) { it != 0 })
+        assertEquals(LocalVerifiedPieceMap.RecoveryBytes(37, 9, 16), map.recovery)
+        val hole = requireNotNull(LocalVerifiedPieceMap.observe(4, layout = layout) { it != 1 })
+        assertEquals(LocalVerifiedPieceMap.RecoveryBytes(37, 21, 4), hole.recovery)
+        assertNull(LocalVerifiedPieceMap.observe(3, layout = layout) { true })
+        assertNull(LocalVerifiedPieceMap.observe(4) { true }?.recovery)
+    }
+
     @Test fun exactPositionsAndCountsAreNotChronologicalProgress() {
         val observed = requireNotNull(LocalVerifiedPieceMap.observe(4) { it == 0 || it == 2 })
         assertEquals(4, observed.totalPieces)
