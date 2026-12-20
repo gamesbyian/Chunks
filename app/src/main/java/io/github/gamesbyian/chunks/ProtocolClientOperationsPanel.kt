@@ -32,7 +32,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.DELUGE_REVIEWED_QUEUE_VERSION
+import io.github.gamesbyian.chunks.rpc.delugeAdmissionVersions
 import io.github.gamesbyian.chunks.rpc.delugeQueueOrderVersions
 import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -450,7 +450,7 @@ internal fun ProtocolClientOperationsPanel(
             }
         }
         val reviewedStart = admission?.takeIf { !moveOnly && when (capacityClient) {
-            is DelugeClient -> session?.version == DELUGE_REVIEWED_QUEUE_VERSION
+            is DelugeClient -> session?.version in delugeAdmissionVersions
             is TransmissionClient -> session?.version in TransmissionClient.admissionVersions
             is QBittorrentClient -> session?.version in QBittorrentClient.admissionVersions
             else -> false
