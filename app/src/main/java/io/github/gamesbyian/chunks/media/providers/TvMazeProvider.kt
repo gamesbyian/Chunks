@@ -53,8 +53,8 @@ class TvMazeProvider : MediaMetadataProvider {
             if (failure != null || json == null) return candidate
             val name = json["name"]?.string ?: return candidate
             val still = image(json["image"], ArtworkRole.BANNER)
-            val writers = json["id"]?.long?.let { writers(it, http) } ?: emptyList()
-            return candidate.copy(creatorRefs = (writers + candidate.creatorRefs).distinctBy { it.id },
+            val crew = json["id"]?.long?.let { episodeCrew(it, http) } ?: emptyList()
+            return candidate.copy(creatorRefs = (crew + candidate.creatorRefs).distinctBy { it.id },
                 kind = MediaKind.TV_EPISODE, season = json["season"]?.int ?: season,
                 episode = json["number"]?.int ?: episode, episodeTitle = name,
                 overview = ProviderHttp.plain(json["summary"]?.string) ?: candidate.overview,
@@ -116,13 +116,18 @@ class TvMazeProvider : MediaMetadataProvider {
         }.distinctBy { it.url }.take(MORE_IMAGES)
     }
 
-    /** Episode-specific writing credits (Writer/Story/Teleplay); absent or failed lookups add nothing. */
-    private fun writers(episodeId: Long, http: MediaHttp): List<MediaCreatorRef> {
+    /** Episode-specific writing and directing credits; absent or failed lookups add nothing. */
+    private fun episodeCrew(episodeId: Long, http: MediaHttp): List<MediaCreatorRef> {
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/episodes/$episodeId/guestcrew")
         if (failure != null || json !is Json.Arr) return emptyList()
-        return json.items.filter { it["guestCrewType"]?.string?.lowercase()?.let { t -> WRITING.any { w -> t.contains(w) } } == true }
+        val writers = json.items.filter { it["guestCrewType"]?.string?.lowercase()?.let { t -> WRITING.any { w -> t.contains(w) } } == true }
             .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:person:$it", p["name"]?.string) } }
             .distinctBy { it.id }.take(4)
+        val directors = json.items.filter { it["guestCrewType"]?.string == "Director" }.mapNotNull { row ->
+            val person = row["person"] ?: return@mapNotNull null
+            person["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tvmaze:director:$it", person["name"]?.string) }
+        }.distinctBy { it.id }.take(3)
+        return writers + directors
     }
 
     private fun image(img: Json?, role: ArtworkRole): ArtworkCandidate? {

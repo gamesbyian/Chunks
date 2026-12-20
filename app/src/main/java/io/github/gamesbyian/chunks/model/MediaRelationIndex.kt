@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 /** Offline-only candidates over exact existing transfer keys. Never authorize file/RPC mutations. */
-enum class MediaCreditRole { WRITER, ACTOR, PERFORMER, BIOGRAPHICAL_SUBJECT, COMPOSER }
+enum class MediaCreditRole { WRITER, ACTOR, PERFORMER, BIOGRAPHICAL_SUBJECT, COMPOSER, DIRECTOR }
 
 /** Only normalized provider-qualified identifiers may become exact identity facets. */
 private val mediaFacetId = Regex("[a-z][a-z0-9-]*:(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)*[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -54,7 +54,7 @@ data class MediaTransferMembers(val key: UnifiedTransferKey, val members: List<M
 
 enum class MediaRelationKind(val rank: Int) {
     SAME_TORRENT(120),
-    SAME_WORK(100), ADJACENT_EPISODE(90), ADAPTATION(85), SAME_SERIES(80), SHARED_WRITER(70),
+    SAME_WORK(100), ADJACENT_EPISODE(90), ADAPTATION(85), SAME_SERIES(80), SHARED_WRITER(70), SHARED_DIRECTOR(68),
     BIOGRAPHICAL_SUBJECT_AND_ARTIST(65), SAME_ARTIST(55), SAME_COMPOSER(54), COMPOSER_AND_ARTIST(53), SHARED_ACTOR(45), SHARED_TOPIC(30)
 }
 
@@ -119,6 +119,7 @@ class MediaRelationIndex private constructor(
             if (equivalentType != null) for (id in member.equivalentIds) add(equivalentType + id)
             for (credit in member.credits) when (credit.role) {
                 MediaCreditRole.WRITER -> add("writer:" + credit.personId)
+                MediaCreditRole.DIRECTOR -> add("director:" + credit.personId)
                 MediaCreditRole.ACTOR -> add("actor:" + credit.personId)
                 MediaCreditRole.BIOGRAPHICAL_SUBJECT, MediaCreditRole.PERFORMER, MediaCreditRole.COMPOSER ->
                     add("subject-artist:" + credit.personId)
@@ -222,6 +223,7 @@ class MediaRelationIndex private constructor(
                 kotlin.math.abs(source.episode!! - candidate.episode!!) == 1)
                     MediaRelationKind.ADJACENT_EPISODE else MediaRelationKind.SAME_SERIES
             "writer" -> MediaRelationKind.SHARED_WRITER
+            "director" -> MediaRelationKind.SHARED_DIRECTOR
             "actor" -> MediaRelationKind.SHARED_ACTOR
             "topic" -> MediaRelationKind.SHARED_TOPIC
             "story" -> MediaRelationKind.ADAPTATION
@@ -245,7 +247,7 @@ class MediaRelationIndex private constructor(
             else -> return null
         }
         val humanName = when (type) {
-            "writer", "actor", "subject-artist" -> source.credits.firstOrNull { it.personId == identifier }?.displayName
+            "writer", "actor", "director", "subject-artist" -> source.credits.firstOrNull { it.personId == identifier }?.displayName
             "topic" -> source.specificTopics[identifier]
             else -> null
         }

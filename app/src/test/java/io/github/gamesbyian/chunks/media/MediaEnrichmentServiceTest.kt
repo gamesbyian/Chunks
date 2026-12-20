@@ -95,11 +95,12 @@ class MediaEnrichmentServiceTest {
             .on("/shows/475/cast", body = fixture("tvmaze-cast-475.json"))
             .on("/shows/57926/episodebynumber", status = 404)
         val m = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.Soul.Mates.1080p.mkv"), consent, online).match!!
-        // Writer (not the director) plus billed cast (not self appearances).
-        assertEquals(listOf("tvmaze:person:73284", "tvmaze:cast:25300", "tvmaze:cast:25301"), m.creatorRefs.map { it.id })
+        // Writer and director plus billed cast (not self appearances).
+        assertEquals(listOf("tvmaze:person:73284", "tvmaze:director:99001", "tvmaze:cast:25300", "tvmaze:cast:25301"), m.creatorRefs.map { it.id })
         val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "a".repeat(40))
         val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
         assertEquals(mapOf("tvmaze:person:73284" to io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER,
+            "tvmaze:director:99001" to io.github.gamesbyian.chunks.model.MediaCreditRole.DIRECTOR,
             "tvmaze:cast:25300" to io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR,
             "tvmaze:cast:25301" to io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR), member.credits.associate { it.personId to it.role })
         assertEquals(m, MediaCodec.candidate(MediaCodec.candidate(m)))
@@ -258,13 +259,13 @@ class MediaEnrichmentServiceTest {
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Blade Runner", year = 1982) as MediaQueryDecision.Allowed).query
         val m = service(http, TmdbProvider { "0123456789abcdef0123456789abcdef" }).lookup(q, consent, online).match!!
         assertTrue(http.requests.any { it.startsWith("https://api.themoviedb.org/3/movie/78?append_to_response=credits&api_key=") })
-        assertEquals(listOf("tmdb:writer:5", "tmdb:writer:6", "tmdb:cast:3", "tmdb:cast:585", "tmdb:cast:9"),
+        assertEquals(listOf("tmdb:writer:5", "tmdb:writer:6", "tmdb:director:578", "tmdb:cast:3", "tmdb:cast:585", "tmdb:cast:9"),
             m.creatorRefs.map { it.id })
         val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "b".repeat(40))
         val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:3" }.role)
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:6" }.role)
-        assertTrue("Directors are not credited", member.credits.none { it.personId.endsWith(":578") })
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.DIRECTOR, member.credits.single { it.personId == "tmdb:director:578" }.role)
         assertEquals(MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), m.franchise)
         assertEquals("tmdb:collection:422837", member.seriesId)
         assertEquals(setOf("imdb:title:tt0083658"), member.equivalentIds)
@@ -290,7 +291,7 @@ class MediaEnrichmentServiceTest {
         assertEquals(MediaKind.TV_EPISODE, m.kind); assertEquals("Half Loop", m.episodeTitle); assertEquals(2, m.episode)
         assertEquals("Mark is invited.", m.overview)
         assertEquals("https://image.tmdb.org/t/p/w780/still.jpg", m.artwork.first { it.role == ArtworkRole.BANNER }.url)
-        assertEquals(listOf("tmdb:writer:77", "tmdb:cast:5", "tmdb:cast:6"), m.creatorRefs.map { it.id })
+        assertEquals(listOf("tmdb:writer:77", "tmdb:director:78", "tmdb:cast:5", "tmdb:cast:6"), m.creatorRefs.map { it.id })
         val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "c".repeat(40))
         val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:77" }.role)
@@ -536,6 +537,20 @@ class MediaEnrichmentServiceTest {
             key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, stealth))))
             .similar(key('a'), setOf(key('a'), key('b')))
         assertEquals("Featuring Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+
+        val directing = FakeMediaHttp().on("query.wikidata.org/sparql", body = sparql)
+            .on("props=labels", body = labels).on("props=claims", body = claims.replace("P161", "P57"))
+            .on("wbsearchentities", body = search)
+        val directed = service(directing, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(setOf("wikidata:tmdb-director:134", "wikidata:tvmaze-director:29133"),
+            directed.creatorRefs.map { it.id }.filter { "-director:" in it }.toSet())
+        fun shared(other: MediaCandidate) = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, directed),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, other))))
+            .similar(key('a'), setOf(key('a'), key('b')))
+        assertTrue(shared(stealth).isEmpty())
+        val otherFilm = stealth.copy(creatorRefs = listOf(MediaCreatorRef("tmdb:director:134", "Jamie Foxx")))
+        assertEquals("Same director · Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(shared(otherFilm).single(), "Local"))
 
         // Only the explicit performer gets an album link. The second ID is ambiguous, the third
         // identifies Various Artists, and the actor without P175 must not gain a performer role.
