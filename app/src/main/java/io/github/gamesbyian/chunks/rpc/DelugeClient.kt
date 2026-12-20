@@ -15,6 +15,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
+internal const val DELUGE_STOP_ONLY_VERSION = "2.1.2.dev0"
+internal val delugeAdmissionVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, DELUGE_STOP_ONLY_VERSION)
 internal val delugeQueueOrderVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
 internal val delugeTransferSettingsVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
 
@@ -913,9 +915,10 @@ internal class DelugeClientCore(
             searchBounded = true) as? JSONObject ?: throw IOException("Deluge roster unavailable")
         val rows = roster()
         if (pressureOnly && !DelugeQueueActivity.read(rows).pressure(hash, limits)) return null
-        requireDedicatedQueueHost()
-        require(daemonMethods.orEmpty().containsAll(setOf("core.pause_torrents", "core.resume_torrents",
-            "core.remove_torrent")))
+        requireDedicatedQueueHost(delugeAdmissionVersions)
+        val version = requireNotNull(daemonVersion)
+        require(daemonMethods.orEmpty().containsAll(setOf("core.pause_torrents", "core.resume_torrents")))
+        if (version == DELUGE_REVIEWED_QUEUE_VERSION) require("core.remove_torrent" in daemonMethods.orEmpty())
         require(rows.length() <= ReviewedQueueRoster.MAX_DELUGE_ROWS)
         for (id in rows.keys()) {
             require(ClientHashes.requireHash(id) == id)
@@ -924,18 +927,20 @@ internal class DelugeClientCore(
             require(ReviewedQueueRoster.hasOnlyReportedV1Topic(id, magnet))
         }
         val exempt = requireNotNull(limits.exemptSlow)
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(delugeAdmissionVersions)
         // Checking every magnet can take long enough for a job to finish or be replaced.
-        val initial = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, rows)
+        val initial = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, rows, version)
         require(limits == nativeQueue())
-        val refreshed = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, roster())
+        val refreshed = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, roster(), version)
         require(admissionGeneration === generation && initial.matches(refreshed, emptySet()))
         return refreshed
     }
 
     suspend fun admissionWrite(owner: DelugeClient, review: RemoteAdmission, hash: String, stop: Boolean,
         remove: Boolean, beforeWrite: () -> Unit) {
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(delugeAdmissionVersions)
+        require(review.onDelugeBuild(daemonVersion))
+        if (remove) require(!review.stopOnly && daemonVersion == DELUGE_REVIEWED_QUEUE_VERSION)
         val method = when {
             remove -> "core.remove_torrent"
             stop -> "core.pause_torrents"
@@ -951,7 +956,7 @@ internal class DelugeClientCore(
         if (remove && result != true) throw IOException("Deluge did not confirm removal")
     }
 
-    private suspend fun requireDedicatedQueueHost(versions: Set<String> = setOf(DELUGE_REVIEWED_QUEUE_VERSION)) {
+    private suspend fun requireDedicatedQueueHost(versions: Set<String>) {
         connect()
         val status = selectedHostStatus()
         val version = status.opt(2) as? String

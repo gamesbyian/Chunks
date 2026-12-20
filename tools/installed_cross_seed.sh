@@ -54,6 +54,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
       partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer \
       liveHybridSeedDonatesOneMemberWithoutStoppingItsSiblings livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings \
       runningHybridMemberRequiresTwoSeparateStops runningHybridUsesRenamedMemberWhileSiblingIsMissing runningAlignedV1MemberRequiresTwoSeparateStops \
+      stoppedV2AndV1RecoverAbsentHybridAndServeColdPeer \
       absentHybridTargetRefusesNewOccupantAndColdSeeds emptyV1TargetRefusesGrowthAndColdSeeds \
       runningLargeV1CheckpointsEveryPieceBeforeMemberRecovery liveLargeHybridSharesOnlySelectedMember \
       shortV2SourceStopsBeforeColdHybridRecovery shortHybridTargetRequiresFullReplacementProof \
