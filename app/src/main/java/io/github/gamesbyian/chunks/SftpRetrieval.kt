@@ -1,0 +1,61 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
+import io.github.gamesbyian.chunks.storage.sha256
+import java.io.File
+import java.io.RandomAccessFile
+
+/** Only bytes received from the server enter the private checkpoint and Downloads. */
+internal object SftpRetrieval {
+    data class Copy(val name: String, val uri: android.net.Uri, val resumedAt: Long, val recovered: Boolean)
+
+    @Synchronized
+    fun copy(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
+             password: String, progress: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
+        val source = review.source
+        fun active() = current() && LocalWebDavDelivery.matches(source) && current()
+        fun authorized() = active() && record in LocalSftpDelivery.history(context, review) && active()
+        if (!authorized()) return null
+        val owner = LocalSftpDelivery.owner(record) ?: return null
+        val id = sha256("sftp-get-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}"
+            .encodeToByteArray()).take(32)
+        val stage = File(context.cacheDir, "sftp-$id.part")
+        val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
+        if (prior != null) {
+            if (prior.expectedSize != record.size || prior.expectedSha256 != record.digest) return null
+            val result = OwnedMediaStorePublicationJournal.assess(context, id) { !active() }
+            if (result.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED || !authorized()) return null
+            stage.delete()
+            return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), 0, true)
+        }
+        val payload = LocalWebDavDelivery.read(source, ::active) ?: return null
+        if (payload.sha256 != record.digest || payload.captured.size.toLong() != record.size || !authorized()) return null
+        if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
+        val bytes = ByteArray(payload.captured.size)
+        val resumedAt = RandomAccessFile(stage, "rw").use { cache ->
+            val prefix = cache.length()
+            if (prefix !in 0..record.size) return null
+            cache.readFully(bytes, 0, prefix.toInt())
+            for (index in 0 until prefix.toInt()) if (bytes[index] != payload.captured[index]) return null
+            review.destination.forOwner(owner).retrieve(password, record.id, payload.captured, prefix.toInt(), ::active) {
+                offset, data, length ->
+                check(cache.filePointer == offset.toLong() && active())
+                cache.write(data, 0, length)
+                cache.fd.sync()
+                progress(cache.filePointer)
+            }
+            if (cache.length() != record.size || !authorized()) return null
+            cache.seek(0)
+            cache.readFully(bytes)
+            prefix
+        }
+        if (sha256(bytes) != record.digest || !authorized()) return null
+        val result = OwnedMediaStoreDocumentPublication.publishVerified(context, "SFTP.bin",
+            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
+            exactOperationId = id, cancelled = { !active() })
+        stage.delete()
+        return Copy(result.publishedName, result.uri, resumedAt, false)
+    }
+}

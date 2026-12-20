@@ -116,6 +116,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var permission by remember { mutableStateOf(true) }
+    var singleReply by remember(review) { mutableStateOf(false) }
     var announced by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<AtomicBoolean?>(null) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -159,7 +160,11 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
         }
         if (active === tracker) {
             stop()
-            message = "Tracker stopped. Its invitation expired or the seed, network or permission changed."
+            message = when {
+                tracker.spent && tracker.peerAnnounced -> "Tracker stopped after one seed reply. Download and recipient identity are unverified."
+                tracker.spent -> "Tracker stopped after one reply attempt. Delivery is uncertain."
+                else -> "Tracker stopped. Its invitation expired or the seed, network or permission changed."
+            }
         }
     }
     Text("Local network tracker", modifier = Modifier.semantics { heading() })
@@ -214,6 +219,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             Text("Copy announce URL")
         }
         if (tracker != null) {
+            if (tracker.singleReply) Text("Stops after one seed reply attempt.")
             if (sharingOpen) LanInvitationQr(invitation) { tracker.isRunning() && freshReview() }
             OutlinedButton(onClick = {
                 stop()
@@ -228,12 +234,19 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                         message = "The share sheet is unavailable. You can copy the invitation."
                 }
             }, enabled = sharingOpen && !busy, modifier = button) { Text("Share tracker invitation") }
+            androidx.compose.material3.FilterChip(
+                selected = singleReply, onClick = { singleReply = !singleReply },
+                enabled = sharingOpen && !busy, modifier = button,
+                label = { Text("Stop after one seed reply") }
+            )
+            if (singleReply) Text("The first app with this link to request a seed consumes the invitation, even if the reply is interrupted. Anyone on this network with the link could use it first.")
             OutlinedButton(onClick = {
                 if (!freshReview()) {
                     stop()
                     message = "The tracker review expired. Review a new invitation."
                 } else {
                     busy = true
+                    val once = singleReply
                     val authority = AtomicBoolean(true)
                     pending = authority
                     scope.launch {
@@ -242,8 +255,8 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                             // Revocation is visible to it even if this coroutine is cancelled on disposal.
                             LanSeedTracker.start(invitation, allowed = {
                                 authority.get() && mayDisclose() && lanRoute(app) == reviewed.route &&
-                                    seedPort(reviewed.engine, seed) == reviewed.seedPort
-                            }, elapsedMillis = SystemClock::elapsedRealtime)
+                                    seedPort(reviewed.engine, seed) == reviewed.seedPort && authority.get()
+                            }, elapsedMillis = SystemClock::elapsedRealtime, singleReply = once)
                         }
                         if (started != null && authority.get() && freshReview()) {
                             active = started

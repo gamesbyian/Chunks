@@ -72,10 +72,16 @@ internal fun MultiJobTasksPanel(
     }
     val allowed = before.filter { it.visible(owners) }
     if (allowed.isEmpty()) Text("No tasks available for these unlocked accounts.")
-    allowed.forEach { task ->
+    var archived by remember { mutableStateOf(false) }
+    if (archived || allowed.any { it.archived }) {
+        OutlinedButton({ archived = !archived }) {
+            Text(if (archived) "Show current tasks" else "Show archived tasks (${allowed.count { it.archived }})")
+        }
+    }
+    allowed.filter { it.archived == archived }.forEach { task ->
         key(task.id) {
             TaskReadout(task, sources, labels, !busy, { if (current()) open(it) }) { replacement ->
-                save(before.mapNotNull { if (it.id == task.id) replacement else it })
+                save(before.mapNotNull { if (it.id == task.id) replacement?.copy(updatedAt = System.currentTimeMillis()) else it })
             }
         }
     }
@@ -101,6 +107,30 @@ private fun TaskReadout(
     Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs previously verified • " +
         if (task.marked) "Marked done by you" else task.next)
     if (!details) return
+    task.createdAt?.let { Text("Created · ${Date(it)}") }
+    task.updatedAt?.let { Text("Last saved · ${Date(it)}") }
+    OutlinedButton(enabled = enabled, onClick = { replace(task.copy(archived = !task.archived)) }) {
+        Text(if (task.archived) "Restore task" else "Archive task without changing jobs")
+    }
+    if (task.archived) return
+    var title by remember(task.title) { mutableStateOf(task.title) }
+    TaskField("Goal", title) { title = it }
+    OutlinedButton(enabled = enabled && TransferOutcome.validGoal(title) && title != task.title,
+        onClick = { replace(task.copy(title = title, marked = false)) }) { Text("Rename goal and reopen") }
+    task.checkpoint?.let { point ->
+        val job = task.jobs[point.job]
+        val now = task.observe(point.job, sources)
+        Text("Saved at job ${point.job + 1} · ${labels[job.key.environment].orEmpty()} · ${Date(point.observedAt)}")
+        Text("Then · ${point.summary()}")
+        Text(point.change(now))
+        Text("Next step · ${task.next}")
+        if (now != null && now.observedAt >= point.observedAt) {
+            OutlinedButton(enabled = enabled, onClick = { open(job.key) }) { Text("Review saved job in Details") }
+        }
+        TextButton(enabled = enabled, onClick = { replace(task.copy(checkpoint = null)) }) {
+            Text("Clear saved position")
+        }
+    }
     var next by remember(task.next) { mutableStateOf(task.next) }
     TaskField("Next step", next) { next = it }
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
@@ -117,6 +147,12 @@ private fun TaskReadout(
                 row.checkingExistingData == true -> "Checking data"
                 else -> row.progressPpm?.let { "Current progress ${it / 10000}%" } ?: "Progress unknown"
             })
+            val here = task.observe(index, sources)
+            if (here != null) OutlinedButton(enabled = enabled && (here != task.checkpoint || next != task.next) &&
+                here.observedAt >= (task.checkpoint?.takeIf { it.job == index }?.observedAt ?: 0L) && TransferOutcome.validGoal(next),
+                onClick = { replace(task.copy(next = next, checkpoint = here, marked = false)) }) {
+                Text("Save next step here and reopen task")
+            }
             OutlinedButton(enabled = enabled, onClick = { open(job.key) }) { Text("Continue in Details") }
         }
     }

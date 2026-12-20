@@ -92,6 +92,21 @@ class LanSeedTrackerTest {
         }
     }
 
+    @Test fun oneReplyIgnoresWrongTokenAndStopsOnlyOnSeedDisclosure() {
+        requireNotNull(LanSeedTracker.start(invite, { true }, ::elapsed, singleReply = true)).use { tracker ->
+            assertTrue(String(request("GET /wrong$query", invite)).startsWith("HTTP/1.1 404"))
+            assertTrue(String(request("GET $path$query&numwant=0", invite)).startsWith("HTTP/1.1 200"))
+            assertTrue(String(request("GET $path$query&event=stopped", invite)).startsWith("HTTP/1.1 200"))
+            assertFalse(tracker.spent)
+            val response = request("GET $path$query", invite)
+            assertArrayEquals(expected, response.takeLast(expected.size).toByteArray())
+            awaitClosed(tracker)
+            assertTrue(tracker.spent)
+            assertTrue(tracker.peerAnnounced)
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { request("GET $path$query", invite) }
+        }
+    }
+
     @Test fun lifetimeClosesEvenWithoutIncomingRequests() {
         val time = AtomicLong(1_000)
         requireNotNull(LanSeedTracker.start(invite, { true }, time::get)).use { tracker ->

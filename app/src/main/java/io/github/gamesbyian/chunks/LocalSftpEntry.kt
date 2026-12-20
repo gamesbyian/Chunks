@@ -145,7 +145,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 DeliverySelection(listOf(review.source), !busy) {
                     current() && !busy && selected === review && checking === record && engine() === review.source.engine
                 }
-                if (record != null) Text("Compare the complete destination file with the receipt and freshly verified Local bytes. No uploads or changes.")
+                if (record != null) Text("Check the saved file without changes, or copy its bytes to shared Downloads. An interrupted download can resume from a private cache while available. Chunks verifies the result against the original receipt. Neither action writes to SFTP.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
                 if (record == null && review.prior != null) {
                     val count = review.attempts.orEmpty().size
@@ -188,7 +188,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                         }
                     }) { Text("Check progress without uploading") }
                 }
-                fun submit(finalOnly: Boolean) {
+                fun submit(finalOnly: Boolean, retrieve: Boolean = false) {
                     if (!busy && !finished && (finalOnly || record != null || soleWriter)) {
                         busy = true
                         val credential = password
@@ -196,21 +196,32 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                         status = "Checking the source and destination…"
                         scope.launch {
                             try {
+                                var copy: SftpRetrieval.Copy? = null
                                 val ok = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
                                     fun active() = job.isActive && current() && engine() === review.source.engine
-                                    if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
+                                    if (retrieve && record != null) {
+                                        copy = SftpRetrieval.copy(context, review, record, credential, current = ::active)
+                                        copy != null
+                                    } else if (finalOnly) LocalSftpDelivery.confirmFinal(context, review, credential, ::active)
                                     else if (record == null) LocalSftpDelivery.send(context, review, credential, soleWriter, ::active)
                                     else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
-                                status = if (ok && current()) "Verified destination bytes · ${record?.name ?: review.name}"
+                                val saved = copy
+                                status = if (retrieve) {
+                                    if (saved != null && current()) {
+                                        if (saved.recovered) "Already verified in Downloads · ${saved.name}"
+                                        else "Verified in Downloads · ${saved.name} · resumed at ${saved.resumedAt} bytes"
+                                    } else "Downloads copy unconfirmed. Check the receipt again."
+                                } else if (ok && current()) "Verified destination bytes · ${record?.name ?: review.name}"
                                     else if (finalOnly) "Final copy unverified. No upload. Reopen to review the receipt."
                                     else if (record != null) "Could not verify the saved copy. No files changed."
                                     else "Delivery unverified. Reopen to check the saved copy."
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
-                                status = if (finalOnly) "Final copy unverified. No upload. Reopen to review the receipt."
+                                status = if (retrieve) "Downloads copy unconfirmed. Reopen the receipt to check or resume."
+                                    else if (finalOnly) "Final copy unverified. No upload. Reopen to review the receipt."
                                     else if (record != null) "Could not verify the saved copy. Check access and the destination file."
                                     else "Delivery unverified. Check access and storage, then reopen to review any pending copy."
                             } finally { finished = true; busy = false }
@@ -218,6 +229,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                     }
                 }
                 val ready = !busy && password.length in 1..512
+                if (record != null) OutlinedButton(enabled = ready, onClick = { submit(false, retrieve = true) }) {
+                    Text("Copy or resume SFTP file to Downloads")
+                }
                 val pending = record == null && review.prior != null
                 if (pending) {
                     OutlinedButton(enabled = ready, onClick = { submit(true) }) { Text("Confirm final copy only") }
