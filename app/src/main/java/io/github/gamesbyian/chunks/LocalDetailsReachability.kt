@@ -40,7 +40,8 @@ import kotlinx.coroutines.withContext
 internal fun LocalDetailsReachability(
     infoHash: String, engine: () -> LocalDetailsPort?,
     readNetwork: (android.content.Context) -> LocalNetworkIdentity? = LocalNetworkIdentity::read,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null,
+    expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var request by remember(infoHash) { mutableIntStateOf(0) }
@@ -54,7 +55,7 @@ internal fun LocalDetailsReachability(
         if (requested == 0) return@LaunchedEffect
         reading = true
         val read = withContext(Dispatchers.IO) {
-            try { engine()?.reachability(infoHash) }
+            try { engine()?.readForDetails(infoHash, expected) { reachability(infoHash) } }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -115,8 +116,9 @@ internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
     shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
     magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
-    copyOwner: DetailCopyOwner? = null
-) = MetainfoReviewSection(infoHash, read = { engine()?.metainfo(infoHash) }, enabled = true,
+    copyOwner: DetailCopyOwner? = null,
+    expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null
+) = MetainfoReviewSection(infoHash, read = { engine()?.readForDetails(infoHash, expected) { metainfo(infoHash) } }, enabled = true,
     reviewTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW, shareTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE,
     explainFailure = null, shareCopy = shareCopy, magnetAction = magnetAction, copyOwner = copyOwner)
 

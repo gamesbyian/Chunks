@@ -494,12 +494,16 @@ internal class BiglyBtRpc(
             fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
             if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
-            if (!snapshot.permitsLifecycle(row) || row.lifecycleState.started != !start) refuse()
+            if (!snapshot.permitsRunControl(row)) refuse()
+            if (row.readySeed) {
+                if (start) refuse()
+            } else if (row.lifecycleState.started != !start) refuse()
             val session = try {
                 val fresh = authenticate()
                 if (start && limits(fresh).available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
                 val now = requireNotNull(confirm(fresh, row))
-                if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.selectedBytes) refuse()
+                if (now.lifecycleState != row.lifecycleState ||
+                    (now.selectedCompletedBytes == now.selectedBytes) != row.wholeSeed) refuse()
                 fresh
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { refuse() }

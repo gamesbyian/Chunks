@@ -464,29 +464,31 @@ internal object LocalStoppedSwarmReview {
     }
 
     fun rebuildLayers(engine: LocalTorrentEngine, target: LocalTransferStatus, selected: List<Sample>,
-                      current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
-        return withLayerCopies(engine, target, selected, current) { copies, _ ->
+                      documents: List<ByteArray> = emptyList(), current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
+        return withLayerCopies(engine, target, selected, documents, current) { copies, _ ->
             io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
         }
     }
 
     /** Explicit Add review only. No selected source identifiers or network endpoints cross into the lookup. */
     fun draftLayers(engine: LocalTorrentEngine, request: io.github.gamesbyian.chunks.engine.LocalPeerDefinition,
-                    cache: File, selected: List<Sample>, current: () -> Boolean): ByteArray? =
-        withLayerCopies(engine, null, selected, current) { copies, cancelled ->
+                    cache: File, selected: List<Sample>, documents: List<ByteArray> = emptyList(), current: () -> Boolean): ByteArray? =
+        withLayerCopies(engine, null, selected, documents, current) { copies, cancelled ->
             engine.reviewPeerDefinition(request, cache, layerSource = copies) { !cancelled() }
         }
 
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
-        selected: List<Sample>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
+        selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
         if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
-            selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
+            documents.size > StoppedPieceComparison.MAX_MEMBERS - selected.size) return null
+        val sizes = selected.map { it.job.readSize.toInt() } + documents.map { it.size }
+        if (selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
-            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(selected.map { it.job.readSize.toInt() }) ||
-            target != null && engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
+            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(sizes) ||
+            target != null && engine.stoppedLayerInput(target, sizes) == null) return null
         val copies = selected.map { source ->
             if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
             val bytes = LocalPinnedPayloadRead.captureForReview(
@@ -495,7 +497,7 @@ internal object LocalStoppedSwarmReview {
             bytes
         }
         if (cancelled()) return null
-        val review = verify(copies, ::cancelled) ?: return null
+        val review = verify(copies + documents, ::cancelled) ?: return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
         return review.takeUnless { cancelled() }
     }

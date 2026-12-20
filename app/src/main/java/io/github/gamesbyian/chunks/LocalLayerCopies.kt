@@ -8,10 +8,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** One transient read per selected document. No persisted grants, names or path assumptions. */
-internal suspend fun ContentResolver.readLayerCopies(uris: List<Uri>): List<ByteArray>? {
+internal suspend fun ContentResolver.readLayerCopies(uris: List<Uri>, reserved: List<LocalStoppedSwarmReview.Sample> = emptyList()): List<ByteArray>? {
     if (uris.size !in 1..LocalPeerLayers.MAX_COPIES || uris.distinct().size != uris.size ||
         uris.any { it.scheme != ContentResolver.SCHEME_CONTENT }) return null
-    var remaining = LocalPeerLayers.LIMIT
+    if (reserved.size > LocalPeerLayers.MAX_COPIES - uris.size ||
+        reserved.any { it.job.readSize !in 1L..LocalPeerLayers.LIMIT.toLong() }) return null
+    var remaining = LocalPeerLayers.LIMIT - reserved.sumOf { it.job.readSize.toInt() }
+    if (remaining < uris.size) return null
     return uris.map { uri ->
         currentCoroutineContext().ensureActive()
         if (remaining == 0) return null

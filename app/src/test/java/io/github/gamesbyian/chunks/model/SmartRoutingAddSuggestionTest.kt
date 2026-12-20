@@ -17,6 +17,19 @@ class SmartRoutingAddSuggestionTest {
         rule("tv", SmartRoutingPreview.Kind.TV, qb, 2),
         rule("books", SmartRoutingPreview.Kind.BOOK, deluge, 1)))
 
+    @Test fun truncatedInventoriesNeverTurnMixedContentIntoASingleKind() {
+        val title = "Show.S01E01"
+        val target = listOf(c(qb, "TV"))
+        val full = List(2000) { "$it.mkv" }
+        assertTrue(SmartRoutingAddSuggestion.evaluate(policy, title, full, target) is SmartRoutingAddSuggestion.Result.Suggested)
+        for (files in listOf(full + "book.epub", listOf("a".repeat(4092) + ".mkv.epub"))) {
+            val result = SmartRoutingAddSuggestion.evaluate(policy, title, files, target)
+            assertTrue(result is SmartRoutingAddSuggestion.Result.Ask)
+            val preview = SmartRoutingAddSuggestion.explain(policy, title + "\n" + files.joinToString("\n"), listOf(qb to "TV"))
+            assertTrue(requireNotNull(preview).contains("Incomplete file list"))
+        }
+    }
+
     @Test fun displayNameIsSeparateFromSourceAndUsesTheSamePreviewRule() {
         val input = SmartRoutingConditionInput.DISPLAY_NAME
         val condition = requireNotNull(input.parse(" Family "))
