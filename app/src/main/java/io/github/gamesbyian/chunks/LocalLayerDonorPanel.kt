@@ -20,28 +20,37 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalLayerDonorPanel(
     engine: LocalTorrentEngine, row: LocalTransferStatus, enabled: Boolean,
+    documents: List<android.net.Uri>, authorized: () -> Boolean,
     busy: (Boolean) -> Unit, confirmed: (LocalDefinitionBinding) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val touch = Modifier.heightIn(min = 48.dp)
+    val resolver = androidx.compose.ui.platform.LocalContext.current.applicationContext.contentResolver
+    val allowed by rememberUpdatedState(authorized)
     LocalLayerSourcePicker(engine, row, enabled, busy) { chosen, total, problem ->
-        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+        val extra = if (documents.isEmpty()) "" else " and ${documents.size} selected documents"
+        OutlinedButton(enabled = enabled && chosen.size + documents.size <= LocalPeerLayers.MAX_COPIES,
+            modifier = touch, onClick = {
+            if (!allowed()) return@OutlinedButton
             busy(true)
             problem("")
             scope.launch {
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        LocalStoppedSwarmReview.rebuildLayers(engine, row, chosen) {
-                            isActive && LocalEngineHolder.current() === engine
+                        if (!allowed()) return@withContext null
+                        val copies = if (documents.isEmpty()) emptyList()
+                            else resolver.readLayerCopies(documents, chosen) ?: return@withContext null
+                        LocalStoppedSwarmReview.rebuildLayers(engine, row, chosen, copies) {
+                            isActive && allowed() && LocalEngineHolder.current() === engine
                         }
                     }
-                    if (result != null && LocalEngineHolder.current() === engine) confirmed(result)
+                    if (result != null && allowed() && LocalEngineHolder.current() === engine) confirmed(result)
                     else problem("Could not verify every required layer against the selected transfers. Nothing was saved.")
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { problem("Could not read the selected files. Nothing was saved.") }
                 finally { busy(false) }
             }
-        }) { Text("Read $total bytes and rebuild definition") }
+        }) { Text("Read $total bytes$extra and rebuild definition") }
     }
 }
 

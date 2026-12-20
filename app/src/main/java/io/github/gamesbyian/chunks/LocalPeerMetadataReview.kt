@@ -176,13 +176,13 @@ internal fun LocalPeerMetadataReview(
                     val reviewed = withContext(Dispatchers.IO) {
                         try {
                             val payload = if (selected == null) null else
-                                app.contentResolver.readLayerCopies(selected) ?: return@withContext null
+                                app.contentResolver.readLayerCopies(selected, donors.orEmpty()) ?: return@withContext null
                             if (!read.isActive) return@withContext null
                             val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
                             val bytes = if (donors == null)
                                 live.reviewPeerDefinition(discoveryRequest, app.cacheDir, layerSource = payload) { read.isActive }
-                            else if (live === donorEngine && selected == null)
-                                LocalStoppedSwarmReview.draftLayers(live, discoveryRequest, app.cacheDir, donors) {
+                            else if (live === donorEngine)
+                                LocalStoppedSwarmReview.draftLayers(live, discoveryRequest, app.cacheDir, donors, payload.orEmpty()) {
                                     read.isActive && LocalEngineHolder.current() === live
                                 }
                             else null
@@ -206,13 +206,16 @@ internal fun LocalPeerMetadataReview(
             lookup?.start()
         }
     }
-    if (canDiscover && source == null && donorEngine != null) {
+    if (canDiscover && donorEngine != null) {
         androidx.compose.runtime.key(request, donorEngine) {
             LocalLayerSourcePicker(donorEngine, null, canChoose(), { findingDonors = it }) { choices, total, _ ->
                 Text("The next check verifies the selected files on this device and contacts peers for this magnet. " +
                     "No file contents or source transfer details are sent.")
-                OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { checkPeers(choices) }) {
-                    Text("Check $total Local bytes with peer metadata")
+                val count = source.orEmpty().size
+                val extra = if (count == 0) "" else " and $count selected documents"
+                OutlinedButton(enabled = canChoose() && count + choices.size <= LocalPeerLayers.MAX_COPIES,
+                    modifier = touch, onClick = { checkPeers(choices) }) {
+                    Text("Check $total Local bytes$extra with peer metadata")
                 }
             }
         }
@@ -223,7 +226,7 @@ internal fun LocalPeerMetadataReview(
         enabled = canChoose() && canDiscover, modifier = touch,
         onClick = {
             checkPeers(null)
-        }) { Text(if (source == null) "Review metadata from peers" else "Check files with peer metadata") }
+        }) { Text(if (source == null) "Review metadata from peers" else "Check selected documents only with peer metadata") }
 }
 
 internal class LocalMagnetFiles(val files: List<DeclaredAddFile>, val skipped: Set<Int>)
