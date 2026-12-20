@@ -16,7 +16,8 @@ data class RoutingEvidence(
     val trackerHosts: Set<String>? = null,
     /** Optional previously resolved identity; evaluating rules never contacts a provider. */
     val resolvedKind: MediaKind? = null,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    val displayName: String? = null
 ) {
     init {
         require(revision.isNotBlank() && revision.length <= 128 && revision.none(Char::isISOControl))
@@ -28,6 +29,9 @@ data class RoutingEvidence(
 sealed interface RoutingCondition {
     data class Extension(val value: String) : RoutingCondition {
         init { require(value.removePrefix(".").matches(Regex("[a-zA-Z0-9]{1,16}"))) }
+    }
+    data class DisplayName(val value: String) : RoutingCondition {
+        init { require(io.github.gamesbyian.chunks.model.TransferDisplayNames.validateAlias(value) == value) }
     }
     data class NameContains(val value: String) : RoutingCondition {
         init { require(value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)) }
@@ -65,7 +69,7 @@ sealed interface RoutingFallback {
     data class Target(val environment: EnvironmentId) : RoutingFallback
 }
 
-enum class RoutingEvidenceField { FILES, TRACKERS, CLASSIFICATION, SIZE }
+enum class RoutingEvidenceField { FILES, TRACKERS, CLASSIFICATION, SIZE, ALIAS }
 enum class RoutingRuleStatus { DISABLED, NOT_MATCHED, MISSING_EVIDENCE, LOW_CONFIDENCE, MATCHED }
 enum class RoutingSelection { RULE, USER_OVERRIDE, FALLBACK, ASK }
 enum class RoutingReason { MATCHED_RULE, USER_SELECTED, NO_QUALIFYING_RULE, RULE_TARGET_UNAVAILABLE, OVERRIDE_UNAVAILABLE, FALLBACK_UNAVAILABLE }
@@ -139,6 +143,9 @@ object SmartRoutingEvaluator {
                 is RoutingCondition.Folder -> evidence.files?.let { files ->
                     Match(files.any { file -> file.path.split('/', '\\').dropLast(1).any { it.equals(condition.value, true) } }, MediaConfidence.HIGH)
                 } ?: Match(null, missing = RoutingEvidenceField.FILES)
+                is RoutingCondition.DisplayName -> evidence.displayName?.let {
+                    Match(it == condition.value, MediaConfidence.HIGH)
+                } ?: Match(null, missing = RoutingEvidenceField.ALIAS)
                 is RoutingCondition.NameContains -> Match(evidence.originalName.lowercase(Locale.ROOT)
                     .contains(condition.value.lowercase(Locale.ROOT)), MediaConfidence.MEDIUM)
                 is RoutingCondition.TrackerHost -> evidence.trackerHosts?.let { hosts ->

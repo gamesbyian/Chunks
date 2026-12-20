@@ -38,7 +38,8 @@ internal object SmartRoutingPreview {
      * No original tracker URLs, passkeys, addresses or credentials are needed.
      */
     data class Evidence(val title: String, val fileNames: List<String> = emptyList(),
-        val trackerHosts: Set<String>? = null, val sizeBytes: Long? = null, val completeFileList: Boolean = true) {
+        val trackerHosts: Set<String>? = null, val sizeBytes: Long? = null, val completeFileList: Boolean = true,
+        val displayName: String? = null) {
         init {
             require(title.length <= 2048 && title.none { it.isISOControl() })
             require(fileNames.size <= 2000 &&
@@ -181,7 +182,7 @@ internal object SmartRoutingPreview {
         val extraEvidence by lazy {
             RoutingEvidence("review", evidence.title,
                 evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList }?.map { MediaFileHint(it) },
-                evidence.trackerHosts, sizeBytes = evidence.sizeBytes)
+                evidence.trackerHosts, sizeBytes = evidence.sizeBytes, displayName = evidence.displayName)
         }
         val missing = linkedSetOf<RoutingEvidenceField>()
         // Rule order is a person's explicit preference when priorities tie.

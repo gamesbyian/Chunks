@@ -1213,7 +1213,7 @@ internal fun ChunksApp(
     val routingRTorrentPlace = rememberRTorrentRoutingDefault(routingEnabled, routingRTorrent)
     val routingResult = remember(routingPolicy, routingSource, routingMagnetHash, routingMagnetName, connectedRTorrentId,
         combinedProtocolProfiles, activeAddRemoteName, routingSessions, routingRTorrent, routingRTorrentPlace,
-        localAddStart.value) {
+        localAddStart.value, addAliasDraft.value) {
         val candidates = AddRouting.candidates(
             connectedRTorrentId = connectedRTorrentId, rTorrentLabel = activeAddRemoteName,
             rTorrentLive = routingRTorrent != null, rTorrentPlaceKnown = routingRTorrentPlace != null,
@@ -1225,7 +1225,7 @@ internal fun ChunksApp(
                 if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
                 else source.files.filterNot { it.padding }.map { it.path }
             }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts, sizeBytes = routingSource?.sizeBytes,
-            sourcePresent = routingSource != null || routingMagnetHash != null)
+            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value)
     }
     val routingSuggestion = (routingResult as?
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion

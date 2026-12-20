@@ -17,6 +17,22 @@ class SmartRoutingAddSuggestionTest {
         rule("tv", SmartRoutingPreview.Kind.TV, qb, 2),
         rule("books", SmartRoutingPreview.Kind.BOOK, deluge, 1)))
 
+    @Test fun displayNameIsSeparateFromSourceAndUsesTheSamePreviewRule() {
+        val input = SmartRoutingConditionInput.DISPLAY_NAME
+        val condition = requireNotNull(input.parse(" Family "))
+        assertEquals(input to "Family", SmartRoutingConditionInput.from(condition))
+        assertEquals(null, input.parse("a".repeat(161)))
+        val saved = policy.copy(rules = listOf(SmartRoutingPreview.Rule("alias", 1, null, 60, qb, listOf(condition))))
+        fun suggestion(alias: String?) = SmartRoutingAddSuggestion.evaluate(saved, "Family", listOf("Family"),
+            listOf(c(qb, "Box")), displayName = alias)
+        assertTrue(suggestion(null) is SmartRoutingAddSuggestion.Result.Ask)
+        assertTrue(suggestion("family") is SmartRoutingAddSuggestion.Result.Ask)
+        assertTrue(suggestion("Family 2") is SmartRoutingAddSuggestion.Result.Ask)
+        assertTrue(suggestion(" Family ") is SmartRoutingAddSuggestion.Result.Suggested)
+        val explanation = SmartRoutingAddSuggestion.explain(saved, "Other", listOf(qb to "Box"), displayName = "Family")
+        assertTrue(explanation.orEmpty().contains("suggests Box"))
+    }
+
     @Test fun tvEpisodeGoesToTheExactQBittorrentClient() {
         val r = SmartRoutingAddSuggestion.evaluate(policy, "Show.S01E02.1080p",
             listOf("Show.S01E02.1080p/Show.S01E02.mkv"), listOf(c("local", "Local"), c(qb, "Seedbox qB")))
