@@ -3227,6 +3227,7 @@ internal fun ChunksApp(
                         transfers = transfers, aliasStore = aliasStore,
                         aliasScope = aliasScope, aliasRevision = aliasRevision,
                         onAliasesChanged = { aliasRevision++ },
+                        generation = nameGeneration,
                         canCopy = {
                             section == Section.NAMES && server === connectedRemote && aliasScope == nameScope &&
                                 snapshotRevision == nameGeneration && !loading && !stale

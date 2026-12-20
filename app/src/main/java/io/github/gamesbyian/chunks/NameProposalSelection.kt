@@ -14,13 +14,13 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 
 /** A modal keeps selection gestures separate from batch checkboxes, editing and confirmation. */
 @Composable
-internal fun NameProposalSelection(item: AliasReviewProposal, proposed: String, current: () -> Boolean) {
+internal fun NameProposalSelection(item: AliasReviewProposal, proposed: String, generation: Long, current: () -> Boolean) {
     val aliases = TransferAliasStore.revision
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val enabled = current()
-    var open by remember(item, proposed, aliases, policy, foreground, visibility, enabled) { mutableStateOf(false) }
+    var open by remember(item, proposed, aliases, policy, foreground, visibility, enabled, generation) { mutableStateOf(false) }
     fun allowed() = aliases == TransferAliasStore.revision && policy == TransferPrivacyPolicyStore.revision &&
         foreground == TransferPrivacyRuntime.lifecycleRevision && visibility == TransferPrivacyRuntime.visibilityRevision &&
         current()
@@ -32,6 +32,7 @@ internal fun NameProposalSelection(item: AliasReviewProposal, proposed: String, 
     val clipboard = rememberInformationClipboard(item to proposed, sensitive = true) { open && original() && allowed() }
     AlertDialog(onDismissRequest = { open = false }, title = { Text("Display name review") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Copying puts text on the system clipboard. Other apps or synced devices may see it.")
             SelectableInformation(clipboard) { Text(item.originalName) }
             OutlinedButton({ clipboard.copy(item.originalName) }, button) { Text("Copy original name") }
             SelectableInformation(clipboard) { Text(proposed) }
