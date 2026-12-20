@@ -79,7 +79,7 @@ internal object LocalCrossSeedComparison {
         MATCHING_LAYOUT("Needs verification. The definitions agree on v1 piece hashes and file paths."),
         MAPPING_NEEDED("Needs verification. The v1 piece hashes agree, and the file mapping differs."),
         DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
-        REARRANGED_LAYOUT("Needs verification. Matching relative file names and lengths permit a different order or padding layout."),
+        REARRANGED_LAYOUT("Needs verification. Review the rearranged files. Matching paths and lengths or complete v1 piece sequences suggest a mapping."),
         DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
         NO_MAPPING("No safe one-to-one mapping within the verification limits. No files checked."),
         REVIEW_MAPPING("Review the file mapping. Only a full check against the candidate can confirm the bytes."),
@@ -114,7 +114,7 @@ internal object LocalCrossSeedComparison {
     // Exact ordered v1 layouts qualify, including declared BEP 47 zero padding.
     // A renamed layout with equal piece signatures can use an ordinal
     // proposal. Rearranged multi-file layouts require a complete exact
-    // relative-path bijection or verified BEP 52 roots. Both need visible mapping review.
+    // relative-path bijection, unique aligned v1 piece vectors or verified BEP 52 roots. Review every mapping.
     // The imported definition owns the piece geometry.
     // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
@@ -297,10 +297,19 @@ internal object LocalCrossSeedComparison {
                     (differentRelativeLayout || observed == Result.DIFFERENT_PIECE_LENGTH)) {
                     relativePathMapping(members, candidateMembers)
                 } else null
-                relative ?: if (ordinal) {
-                    var next = 0
-                    candidateMembers.map { if (it.padding) null else next++ }
-                } else null
+                when {
+                    relative != null -> relative
+                    ordinal -> {
+                        var next = 0
+                        candidateMembers.map { if (it.padding) null else next++ }
+                    }
+                    differentRelativeLayout && observed == Result.DIFFERENT_PAYLOAD &&
+                        preview is TorrentMetainfoPreview && imported is TorrentMetainfoPreview &&
+                        preview.pieceLength == imported.pieceLength && preview.files.isNotEmpty() ->
+                        alignedV1Mapping(members, TorrentMetainfoReader.reviewedPieceHashes(original, preview),
+                            candidateMembers, candidateHashes, imported.pieceLength)
+                    else -> null
+                }
             }
             val ticket = ordinals?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
@@ -588,6 +597,29 @@ internal object LocalCrossSeedComparison {
         if (physical.size == 1 && physical.single().sizeBytes == targets.single().sizeBytes)
             return candidates.map { if (it.padding) null else 0 }
         return relativePathMapping(members, candidates)
+    }
+
+    /** An entire file's ordered signatures are a hint only. Never use a shared boundary,
+     * inferred padding, an empty file or a repeated vector to choose between paths. */
+    internal fun alignedV1Mapping(source: List<TorrentMetainfoFile>, hashes: ByteArray,
+                                 candidate: List<TorrentMetainfoFile>, wanted: ByteArray, width: Long): List<Int>? {
+        if (width <= 0 || source.size !in 2..MAX_VERIFY_MEMBERS || source.size != candidate.size) return null
+        fun vectors(files: List<TorrentMetainfoFile>, pieces: ByteArray): List<Pair<Long, java.nio.ByteBuffer>>? {
+            var offset = 0
+            val result = files.mapIndexed { index, file ->
+                val length = file.sizeBytes
+                if (file.padding || length <= 0 || index != files.lastIndex && length % width != 0L) return null
+                val count = (length - 1) / width + 1
+                if (count > (pieces.size - offset) / 20) return null
+                val bytes = count.toInt() * 20
+                val sequence = java.nio.ByteBuffer.wrap(pieces, offset, bytes).asReadOnlyBuffer()
+                offset += bytes
+                length to sequence
+            }
+            return result.takeIf { offset == pieces.size && it.distinct().size == files.size }
+        }
+        val from = vectors(source, hashes)?.withIndex()?.associate { it.value to it.index } ?: return null
+        return vectors(candidate, wanted)?.map { from[it] ?: return null }
     }
 
     // Same signatures are not sufficient when the ordered member boundaries
