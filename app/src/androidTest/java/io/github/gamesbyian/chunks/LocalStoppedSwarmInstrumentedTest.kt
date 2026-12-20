@@ -129,6 +129,11 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun stoppedPureV2SeedDonatesOneCompleteMemberAfterPadding() = memberDonor(false, complete = true)
     @Test fun stoppedHybridSeedDonatesOneCompleteMemberAfterPadding() = memberDonor(true, complete = true)
 
+    @Test fun liveHybridSeedDonatesOneMemberWithoutStoppingItsSiblings() =
+        memberDonor(true, complete = true, live = true)
+    @Test fun livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings() =
+        memberDonor(false, complete = true, live = true)
+
     @Test fun alignedV1MemberDonatesOnlyItsOwnPieces() = memberDonor(false, v1 = true)
     @Test fun sharedV1BoundaryDisqualifiesBothMembers() = memberDonor(false, v1 = true, shared = true)
 
@@ -147,7 +152,7 @@ class LocalStoppedSwarmInstrumentedTest {
             hashes.toByteArray() + "ee".toByteArray()
     }
 
-    private fun memberDonor(hybrid: Boolean, complete: Boolean = false, v1: Boolean = false, shared: Boolean = false) {
+    private fun memberDonor(hybrid: Boolean, complete: Boolean = false, v1: Boolean = false, shared: Boolean = false, live: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "member").toFile().canonicalFile
         try {
@@ -187,9 +192,42 @@ class LocalStoppedSwarmInstrumentedTest {
                     return requireNotNull(LocalStoppedSwarmReview.job(current))
                 }
                 assertTrue(fence.beginMutation())
-                val a = register(if (v1) engine.addStoppedChecked(donor, left) else engine.addStoppedChecked(donor, left, identity))
+                var a = register(if (v1) engine.addStoppedChecked(donor, left) else engine.addStoppedChecked(donor, left, identity))
                 val b = register(engine.addStoppedChecked(receiver, right))
                 readBackPair(engine, a, b)
+                if (live) {
+                    val key = a.key.identity.legacyLocator()
+                    val locator = b.key.identity.legacyLocator()
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(key).outcome)
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    while (engine.status(key)?.state != LocalTransferState.SEEDING) {
+                        check(System.nanoTime() < deadline)
+                        Thread.sleep(40)
+                    }
+                    val started = engine.toggleReviewed(requireNotNull(engine.status(locator)))
+                    assertEquals(LocalCommandOutcome.VERIFIED, started.outcome)
+                    val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                        b.key.environment, requireNotNull(started.status))
+                    assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running) { true })
+                        .none { it.source.key == a.key })
+                    val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                        sourceHash = a.key.storedIdentity(), includeUnmatched = true) { true })
+                        .single { it.source.member?.path == "set/b.bin" }
+                    val member = hint.source
+                    assertTrue(member.seeding)
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, member, hint) { true })
+                    val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                        verify = listOf(member)) { true }).single()
+                    assertEquals(32_768, checked.bytes)
+                    assertTrue(fence.beginMutation())
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running,
+                        member.copy(member = null), checked) { true })
+                    assertFalse(requireNotNull(engine.status(locator)).stopped)
+                    assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, member, checked) { true })
+                    assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, member, checked) { true })
+                    a = member.copy(member = null)
+                    readBackPair(engine, a, b)
+                }
                 assertEquals(complete, a.complete)
                 val options = LocalStoppedSwarmReview.choices(engine, a)
                 if (shared) {
@@ -202,7 +240,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
                 val selected = options.single { it.member?.path == "set/b.bin" }
                 assertTrue(options.any { it.member?.path == "set/a.bin" })
-                if (complete) {
+                if (complete && !live) {
                     assertNull(LocalStoppedSwarmReview.review(engine, b, selected, { true }, fence) {})
                     source.writeBytes(bytes.copyOf().apply { this[lastIndex]++ })
                     assertNull(LocalStoppedSwarmReview.review(engine, selected, b, { true }, fence) {})
@@ -220,6 +258,16 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertTrue(fence.beginMutation())
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
                 assertEquals(result.message, 32_768L, result.recovered)
+                if (live) {
+                    val hash = a.key.identity.legacyLocator()
+                    val running = requireNotNull(engine.status(hash))
+                    assertTrue(selected.matches(running))
+                    assertFalse(running.stopped)
+                    assertEquals(0L, running.payloadDownloadedBytes)
+                    assertArrayEquals(unrelated, sibling.readBytes())
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hash).outcome)
+                    assertTrue(engine.saveResumeDataFor(hash))
+                }
                 assertTrue(engine.list().all { it.stopped })
                 b.key.identity.legacyLocator()
             }

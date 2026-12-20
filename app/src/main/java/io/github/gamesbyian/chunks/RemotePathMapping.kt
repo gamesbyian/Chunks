@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -108,7 +109,7 @@ internal sealed interface MappingCheck {
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in
                 setOf("txt", "nfo", "md", "srt", "vtt", "ass", "cue", "sfv", "sha1", "sha256", "md5")
 
-        fun mediaEligible() = payloadSha256 != null && !node.folder && (node.size ?: 0L) in 1L..8388608L &&
+        fun mediaEligible() = payloadSha256 != null && !node.folder && (node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES &&
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE
     }
 
@@ -421,6 +422,23 @@ internal object RemotePathMapper {
         } catch (_: IOException) { false } catch (_: SecurityException) { false }
     }
 
+    const val SNAPSHOT_BYTES = 8 * 1024 * 1024
+
+    /** Preserve absolute file offsets. A request crossing the uncached middle must fail, never return spliced headers. */
+    private class HeaderWindows(override val size: Long, private val bytes: ByteArray) : MediaByteSource {
+        override fun read(offset: Long, length: Int): ByteArray {
+            if (offset !in 0 until size || length <= 0) return ByteArray(0)
+            val count = minOf(length.toLong(), size - offset).toInt()
+            val split = SNAPSHOT_BYTES / 2
+            val start = when {
+                size <= SNAPSHOT_BYTES || offset + count <= split -> offset.toInt()
+                offset >= size - split -> (offset - size + SNAPSHOT_BYTES).toInt()
+                else -> throw IOException("Header outside retained ranges")
+            }
+            return bytes.copyOfRange(start, start + count)
+        }
+    }
+
     /** Only the declared payload range of a fully checked member. Never use a sampled file as evidence. */
     suspend fun inspectionSnapshot(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
                               current: () -> Boolean): io.github.gamesbyian.chunks.media.inspection.MediaByteSource? {
@@ -431,20 +449,39 @@ internal object RemotePathMapper {
         val operation = currentCoroutineContext()
         return try {
             val at = file.node
-            val bytes = ByteArray(size.toInt())
+            val bytes = ByteArray(minOf(size.toInt(), SNAPSHOT_BYTES))
+            val digest = MessageDigest.getInstance("SHA-256")
+            val scratch = ByteArray(65536)
             tree.open(at, 0, size).use { input ->
                 var n = 0
-                while (n < bytes.size) {
+                val end = size.toInt()
+                val head = if (end <= SNAPSHOT_BYTES) end else SNAPSHOT_BYTES / 2
+                val tail = end - (bytes.size - head)
+                while (n < end) {
                     operation.ensureActive()
                     if (!current()) return null
-                    val count = input.read(bytes, n, minOf(65536, bytes.size - n))
-                    if (count <= 0) return null
+                    val target = if (n in head until tail) scratch else bytes
+                    val offset = when {
+                        n < head -> n
+                        n < tail -> 0
+                        else -> head + (n - tail)
+                    }
+                    val boundary = when {
+                        n < head -> head
+                        n < tail -> tail
+                        else -> end
+                    }
+                    val requested = minOf(scratch.size, boundary - n)
+                    val count = input.read(target, offset, requested)
+                    if (count !in 1..requested) return null
+                    digest.update(target, offset, count)
                     n += count
                 }
             }
             operation.ensureActive()
-            if (io.github.gamesbyian.chunks.storage.sha256(bytes) != expected || !current()) return null
-            io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes)
+            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            if (actual != expected || !current()) return null
+            HeaderWindows(size, bytes)
         } catch (_: IOException) { null } catch (_: SecurityException) { null }
     }
 

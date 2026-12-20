@@ -313,6 +313,34 @@ class RemotePathMappingTest {
         assertTrue(".pad" !in tree.opened)
     }
 
+    @Test fun largeInspectionMatchesMiddleBytesAndParsesAnAbsoluteTailWithoutSplicing() = runBlocking {
+        val dir = temp.newFolder("windows")
+        val file = File(dir, "video.mp4")
+        val length = RemotePathMapper.SNAPSHOT_BYTES + 31337
+        val data = java.nio.ByteBuffer.allocate(length).apply {
+            putInt(length - 36).put("mdat".toByteArray())
+            position(length - 36)
+            putInt(36).put("moov".toByteArray()).putInt(28).put("mvhd".toByteArray())
+            put(ByteArray(12)).putInt(1000).putInt(12345)
+        }.array()
+        file.writeBytes(data)
+        val rule = RemotePathRule("/data", "content://x", RemotePathRule.Proof("a".repeat(40), 3, 1, 0))
+        val tree = FileMappedTree(dir)
+        val node = requireNotNull(RemotePathMapper.locate(rule, tree, "/data/video.mp4"))
+        val found = MappingCheck.Found("video.mp4", node, io.github.gamesbyian.chunks.storage.sha256(data))
+        suspend fun read() = RemotePathMapper.inspectionSnapshot(rule, "/data", tree, found) { true }
+        val snapshot = requireNotNull(read())
+        assertEquals(length.toLong(), snapshot.size)
+        assertEquals(12345L, io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(snapshot)?.durationMs)
+        assertTrue(runCatching { snapshot.read(4194303L, 2) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(1, tree.opened.size)
+        data[length / 2] = 1
+        file.writeBytes(data)
+        assertNull(read())
+        assertNull(RemotePathMapper.inspectionSnapshot(rule, "/data", tree, found.copy(payloadSha256 = null)) { true })
+        assertEquals(2, tree.opened.size)
+    }
+
     @Test fun locateUsesExactNamesUnderTheRuleOnly() {
         val dir = temp.newFolder("loc"); File(dir, "tv/Show").mkdirs(); File(dir, "tv/Show/e1.mkv").writeText("x")
         val rule = RemotePathRule("/data", "content://x", RemotePathRule.Proof("a".repeat(40), 3, 1, 0))

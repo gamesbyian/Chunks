@@ -273,6 +273,7 @@ private fun displayedChapter(chapter: MediaChapter): String {
 internal fun MediaTechnicalDetails(
     fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier,
     copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }, relativePathForNaming: String? = null,
+    allowFramePreview: Boolean = true,
     previewGrabber: io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber? = null
 ) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
@@ -351,7 +352,7 @@ internal fun MediaTechnicalDetails(
                         }
                     }
                 }
-                if (info.video.isNotEmpty()) key(fileName, info) {
+                if (allowFramePreview && info.video.isNotEmpty()) key(fileName, info) {
                     VideoPreviewSection(fileName, info.durationMs, open, currentReadAllowed, previewGrabber)
                 }
                 if (copyOwner != null && relativePathForNaming != null && info.video.isNotEmpty()) {

@@ -88,6 +88,9 @@ object MediaRelationBridge {
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
     private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(32).mapNotNull { c ->
+        if (c.id.startsWith("wikidata:performer:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "wikidata")
+            return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:performer:"),
+                MediaCreditRole.PERFORMER, c.name) }.getOrNull()
         // Wikidata states the film's main subject is this MusicBrainz artist: the same person/group ID albums use.
         if (c.id.startsWith("wikidata:about-artist:") && m.kind == MediaKind.MOVIE && m.ref.provider == "wikidata")
             return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:about-artist:"),

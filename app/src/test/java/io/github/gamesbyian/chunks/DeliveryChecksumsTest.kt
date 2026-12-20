@@ -8,6 +8,27 @@ import org.junit.Test
 
 class DeliveryChecksumsTest {
     private val row = Pending("id", "source", "place", "example.bin", 5, "a".repeat(64), "validator")
+    @Test fun folderRequiresAllShownFilesToMatchTheirOwnReceiptsInOnePlace() {
+        val plan = (1..32).map {
+            val saved = row.copy(source = "source$it", name = "file$it")
+            DeliveryFolderCheck.Plan(DeliveryFolderCheck.Member(saved.source, saved.size), saved, null)
+        }
+        val ok = List(32) { DeliveryFolderCheck.Result("Verified", true) }
+        assertEquals(plan.map { it.receipt }, matchedFolderReceipts(plan, ok))
+        val longRows = requireNotNull(matchedFolderReceipts(plan, ok)).map { it.copy(name = "x".repeat(120) + it.name) }
+        val text = longRows.reversed().joinToString("\r\n") { "${it.digest}  ${it.name}" }
+        assertTrue(text.length > 4096)
+        assertEquals(32, compareManifest(longRows, text, 8192, "these files").count { it.startsWith("Matches") })
+        assertNull(matchedFolderReceipts(plan, ok.drop(1)))
+        assertNull(matchedFolderReceipts(plan, ok.drop(1) + DeliveryFolderCheck.Result("Changed")))
+        val first = requireNotNull(plan.first().receipt)
+        for (bad in listOf(null, first.copy(source = "other"), first.copy(name = "file2"),
+            first.copy(size = 4), first.copy(place = "other"), first.copy(name = "../file"))) {
+            assertNull(matchedFolderReceipts(listOf(plan.first().copy(receipt = bad)) + plan.drop(1), ok))
+        }
+        assertNull(deliveryManifest(plan.take(2).map { requireNotNull(it.receipt) }))
+    }
+
     @Test fun roundTripOnlyNamesAndDigestsThroughManifestReader() {
         val rows = listOf(row, row.copy(name = "other.bin"))
         val text = requireNotNull(deliveryManifest(rows))

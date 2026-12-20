@@ -5,6 +5,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +48,7 @@ class DelugeReviewedQueueTest {
         var slots = -1
         var sequential = false
         var edgePieces = false
+        var priorities = "[4]"
 
         override suspend fun exchange(request: DelugeReadOnlyRpc.Request): DelugeReadOnlyRpc.Response {
             val rpc = JSONObject(request.body.toString(Charsets.UTF_8))
@@ -128,7 +131,7 @@ class DelugeReviewedQueueTest {
                 "core.get_torrent_status" -> {
                     assertEquals(second, args.getString(0))
                     result("""{"hash":"$second","time_added":123,"save_path":"/data","state":"Paused",
-                        "num_pieces":2,"total_wanted":32768,"is_finished":false,
+                        "num_pieces":2,"total_wanted":32768,"file_priorities":$priorities,"is_finished":false,
                         "sequential_download":$sequential,"prioritize_first_last_pieces":$edgePieces,
                         "total_size":32768,"max_connections":$peers,"max_upload_slots":$slots,"max_download_speed":$download,"max_upload_speed":-1}""")
                 }
@@ -138,6 +141,7 @@ class DelugeReviewedQueueTest {
                     val option = args.getJSONObject(1)
                     val name = option.keys().next()
                     when (name) {
+                        "prioritize_first_last_pieces" -> edgePieces = option.get(name) as Boolean
                         "sequential_download" -> sequential = option.get(name) as Boolean
                         "max_connections" -> peers = option.getInt(name)
                         "max_upload_slots" -> slots = option.getInt(name)
@@ -212,7 +216,25 @@ class DelugeReviewedQueueTest {
                     is ClientOperationOutcome.Verified)
                 assertEquals(flag == 1L, wire.sequential)
             }
-            assertEquals(8, wire.writes.size)
+            val original = client.stoppedRates(second)
+            assertEquals(false, original.firstLast)
+            wire.sequential = true
+            assertTrue(client.changeStoppedRate(original, "first-last", 1) is ClientOperationOutcome.Refused)
+            assertNull(client.stoppedRates(second).firstLast)
+            wire.sequential = false
+            for (invalid in listOf("[]", "[0,4]", "[7]", "[\"4\"]")) {
+                wire.priorities = invalid
+                assertTrue(client.changeStoppedRate(client.stoppedRates(second), "first-last", 1)
+                    is ClientOperationOutcome.Refused)
+            }
+            wire.priorities = "[4]"
+            for (flag in listOf(1L, 0L)) {
+                assertTrue(client.changeStoppedRate(client.stoppedRates(second), "first-last", flag)
+                    is ClientOperationOutcome.Verified)
+                assertEquals(flag == 1L, wire.edgePieces)
+                assertFalse(wire.sequential)
+            }
+            assertEquals(10, wire.writes.size)
         }
     }
 
