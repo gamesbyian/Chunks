@@ -330,6 +330,19 @@ internal fun PortableNativeSettingsControls(
             saved != null -> "Continue settings transfer · ${client.title}"
             else -> transferLabel
         }) }
+    // Keep only a pending document request across a picker background transition.
+    // Imported comparisons and the ordinary editor are still lifecycle scoped.
+    key(client, owner, policy, ticket) {
+        NativeReportFile(client, open, values, lifecycle, { authorized() }) { report ->
+            if (authorized()) {
+                open = true
+                saved = report
+                invalid = report == null
+                input = ""
+                revealComparison = report != null
+            }
+        }
+    }
     if (!open) return
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

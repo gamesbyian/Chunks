@@ -365,11 +365,18 @@ class LocalStoppedSwarmInstrumentedTest {
         reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
             fullSource = true, noTargetPieces = true, shortTarget = true)
 
+    @Test fun absentHybridTargetRefusesNewOccupantAndColdSeeds() =
+        reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
+            fullSource = true, noTargetPieces = true, unstarted = true)
+
+    @Test fun emptyV1TargetRefusesGrowthAndColdSeeds() =
+        reconstruct(v2 = false, hybrid = false, fullSource = true, noTargetPieces = true, empty = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
                             startPartial: Boolean = false, shortDonor: Boolean = false,
-                            shortTarget: Boolean = false) {
+                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -397,11 +404,14 @@ class LocalStoppedSwarmInstrumentedTest {
                 fill(0, 0, 32_768)
                 if (partial) fill(7, 32_768, 65_536)
                 if (noTargetPieces) fill(17)
-            }.let { if (shortTarget) it.copyOf(17_321) else it }
+            }.let { if (unstarted || empty) byteArrayOf() else if (shortTarget) it.copyOf(17_321) else it }
             val expectedBytes = bytes.copyOf().apply { if (partial) fill(0, 32_768, 65_536) }
             val sourcePieces = List(donor.size / 16_384) { fullSource || it < 2 }
             val a = File(root, "a/data.bin").apply { check(parentFile!!.mkdir()); writeBytes(first) }
-            val b = File(root, "b/data.bin").apply { check(parentFile!!.mkdir()); writeBytes(last) }
+            val b = File(root, "b/data.bin").apply { check(parentFile!!.mkdir()); if (!unstarted) writeBytes(last) }
+            fun checkOriginal() {
+                if (unstarted) assertTrue(Files.notExists(b.toPath())) else assertArrayEquals(last, b.readBytes())
+            }
             val canary = File(root, "b/other.bin").apply { writeText("unchanged") }
             val storage = File(root, "private").apply { check(mkdir()) }
             val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
@@ -444,7 +454,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 verifyStopped(source, sourcePieces)
                 verifyStopped(target, List(bytes.size / 32_768) { !noTargetPieces && it == bytes.size / 32_768 - 1 })
                 assertArrayEquals(first, a.readBytes())
-                assertArrayEquals(last, b.readBytes())
+                checkOriginal()
                 readBackPair(engine, source, target)
                 if (active) {
                     val locator = target.key.identity.legacyLocator()
@@ -469,7 +479,7 @@ class LocalStoppedSwarmInstrumentedTest {
                             LocalSwarmSourceStop.stop(engine, running, review) { true })
                         assertFalse(requireNotNull(engine.status(locator)).stopped)
                         assertArrayEquals(first, a.readBytes())
-                        assertArrayEquals(last, b.readBytes())
+                        checkOriginal()
                         readBackPair(engine, source, target)
                         verifyStopped(source, sourcePieces)
                     }
@@ -507,13 +517,22 @@ class LocalStoppedSwarmInstrumentedTest {
                     } else verifyStopped(source, sourcePieces)
                     verifyStopped(target, listOf(false, true))
                     assertArrayEquals(first, a.readBytes())
-                    assertArrayEquals(last, b.readBytes())
+                    checkOriginal()
                 }
                 var inspected = 0L
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
                 assertEquals(2L * (first.size + last.size), inspected)
                 var review = requireNotNull(sampled)
-                if (shortDonor || shortTarget) {
+                assertEquals(unstarted, review.b.absent)
+                if (unstarted) {
+                    assertTrue(b.createNewFile())
+                    assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
+                    assertTrue(b.isFile)
+                    assertFalse(folder.exists())
+                    assertTrue(b.delete())
+                    review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) {})
+                }
+                if (shortDonor || shortTarget || empty) {
                     val short = if (shortDonor) a else b
                     val length = short.length()
                     short.appendBytes(byteArrayOf(1))
@@ -553,7 +572,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
                 assertArrayEquals(expectedBytes, File(LocalStoppedReconstruction.destination(storage, abandoned), "data.bin").readBytes())
                 assertArrayEquals(first, a.readBytes())
-                assertArrayEquals(last, b.readBytes())
+                checkOriginal()
                 if (partial) {
                     // Simulate interruption after writing SWITCH and before calling libtorrent.
                     val pending = File(storage, "stopped-merge-receipts/$abandoned.log")
@@ -571,7 +590,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertFalse(LocalStoppedReconstruction.checkpoint(storage, engine, checkpoint) { false })
                     assertEquals(interrupted, pending.readText())
                     assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
-                    assertArrayEquals(last, b.readBytes())
+                    checkOriginal()
                 }
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
                 assertEquals(result.message, if (noTargetPieces) 65_536L else 32_768L, result.recovered)
@@ -681,7 +700,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
             }
             assertArrayEquals(first, a.readBytes())
-            assertArrayEquals(last, b.readBytes())
+            checkOriginal()
             assertEquals("unchanged", canary.readText())
         } finally { assertTrue(root.deleteRecursively()) }
     }

@@ -223,7 +223,7 @@ internal object LocalPinnedPayloadRead {
     internal fun captureForReview(
         root: File, file: File, expected: LocalPinnedReadIdentity, cancelled: () -> Boolean, progress: (Long) -> Unit
     ): ByteArray {
-        require(expected.size in 1L..MAX_CAPTURE.toLong())
+        require(expected.size in 0L..MAX_CAPTURE.toLong())
         return readPinned(root, file, expected.size, MAX_CAPTURE, cancelled, false, progress, expected) { _, result ->
             result.captured
         }

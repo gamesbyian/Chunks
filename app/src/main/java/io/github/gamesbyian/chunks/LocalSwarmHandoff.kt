@@ -42,8 +42,8 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     if (roster.status.doneBytes == 0L) {
         val disk = LocalFileDiskCheck.check(java.io.File(roster.status.savePath), listOf(file))
             .results.singleOrNull() ?: return refused
-        if ((disk.observedBytes ?: 0L) <= 0L ||
-            disk.status != LocalFileDiskCheck.Status.PRESENT && disk.status != LocalFileDiskCheck.Status.PARTIAL) return refused
+        if (disk.status !in setOf(LocalFileDiskCheck.Status.NOT_STARTED, LocalFileDiskCheck.Status.PRESENT,
+                LocalFileDiskCheck.Status.PARTIAL)) return refused
     }
     val paused = pauseIfMatching(roster.status) {
         eligible(it) && current() && proof.current(this, it, source) && current()

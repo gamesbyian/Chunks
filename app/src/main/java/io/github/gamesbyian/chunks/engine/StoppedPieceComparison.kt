@@ -23,6 +23,17 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
+    /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
+    internal fun v1MemberKey(): Pair<Int, String>? {
+        if (identity.v1 == null || size > LIMIT) return null
+        if (signatures != null) return width to signatures.toHexString()
+        val hashes = StringBuilder(count * 40)
+        for (i in 0 until count) {
+            hashes.append(v2?.piece(member, i.toLong())?.unpaddedV1Key() ?: return null)
+        }
+        return width to hashes.toString()
+    }
+
     fun missingBytes(have: List<Boolean>): Int? {
         if (have.size != count) return null
         return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }
@@ -180,7 +191,7 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (size > LIMIT || targetBytes.size !in 1..size) return null
+        if (size > LIMIT || targetBytes.size > size) return null
         return scan(source, sourceBytes, sourceHave, targetBytes, targetHave, cancelled)
     }
 
@@ -249,7 +260,7 @@ internal class StoppedPieceComparison private constructor(
      * silently produce a different valid piece map than the one the user approved. */
     fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
                     cancelled: () -> Boolean): ByteArray? {
-        if (size > LIMIT || source.size !in 1..LIMIT || target.size !in 1..size || have.size != count ||
+        if (size > LIMIT || source.size !in 1..LIMIT || target.size > size || have.size != count ||
             !evidence.recoverable ||
             evidence.present + evidence.missing != size) return null
         val copy = ByteArray(size)
@@ -300,7 +311,7 @@ internal class StoppedPieceComparison private constructor(
 
     /** An original may end mid-piece. Only fully readable pieces can match. */
     fun verifiedOriginalMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
-        if (size > LIMIT || bytes.size !in 1..size || expected.size != count) return false
+        if (size > LIMIT || bytes.size > size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
         return expected.indices.all { !cancelled() && matches(bytes, it, digest) == expected[it] }
     }

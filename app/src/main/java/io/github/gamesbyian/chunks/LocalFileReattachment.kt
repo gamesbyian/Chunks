@@ -27,6 +27,11 @@ internal object LocalFileReattachment {
                 "Reattached. The transfer now uses $path and every piece of it verified. It stays stopped until you Start it."
             else "Reattached $path, but its pieces did not all verify. The transfer stays stopped; Start is refused until Recheck files verifies it."
         }
+        class Group(val count: Int, val verified: Boolean) : Outcome {
+            override val message get() = if (verified)
+                "Reattached. All $count mapped files verified. The transfer stays stopped until you Start it."
+            else "Saved $count paths. Keep the transfer stopped and use Recheck files to verify the layout before Start."
+        }
         data class Refused(override val message: String) : Outcome
         data class Uncertain(override val message: String) : Outcome
     }
@@ -53,6 +58,21 @@ internal object LocalFileReattachment {
         resolver: ContentResolver, offer: Offer, port: () -> LocalDetailsPort?, cancelled: () -> Boolean = { false }
     ): Outcome = reattachAll(resolver, listOf(offer), port, cancelled)
 
+    /** An edge supplied by another selected document must be bound to that
+     * exact file index, grant and pin in the same commit. */
+    fun coversSiblings(offers: List<Offer>): Boolean {
+        val byIndex = offers.associateBy { it.review.window.index }
+        return byIndex.size == offers.size && offers.all { offer ->
+            val siblings = offer.review.window.siblings
+            offer.documents.size == siblings.size + 1 && offer.pins.size == offer.documents.size &&
+                siblings.indices.all { i ->
+                    val member = byIndex[siblings[i].index] ?: return false
+                    member.documents.firstOrNull() == offer.documents[i + 1] &&
+                        member.pins.firstOrNull() == offer.pins[i + 1]
+                }
+        }
+    }
+
     /** One reviewed map, one native commit. Never apply a prefix if a later document changes. */
     fun reattachAll(resolver: ContentResolver, selection: List<Offer>, port: () -> LocalDetailsPort?,
                     cancelled: () -> Boolean = { false }): Outcome {
@@ -64,7 +84,8 @@ internal object LocalFileReattachment {
         val paths = offers.associate { it.review.window.index to it.relative }
         if (paths.size != offers.size || paths.values.distinct().size != offers.size ||
             offers.any { it.review.hash != hash || it.documents.isEmpty() || it.pins.size != it.documents.size ||
-                offers.size > 1 && (it.documents.size != 1 || it.review.window.path == it.relative) } ||
+                offers.size > 1 && it.review.window.path == it.relative } ||
+            offers.size > 1 && !coversSiblings(offers) ||
             offers.distinctBy { it.pins.first().let { pin -> pin.dev to pin.inode } }.size != offers.size) return changed
         val expected = mutableMapOf<Int, LocalBackingIdentity>()
         try {
@@ -91,7 +112,9 @@ internal object LocalFileReattachment {
         return when (val result = engine.relinkFiles(hash, status.nativeReviewToken, status.savePath, paths, expected) {
             !cancelled() && offers.all { LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, it.pins.first()) }
         }) {
-            is LocalFileRelink.Relinked -> Outcome.Reattached(paths.values.joinToString(", "), result.verified, result.status?.progressPpm)
+            is LocalFileRelink.Relinked -> if (offers.size == 1)
+                Outcome.Reattached(offers.single().relative, result.verified, result.status?.progressPpm)
+            else Outcome.Group(offers.size, result.verified)
             is LocalFileRelink.Refused -> Outcome.Refused(result.reason)
             is LocalFileRelink.Uncertain -> Outcome.Uncertain(result.reason)
         }
