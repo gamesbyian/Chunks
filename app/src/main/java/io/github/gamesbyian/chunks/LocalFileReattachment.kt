@@ -34,25 +34,37 @@ internal object LocalFileReattachment {
     private const val MAX_DEPTH = 8
     private const val MAX_ENTRIES = 20_000
 
+    class Offer(val review: LocalRenamedFileCheck.Review, val documents: List<Uri>,
+                val place: LocalReattachmentBackingProof.Place, val relative: String,
+                val pins: List<LocalPinnedReadIdentity>)
+
+    /** While the checked descriptor is still open, resolve the exact name shown for approval. */
+    fun offer(review: LocalRenamedFileCheck.Review, documents: List<Uri>, port: LocalDetailsPort?,
+              fd: FileDescriptor, pins: List<LocalPinnedReadIdentity>, cancelled: () -> Boolean): Offer? {
+        val row = port?.status(review.hash)?.takeIf { review.current(port) } ?: return null
+        val place = LocalReattachmentBackingProof.Place.observe(File(row.savePath)) ?: return null
+        val path = candidate(place, fd, review.window.length, cancelled) ?: return null
+        if (cancelled() || pins.size != documents.size || pins.isEmpty() ||
+            LocalReattachmentBackingProof.observe(place, path, review.window.length, fd) != pins.first()) return null
+        return Offer(review, documents.toList(), place, path, pins.toList())
+    }
+
     fun reattach(
-        resolver: ContentResolver, review: LocalRenamedFileCheck.Review, documents: List<Uri>,
-        port: () -> LocalDetailsPort?, cancelled: () -> Boolean = { false }
+        resolver: ContentResolver, offer: Offer, port: () -> LocalDetailsPort?, cancelled: () -> Boolean = { false }
     ): Outcome {
+        val review = offer.review
+        val documents = offer.documents
         val status = port()?.status(review.hash)?.takeIf { it.stopped && review.current(port()) }
             ?: return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
-        val place = LocalReattachmentBackingProof.Place.observe(File(status.savePath))
-            ?: return Outcome.Refused("The transfer's folder cannot be confirmed")
-        val document = documents.firstOrNull()?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
-            ?: return Outcome.Refused("The selected file is unavailable")
-        val (relative, selected) = resolver.openFileDescriptor(document, "r")?.use { parcel ->
-            val path = candidate(place, parcel.fileDescriptor, review.window.length, cancelled) ?: return@use null
-            val pin = LocalReattachmentBackingProof.observe(place, path, review.window.length, parcel.fileDescriptor)
-                ?: return@use null
-            path to pin
-        } ?: return Outcome.Refused(
-            "The selected file must be a single, unshared file inside this transfer's folder. A copy elsewhere is not used.")
+        val place = offer.place
+        val document = documents.first()
+        val relative = offer.relative
+        val selected = offer.pins.first()
+        if (cancelled() || !LocalReattachmentBackingProof.stillCurrent(place, relative, selected))
+            return Outcome.Refused("The reviewed file or folder changed. Check it again.")
         // Repeat the complete-piece comparison against a freshly opened grant.
-        val checked = LocalRenamedFileCheck.check(resolver, document, review, port, documents.drop(1), selected, cancelled)
+        val checked = LocalRenamedFileCheck.check(resolver, document, review, port, documents.drop(1),
+            expected = selected, expectedSiblings = offer.pins.drop(1), cancelled = cancelled)
         if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
         // The identity of the last bound descriptor is what the engine must find at its commit.
         val bound = resolver.openFileDescriptor(document, "r")?.use { parcel ->
