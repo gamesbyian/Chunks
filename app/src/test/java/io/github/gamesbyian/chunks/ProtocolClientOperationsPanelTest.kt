@@ -55,6 +55,47 @@ class ProtocolClientOperationsPanelTest {
     private val hash = "ab".repeat(20)
     private val testReceipts = ProtocolOperationReceiptOwner()
 
+    @Test fun exactDraftChangesSurvivePagingAndPathSearchAndResetTogether() {
+        val files = (1..42).map { ClientFile(it * 2, "Folder$it/movie.bin", 5, 0, ClientFilePriority.NORMAL) }
+        val original = files.associate { it.index to it.priority }
+        val draft = mutableStateOf(original)
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ProtocolPriorityRows(files, draft.value, ClientFilePriority.entries.toSet(),
+                    false, false, false, false, true) { draft.value = it }
+            }
+        } }
+        fun click(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
+        click("Next 40")
+        click("Folder42/movie.bin · Normal")
+        rule.onNodeWithText("Filter files by path").performScrollTo().performTextReplacement("folder2/")
+        click("Folder2/movie.bin · Normal")
+        assertEquals(original + mapOf(84 to ClientFilePriority.HIGH, 4 to ClientFilePriority.HIGH), draft.value)
+        click("Show all draft changes")
+        rule.onNodeWithText("Folder42/movie.bin · Normal → High").assertExists()
+        rule.onNodeWithText("Folder2/movie.bin · Normal → High").assertExists()
+        click("Discard draft changes")
+        assertEquals(original, draft.value)
+        rule.onNodeWithText("Folder2/movie.bin · Normal").assertExists()
+        rule.onNodeWithText("Folder42/movie.bin · Normal").assertDoesNotExist()
+    }
+
+    @Test fun biglyCannotDraftANewSkipWhenBytesArePresentOrUnknown() {
+        val files = listOf(5L, null, 0L).mapIndexed { index, bytes ->
+            ClientFile(index, "part$index", 5, bytes, ClientFilePriority.HIGH)
+        }
+        val draft = mutableStateOf(files.associate { it.index to it.priority })
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ProtocolPriorityRows(files, draft.value, ClientFilePriority.entries.toSet(),
+                    true, false, false, false, true) { draft.value = it }
+            }
+        } }
+        for (index in 0..2) rule.onNodeWithText("#$index · part$index · High").performScrollTo().performClick()
+        assertEquals(listOf(ClientFilePriority.LOW, ClientFilePriority.LOW, ClientFilePriority.SKIP),
+            files.map { draft.value[it.index] })
+    }
+
     private inner class Fake(override val kind: TorrentClientKind = TorrentClientKind.QBITTORRENT) : TorrentClient {
         var state = ClientRunState.STOPPED
         var present = true
