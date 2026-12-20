@@ -25,6 +25,58 @@ class SnapshotVerifiedTorrentDocumentV1Test {
         ), mapOf(hash to torrent)
     ))
 
+    @Test fun separatelyPickedTorrentChecksExactV1NameTopicAndSourceWithoutInheritingAuthority() {
+        for (kind in listOf(SnapshotManifestV1.Source.ARIA2, SnapshotManifestV1.Source.BIGLYBT,
+            SnapshotManifestV1.Source.RTORRENT, SnapshotManifestV1.Source.QBITTORRENT)) {
+            fun archive(name: String, topic: String) = SnapshotManifestV1.decode(SnapshotManifestV1.encode(
+                SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T19:00:00Z", kind,
+                    listOf(SnapshotManifestV1.Item(topic, name, SnapshotManifestV1.Recovery.INVENTORY))), emptyMap()))
+            val source = archive("test.txt", hash)
+            val item = source.manifest.items.single()
+            val bytes = torrent.copyOf()
+            val draft = SnapshotAddDraft.Definition.matchInventory(source, bytes, item)
+            bytes[0] = 0
+            assertArrayEquals(torrent, draft.reviewed.bytes)
+            assertNull(draft.reviewed.originalDocument)
+            assertNull(draft.reviewed.snapshotChoices)
+            assertNull(draft.alias)
+            assertTrue(source.metainfoByHash.isEmpty())
+            for (bad in listOf(archive("other", hash), archive("test.txt", inventoryHash))) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    SnapshotAddDraft.Definition.matchInventory(bad, torrent, bad.manifest.items.single())
+                }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotAddDraft.Definition.matchInventory(source, torrent, item.copy())
+            }
+        }
+    }
+
+    @Test fun separateBep52DocumentChecksBothTopicsAndNeverMatchesByV1Alone() {
+        for (kind in listOf("v2", "hybrid")) {
+            val bytes = requireNotNull(javaClass.getResourceAsStream("/bep52/$kind.torrent")).use { it.readBytes() }
+            val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+            val record = SnapshotManifestV1.Bep52Inventory(preview.identity, preview.name)
+            fun archive(row: SnapshotManifestV1.Bep52Inventory) = SnapshotManifestV1.decode(SnapshotManifestV1.encode(
+                SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T19:00:00Z", SnapshotManifestV1.Source.LOCAL,
+                    emptyList(), listOf(row)), emptyMap()))
+            val source = archive(record)
+            val draft = SnapshotAddDraft.Definition.matchInventory(source, bytes, row = source.manifest.bep52.single())
+            assertEquals(preview.identity, draft.reviewed.preview.identity)
+            val other = archive(record.copy(identity = io.github.gamesbyian.chunks.model.TorrentIdentity(
+                preview.infoHashV1, "e".repeat(64))))
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotAddDraft.Definition.matchInventory(other, bytes, row = other.manifest.bep52.single())
+            }
+            val item = SnapshotManifestV1.Item(preview.identity.legacyLocator(), preview.name, SnapshotManifestV1.Recovery.INVENTORY)
+            val legacy = SnapshotManifestV1.decode(SnapshotManifestV1.encode(source.manifest.copy(
+                items = listOf(item), bep52 = emptyList()), emptyMap()))
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotAddDraft.Definition.matchInventory(legacy, bytes, item = legacy.manifest.items.single())
+            }
+        }
+    }
+
     @Test fun manualAddOnlyPreparesExactIntactDefinitions() {
         val source = verified()
         val (review, bytes) = source.addSource(hash, null)
