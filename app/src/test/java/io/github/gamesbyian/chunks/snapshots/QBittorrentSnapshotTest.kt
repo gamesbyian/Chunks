@@ -22,6 +22,43 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class QBittorrentSnapshotTest {
+    @Test fun fullBep52OriginalsReachAddOnlyAfterFreshRegistrationChecks() = runBlocking {
+        val originals = listOf(false, true).associate { hybrid ->
+            val bytes = ByteArray(40000) { 7 }
+            val torrent = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample",
+                listOf(TorrentMetainfoBuilder.Entry(listOf("x.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+                pieceLength = 16384, hybrid = hybrid), v2Only = !hybrid).torrent
+            val preview = TorrentMetainfoReader.reviewLocalFile(torrent)
+            val locator = requireNotNull(preview.identity.v2).take(40)
+            row(locator, preview.name, QBittorrentReportedIdentity(locator, preview.identity, 1, "/private")) to torrent
+        }
+        val jobs = originals.keys.toList()
+        val definitions = originals.entries.associate { it.key.hash to it.value }
+        suspend fun capture(before: List<ClientTorrent>, after: List<ClientTorrent> = before) =
+            captureQBittorrentBep52(before, { after }, { definitions[it] }, { true }) { _, _ -> }
+        val verified = SnapshotManifestV1.decode(capture(jobs).first)
+        assertEquals(2, verified.manifest.bep52.size)
+        for (entry in verified.manifest.bep52) {
+            val digest = requireNotNull(entry.identity.v2)
+            val draft = SnapshotAddDraft.Definition.prepare(verified, digest, entry, false)
+            assertEquals(entry.identity, draft.reviewed.preview.identity)
+            assertArrayEquals(definitions.getValue(digest.take(40)), draft.reviewed.bytes)
+            assertNull(entry.sourceDirectoryHint)
+            val manifest = verified.manifest.copy(bep52 = listOf(entry.copy(sourceDirectoryHint = "/not-portable")))
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotManifestV1.encode(manifest, mapOf(digest to draft.reviewed.bytes))
+            }
+        }
+        assertTrue(runCatching { capture(jobs, jobs.drop(1)) }.isFailure)
+        for (job in jobs) {
+            val report = requireNotNull(job.reportedBep52)
+            val wrong = if (report.identity.v1 == null) TorrentIdentity(null, report.locator + "a".repeat(24))
+                else TorrentIdentity("b".repeat(40), report.identity.v2)
+            assertTrue(capture(listOf(job.copy(reportedBep52 = report.copy(identity = wrong)))).second.isEmpty())
+            assertTrue(capture(listOf(job.copy(name = "renamed"))).second.isEmpty())
+        }
+    }
+
     private fun row(hash: String, name: String, reported: QBittorrentReportedIdentity? = null) =
         ClientTorrent(hash, name, ClientRunState.STOPPED, 1, 0, 0, 0, "/srv/private", reported)
 
