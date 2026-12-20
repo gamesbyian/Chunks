@@ -31,6 +31,12 @@ class MultiJobTaskTest {
             .add(ManualMilestone(jobs.first().key, "Check first", true))
             .add(ManualMilestone(jobs.last().key, "Check second", true))
         val remaining = reviewed.unlink(reviewed.jobs.first())
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        MultiJobStore(root).save(emptyList(), listOf(remaining))
+        val restored = MultiJobStore(root).read().single()
+        assertEquals(remaining, restored)
+        assertFalse(restored.visible(owners - first))
+        assertTrue(restored.visible(owners))
         assertEquals(point.copy(job = 0), remaining.checkpoint)
         assertEquals(jobs.last().key, remaining.milestones.single().job)
         assertNull(reviewed.unlink(reviewed.jobs.last()).checkpoint)

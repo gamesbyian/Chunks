@@ -169,7 +169,7 @@ private fun TaskReadout(
                 if (unlinking) {
                     Text("${labels[job.key.environment].orEmpty()} · ${job.key.storedIdentity()}")
                     Text("Forget job ${index + 1} and its saved receipt, milestones, history and position in this task? " +
-                        "The transfer, files, task text and other jobs stay unchanged. The goal will reopen.")
+                        "The transfer, files, task text and other jobs stay unchanged. The goal will reopen. This account must still be unlocked to see the task.")
                     OutlinedButton({ replace(task.unlink(job)) }, enabled = enabled) { Text("Unlink only from this task") }
                 }
             }

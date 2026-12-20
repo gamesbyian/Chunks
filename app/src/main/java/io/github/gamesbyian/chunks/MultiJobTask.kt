@@ -67,10 +67,13 @@ internal data class MultiJobTask(
     val id: UUID = UUID.randomUUID(), val marked: Boolean = false,
     val checkpoint: TaskCheckpoint? = null, val archived: Boolean = false,
     val createdAt: Long? = System.currentTimeMillis(), val updatedAt: Long? = createdAt,
-    val milestones: List<ManualMilestone> = emptyList()
+    val milestones: List<ManualMilestone> = emptyList(),
+    val priorOwners: Map<EnvironmentId, String> = emptyMap()
 ) {
     init {
         require(TransferOutcome.validGoal(title) && TransferOutcome.validGoal(next))
+        require(priorOwners.values.all { it.matches(Regex("[a-f0-9]{64}")) })
+        require((priorOwners.keys + jobs.map { it.key.environment }).size <= 500)
         require(milestones.size <= 32 && milestones.distinctBy { it.id }.size == milestones.size)
         require(milestones.all { step -> jobs.any { it.key == step.job } })
         require(!marked || ready)
@@ -87,7 +90,8 @@ internal data class MultiJobTask(
             selected.distinctBy { it.key }.size != selected.size) return null
         val keys = jobs.map { it.key }.toSet()
         val additions = selected.filterNot { it.key in keys }
-        if (additions.isEmpty() || jobs.size + additions.size > 500) return null
+        if (additions.isEmpty() || jobs.size + additions.size > 500 ||
+            (priorOwners.keys + (jobs + additions).map { it.key.environment }).size > 500) return null
         return copy(jobs = jobs + additions, marked = false)
     }
 
@@ -102,6 +106,7 @@ internal data class MultiJobTask(
             }
         }
         return copy(jobs = jobs - job, marked = false, checkpoint = position,
+            priorOwners = priorOwners + (job.key.environment to job.owner),
             milestones = milestones.filterNot { it.job == job.key })
     }
 
@@ -153,7 +158,7 @@ internal data class MultiJobTask(
     }
 
     fun visible(owners: Map<EnvironmentId, String>) =
-        jobs.all { owners[it.key.environment] == it.owner }
+        jobs.all { owners[it.key.environment] == it.owner } && priorOwners.all { (id, owner) -> owners[id] == owner }
 }
 
 // Only human context and past observations. No commands, credentials, URLs or executable continuations.
@@ -176,7 +181,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            val version = input.readInt().also { require(it in 1..4) }
+            val version = input.readInt().also { require(it in 1..5) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -201,7 +206,12 @@ internal class MultiJobStore(root: File) {
                                 input.readBoolean() to input.readLong()
                             })
                     }
-                    MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated, steps)
+                    val prior: Map<EnvironmentId, String> = if (version < 5) emptyMap() else buildMap {
+                        repeat(input.readInt().also { require(it in 0..500) }) {
+                            require(put(EnvironmentId(input.readUTF()), input.readUTF()) == null)
+                        }
+                    }
+                    MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated, steps, prior)
                 }
             }.also { tasks ->
                 require(input.read() == -1 && tasks.distinctBy { it.id }.size == tasks.size)
@@ -214,8 +224,9 @@ internal class MultiJobStore(root: File) {
         require(after.size <= 100 && after.distinctBy { it.id }.size == after.size)
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            val requirements = after.any { task -> task.jobs.any { it.requireData } }
-            output.writeInt(if (requirements) 4 else 3)
+            val retained = after.any { it.priorOwners.isNotEmpty() }
+            val requirements = retained || after.any { task -> task.jobs.any { it.requireData } }
+            output.writeInt(if (retained) 5 else if (requirements) 4 else 3)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -252,6 +263,13 @@ internal class MultiJobStore(root: File) {
                     step.changes.forEach { (done, time) ->
                         output.writeBoolean(done)
                         output.writeLong(time)
+                    }
+                }
+                if (retained) {
+                    output.writeInt(task.priorOwners.size)
+                    task.priorOwners.forEach { (id, owner) ->
+                        output.writeUTF(id.value)
+                        output.writeUTF(owner)
                     }
                 }
             }
