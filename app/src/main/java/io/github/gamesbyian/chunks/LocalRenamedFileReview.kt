@@ -491,6 +491,14 @@ internal fun LocalRenamedFileReview(infoHash: String,
     if (owner?.identity?.v2 == null) TextButton(onClick = { begin(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Check with sibling documents…")
     }
+    if (owner != null && copyOwner != null && !busy && !confirmReattach) {
+        LocalSelectedFileSearchPanel(owner, copyOwner, engine, !fence.blockingState.value) {
+            receipt = null
+            message = null
+            matched = it
+            confirmReattach = true
+        }
+    }
     if (choices.isNotEmpty()) {
         val dismiss = {
             choices = emptyList()

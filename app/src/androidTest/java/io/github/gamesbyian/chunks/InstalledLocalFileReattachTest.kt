@@ -133,21 +133,40 @@ class InstalledLocalFileReattachTest {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     androidx.compose.runtime.key(activeOwner.value) {
                         ChunksTheme { Column {
-                            LocalRenamedFileReview(hash, owner = activeOwner.value, engine = { EngineLocalDetailsPort(device) })
+                            LocalRenamedFileReview(hash, DetailCopyOwner(activeOwner.value) { true },
+                                owner = activeOwner.value, engine = { EngineLocalDetailsPort(device) })
                         } }
                     }
                 }
             }
-            fun pick(chosen: File) {
-                rule.onNodeWithText("Check a renamed file…").performClick()
+            fun pick(chosen: File, batch: Boolean = false) {
+                val button = if (batch) "Find matches in selected files…" else "Check a renamed file…"
+                rule.onNodeWithText(button).performClick()
                 rule.waitUntil(20_000) { request.get() != -1 }
                 rule.runOnIdle {
-                    registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri(chosen)))
+                    val data = if (batch) Intent().apply {
+                        clipData = android.content.ClipData.newRawUri("one", uri(previous)).apply {
+                            addItem(android.content.ClipData.Item(uri(declared)))
+                            addItem(android.content.ClipData.Item(uri(chosen)))
+                        }
+                    } else Intent().setData(uri(chosen))
+                    registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, data)
                 }
-                rule.waitUntil(30_000) {
-                    rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
+                if (batch) {
+                    val label = "Review ${declared.name} → ${chosen.name}"
+                    rule.waitUntil(30_000) {
+                        rule.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    rule.onNodeWithText("Matches in this folder · 2", substring = true).assertExists()
+                    rule.onNodeWithText("Review ${declared.name} → ${previous.name}", substring = true).assertExists()
+                    assertEquals(reviewed.token, device.status(hash)?.nativeReviewToken)
+                    rule.onNodeWithText(label, substring = true).performClick()
+                } else {
+                    rule.waitUntil(30_000) {
+                        rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    rule.onNodeWithText("Use this file for the transfer…").performClick()
                 }
-                rule.onNodeWithText("Use this file for the transfer…").performClick()
                 rule.onNodeWithText("Use · ${chosen.name}", substring = true).assertExists()
                 readback.expectAfterDispatch(device, hash)
                 rule.onNodeWithText("Use this file").performClick()
@@ -173,7 +192,12 @@ class InstalledLocalFileReattachTest {
                 assertFalse(fence.blocksMutations())
 
             }
-            pick(renamed)
+            val grants = listOf(uri(renamed), uri(previous))
+            assertEquals(null, LocalSelectedFileSearch.check(context.contentResolver, grants, reviewed,
+                { before }) { true })
+            assertEquals(null, LocalSelectedFileSearch.check(context.contentResolver, grants + uri(renamed),
+                reviewed, { before }) { false })
+            pick(renamed, batch = true)
             val next = requireNotNull(device.status(hash))
             assertTrue(next.nativeReviewToken != reviewed.token)
             val replacement = File(place, "Pilot.mkv").apply { writeBytes(bytes) }
