@@ -88,6 +88,11 @@ object MediaRelationBridge {
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
     internal fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(32).mapNotNull { c ->
+        if (m.ref.provider == "wikidata" && m.kind == MediaKind.MOVIE &&
+            (c.id.startsWith("wikidata:tmdb-director:") || c.id.startsWith("wikidata:tvmaze-director:"))) {
+            val linked = c.id.removePrefix("wikidata:").replace("-director:", ":director:")
+            return@mapNotNull runCatching { MediaPersonCredit(linked, MediaCreditRole.DIRECTOR, c.name) }.getOrNull()
+        }
         if (c.id.startsWith("wikidata:composer:") && m.ref.provider == "wikidata" &&
             (m.kind == MediaKind.MOVIE || m.kind.isTv || m.kind == MediaKind.GAME))
             return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:composer:"),
@@ -124,6 +129,10 @@ object MediaRelationBridge {
             c.id.startsWith("tvmaze:person:") && m.kind == MediaKind.TV_EPISODE && m.ref.provider == "tvmaze" -> MediaCreditRole.WRITER
             c.id.startsWith("tvmaze:cast:") && m.kind.isTv && m.ref.provider == "tvmaze" -> MediaCreditRole.ACTOR
             c.id.startsWith("tmdb:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "tmdb" -> MediaCreditRole.ACTOR
+            c.id.startsWith("tmdb:director:") && m.ref.provider == "tmdb" &&
+                (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) -> MediaCreditRole.DIRECTOR
+            c.id.startsWith("tvmaze:director:") && m.ref.provider == "tvmaze" && m.kind == MediaKind.TV_EPISODE -> MediaCreditRole.DIRECTOR
+            c.id.startsWith("wikidata:director:") && m.ref.provider == "wikidata" && m.kind == MediaKind.MOVIE -> MediaCreditRole.DIRECTOR
             c.id.startsWith("tmdb:writer:") && (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) &&
                 m.ref.provider == "tmdb" -> MediaCreditRole.WRITER
             c.id.startsWith("anilist:writer:") && m.kind.isTv && m.ref.provider == "anilist" -> MediaCreditRole.WRITER
