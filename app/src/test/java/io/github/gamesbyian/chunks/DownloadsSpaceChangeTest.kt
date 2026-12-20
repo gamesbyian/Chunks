@@ -19,6 +19,13 @@ class DownloadsSpaceChangeTest {
         assertNull(large.delta(large.copy(free = 42)))
     }
 
+    @Test fun sourceVolumeReportKeepsConcurrentConsumptionAndMissingMountsDistinct() {
+        val decrease = DownloadsSpaceChange.describe(before, before.copy(free = 37), "source")
+        assertTrue(decrease.contains("decreased by 12288 bytes"))
+        assertTrue(decrease.contains("whole source volume"))
+        assertTrue(DownloadsSpaceChange.describe(before, before.copy(device = 4), "source").contains("unavailable"))
+    }
+
     @Test fun onlyVerifiedAbsenceShowsVolumeObservation() {
         for (outcome in Outcome.entries) {
             val result = Result(outcome, "Receipt")

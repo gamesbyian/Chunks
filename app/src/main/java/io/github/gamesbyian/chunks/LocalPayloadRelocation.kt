@@ -185,7 +185,7 @@ internal fun LocalPayloadRelocation(
             Text("Remove the original files", style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { heading() })
             Text("Deletes only the $files original ${if (files == 1) "file" else "files"} " +
-                "(${Units.bytes(made.bytes)}) in ${made.original.path}. Every piece of the new copy is checked " +
+                "(${Units.bytes(made.bytes)} logical size) in ${made.original.path}. Space released can differ. Every piece of the new copy is checked " +
                 "again first. A file changed since it was copied, or used by another transfer, is kept, and other " +
                 "files in that folder are never touched. This cannot be undone.",
                 style = MaterialTheme.typography.bodySmall)
@@ -204,6 +204,7 @@ internal fun LocalPayloadRelocation(
                                     "Another change to this device's transfers is in progress. Nothing was removed."
                                 else try {
                                     withContext(Dispatchers.IO) {
+                                        val before = DownloadsSpaceChange.originals(made)
                                         when (val done = removeOriginals(made)) {
                                             null -> "This transfer is no longer on this device. Nothing was removed."
                                             is LocalOriginalRemoval.Refused -> done.reason + "."
@@ -213,7 +214,8 @@ internal fun LocalPayloadRelocation(
                                                 moved = null
                                                 "Removed ${done.files} original ${if (done.files == 1) "file" else "files"} " +
                                                     "(${Units.bytes(done.bytes)}). The transfer uses only the new copy." +
-                                                    if (done.keptFolders > 0) " ${done.keptFolders} folders were kept because they hold other files." else ""
+                                                    (if (done.keptFolders > 0) " ${done.keptFolders} folders were kept because they hold other files." else "") +
+                                                    "\n" + DownloadsSpaceChange.describe(before, DownloadsSpaceChange.originals(made), "source")
                                             }
                                         }
                                     }
