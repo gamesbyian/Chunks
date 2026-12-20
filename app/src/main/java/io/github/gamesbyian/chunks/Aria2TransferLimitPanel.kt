@@ -107,7 +107,7 @@ internal fun Aria2TransferLimitForm(
                     else Text("No seed time reported. Without a ratio limit this transfer may seed indefinitely.")
                     Text("Seeding ends when either limit is met. The transfer stays paused until started.")
                 } else if (field == Aria2TransferLimit.STOP_TIMEOUT)
-                    Text("When started, aria2 can stop this torrent after this long without download progress. Zero disables this timeout.")
+                    Text("After Start, aria2 can end this transfer with an error if its download speed stays at zero this long. Zero disables the timeout.")
                 else if (field == Aria2TransferLimit.PEER_SPEED)
                     Text("Below this speed aria2 may seek more peers for this transfer. Zero disables this threshold.")
                 else Text("Chunks will request only this limit for this transfer. Shared caps still apply.")
