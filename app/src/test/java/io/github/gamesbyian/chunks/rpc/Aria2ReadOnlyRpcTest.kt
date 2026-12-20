@@ -803,6 +803,40 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(1, sends)
     }
 
+    @Test fun pausedCleanupCanOnlyBeDisabledAfterFreshExplicitRead() = runBlocking {
+        val field = Aria2TransferLimit.REMOVE_SKIPPED
+        for (case in listOf("ok", "enable", "off", "malformed", "missing", "stale", "waiting", "lost", "sibling")) {
+            val row = job(gid, if (case == "waiting") "waiting" else "paused", true)
+            val fixture = Fixture(row, job("b123000000000001", "paused", false), expectedStatusFields = emptySet())
+            fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+            val job = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0").put("bt-max-peers", "55")
+            when (case) {
+                "enable", "off" -> job.put(field.key, "false")
+                "malformed" -> job.put(field.key, true)
+                "missing" -> Unit
+                else -> job.put(field.key, "true")
+            }
+            fixture.jobOptions = job
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+                .operations(hash).client as Aria2LifecycleClient
+            val before = client.transferLimits()
+            if (case == "stale") job.put(field.key, "false")
+            fixture.lostReply = case == "lost"
+            fixture.disturbSibling = case == "sibling"
+            val result = kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                client.changeLimit(hash, before, field, if (case == "enable") 1L else 0L)
+            }
+            when (case) {
+                "ok" -> assertTrue(result is ClientOperationOutcome.Verified)
+                "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                "sibling" -> assertTrue(result is ClientOperationOutcome.Pending)
+                else -> assertTrue(case, result is ClientOperationOutcome.Refused)
+            }
+            assertEquals(if (case in listOf("ok", "lost", "sibling")) listOf(field.key to "false") else emptyList(),
+                fixture.writes)
+        }
+    }
+
     @Test fun pausedPolicyEditsRecheckTheCompanionAndNeverAddAnAbsentSeedTime() = runBlocking {
         for (case in listOf("ratio", "time", "timeout", "missing", "malformed", "stale", "waiting", "lost")) {
             val row = job(gid, if (case == "waiting") "waiting" else "paused", true)
