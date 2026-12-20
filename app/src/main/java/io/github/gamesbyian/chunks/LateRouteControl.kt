@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.SmartRoutingConditionInput
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
@@ -30,12 +31,31 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         policy = withContext(Dispatchers.IO) { store.read() as? SmartRoutingPolicyStore.Read.Ready }
     }
     val snapshot = policy ?: return
-    val rule = LateRoute.singleRule(snapshot, target.id) ?: return
+    val choices = remember(snapshot, target.id) { LateRoute.eligible(snapshot, target.id) }
+    if (choices.isEmpty()) return
+    var selected by remember(choices) { mutableIntStateOf(0) }
+    val rule = choices[selected]
     val proposed = draft
     if (problem) Text("Automatic copy stopped. Check the rule, Local job and destination again.")
     if (proposed == null) {
+        if (pending == true && choices.size > 1) {
+            Text("Choose one rule to review. Earlier matching rules still take priority.")
+            var open by remember { mutableStateOf(false) }
+            androidx.compose.foundation.layout.Box {
+                OutlinedButton({ open = true }, enabled = enabled && !loading) {
+                    Text("Rule ${snapshot.policy.rules.indexOf(rule) + 1} · ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))}")
+                }
+                androidx.compose.material3.DropdownMenu(open, { open = false }) {
+                    choices.forEachIndexed { index, choice ->
+                        androidx.compose.material3.DropdownMenuItem(text = {
+                            Text("Rule ${snapshot.policy.rules.indexOf(choice) + 1} · ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(choice.kind))}")
+                        }, onClick = { if (!loading && draft == null) selected = index; open = false })
+                    }
+                }
+            }
+        }
         if (pending == true) OutlinedButton(onClick = {
-            if (loading || !enabled || !owner()) return@OutlinedButton
+            if (loading || !enabled || !owner() || draft != null || choices[selected] != rule) return@OutlinedButton
             loading = true
             problem = false
             scope.launch {
@@ -54,7 +74,8 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                         !owner() || visibility != TransferPrivacyRuntime.visibilityRevision) return@launch
                     val expires = SystemClock.elapsedRealtime() + 120_000
                     val registration = LocalJobRegistration(status.nativeReviewToken, status.savePath)
-                    draft = LateRoute(hash, registration, target.id, directory, snapshot) {
+                    if (choices[selected] != rule) return@launch
+                    draft = LateRoute(hash, registration, target.id, directory, snapshot, rule.id) {
                         owner() && visibility == TransferPrivacyRuntime.visibilityRevision &&
                             SystemClock.elapsedRealtime() < expires && LocalEngineHolder.current() === engine &&
                             store.read() == snapshot
@@ -86,8 +107,12 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         draft = null
         armed = false
     }
+    Text("Rule ${snapshot.policy.rules.indexOf(rule) + 1} must match first. No fallback will run.")
+    for (condition in rule.conditions) {
+        SmartRoutingConditionInput.from(condition)?.let { (type, value) -> Text("${type.label} · $value") }
+    }
     Text("When metadata arrives, copy this job once to ${target.label} in ${proposed.directory} if the " +
-        "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at 90% confidence or higher. " +
+        "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at ${maxOf(90, rule.minimumConfidence)}% classification confidence or higher. " +
         "Only a stopped, public, single-file v1 job up to 64 MiB qualifies. The client receives the file name, " +
         "size and piece hashes without trackers. It may check existing files. No Start or payload copy. " +
         "The Local job stays until you separately confirm removal. Keep this view open. Review expires in two minutes.")
