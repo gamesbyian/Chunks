@@ -95,7 +95,7 @@ class MusicBrainzProvider : MediaMetadataProvider {
     private fun luceneEscape(s: String) = s.replace(Regex("([+\\-!(){}\\[\\]^\"~*?:\\\\/]|&&|\\|\\|)"), "\\\\$1")
 
     companion object {
-        private const val VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
+        internal const val VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
         const val ID = "musicbrainz"
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }

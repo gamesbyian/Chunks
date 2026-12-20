@@ -106,8 +106,10 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         val subjects = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC)
             items("P921").take(2) else emptyList()
         val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
+        // P175 explicitly credits a performer. Cast membership alone implies no music credit.
+        val performers = if (film || candidate.kind.isTv) items("P175").take(4) else emptyList()
         // Subjects first: the labels request (12 ids) and the stored credits are both bounded; cast comes last.
-        val ids = (subjects + writers + listOfNotNull(series) + cast).distinct()
+        val ids = (subjects + writers + listOfNotNull(series) + performers + cast).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
@@ -115,7 +117,11 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         // TVmaze person (P11449) IDs, so a work relates to TMDB, TVmaze or Open Library credits of that person.
         val bridgedWriters = writers.take(2).filter { it in names }
         val bridgedCast = cast.take(4).filter { it in names }
-        val people = peopleIds(bridgedWriters + bridgedCast, http)
+        val namedPerformers = performers.filter { it in names }
+        val people = peopleIds(bridgedWriters + bridgedCast + namedPerformers, http)
+        val performerRefs = namedPerformers.mapNotNull { q ->
+            people?.get(q)?.artist?.let { MediaCreatorRef.of("wikidata:performer:$it", names[q]) }
+        }
         val writerBridges = bridgedWriters.flatMap { q ->
             val ids = people?.get(q) ?: if (people != null) PersonIds() else
                 // The query service did not answer: the first two writers' TMDB/Open Library IDs, one small request each.
@@ -131,7 +137,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
             writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
-            cast.mapNotNull { ref("cast", it) } + castBridges
+            performerRefs + cast.mapNotNull { ref("cast", it) } + castBridges
         val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(
@@ -170,10 +176,10 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         }.getOrNull()
     }
 
-    private data class PersonIds(val tmdb: String? = null, val openLibrary: String? = null, val tvmaze: String? = null)
+    private data class PersonIds(val tmdb: String? = null, val openLibrary: String? = null, val tvmaze: String? = null, val artist: String? = null)
 
     /**
-     * TMDB person, Open Library author and TVmaze person IDs for up to 10 people in one Wikidata Query Service
+     * TMDB person, Open Library author TVmaze person and MusicBrainz artist IDs for up to 10 people in one Wikidata Query Service
      * request (best-rank statements only; a person with two values for one ID has none). Null when the
      * service did not answer, so the caller can fall back; empty when nobody has any.
      */
@@ -182,8 +188,8 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         if (wanted.isEmpty()) return emptyMap()
         val now = clock()
         if (now < queryServiceUntil) return null
-        val sparql = "SELECT ?p ?tmdb ?ol ?tvm WHERE { VALUES ?p { ${wanted.joinToString(" ") { "wd:$it" }} } " +
-            "OPTIONAL { ?p wdt:P4985 ?tmdb } OPTIONAL { ?p wdt:P648 ?ol } OPTIONAL { ?p wdt:P11449 ?tvm } }"
+        val sparql = "SELECT ?p ?tmdb ?ol ?tvm ?mb WHERE { VALUES ?p { ${wanted.joinToString(" ") { "wd:$it" }} } " +
+            "OPTIONAL { ?p wdt:P4985 ?tmdb } OPTIONAL { ?p wdt:P648 ?ol } OPTIONAL { ?p wdt:P11449 ?tvm } OPTIONAL { ?p wdt:P434 ?mb } }"
         val (json, failure) = ProviderHttp.fetchJson(http, info,
             "https://query.wikidata.org/sparql?format=json&query=" + ProviderHttp.enc(sparql), now = clock)
         if (failure != null || json == null) {
@@ -192,15 +198,23 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             return null
         }
         val rows = json["results"]?.get("bindings")?.array ?: return null
-        val found = HashMap<String, Triple<MutableSet<String>, MutableSet<String>, MutableSet<String>>>()
+        class Values {
+            val tmdb = mutableSetOf<String>()
+            val ol = mutableSetOf<String>()
+            val tvm = mutableSetOf<String>()
+            val mb = mutableSetOf<String>()
+        }
+        val found = HashMap<String, Values>()
         rows.forEach { row ->
             val q = row["p"]?.get("value")?.string?.substringAfterLast('/')?.takeIf { it in wanted } ?: return@forEach
-            val sets = found.getOrPut(q) { Triple(mutableSetOf(), mutableSetOf(), mutableSetOf()) }
-            row["tmdb"]?.get("value")?.string?.takeIf { it.matches(DIGITS) }?.let { sets.first.add(it) }
-            row["ol"]?.get("value")?.string?.takeIf { it.matches(OL_AUTHOR) }?.let { sets.second.add(it) }
-            row["tvm"]?.get("value")?.string?.takeIf { it.matches(DIGITS) }?.let { sets.third.add(it) }
+            val sets = found.getOrPut(q) { Values() }
+            row["tmdb"]?.get("value")?.string?.takeIf { it.matches(DIGITS) }?.let { sets.tmdb.add(it) }
+            row["ol"]?.get("value")?.string?.takeIf { it.matches(OL_AUTHOR) }?.let { sets.ol.add(it) }
+            row["tvm"]?.get("value")?.string?.takeIf { it.matches(DIGITS) }?.let { sets.tvm.add(it) }
+            row["mb"]?.get("value")?.string?.let { sets.mb.add(it) }
         }
-        return found.mapValues { (_, s) -> PersonIds(s.first.singleOrNull(), s.second.singleOrNull(), s.third.singleOrNull()) }
+        return found.mapValues { (_, s) -> PersonIds(s.tmdb.singleOrNull(), s.ol.singleOrNull(),
+            s.tvm.singleOrNull(), s.mb.singleOrNull()?.takeIf { it.matches(MB_ID) && it != MusicBrainzProvider.VARIOUS_ARTISTS }) }
     }
 
     /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */

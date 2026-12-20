@@ -56,11 +56,12 @@ def exercise(container, secret, command):
     docker(*dock, "printf '%s' 'independent synthetic bytes' > /fixture/payloads/queue-marker")
     observed = []
     changes = []
-    priority_edits = []
+    file_edits = [{"priority-high": [0]}, {"priority-normal": [0]}, {"sequential": True}, {"sequential": False}]
+    applied_files = []
 
     def check_priorities():
         status, _, data = exchange(container, body_for("torrent-get", fields=[
-            "id", "priorities", "wanted", "fileStats"]), auth, csrf)
+            "id", "priorities", "wanted", "fileStats", "sequential", "speedLimitUpload", "speedLimitDownload"]), auth, csrf)
         response = json.loads(data)
         assert status == 200 and response["result"] == "success"
         rows = response["arguments"]["torrents"]
@@ -71,7 +72,9 @@ def exercise(container, secret, command):
             rows.remove(added)
         assert len(rows) == 3 and {r["id"] for r in rows} == {r["id"] for r in before}
         for r in rows:
-            expected = int(r["id"] == before[0]["id"] and len(priority_edits) == 1)
+            expected = int(r["id"] == before[0]["id"] and len(applied_files) == 1)
+            assert r["sequential"] is (r["id"] == before[0]["id"] and len(applied_files) == 3)
+            assert r["speedLimitDownload"] == r["speedLimitUpload"] == 0
             assert r["priorities"] == [expected] and r["wanted"] == [True]
             assert r["fileStats"] == [{"priority": expected, "wanted": True, "bytesCompleted": 0}]
 
@@ -86,6 +89,8 @@ def exercise(container, secret, command):
     download, active = "download-queue-size", "active-queue-size"
     rate = "speed-limit-down"
     edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}, {rate: 125}, {rate: 0}]
+    ratio = "seedRatioLimit"
+    edits.extend([{ratio: 2.25}, {ratio: 0}])
     start, suffix = "start-added-torrents", "rename-partial-files"
     edits.extend([{start: False}, {start: True}, {suffix: True}, {suffix: False}])
     applied = []
@@ -93,12 +98,13 @@ def exercise(container, secret, command):
     def check_limits():
         status, _, body = exchange(container, body_for("session-get", fields=[
             download, active, "seed-queue-size", "download-queue-enabled",
-            start, suffix, rate, rate + "-enabled", "speed-limit-up", "speed-limit-up-enabled"]), auth, csrf)
+            start, suffix, ratio, "seedRatioLimited", rate, rate + "-enabled", "speed-limit-up", "speed-limit-up-enabled"]), auth, csrf)
         assert status == 200
         values = json.loads(body)["arguments"]
-        expected = {download: 4, active: 4, rate: 0, start: True, suffix: False}
+        expected = {download: 4, active: 4, rate: 0, ratio: 0, start: True, suffix: False}
         for edit in applied:
             expected.update(edit)
+        assert values[ratio] == expected[ratio] and values["seedRatioLimited"] is (expected[ratio] > 0)
         assert values[start] is expected[start] and values[suffix] is expected[suffix]
         assert values[rate + "-enabled"] is (expected[rate] > 0)
         assert values[rate] == expected[rate]
@@ -135,17 +141,17 @@ def exercise(container, secret, command):
                         check_limits()
                         applied.append(edits[len(applied)])
                     elif method == "torrent-set":
-                        order = ["priority-high", "priority-normal"]
                         if (authorization != auth or session != csrf or applied != edits or changes or
-                                len(priority_edits) >= len(order) or content.get("arguments") !=
-                                {"ids": [before[0]["id"]], order[len(priority_edits)]: [0]}):
+                                len(applied_files) >= len(file_edits) or
+                                json.dumps(content.get("arguments"), sort_keys=True) !=
+                                json.dumps({"ids": [before[0]["id"]], **file_edits[len(applied_files)]}, sort_keys=True)):
                             self.send_error(403)
                             return
                         assert read_roster() == [before[0], before[2], before[1]]
                         check_priorities()
-                        priority_edits.append(order[len(priority_edits)])
+                        applied_files.append(file_edits[len(applied_files)])
                     elif method in ("torrent-start", "torrent-stop"):
-                        assert priority_edits == ["priority-high", "priority-normal"]
+                        assert applied_files == file_edits
                         check_priorities()
                         if (authorization != auth or session != csrf or applied != edits or
                                 content.get("arguments") != {"ids": [before[0]["id"]]} or
@@ -228,8 +234,9 @@ def exercise(container, secret, command):
     assert removals == [docker(*dock, "sha256sum /fixture/payloads/Witness-0.bin").stdout]
     print("CHUNKS_BIGLYBT_REMOVE exact_stopped_registration=1 payload_delete_requested=false siblings_retained=3")
     assert changes == ["torrent-start", "torrent-stop"]
-    assert priority_edits == ["priority-high", "priority-normal"]
+    assert applied_files == file_edits
     check_priorities()
+    print("CHUNKS_BIGLYBT_SEQUENTIAL on=1 off=1 rates_and_siblings_unchanged=true")
     print("CHUNKS_BIGLYBT_PRIORITIES high=1 normal=1 selection_and_siblings_unchanged=true")
     assert observed == ["queue-move-up"]
     assert applied == edits

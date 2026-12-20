@@ -41,12 +41,14 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
             val checked = source
+            val large = (file.node.size ?: 0L) > RemotePathMapper.SNAPSHOT_BYTES
+            if (large) Text("Only the first and last 4 MiB are kept for header inspection. Details outside these ranges and frame previews are unavailable.")
             when {
                 !allowed() -> Text("Access changed. Reopen this review.")
                 reading -> Text("Checking the mapped file…")
                 failed -> Text("Could not confirm this file. Check every piece again before inspecting it.")
                 checked == null -> {
-                    Text("Read ${file.node.size} bytes from this device’s mapped folder and compare them with the full piece check. The provider may download the file. The copy stays in memory for this review.")
+                    Text("Read ${file.node.size} bytes from this device’s mapped folder and compare them with the full piece check. The provider may download the file. Inspection data stays in memory for this review.")
                     OutlinedButton(onClick = {
                         if (!reading && allowed()) {
                             reading = true
@@ -77,7 +79,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                 else -> {
                     Text("Matches the checked payload. Inspection uses this snapshot.")
                     MediaTechnicalDetails(file.node.name, { checked }, copyOwner = owner,
-                        readAllowed = ::allowed, relativePathForNaming = file.path)
+                        readAllowed = ::allowed, relativePathForNaming = file.path, allowFramePreview = !large)
                 }
             }
         }
