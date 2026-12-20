@@ -18,6 +18,12 @@ Read the exact environment/profile, torrent infohash, original metainfo file ent
 4. **Apply:** Gate on exact engine version/API compatibility and filesystem backing. Stop/quiesce the affected torrent as needed; checkpoint relevant state (mapping, directory, selections/priorities, fast-resume, stop/started state) and perform capability-proven rebind or carefully reviewed alternative. Revalidate identity and paths immediately before execution. rTorrent `d.directory.set`/related variants primarily address compatible root changes and have version-/single-vs-multifile semantics; don't assume support for arbitrary file-index mapping. rTorrent RPC success does not prove bytes or path mapping. No blind use of generic RPC as a filesystem API.
 5. **Verify:** Perform engine readback and actual hash/piece recheck, observing finish/error; recheck may pause network participation and take time. Resume only after the mapped, verified surviving pieces are recognized and user policy permits; incomplete torrents continue downloading genuinely missing pieces. Preserve download/seed history and priorities where feasible; show exact number of verified pieces, selected missing bytes and remaining failures. An interrupted or uncertain action requires journaled read-only reconciliation before any retry.
 
+## Reattach a renamed top folder
+
+For a stopped Local transfer whose original top folder is missing, choose **Check a renamed folder…** in Details. Enter the new sibling name under the same private Place. The original relative paths inside it must still match. This handles 2–256 wanted, nonempty files, with at most 256 metainfo entries including padding and 256 MiB overall, before any individual path mappings.
+
+**Read and check folder** verifies the complete v1 piece stream across file boundaries, each v2 file tree or both for a hybrid. Cancel during this check without changing the transfer. **Use verified folder and recheck** repeats the proof and saves one path map for the stopped registration. A changed folder, replaced backing or reappearing original blocks dispatch. The existing layout recovery and native recheck apply after commit. The operation leaves files in place, ignores unrelated siblings and keeps the transfer stopped.
+
 ## Implemented: Local whole-folder move (2026-12-04)
 
 - **Find (read-only).** In canonical Details, a STOPPED Local job with known files offers **Find moved files (read-only)** (`LocalMovedFolderFinder`, `LocalTorrentEngine.findMovedFolder`).
