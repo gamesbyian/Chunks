@@ -3285,6 +3285,7 @@ internal fun LocalEngineScreen(
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
+            WebProxyOptions()
             LocalVpnRequiredOptions()
             LocalAnonymousModeOptions()
             LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester))

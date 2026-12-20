@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -79,6 +80,29 @@ class ProtocolAbsentReceiptsCardTest {
 
     private fun source(probe: Probe, listedHashes: Set<String>, current: () -> Boolean = { true }) =
         ProtocolReceiptCheckSource(profile, "Seedbox T", listedHashes, { ClientOperations(probe, 3, 1) }, current)
+
+    @Test fun identicalLabelsAndShortReferencesStillExposeTheExactCheckedAccountAndTransfer() {
+        val owner = ProtocolOperationReceiptOwner()
+        val ids = listOf("a".repeat(64), "a".repeat(10) + "b".repeat(54))
+        val probes = ids.map { Probe() }
+        val sources = ids.mapIndexed { index, id ->
+            val ticket = requireNotNull(owner.begin(ProtocolOperationReceiptOwner.Key(id, removed),
+                "g1", ProtocolOperationKind.REMOVE))
+            assertTrue(owner.possibleWrite(ticket))
+            owner.cancel(ticket)
+            ProtocolReceiptCheckSource(id, "Home", emptySet(), { ClientOperations(probes[index], 3, 1) }, { true })
+        }
+        rule.setContent { ChunksTheme { ProtocolAbsentReceiptsCard(sources, owner) } }
+        rule.onNodeWithContentDescription("Check transfer $removed on Home · Account ${ids.first()} without changing it")
+            .performClick()
+        val key = ProtocolOperationReceiptOwner.Key(ids.first(), removed)
+        rule.waitUntil(5_000) { owner.receipt(key)?.phase == ProtocolOperationReceiptOwner.Phase.RECONCILED_ABSENT }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + removed)
+            .assertTextContains(ids.first(), substring = true).assertTextContains(removed, substring = true)
+        assertEquals(listOf(removed), probes.first().reads)
+        assertTrue(probes.last().reads.isEmpty())
+        assertTrue(probes.all { it.writes == 0 })
+    }
 
     @Test fun metadataOnlyReaderCannotReleaseEarlierRemovalOrAnotherProfile() = runBlocking {
         val owner = ProtocolOperationReceiptOwner()

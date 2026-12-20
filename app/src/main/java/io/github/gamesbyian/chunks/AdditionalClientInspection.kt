@@ -60,7 +60,7 @@ internal class ClientInventoryReview(val version: String, val rows: List<Row>, v
     val positionContext: String? = null, val ariaQueue: Pair<Aria2Rpc, Aria2Rpc.QueueReview>? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
         val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
-        val readPieces: (suspend () -> ReportedPieceLayout)? = null)
+        val readPieces: (suspend () -> ReportedPieceLayout)? = null, val activity: String? = null)
 
     class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean,
                    val priority: io.github.gamesbyian.chunks.rpc.ClientFilePriority? = null)
@@ -96,7 +96,13 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                             job.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" },
                             readFiles, readPieces = if (readFiles != null && (job.totalBytes ?: 0) > 0) {
                                 { rpc.inspectPieces(job) }
-                            } else null)
+                            } else null, activity = buildList {
+                                if (!job.metadataKnown) add("Metadata pending")
+                                if (job.selectedCompletedBytes != null && job.selectedBytes != null)
+                                    add("${job.selectedCompletedBytes} of ${job.selectedBytes} selected bytes reported complete")
+                                job.downloadBytesPerSecond?.let { add("Down $it B/s") }
+                                job.uploadBytesPerSecond?.let { add("Up $it B/s") }
+                            }.joinToString(" · ").ifEmpty { null })
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.BITCOMET -> {
@@ -104,7 +110,11 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                 ClientInventoryReview("BitComet WebUI · XML inventory · Version not reported",
                     inventory.tasks.map { task ->
                         ClientInventoryReview.Row(task.name, "Reported v1 hash", task.hash, task.size,
-                            if (task.running) "Reported running" else "Activity unconfirmed")
+                            if (task.running) "Reported running" else "Activity unconfirmed",
+                            activity = buildList {
+                                task.progressPermille?.let { add("Reported progress ${it / 10}.${it % 10}%") }
+                                task.downloadedBytes?.let { add("$it bytes downloaded") }
+                            }.joinToString(" · ").ifEmpty { null })
                     }, inventory.others, "Reported hashes are for inspection only. No saved account or commands.")
             }
             InspectableRemoteClient.ARIA2 -> {
@@ -124,7 +134,9 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                             torrent.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" },
                             readFiles, readPieces = if (rpc.canInspectPieces(torrent)) {
                                 { rpc.inspectPieces(torrent) }
-                            } else null)
+                            } else null, activity = if (torrent.metadataPending) "Metadata pending" else
+                                "${torrent.completedBytes} bytes reported complete · ${torrent.uploadedBytes} bytes uploaded\n" +
+                                    "Down ${torrent.downloadBytesPerSecond} B/s · Up ${torrent.uploadBytesPerSecond} B/s")
                     },
                     result.nonTorrentCount, "Positions are from the full waiting list, including other download types.")
             }
@@ -183,6 +195,7 @@ internal fun AdditionalClientInspectionDialog(
     var result by remember { mutableStateOf<ClientInventoryReview?>(initial) }
     var error by remember { mutableStateOf<ClientInspectionFailure?>(null) }
     var page by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
     var jobReport by remember { mutableStateOf<InspectedJobReport?>(null) }
     val busy = job != null
 
@@ -191,6 +204,7 @@ internal fun AdditionalClientInspectionDialog(
         jobReport = null
         error = null
         page = 0
+        query = ""
     }
 
     fun dismiss() {
@@ -330,10 +344,12 @@ internal fun AdditionalClientInspectionDialog(
                             ReviewedAria2Queue(queue.first, queue.second, authorized)
                         } else {
                             val reviewedPage = page
-                            val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
-                                authorized() && page == reviewedPage
+                            val search = query
+                            val clipboard = rememberInformationClipboard(Triple(current, reviewedPage, search), sensitive = true) {
+                                authorized() && page == reviewedPage && query == search
                             }
                             ClientInspectionResults(current, clipboard, reviewedPage, onPage = { page = it },
+                                search = search, onSearch = { query = it; page = 0 },
                                 readFiles = if (busy) null else { row ->
                                     row.readFiles?.let { read ->
                                         inspectJob(current, { InspectedJobReport.Files(row, read()) },
@@ -396,6 +412,7 @@ private fun ClientInspectionResults(
     clipboard: InformationClipboard,
     page: Int,
     onPage: (Int) -> Unit,
+    search: String, onSearch: (String) -> Unit,
     readFiles: ((ClientInventoryReview.Row) -> Unit)?,
     readPieces: ((ClientInventoryReview.Row) -> Unit)?
 ) {
@@ -408,12 +425,26 @@ private fun ClientInspectionResults(
             if (review.rows.any { it.position != null }) review.positionContext?.let { Text(it) }
         }
     }
-    review.rows.drop(page * pageSize).take(pageSize).forEach { row ->
+    val matches = remember(review, search) {
+        review.rows.filter { it.name.contains(search, true) || it.reportedHash.contains(search, true) }
+    }
+    if (review.rows.size > 1) {
+        OutlinedTextField(search, { onSearch(it.take(2048)) }, singleLine = true,
+            label = { Text("Find by name or reported hash") })
+        if (search.isNotEmpty()) OutlinedButton(onClick = { onSearch("") }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Clear inventory search")
+        }
+        Text(if (matches.isEmpty()) "No matching transfers" else
+            "Showing ${page * pageSize + 1}–${minOf(matches.size, (page + 1) * pageSize)} of ${matches.size}",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    matches.drop(page * pageSize).take(pageSize).forEach { row ->
         SelectableInformation(clipboard) {
             Column(Modifier.testTag(ChunksSemantics.CONNECTION_INSPECTION_ROW)) {
                 Text(row.name, style = MaterialTheme.typography.titleSmall)
                 Text("${row.identityLabel} ${row.reportedHash}", style = MaterialTheme.typography.bodySmall)
                 Text(row.bytes?.let { "$it bytes" } ?: "Size unavailable", style = MaterialTheme.typography.bodySmall)
+                row.activity?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 row.position?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
@@ -431,11 +462,11 @@ private fun ClientInspectionResults(
             }
         }
     }
-    if (review.rows.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (matches.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Previous results")
         }
-        OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < review.rows.size,
+        OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < matches.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next results") }
     }
 }

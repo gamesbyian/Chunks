@@ -29,7 +29,6 @@ internal fun LocalFeedIntakeLoop(context: Context, controller: UniversalAddAttem
     LaunchedEffect(controller, lifecycle, media) {
         withContext(Dispatchers.IO) {
             val privacy = TransferPrivacyPolicyStore(app)
-            val runner = FeedAutoIntake.runner(app)
             while (isActive) {
                 val revision = TransferPrivacyPolicyStore.revision
                 val foreground = TransferPrivacyRuntime.lifecycleRevision
@@ -37,7 +36,7 @@ internal fun LocalFeedIntakeLoop(context: Context, controller: UniversalAddAttem
                     foreground == TransferPrivacyRuntime.lifecycleRevision && revision == TransferPrivacyPolicyStore.revision
                 try {
                     if (active() && privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER) {
-                        runner.tickLocal(::active, LocalFeedTarget(app, controller, media))
+                        FeedAutoIntake.runner(app).tickLocal(::active, LocalFeedTarget(app, controller, media))
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel

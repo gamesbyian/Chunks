@@ -21,7 +21,8 @@ internal object BitCometInventory {
     private const val PATH = "/panel/task_list_xml"
     private const val MAX_BYTES = 524288
     private const val MAX_TASKS = 256
-    class Task(val name: String, val hash: String, val size: Long, val running: Boolean)
+    class Task(val name: String, val hash: String, val size: Long, val running: Boolean,
+               val downloadedBytes: Long?, val progressPermille: Int?)
     class Report(val tasks: List<Task>, val others: Int)
 
     fun endpoint(raw: String): URI {
@@ -150,7 +151,10 @@ internal object BitCometInventory {
                 CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
             val size = fields.getValue("size").toLong()
             require(size > 0)
-            jobs.add(Task(name, hash, size, fields.getValue("state") == "running"))
+            // Optional WebUI 2.23.1 counters. Traffic does not prove completed or verified payload.
+            fun counter(key: String) = fields[key]?.takeIf { value -> value.all { it in '0'..'9' } }?.toLongOrNull()
+            jobs.add(Task(name, hash, size, fields.getValue("state") == "running", counter("bytes_downloaded"),
+                counter("progress_permillage")?.takeIf { it in 0..1000 }?.toInt()))
         }
 
         fun report(): Report {
@@ -159,6 +163,7 @@ internal object BitCometInventory {
             return Report(jobs.toList(), other)
         }
 
-        private val retained = setOf("type", "id", "size", "name", "state", "infohash", "infohash_v2")
+        private val retained = setOf("type", "id", "size", "name", "state", "infohash", "infohash_v2",
+            "bytes_downloaded", "progress_permillage")
     }
 }

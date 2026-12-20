@@ -35,7 +35,8 @@ internal data class ProtocolSeedingFacts(
     val limits: NativeSeedingLimits?,
     val bandwidth: NativeBandwidth?,
     /** False where the client has no native seeding limits at all (rTorrent), so none is "missing". */
-    val limitsSupported: Boolean = true
+    val limitsSupported: Boolean = true,
+    val observedCap: Long? = null
 )
 
 /**
@@ -44,12 +45,13 @@ internal data class ProtocolSeedingFacts(
  * asks, and nothing is ever changed here.
  */
 @Composable
-internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, load: suspend () -> ProtocolSeedingFacts?) {
-    var open by remember(hash) { mutableStateOf(false) }
-    var loading by remember(hash) { mutableStateOf(false) }
-    var facts by remember(hash) { mutableStateOf<ProtocolSeedingFacts?>(null) }
-    var failed by remember(hash) { mutableStateOf(false) }
-    LaunchedEffect(open, hash) {
+internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accountScope: String, load: suspend () -> ProtocolSeedingFacts?) {
+    var open by remember(hash, accountScope) { mutableStateOf(false) }
+    var loading by remember(hash, accountScope) { mutableStateOf(false) }
+    var facts by remember(hash, accountScope) { mutableStateOf<ProtocolSeedingFacts?>(null) }
+    var failed by remember(hash, accountScope) { mutableStateOf(false) }
+    var revision by remember(hash, accountScope) { mutableStateOf(0) }
+    LaunchedEffect(open, hash, accountScope, revision) {
         if (!open) return@LaunchedEffect
         loading = true
         failed = false
@@ -64,7 +66,7 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, load:
         loading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
+        OutlinedButton(onClick = { facts = null; failed = false; open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (open) "Hide seeding limits" else "Why these seeding limits?")
         }
         if (!open) return@Column
@@ -73,6 +75,11 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, load:
             failed -> "Could not confirm the seeding limits for this transfer."
             else -> "Seeding limits for this transfer on $clientLabel."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        OutlinedButton(onClick = {
+            facts = null
+            loading = true
+            revision++
+        }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh seeding limits") }
         val current = facts ?: return@Column
         protocolSeedingLines(clientLabel, current).forEach { (warning, text) ->
             Text(text, style = MaterialTheme.typography.bodySmall,
@@ -86,9 +93,27 @@ internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFac
     val assignment = facts.assignment
     val policy = assignment?.policy
     if (!facts.enforced) add(false to "Smart Seeding is off for $clientLabel, so Chunks does not stop this transfer.")
-    if (policy == null) {
-        add(false to if (assignment == null) "Smart Seeding has not chosen a policy for this transfer yet."
+    val goal = policy?.uploadLimit?.bytesPerSecond
+    val observed = facts.observedCap
+    if (goal != null) add(false to "Saved Chunks upload target for this transfer is $goal B/s.")
+    when {
+        !facts.limitsSupported -> if (goal != null) add(true to "rTorrent cannot apply this per-transfer upload target.")
+        observed == null -> add(false to "This transfer's own upload cap could not be read.")
+        else -> {
+            add(false to if (observed == 0L) "$clientLabel reports no per-transfer upload cap."
+                else "$clientLabel reports a per-transfer upload cap of $observed B/s.")
+            if (goal != null && facts.enforced && observed != goal)
+                add(true to "The reported cap differs from the saved Chunks target.")
+        }
+    }
+    if (facts.bandwidth == null) add(false to "The client-wide upload cap could not be read.")
+    if (assignment?.capPending == true) add(true to "Upload limit unconfirmed. This read does not retry it.")
+    if (assignment?.stopAttemptedReason != null && assignment.stoppedByRule == null)
+        add(true to "A previous stop is unconfirmed. This read does not retry it.")
+    if (policy == null || !facts.enforced) {
+        if (policy == null) add(false to if (assignment == null) "Smart Seeding has not chosen a policy for this transfer yet."
             else "This transfer was here before Smart Seeding started, so no Chunks rule manages it.")
+        if (facts.limitsSupported && facts.limits == null) add(false to "$clientLabel's own seeding limits could not be read.")
         // The client's own limits still apply to it.
         val clientOnly = EffectiveSeedingExplanation.explain(
             SeedingResolution(io.github.gamesbyian.chunks.seeding.SeedingPolicy(), SeedingResolution.Source.DEFAULT, null,
@@ -99,19 +124,20 @@ internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFac
         return@buildList
     }
     val explanation = EffectiveSeedingExplanation.explain(
-        SeedingResolution(policy, assignment.source ?: SeedingResolution.Source.DEFAULT, assignment.ruleId, assignment.reasons,
+        SeedingResolution(policy.copy(uploadLimit = null), assignment.source ?: SeedingResolution.Source.DEFAULT, assignment.ruleId, assignment.reasons,
             assignment.conflicts),
         clientLabel, facts.limits, facts.bandwidth)
-    explanation.lines.forEach { add(false to it.text) }
+    explanation.lines.filterNot {
+        it.field == EffectiveSeedingExplanation.Field.UPLOAD_CAP && it.source == EffectiveSeedingExplanation.Source.NONE
+    }.forEach { add(false to it.text) }
     explanation.findings.forEach { finding ->
         val unsafe = finding.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION
         add(unsafe to (if (unsafe) "Warning: " else "Note: ") + finding.text)
     }
     assignment.reasons.forEach { add(false to "Why: $it") }
-    if (assignment.capPending) add(true to "Upload limit unconfirmed. Chunks will check it without resending it.")
     assignment.stoppedByRule?.let { add(false to "Stopped by its Chunks rule ($it).") }
-    if (!facts.limitsSupported) add(false to "$clientLabel has no seeding limits of its own; only Chunks rules stop seeding here.")
-    else if (facts.limits == null) add(false to "$clientLabel's own limits could not be read, so only Chunks' side is shown.")
+    if (!facts.limitsSupported) add(false to "$clientLabel does not report native seeding limits through this connection.")
+    else if (facts.limits == null) add(false to "$clientLabel's own seeding limits could not be read.")
 }
 
 /** Reads for one exact remote profile and transfer, off the main thread. */
@@ -138,5 +164,6 @@ internal suspend fun loadSeedingFacts(
     }
     return ProtocolSeedingFacts(assignment, enforced,
         if (limitsSupported) optional { client.nativeSeedingLimits() } else null,
-        optional { client.nativeBandwidth() }, limitsSupported)
+        optional { client.nativeBandwidth() }, limitsSupported,
+        if (limitsSupported) optional { client.uploadCapBytesPerSecond(hash) }?.takeIf { it >= 0 } else null)
 }
