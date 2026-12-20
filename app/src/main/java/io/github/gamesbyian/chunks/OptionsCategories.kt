@@ -190,12 +190,12 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "max_ratio_enabled", "max_ratio", "max_ratio_act", "max_seeding_time_enabled", "max_seeding_time",
                 "max_inactive_seeding_time_enabled", "max_inactive_seeding_time", "save_path", "temp_path",
                 "temp_path_enabled", "listen_port", "encryption", "dht", "pex", "lsd", "upnp", "max_connec",
-                "max_connec_per_torrent", "max_uploads"),
+                "max_connec_per_torrent", "connection_speed", "max_uploads"),
             "Deluge" to listOf("dont_count_slow_torrents", "queue_new_to_top", "add_paused", "pre_allocate_storage", "max_active_downloading",
                 "max_active_seeding", "max_active_limit", "max_upload_slots_global", "max_upload_slots_per_torrent",
                 "max_download_speed", "max_upload_speed", "stop_seed_at_ratio", "stop_seed_ratio", "remove_seed_at_ratio",
                 "download_location", "move_completed", "move_completed_path", "listen_ports", "enc_in_policy",
-                "dht", "utpex", "lsd", "upnp", "max_connections_global", "max_connections_per_torrent",
+                "dht", "utpex", "lsd", "upnp", "max_connections_global", "max_connections_per_torrent", "max_connections_per_second",
                 "cache_size", "cache_expiry"),
             "rTorrent" to io.github.gamesbyian.chunks.model.RemoteCapabilities.settingKeys
         )

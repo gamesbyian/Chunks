@@ -21,8 +21,13 @@ data class MediaTransferKey(val value: String) {
     /** An older exclusion can block lookup. It never supplies artwork, a match or consent. */
     internal fun earlierExclusions(): List<MediaTransferKey> {
         val local = localOwner()
-        if (local != null) return if (local.identity.v2 == null) emptyList()
-            else listOf(MediaTransferKey("${local.environment.value}|${local.identity.legacyLocator()}"))
+        if (local != null) {
+            val digest = local.identity.v2 ?: return emptyList()
+            // A btmh-only review may later prove both topics. Preserve an opt-out
+            // under either full topic and under the older 20-byte Local locator.
+            return listOfNotNull(local.identity.v1, digest.takeIf { local.identity.v1 != null }, digest.take(40))
+                .distinct().map { MediaTransferKey("${local.environment.value}|$it") }
+        }
         val profile = value.substringBefore('|')
         if (profile.length != 64 || !profile.all { it in 'a'..'f' || it in '0'..'9' }) return emptyList()
         val key = runCatching {

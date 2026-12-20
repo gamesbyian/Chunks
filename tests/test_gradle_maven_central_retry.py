@@ -112,6 +112,17 @@ printf 'wrong bytes' > "${!#}"
                     self.assertEqual([build, *attempted, "sleep 30", build], calls)
                     self.assertNotIn("Using verified", result.stdout)
 
+    def test_coroutines_bom_only_stages_exact_version_and_never_uses_corrupt_files(self):
+        for version in ("1.8.1", "1.8.2"):
+            failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+                f"org/jetbrains/kotlinx/kotlinx-coroutines-bom/{version}/kotlinx-coroutines-bom-{version}.pom")
+            result, calls = self.invoke(20, failure, 21)
+            self.assertEqual(21, result.returncode)
+            build = "gradle " + " ".join(TASKS)
+            attempted = ["mirror"] if version == "1.8.1" else []
+            self.assertEqual([build, *attempted, "sleep 30", build], calls)
+            self.assertNotIn("Using verified", result.stdout)
+
     def test_coroutines_only_stages_exact_version_and_never_uses_corrupt_files(self):
         for version in ("1.8.1", "1.8.2"):
             failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",

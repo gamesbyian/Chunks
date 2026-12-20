@@ -15,10 +15,27 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 /** Historical observations only. These tools never establish a new delivery receipt. */
 internal fun deliveryManifest(rows: List<Pending>): String? {
     val first = rows.firstOrNull() ?: return null
-    if (rows.size > 5 || rows.distinctBy { it.name }.size != rows.size) return null
+    if (rows.size > 5 || rows.any { it.source != first.source }) return null
+    return manifestText(rows)
+}
+
+internal fun matchedFolderReceipts(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>): List<Pending>? {
+    if (plan.size !in 1..32 || results.size != plan.size || results.any { !it.matched }) return null
+    if (plan.distinctBy { it.member.scope }.size != plan.size) return null
+    val rows = plan.map { row ->
+        val saved = row.receipt ?: return null
+        if (row.reason != null || saved.source != row.member.scope || saved.size != row.member.size) return null
+        saved
+    }
+    return rows.takeIf { manifestText(it) != null }
+}
+
+private fun manifestText(rows: List<Pending>): String? {
+    val first = rows.firstOrNull() ?: return null
+    if (rows.distinctBy { it.name }.size != rows.size) return null
     val safe = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")
     if (rows.any {
-            it.source != first.source || it.place != first.place || !safe.matches(it.name) ||
+            it.place != first.place || !safe.matches(it.name) ||
                 !Regex("[a-f0-9]{64}").matches(it.digest)
         }) return null
     return rows.joinToString("\n", postfix = "\n") { "${it.digest}  ${it.name}" }
@@ -27,32 +44,52 @@ internal fun deliveryManifest(rows: List<Pending>): String? {
 @Composable
 internal fun DeliveryChecksums(rows: List<Pending>, enabled: Boolean, current: () -> Boolean) {
     val text = remember(rows) { deliveryManifest(rows) } ?: return
+    ChecksumTools(rows, text, "this page", enabled, current)
+}
+
+@Composable
+internal fun FolderChecksumTools(plan: List<DeliveryFolderCheck.Plan>, results: List<DeliveryFolderCheck.Result>, current: () -> Boolean) {
+    val rows = remember(plan, results) { matchedFolderReceipts(plan, results) }
+    if (rows == null) {
+        Text("A checksum list needs unique WebDAV names and a match for every shown file.")
+        return
+    }
+    ChecksumTools(rows, requireNotNull(manifestText(rows)), "these files", true, current)
+}
+
+@Composable
+private fun ChecksumTools(rows: List<Pending>, text: String, scope: String, enabled: Boolean, current: () -> Boolean) {
+    val limit = maxOf(LocalChecksumComparison.MAX_INPUT, rows.size * 256)
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     var expanded by remember(rows, foreground) { mutableStateOf(false) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { if (current()) expanded = !expanded }, enabled = enabled, modifier = button) {
-        Text(if (expanded) "Hide checksum tools" else "Compare or copy this page’s checksums")
+        Text(if (expanded) "Hide checksum tools" else "Compare or copy checksums for $scope")
     }
     if (!expanded) return
-    Text("Only these previously verified names and SHA-256 values are included. Use Recheck to read a current WebDAV file.")
+    Text("These WebDAV names and SHA-256 values reflect the last verification. Compare again to check for changes.")
     Text(text)
     val clipboard = rememberInformationClipboard(rows, sensitive = true) {
         expanded && enabled && current() && TransferPrivacyRuntime.lifecycleRevision == foreground
     }
     OutlinedButton(onClick = { clipboard.copy(text) }, enabled = enabled, modifier = button) {
-        Text("Copy SHA256SUMS for this page")
+        Text("Copy SHA256SUMS for $scope")
     }
     var supplied by remember(rows, foreground, expanded) { mutableStateOf("") }
-    OutlinedTextField(supplied, { supplied = it.take(LocalChecksumComparison.MAX_INPUT + 1) },
+    OutlinedTextField(supplied, { supplied = it.take(limit + 1) },
         enabled = enabled, maxLines = 6, label = { Text("Paste SHA-256 or SHA256SUMS rows") })
-    val report = remember(rows, supplied) { compareSavedChecksums(rows, supplied) }
+    val report = remember(rows, supplied) { compareManifest(rows, supplied, limit, scope) }
     report.forEach { Text(it) }
 }
 
 internal fun compareSavedChecksums(rows: List<Pending>, supplied: String): List<String> {
     if (supplied.isEmpty() || deliveryManifest(rows) == null) return emptyList()
-    if (supplied.length > LocalChecksumComparison.MAX_INPUT)
-        return listOf("Paste up to 4,096 characters. Nothing was compared.")
+    return compareManifest(rows, supplied, LocalChecksumComparison.MAX_INPUT, "this page")
+}
+
+internal fun compareManifest(rows: List<Pending>, supplied: String, limit: Int, scope: String): List<String> {
+    if (supplied.length > limit)
+        return listOf("Paste up to $limit characters. Nothing was compared.")
     if (supplied.isBlank()) return emptyList()
     val input = supplied.removeSuffix("\n").removeSuffix("\r")
     if (LocalChecksumComparison.validLine(input) && Regex("[a-fA-F0-9]{64}").matches(input.trim())) {
@@ -63,7 +100,7 @@ internal fun compareSavedChecksums(rows: List<Pending>, supplied: String): List<
     val entries = (parsed as LocalChecksumManifest.ReviewResult.Ready).plan.entries.associateBy { it.row.path }
     val outside = entries.keys.count { name -> rows.none { it.name == name } }
     return buildList {
-        if (outside > 0) add("Names outside this page · $outside")
+        if (outside > 0) add("Names outside $scope · $outside")
         rows.forEach { row ->
             val digest = entries[row.name]?.row?.digest
             add(if (digest == null) "No supplied checksum · ${row.name}" else describeChecksum(row, digest))

@@ -166,6 +166,7 @@ class LocalFolderIdentityInstrumentedTest {
                 .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val identity = TorrentMetainfoReader.inspectV2(torrent).identity
             val locator = identity.legacyLocator()
+            val moved = File(root, "moved")
             LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 assertTrue(engine.addStoppedChecked(torrent, place, identity) is LocalAddResult.AddedStopped)
@@ -208,6 +209,24 @@ class LocalFolderIdentityInstrumentedTest {
                     val returned = engine.renameFile(source, before.name)
                     assertTrue("$returned", returned is LocalFileRelink.Relinked && returned.verified)
                     assertTrue(engine.saveResumeDataFor(locator))
+                    // A return has no native rename entries but still binds the original inode.
+                    val copy = File(root, "copy").apply { check(mkdir()) }
+                    assertNull(engine.copyStoppedPayload(locator, copy).first)
+                    assertTrue(requireNotNull(copy.list()).isEmpty())
+                    assertTrue(place.renameTo(moved))
+                    val original = File(moved, before.name)
+                    val saved = File(root, "original")
+                    Files.move(original.toPath(), saved.toPath())
+                    original.writeBytes(bytes)
+                    fun find() = (engine.findMovedFolder(locator, listOf(moved)) as LocalMovedFolderFinder.Result.Found)
+                        .candidates.single()
+                    assertTrue(engine.rebindMovedFolder(locator, find()) is LocalMovedFolderRebind.Refused)
+                    assertTrue(original.delete())
+                    Files.move(saved.toPath(), original.toPath())
+                    val candidate = find()
+                    val switched = engine.rebindMovedFolder(locator, candidate)
+                    assertTrue("$switched", switched is LocalMovedFolderRebind.Rebound && switched.persisted && switched.untouched)
+                    assertEquals(LocalCommandOutcome.REFUSED, engine.resume(locator).outcome)
                 }
             }
             if (restore) {
@@ -215,10 +234,13 @@ class LocalFolderIdentityInstrumentedTest {
                     cold.start()
                     val row = requireNotNull(cold.exactStatus(identity))
                     assertTrue(row.stopped)
+                    assertEquals(LocalCommandOutcome.REFUSED, cold.resume(locator).outcome)
                     assertEquals(before.name, cold.files(locator)!!.first { it.index == 0 }.path)
                     assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
-                    assertArrayEquals(bytes, before.readBytes())
-                    assertFalse(after.exists())
+                    assertEquals(moved.path, row.savePath)
+                    assertArrayEquals(bytes, File(moved, before.name).readBytes())
+                    assertFalse(File(moved, after.name).exists())
+                    assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(locator).outcome)
                 }
                 return
             }

@@ -453,6 +453,26 @@ class LocalCompletionAutomationTest {
         assertTrue(watches.centre.value.isEmpty())
     }
 
+    @Test fun bothBoundariesAreOneInclusiveSelectionCondition() {
+        val unknown = DeviceTransferConditions(null, null, null, null)
+        val rule = LocalCompletionWatches.Rule("Range", minimumSelectedMiB = 2, maximumSelectedMiB = 4)
+        val mib = 1048576L
+        assertTrue(validSelectionRange("2", "2"))
+        assertFalse(validSelectionRange("2", "1"))
+        assertFalse(validSelectionRange("", "2147483648"))
+        assertTrue(validSelectionRange("", "4"))
+        for (match in LocalCompletionWatches.Rule.Match.entries) {
+            val ranged = rule.copy(match = match)
+            assertFalse(ranged.permits { unknown })
+            val invert = match == LocalCompletionWatches.Rule.Match.NONE
+            for (n in listOf(2 * mib - 1, 2 * mib, 4 * mib, 4 * mib + 1)) {
+                assertEquals((n in 2 * mib..4 * mib) != invert, ranged.permits(n) { unknown })
+            }
+        }
+        assertTrue(rule.copy(minimumSelectedMiB = null).permits(1) { unknown })
+        assertFalse(rule.copy(minimumSelectedMiB = null).permits(Long.MAX_VALUE) { unknown })
+    }
+
     @Test fun selectedSizeUsesExactWantedBytesAfterVerification() {
         val rule = LocalCompletionWatches.Rule("Size", minimumSelectedMiB = 2048)
         val limit = 2147483648L

@@ -231,7 +231,7 @@ the reviewed-qbit-queue comparison route.
 
 Connected profiles use the existing client settings entry, privacy gate and
 `ClientSettingEdit`. A fresh authenticated registration and the same daemon
-session before and after the read are required. Keep only the three required shared controls, the optional open file limit and up to fifteen reported
+session before and after the read are required. Keep only the three required shared controls, the optional open file limit and up to twenty reported
 [defaults for new jobs](SETTINGS-REGISTRY.md#aria2-defaults-for-future-additions)
 from `getGlobalOption`. Other keys may include private data.
 Never display or copy the option dictionary. No credentials, queue or process
