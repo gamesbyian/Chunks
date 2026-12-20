@@ -414,32 +414,32 @@ internal object LocalDetailsRuns {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val running = mutableStateMapOf<String, Boolean>()
     val outcomes = mutableStateMapOf<String, String>()
-    /** Bumped after each settled change so an open file list reads back. */
+    /** Locators trigger fresh reads only. Results and running state belong to the complete key. */
     val revisions = mutableStateMapOf<String, Int>()
 
     const val ENGINE_UNAVAILABLE = "The local engine is not running. Nothing was changed."
     const val LOCKED = "Another change to this device's transfers is in progress. Nothing was changed."
 
     /** False (and nothing written) when another local change holds the shared lock. */
-    fun run(infoHash: String, block: suspend () -> String?): Boolean {
+    fun run(infoHash: String, outcomeKey: String = infoHash, block: suspend () -> String?): Boolean {
         synchronized(this) {
-            if (running[infoHash] == true) return false
+            if (running[outcomeKey] == true) return false
             if (!LocalMutationFence.revision.beginMutation()) {
-                outcomes[infoHash] = LOCKED
+                outcomes[outcomeKey] = LOCKED
                 return false
             }
-            running[infoHash] = true
+            running[outcomeKey] = true
         }
-        outcomes.remove(infoHash)
+        outcomes.remove(outcomeKey)
         scope.launch {
             try {
                 val text = try { block() }
                     catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                     catch (_: Exception) { "The result could not be confirmed. Refresh before another change; nothing was retried." }
-                if (text != null) outcomes[infoHash] = text
+                if (text != null) outcomes[outcomeKey] = text
             } finally {
                 LocalMutationFence.revision.settledMutation()
-                synchronized(this@LocalDetailsRuns) { running.remove(infoHash) }
+                synchronized(this@LocalDetailsRuns) { running.remove(outcomeKey) }
                 revisions[infoHash] = (revisions[infoHash] ?: 0) + 1
             }
         }
@@ -462,22 +462,23 @@ internal fun LocalDetailsOperations(
     stale: Boolean,
     copyOwner: DetailCopyOwner? = null,
     reviewedRegistration: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
+    outcomeKey: String = reviewedRegistration?.key?.storedIdentity() ?: infoHash,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
 ) {
     val lockHeld by LocalMutationFence.revision.blockingState
-    val running = LocalDetailsRuns.running[infoHash] == true
+    val running = LocalDetailsRuns.running[outcomeKey] == true
     val locked = !current || stale || lockHeld || running
     val swarmSource = rememberSwarmSource(reviewedRegistration)
-    val outcome = LocalDetailsRuns.outcomes[infoHash]
+    val outcome = LocalDetailsRuns.outcomes[outcomeKey]
     // Retained across the job leaving the list; dropped when the person leaves Details
     // (unless a change is still settling), so a later same-hash job starts clean.
-    androidx.compose.runtime.DisposableEffect(infoHash) {
+    androidx.compose.runtime.DisposableEffect(outcomeKey) {
         onDispose {
-            if (LocalDetailsRuns.running[infoHash] != true) LocalDetailsRuns.outcomes.remove(infoHash)
+            if (LocalDetailsRuns.running[outcomeKey] != true) LocalDetailsRuns.outcomes.remove(outcomeKey)
         }
     }
     fun change(block: (LocalDetailsPort) -> String?) {
-        LocalDetailsRuns.run(infoHash) {
+        LocalDetailsRuns.run(infoHash, outcomeKey) {
             val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
             block(port)
         }
@@ -830,7 +831,7 @@ private fun LocalDetailsRemove(
     OutlinedButton(
         onClick = {
             reviewed = null
-            LocalDetailsRuns.run(infoHash) {
+            LocalDetailsRuns.run(infoHash, fullReview?.key?.storedIdentity() ?: infoHash) {
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
                 val receipt = runCatching {
                     if (fullReview != null) port.removeHybridWithData(shown)

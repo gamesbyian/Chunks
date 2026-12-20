@@ -1381,7 +1381,7 @@ internal fun CombinedTransfersScreen(
                 localPrivacy?.mayShow != false &&
                 (details.readState == TransferDetailReadState.CURRENT || (moveReceipt != null && localMoveSession) ||
                     localQueueRegistration != null ||
-                    LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
+                    LocalDetailsRuns.outcomes[focusedKey.storedIdentity()] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (focusedKey.identity.v2 != null && localSource != null && localQueueRegistration != null) {
@@ -1447,6 +1447,7 @@ internal fun CombinedTransfersScreen(
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = inventory.localFrame.stale,
+                        outcomeKey = focusedKey.storedIdentity(),
                         copyOwner = copyOwner, reviewedRegistration = details.observation)
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.

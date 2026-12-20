@@ -64,7 +64,8 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
     val scope = rememberCoroutineScope()
     val engine = LocalEngineHolder.current() ?: return
     val owner = ticket.source.owner()
-    val hash = owner.identity.v1 ?: requireNotNull(owner.identity.v2)
+    val sourceKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.verified(
+        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, owner.identity)
     var place by remember(ticket, engine) { mutableStateOf<CopyFolder?>(null) }
     var message by remember(ticket, engine) { mutableStateOf("") }
     val touch = Modifier.heightIn(min = 48.dp)
@@ -98,7 +99,7 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
     OutlinedButton(modifier = touch, onClick = {
         if (!gate.current() || engine !== LocalEngineHolder.current()) return@OutlinedButton
         val state = CandidateProgress(size)
-        if (!LocalDetailsRuns.run(hash) {
+        if (!LocalDetailsRuns.run(sourceKey.infoHash, sourceKey.storedIdentity()) {
                 active[owner] = state
                 try {
                     if (copyFolder(app, owner) != selected)
