@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.compose.runtime.remember
+import androidx.compose.material3.OutlinedTextField
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,7 +39,8 @@ internal object OfflineHelp {
         Topic("Adding a transfer",
             "Tap Add and give a magnet link, a .torrent file or a link to one. Before anything is added you " +
                 "review which client receives it, the folder (Place) it saves to, and whether it starts. Nothing " +
-                "downloads unless you choose to start it."),
+                "starts downloading the payload without a Start choice. A magnet can still contact peers for metadata. " +
+                "A separately authorized automatic intake rule can submit an Add without opening this review."),
         Topic("This device and remote clients",
             "This device runs its own torrent engine. A remote client is a BitTorrent program on another " +
                 "computer or seedbox (rTorrent, qBittorrent, Transmission or Deluge) that Chunks controls over " +
@@ -60,9 +64,40 @@ internal object OfflineHelp {
                 "stops one exact address, for a day, a week or until you unblock it, for every transfer on this " +
                 "device. Nothing is blocked automatically, and no range of addresses is ever blocked."),
         Topic("Discover",
-            "Discovery is off until you enable it. Searches and feed refreshes happen only when you tap them. " +
-                "Background feed checks are a separate choice; they only count new items for a notification and " +
-                "never add a transfer. Turning Discovery off stops all of it."),
+            "Discovery is off until you enable it. Review RSS or Atom feeds and Torznab indexers before enabling " +
+                "scheduled checks. Alerts count new matches. Automatic intake needs separate approval. " +
+                "Turning Discovery off stops new checks. A request already sent can still finish."),
+        Topic("Automatic intake and duplicate protection",
+            "In Discover, choose a feed, saved filter and client. The first successful check records existing " +
+                "entries. Later checks can add new matches. Pause keeps the baseline, so items posted during a pause " +
+                "may qualify when you resume. Changing the rule starts a new baseline. Before retrying an uncertain " +
+                "Add, look for the exact torrent hash in the client."),
+        Topic("Move a job or copy files",
+            "Smart Routing chooses a client. Copying a job registers the transfer there and can start another " +
+                "download. Finishing a move retires the original job after confirmation. To keep an independent " +
+                "copy of completed bytes, choose file delivery instead. Delivery leaves the original job and files in place."),
+        Topic("Resume an interrupted SFTP delivery",
+            "Use a dedicated OpenSSH account and a private folder only this installation can write. Verify the host " +
+                "fingerprint independently. Reopen the same completed file, account and folder and check the saved " +
+                "receipt. Chunks checks ownership and the existing bytes before resuming. Leave unfamiliar partial " +
+                "files untouched. A changed host key needs investigation before you sign in."),
+        Topic("Check an uncertain WebDAV upload",
+            "Keep the original Local download. Reopen the same HTTPS folder with the same account. Find saved " +
+                "receipts and check pending deliveries before sending anything again. A lost reply can mean the file " +
+                "was saved. Verification reads the copy back through this phone and can use metered data."),
+        Topic("Notifications and webhooks",
+            "A rule for an exact Local selection can notify you once across restarts. Chunks must observe the " +
+                "event. An offer to review a webhook waits for you to confirm. An automatic webhook can send " +
+                "without another prompt. If delivery is uncertain, check the recipient before trying again."),
+        Topic("Sharing with a browser",
+            "Create a public single-file v1 torrent and check browser compatibility. Use a trusted Chunks browser " +
+                "peer page and compare the full v1 hash. A browser setup link contains the filename and piece hashes. " +
+                "To transfer bytes you still need a WebRTC seeder and a shared WSS signaling service. The LAN tracker " +
+                "helps torrent apps find peers and cannot supply file bytes."),
+        Topic("Continue a saved task",
+            "In Transfers, open Find files and look for saved tasks. A checkpoint records where you left off. " +
+                "A saved verification describes an earlier observation. Pause task tracking to freeze edits and " +
+                "comparisons while transfers continue. Resuming tracking keeps the checkpoint."),
         Topic("Plex-friendly names",
             "In a transfer's file list, Check names for Plex suggests the smallest name changes that Plex's naming " +
                 "guide describes. It is a preview only: nothing is renamed, and renaming a transfer inside Chunks " +
@@ -77,10 +112,22 @@ internal object OfflineHelp {
                 "files, trackers or accounts, and is copied only when you tap Copy.")
     )
 
+    fun search(text: String): List<Topic> {
+        val query = LocalSearchQuery(text, LocalSearchQuery.Domain.OPTIONS)
+        if (query.isBlank) return topics
+        return topics.mapNotNull { item -> query.cost(item.title, item.body)?.let { it to item } }
+            .sortedBy { it.first }.map { it.second }
+    }
+
     /** Bundled changelog, newest first; ships with the app like the help topics. */
     data class Release(val date: String, val changes: List<String>)
 
     val whatsNew = listOf(
+        Release("2026-12-20", listOf(
+            "Discover can pause individual feed rules and limit intake to chosen UTC weekdays.",
+            "Weekly Local reviews can expire at a selected minute and keep your last 14 decisions.",
+            "Create can share a setup link for a trusted browser peer page.",
+            "Task tracking can pause independently while jobs continue.")),
         Release("2026-12-04", listOf(
             "Find moved files: a stopped transfer on this device whose folder was moved by another app can be " +
                 "pointed at the new folder and checked, without moving any file.",
@@ -122,7 +169,14 @@ internal fun OfflineHelpPanel() {
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(TAG)
                 .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
         ) { Text(if (open) "Hide help" else "Help on this device") }
-        if (open) OfflineHelp.topics.forEach { item ->
+        if (!open) return@Column
+        var query by remember { mutableStateOf("") }
+        OutlinedTextField(query, { query = it.take(128); topic = null }, singleLine = true,
+            label = { Text("Search offline help") }, modifier = Modifier.fillMaxWidth().testTag("$TAG.search"))
+        val results = remember(query) { OfflineHelp.search(query) }
+        if (results.isEmpty()) Text("No matching help topics. Try a shorter search.")
+        if (query.isNotEmpty()) OutlinedButton({ query = ""; topic = null }) { Text("Clear help search") }
+        results.forEach { item ->
             val expanded = topic == item.title
             OutlinedButton(onClick = { topic = if (expanded) null else item.title },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.topic")
@@ -136,6 +190,7 @@ internal fun OfflineHelpPanel() {
                     Text(item.body, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("$TAG.body"))
                 }
+                OutlinedButton({ clipboard.copy(item.body) }) { Text("Copy this help topic") }
             }
         }
     }
