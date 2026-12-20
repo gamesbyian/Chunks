@@ -486,7 +486,12 @@ internal fun ProwlarrConnectSection(
             val comparison = connected.compareSaved(savedSources)
             if (comparison != null) {
                 ProwlarrRefreshControl(connected, refresh, !busy && chosen.isEmpty() && reviewDisconnect == null,
-                    start = { refresh = ProwlarrRefresh() }, stop = { stopRefresh() },
+                    start = {
+                        if (result === connected && stillEnabled && !busy && chosen.isEmpty() &&
+                            reviewDisconnect == null && refresh == null && connected.current()) {
+                            refresh = ProwlarrRefresh(connected)
+                        }
+                    }, stop = { stopRefresh() },
                     received = { session, response ->
                         if (session === refresh && session.active && result === connected && connected.current() &&
                             stillEnabled && !busy && chosen.isEmpty()) {
@@ -494,6 +499,8 @@ internal fun ProwlarrConnectSection(
                                 val old = connected.indexers.associateBy { it.id }
                                 val fresh = response.indexers.associateBy { it.id }
                                 val changed = fresh.count { (id, item) -> old[id] != item }
+                                session.stop()
+                                refresh = ProwlarrRefresh(response)
                                 result = response
                                 message = "Refreshed at ${java.text.DateFormat.getTimeInstance().format(java.util.Date())}. " +
                                     "$changed new or changed · ${(old.keys - fresh.keys).size} no longer listed."
@@ -527,7 +534,12 @@ internal fun ProwlarrConnectSection(
             shown.forEach { ix ->
                 val reason = ix.unsupported
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = ix.id in chosen, enabled = reason == null && !busy,
-                    role = Role.Checkbox, onValueChange = { on -> stopRefresh(); chosen = if (on) chosen + ix.id else chosen - ix.id })
+                    role = Role.Checkbox, onValueChange = { on ->
+                        if (result === connected && connected.current() && stillEnabled && !busy && reviewDisconnect == null) {
+                            stopRefresh()
+                            chosen = if (on) chosen + ix.id else chosen - ix.id
+                        }
+                    })
                     .testTag("$PROWLARR_TAG.indexer.${ix.id}"), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
                     Column(Modifier.weight(1f)) {
@@ -559,7 +571,7 @@ internal fun ProwlarrConnectSection(
     }
 }
 
-private class ProwlarrRefresh {
+private class ProwlarrRefresh(val owner: ProwlarrCheck.Connected) {
     @Volatile var active = true
         private set
     fun stop() { active = false }
@@ -582,7 +594,7 @@ private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: Pro
         }
     }
     LaunchedEffect(session, review) {
-        if (session == null || !session.active) return@LaunchedEffect
+        if (session == null || session.owner !== review || !session.active) return@LaunchedEffect
         kotlinx.coroutines.delay(15 * 60_000L)
         val job = coroutineContext[kotlinx.coroutines.Job]!!
         val response = withContext(Dispatchers.IO) {
