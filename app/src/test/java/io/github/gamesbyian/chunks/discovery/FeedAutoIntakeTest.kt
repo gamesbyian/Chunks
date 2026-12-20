@@ -92,6 +92,35 @@ class FeedAutoIntakeTest {
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
 
+    @Test fun overnightWindowSurvivesRestartAndClosesBeforeAnAddCanBeSubmitted() {
+        val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))
+        val rule = store.rules().getValue(feed.id).copy(window = window)
+        assertTrue(store.setRule(rule, feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals(window, store.rules().getValue(feed.id).window)
+        val client = Client()
+        val hour = FeedAutoIntake.INTERVAL_MS
+        now = 22 * hour - 1
+        assertEquals(0, tick(client))
+        assertEquals(0, fetches)
+        now++
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        assertEquals(1, fetches)
+        entries = entries + entry(2)
+        now = 28 * hour - 1
+        client.afterLookup = { now = 28 * hour }
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertTrue(store.journal().isEmpty())
+        assertEquals(0, tick(client))
+        assertEquals(2, fetches)
+        client.afterLookup = {}
+        now = 46 * hour
+        tick(client)
+        assertEquals(hash(2), client.adds.single().source.infoHash)
+    }
+
     @Test fun aLongerScheduleSurvivesReopeningAndSkipsIntermediatePasses() {
         val rule = store.rules().getValue(feed.id)
         assertThrows(IllegalArgumentException::class.java) { rule.copy(intervalHours = 0) }

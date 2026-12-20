@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.retainDispatches
 
@@ -80,9 +81,13 @@ internal object FeedAutoIntake {
         val localBackground: Boolean = false,
         val intervalHours: Int = 1,
         /** A separate permission. Old links and a magnet Start grant never imply this. */
-        val localFileStart: Boolean = false
+        val localFileStart: Boolean = false,
+        val window: CompletionHours? = null
     ) {
         init { require(intervalHours in intervals) }
+        fun inWindow(now: Long) = window?.includes(java.time.Instant.ofEpochMilli(now)
+            .atOffset(java.time.ZoneOffset.UTC).toLocalTime()) != false
+
         val intervalMillis get() = intervalHours * INTERVAL_MS
     }
 
@@ -292,6 +297,7 @@ internal object FeedAutoIntake {
         }
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
+            .apply { r.window?.let { put("utcHours", it.toString()) } }
             .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
@@ -299,7 +305,8 @@ internal object FeedAutoIntake {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
                 baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true, o.opt("localBackground") == true,
-                if (o.has("intervalHours")) o.get("intervalHours") as Int else 1, o.opt("localFileStart") == true)
+                if (o.has("intervalHours")) o.get("intervalHours") as Int else 1, o.opt("localFileStart") == true,
+                if (o.has("utcHours")) requireNotNull(CompletionHours.parse(o.get("utcHours") as String)) else null)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -365,7 +372,7 @@ internal object FeedAutoIntake {
                 it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
                     (!background || it.localBackground)
             }
-            val due = rules.filter { clock() >= it.nextDueMillis }
+            val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) } }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty() || !store.readable()) return 0
             val ops = operations()
@@ -405,7 +412,7 @@ internal object FeedAutoIntake {
                     continue
                 }
                 val guard = sourceGuard(sub)
-                fun authorized() = guard() && active()
+                fun authorized() = guard() && active() && rule.inWindow(clock())
                 if (!authorized()) continue
                 val selected = followUp.filter { it.feedId == rule.feedId }
                 if (selected.isNotEmpty()) {
