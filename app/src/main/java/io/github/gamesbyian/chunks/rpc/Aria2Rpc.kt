@@ -462,11 +462,11 @@ internal class Aria2Rpc(
             val queue = readWaitingQueue()
             val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
             val limit = options.exactCounter(Aria2Limit.CONCURRENT.key)
+            val detachSeeds = requireNotNull((options.opt("bt-detach-seed-only") as? String)?.toBooleanStrictOrNull())
             require(options.opt("optimize-concurrent-downloads") == "false" &&
-                limit in Aria2Limit.CONCURRENT.range && queue.activeCount in 0..limit.toInt() &&
+                limit in Aria2Limit.CONCURRENT.range &&
                 queue.activeCount + held.size >= 1)
             if (expected != State.ACTIVE) {
-                if (row.state == State.WAITING) require(queue.activeCount == limit.toInt())
                 val target = queue.rows.single { it.gid == row.gid }
                 require(target.torrent == row.copy(state = expected, waitingPosition = null) &&
                     queue.rows.indexOf(target) + 1 == requireNotNull(row.waitingPosition) + held.size)
@@ -491,7 +491,9 @@ internal class Aria2Rpc(
                 active == expectedActive.toSet())
             require(active.none { job -> queue.rows.any { it.gid == job.gid || it.torrent?.infoHash == job.infoHash } })
             require(selectedStatus(row, keys).first == expected && sessionId() == session)
-            Aria2Admission(this@RegistrationRead, row.gid, active, queue, limit.toInt(), held)
+            Aria2Admission(this@RegistrationRead, row.gid, active, queue, limit.toInt(), held, detachSeeds).also {
+                if (row.state == State.WAITING) require(!it.startsNow)
+            }
         }
 
         /** One pause per receipt. The successor review is usable only on this same read. */

@@ -92,6 +92,28 @@ class FeedAutoIntakeTest {
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
 
+    @Test fun fullDispatchHistoryKeepsTheOldestHashAndRecoversEarlierUnconfirmedIds() {
+        val owner = feed.id
+        fun record(n: Int) = FeedAutoIntake.Record(FeedAutoIntake.recordKey(owner, hash(n)), owner, "client-1",
+            hash(n), State.UNCERTAIN, now, false)
+        assertTrue(store.begin(record(6000)))
+        // Emulate the old rolling window: the receipt survived but the sent list lost its ID.
+        val hashes = org.json.JSONArray((1..5000).map { hash(it) })
+        val prefs = context.getSharedPreferences("chunks_feed_auto_intake_v1", 0)
+        assertTrue(prefs.edit().putString("sent", org.json.JSONObject().put(owner, hashes).toString()).commit())
+        assertEquals(setOf(owner), store.fullHistories())
+        assertFalse(store.begin(record(6001)))
+        assertTrue(store.clear(includeUnconfirmed = true))
+        val reopened = FeedAutoIntake.Store(context)
+        assertTrue(reopened.journal().isEmpty())
+        assertTrue(reopened.has(owner, hash(1)))
+        assertTrue(reopened.has(owner, hash(6000)))
+        assertFalse(reopened.begin(record(6001)))
+        entries = listOf(entry(6001))
+        assertEquals(0, tick(Client()))
+        assertEquals(0, fetches)
+    }
+
     @Test fun firstCheckOnlyRecordsTheFeedThenNewMatchesAreAddedOnceStoppedWithoutStartConsent() {
         val client = Client()
         entries = listOf(entry(1))

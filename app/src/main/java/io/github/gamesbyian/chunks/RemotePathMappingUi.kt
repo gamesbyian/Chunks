@@ -245,6 +245,7 @@ internal fun RemoteFilesOnThisDevice(
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree = { c, uri -> SafMappedTree(c, Uri.parse(uri)) },
     clock: () -> Long = System::currentTimeMillis,
+    copyOwner: DetailCopyOwner? = null,
     folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() }
 ) {
     val context = LocalContext.current
@@ -316,7 +317,7 @@ internal fun RemoteFilesOnThisDevice(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (current && !busy && found.isNotEmpty()) key(clientId, hash, found) {
-            MappedFileResults(found) { file ->
+            MappedFileResults(found, copyOwner) { file ->
                 val open = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.node.uri), file.node.mime ?: "*/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 try { context.startActivity(open) } catch (_: ActivityNotFoundException) {
@@ -416,7 +417,8 @@ internal fun RemoteFilesOnThisDevice(
 private const val MAX_LISTED = 20
 
 @Composable
-internal fun MappedFileResults(files: List<MappingCheck.Found>, open: (MappingCheck.Found) -> Unit) {
+internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: DetailCopyOwner? = null,
+                               open: (MappingCheck.Found) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
     val paths = remember(files) { files.map { it.path } }
@@ -445,6 +447,10 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, open: (MappingCh
         key(index) {
             OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
                 Text("Open ${file.path}")
+            }
+            file.payloadSha256?.let { digest ->
+                Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
+                CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
             }
         }
     }

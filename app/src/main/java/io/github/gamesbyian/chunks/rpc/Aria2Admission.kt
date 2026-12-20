@@ -7,32 +7,40 @@ internal class Aria2Admission(
     private val active: Set<Aria2Rpc.Torrent>,
     private val queue: Aria2WaitingQueue,
     val limit: Int,
-    internal val held: List<String> = emptyList()
+    internal val held: List<String> = emptyList(),
+    private val detachSeeds: Boolean = false
 ) {
-    val occupied = queue.activeCount
+    // tellActive includes detached seeds. They remain registration witnesses throughout
+    // the review, but pausing one would not release a download slot.
+    val detached = if (detachSeeds) active.count { it.seeder == true } else 0
+    val occupied = queue.activeCount - detached
+    init {
+        require(active.size == queue.activeCount && occupied in 0..limit)
+        require(!detachSeeds || active.all { it.seeder != null })
+    }
     val startsNow = occupied < limit
     val position = queue.rows.indexOfFirst { it.gid == gid } + 1
     val size = queue.rows.size
     val target get() = requireNotNull(queue.rows[position - 1].torrent)
 
-    val candidates = active.sortedBy { it.gid }
+    val candidates = active.filterNot { detachSeeds && it.seeder == true }.sortedBy { it.gid }
 
     // RequestGroupMan 1.37.0 prepends a paused registration. No other waiting
     // row (including non-BitTorrent downloads) may change or move.
     fun confirmsPause(other: Aria2Admission, job: Aria2Rpc.Torrent): Boolean {
         val front = other.queue.rows.firstOrNull()?.torrent ?: return false
         return owner === other.owner && gid == other.gid && limit == other.limit &&
-            job in active && other.active == active - job && other.held == held + job.gid &&
+            detachSeeds == other.detachSeeds && job in candidates && other.active == active - job && other.held == held + job.gid &&
             front.stableRegistration() == job.copy(state = Aria2Rpc.State.PAUSED) &&
-            other.queue.copy(rows = other.queue.rows.drop(1)) == queue.copy(activeCount = occupied - 1)
+            other.queue.copy(rows = other.queue.rows.drop(1)) == queue.copy(activeCount = queue.activeCount - 1)
     }
 
     fun matches(other: Aria2Admission, changed: Aria2Rpc.State? = null): Boolean {
-        if (owner !== other.owner || gid != other.gid || limit != other.limit || held != other.held) return false
+        if (detachSeeds != other.detachSeeds || owner !== other.owner || gid != other.gid || limit != other.limit || held != other.held) return false
         if (changed == Aria2Rpc.State.ACTIVE) {
             val started = other.active.singleOrNull { it.gid == gid } ?: return false
             return startsNow && other.active == active + started &&
-                other.queue == queue.copy(activeCount = occupied + 1, rows = queue.rows.filterNot { it.gid == gid })
+                other.queue == queue.copy(activeCount = queue.activeCount + 1, rows = queue.rows.filterNot { it.gid == gid })
         }
         if (active != other.active) return false
         if (changed == null) return queue == other.queue
