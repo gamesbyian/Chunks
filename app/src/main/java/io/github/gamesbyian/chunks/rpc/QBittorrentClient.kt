@@ -210,8 +210,12 @@ internal class QBittorrentClient(
                 removeChecked(hash, deleteData = false, beforeWrite = before, reauthenticate = false)
             else if (!victim && mode == RemoteAdmission.Mode.FORCE)
                 form("torrents/setForceStart", "hashes" to hash, "value" to "true", reauthenticate = false, beforeWrite = before)
-            else form(if (victim) "torrents/stop" else "torrents/start", "hashes" to hash,
-                reauthenticate = false, beforeWrite = before)
+            else {
+                val action = if (review.legacyQB) {
+                    if (victim) "pause" else "resume"
+                } else if (victim) "stop" else "start"
+                form("torrents/$action", "hashes" to hash, reauthenticate = false, beforeWrite = before)
+            }
         }
 
     suspend fun queueLimitActivity(): QBittorrentQueueActivity? = optionalRead {
@@ -236,8 +240,7 @@ internal class QBittorrentClient(
         val rows = ExactRpcJson.arrayBody(
             request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
                 maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY))
-        if (version == LEGACY_TRANSFER_VERSION) return ReviewedQueueRoster.legacyPausedDownloads(owner, rows)
-        return ReviewedQueueRoster.qBittorrentOrder(owner, rows)
+        return ReviewedQueueRoster.qBittorrentOrder(owner, rows, legacy = version == LEGACY_TRANSFER_VERSION)
     }
 
     override suspend fun moveInStoppedQueue(
@@ -2095,7 +2098,7 @@ internal class QBittorrentClient(
     }
 
     internal companion object {
-        private const val LEGACY_TRANSFER_VERSION = "v4.6.3"
+        const val LEGACY_TRANSFER_VERSION = "v4.6.3"
         val v1TransferSettingsVersions = setOf(LEGACY_TRANSFER_VERSION, "v5.1.0", "v5.3.1")
         const val PIECE_MAP_VERSION = "v5.3.1"
         val pieceMapVersions = setOf(PIECE_MAP_VERSION, "v5.1.0")
@@ -2103,7 +2106,7 @@ internal class QBittorrentClient(
         const val MAX_PIECE_RESPONSE = 150_000
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
         const val NON_REMOVAL_ADMISSION_VERSION = "v5.1.0"
-        val admissionVersions = setOf(REVIEWED_QUEUE_VERSION, NON_REMOVAL_ADMISSION_VERSION)
+        val admissionVersions = setOf(REVIEWED_QUEUE_VERSION, NON_REMOVAL_ADMISSION_VERSION, LEGACY_TRANSFER_VERSION)
         val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.0", LEGACY_TRANSFER_VERSION)
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
         // refresh. Observe through that window after one ACK, without sending a second write.
