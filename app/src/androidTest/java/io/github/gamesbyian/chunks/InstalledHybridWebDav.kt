@@ -14,10 +14,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Only the last hop is replaced. A separate host process observes the real WebDAV object and request count. */
-internal fun installedDav(context: Context, restarting: Boolean): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
+internal fun installedDav(context: Context, restarting: Boolean, mirror: Boolean = false): Pair<WebDavDelivery.ReviewedPlace, List<String>> {
     val key = File(context.dataDir, "dav-fixture").readText().trim()
-    val host = "dav.interop.example"
-    val place = requireNotNull(WebDavPlace.review("https://$host/collection/", "fixture", key))
+    val host = if (mirror) "mirror.interop.example" else "dav.interop.example"
+    val folder = if (mirror) "mirror" else "collection"
+    val place = requireNotNull(WebDavPlace.review("https://$host/$folder/",
+        if (mirror) "receiver" else "fixture", if (mirror) "second-$key" else key))
     val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
     val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).proxy(Proxy.NO_PROXY).callTimeout(10, TimeUnit.SECONDS).build()
@@ -26,8 +28,8 @@ internal fun installedDav(context: Context, restarting: Boolean): Pair<WebDavDel
     val transport = object : TorrentLinkTransport {
         private fun send(uri: URI, method: String, headers: Map<String, String>, bytes: ByteArray? = null): TorrentLinkHop {
             check(uri.host == host && uri.scheme == "https" && uri.rawQuery == null)
-            check(if (method == "PROPFIND") uri.rawPath == "/collection/"
-                else uri.rawPath.matches(Regex("/collection/copy-[a-f0-9]{32}[.]bin")))
+            check(if (method == "PROPFIND") uri.rawPath == "/$folder/"
+                else uri.rawPath.matches(Regex("/$folder/copy-[a-f0-9]{32}[.]bin")))
             check(headers["Authorization"] == place.authorization)
             val request = Request.Builder().url("http://127.0.0.1:20896" + uri.rawPath)
             headers.forEach { (k, v) -> request.header(k, v) }
