@@ -42,6 +42,7 @@ internal fun NativeDiskCacheSettings(
     label: String, kind: String, editor: ClientDiskCacheEditor, restartNote: String? = null,
     /** The caller's exact-client authority (selected profile, account), re-checked up to the wire. */
     ownerCurrent: () -> Boolean = { true },
+    cacheOwner: String? = null,
     load: suspend () -> NativeDiskCache?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
@@ -107,6 +108,10 @@ internal fun NativeDiskCacheSettings(
                             editing = PortableDiskSettings.review(client, current, saved.key, saved.value)
                         }) { reviewedAuthority?.current() == true && disk === current && editing == null && !loading && !applying }
                 }
+                if (cacheOwner != null) CachePresets(current, cacheOwner) { target ->
+                    result = null
+                    editing = DiskCacheField.CACHE_SIZE to target
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DiskCacheField.entries.filter { ClientDiskCacheEditor.editable(current, it) }.forEach { candidate ->
                         OutlinedButton(onClick = { result = null; editing = candidate to null },
@@ -119,6 +124,10 @@ internal fun NativeDiskCacheSettings(
                     guard.start(scope, reviewedAuthority, stillReviewed = { editing === review && disk === current && !loading },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
+                            if (cacheOwner != null && field == DiskCacheField.CACHE_SIZE &&
+                                outcome is SettingEditOutcome.Verified) {
+                                CacheHistory.record(cacheOwner, current, outcome.observed)
+                            }
                             result = diskOutcomeText(diskFieldName(field), outcome)
                             editing = null
                             refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
@@ -129,6 +138,50 @@ internal fun NativeDiskCacheSettings(
         }
         OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh disk and cache settings") }
+    }
+}
+
+/** Only confirmed sizes, never an editor, credential or authority. Process memory only. */
+private object CacheHistory {
+    private val sizes = LinkedHashMap<String, Pair<Long, Long>>()
+
+    fun record(owner: String, before: NativeDiskCache, after: NativeDiskCache) {
+        val old = before.values[DiskCacheField.CACHE_SIZE] ?: return
+        val new = after.values[DiskCacheField.CACHE_SIZE] ?: return
+        sizes.remove(owner)
+        if (old != new) sizes[owner] = old to new
+        if (sizes.size > 32) sizes.remove(sizes.keys.first())
+    }
+
+    fun earlier(owner: String, current: Long) = sizes[owner]?.takeIf { it.second == current }?.first
+}
+
+@Composable
+private fun CachePresets(disk: NativeDiskCache, owner: String, review: (DiskCacheTarget) -> Unit) {
+    val field = DiskCacheField.CACHE_SIZE
+    val current = disk.values[field] ?: return
+    fun target(value: Long) = if (value == NativeDiskCache.AUTO) DiskCacheTarget.Auto else DiskCacheTarget.Value(value)
+    fun supported(value: Long) = ClientDiskCacheEditor.representable(disk, field, target(value)) == null
+    // Never suggest replacing a native value we could not restore exactly.
+    if (!supported(current)) return
+    val earlier = CacheHistory.earlier(owner, current)?.takeIf(::supported)
+    Text("Disk cache presets", style = MaterialTheme.typography.titleSmall)
+    Text("4 MiB limits memory use. 32 MiB lets the client buffer more disk writes. " +
+        "After a verified change you can review the previous size until Chunks closes or the client setting changes.",
+        style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (size in listOf(4096L, 32768L)) {
+            if (size != current && size != earlier && supported(size)) {
+                OutlinedButton(onClick = { review(target(size)) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Review ${diskValueText(field, size)} cache")
+                }
+            }
+        }
+        if (earlier != null) {
+            OutlinedButton(onClick = { review(target(earlier)) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Review previous cache · ${diskValueText(field, earlier)}")
+            }
+        }
     }
 }
 
