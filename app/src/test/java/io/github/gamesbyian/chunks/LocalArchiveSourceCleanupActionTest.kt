@@ -93,6 +93,10 @@ class LocalArchiveSourceCleanupActionTest {
         rule.onNodeWithText("Show.S01E01.mkv (5.0 MiB) in Downloads/Chunks Exports: extracted from exactly these 2 volumes",
             substring = true).assertExists()
         rule.onNodeWithText("can no longer seed them", substring = true).assertExists()
+        rule.onNodeWithText("Actual space freed may differ", substring = true).assertExists()
+        files.forEach { file ->
+            rule.onNodeWithText("${file.path} · ${file.sizeBytes} bytes", substring = true).assertExists()
+        }
         assertEquals(listOf("check"), calls.toList())
         rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).performClick()
         assertEquals("opening the confirmation deletes nothing", listOf("check"), calls.toList())
@@ -100,6 +104,8 @@ class LocalArchiveSourceCleanupActionTest {
         waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
             .assertTextContains("Deleted 2 archive volumes (6.0 MiB). The transfer skips them and stays stopped", substring = true)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+            .assertTextContains("whole archive source volume", substring = true)
         assertEquals(listOf("check", "remove:2"), calls.toList())
     }
 

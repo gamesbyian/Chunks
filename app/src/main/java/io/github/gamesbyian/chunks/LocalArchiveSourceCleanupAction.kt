@@ -108,13 +108,14 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                 origin.review.full.v1?.let { Text("v1 · $it") }
                 Text("v2 · ${origin.review.full.v2}")
             }
+            ArchiveSpaceReview(found)
             val count = found.volumes.size
             val what = if (zip) "this ZIP" else if (count == 1) "this archive" else "these $count volumes"
             Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports: extracted " +
                 "from exactly $what and still reads back intact.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            Text("Deleting ${if (zip) "the ZIP" else if (count == 1) "the archive" else "the $count archive volumes"} frees ${Units.bytes(found.bytes)}. " +
+            Text("Deleting ${if (zip) "the ZIP" else if (count == 1) "the archive" else "the $count archive volumes"} removes ${Units.bytes(found.bytes)} of logical data. Actual space freed may differ. " +
                 "This transfer then skips ${if (zip) "it" else "them"} and can no longer seed ${if (zip) "it" else "them"}; pieces shared with its other files may download again. The transfer " +
                 "stays stopped and its other files and the extracted output are kept. This cannot be undone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -134,6 +135,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                 else try {
                                     withContext(Dispatchers.IO) {
                                         val task = currentCoroutineContext()
+                                        val before = DownloadsSpaceChange.archive(found)
                                         when (val done = engine()?.removeArchiveVolumes(app, found) { !task.isActive }) {
                                             null -> "This transfer is no longer on this device. Nothing was deleted."
                                             is LocalArchiveSourceCleanup.Removal.Refused -> done.reason + "."
@@ -142,7 +144,8 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                             is LocalArchiveSourceCleanup.Removal.Removed ->
                                                 (if (zip) "Deleted the ZIP" else "Deleted ${done.files} archive volumes") +
                                                     " (${Units.bytes(done.bytes)}). The transfer skips " +
-                                                    (if (zip) "it" else "them") + " and stays stopped; the extracted files are kept."
+                                                    (if (zip) "it" else "them") + " and stays stopped. The extracted files are kept.\n" +
+                                                    DownloadsSpaceChange.describe(before, DownloadsSpaceChange.archive(found), "archive source")
                                         }
                                     }
                                 } finally { LocalMutationFence.revision.settledMutation() }
@@ -164,4 +167,43 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                 .semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
+}
+
+@Composable
+private fun ArchiveSpaceReview(found: LocalArchiveSourceCleanup.Check.Eligible) {
+    val sources = remember(found) {
+        buildString {
+            append(found.origin.savePath)
+            found.volumes.forEach { append("\n").append(it.path).append(" · ").append(it.identity.backing.size).append(" bytes") }
+        }
+    }
+    Text(sources, style = MaterialTheme.typography.bodySmall)
+    var estimate by remember(found) { mutableStateOf("Checking source allocation…") }
+    androidx.compose.runtime.LaunchedEffect(found) {
+        val bytes = withContext(Dispatchers.IO) { archiveAllocation(found) }
+        estimate = bytes?.let { "Estimated source allocation · $it bytes" } ?: "Source allocation unknown"
+    }
+    Text(estimate, style = MaterialTheme.typography.bodySmall)
+}
+
+private fun archiveAllocation(found: LocalArchiveSourceCleanup.Check.Eligible): Long? {
+    val root = java.io.File(found.origin.savePath).toPath()
+    val seen = mutableSetOf<Pair<Long, Long>>()
+    var total = 0L
+    try {
+        for (source in found.volumes) {
+            val parent = source.parent ?: return null
+            val folder = source.path.substringBeforeLast('/', "")
+            if (io.github.gamesbyian.chunks.engine.LocalExclusiveRename.exactFolder(root, folder, parent) == null)
+                return null
+            val stat = android.system.Os.lstat(root.resolve(source.path).toString())
+            val expected = source.identity.backing
+            if (!android.system.OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||
+                stat.st_dev != expected.device || stat.st_ino != expected.inode || stat.st_size != expected.size ||
+                stat.st_blocks < 0 || !seen.add(stat.st_dev to stat.st_ino)) return null
+            total = Math.addExact(total, Math.multiplyExact(stat.st_blocks, 512L))
+        }
+    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+    catch (_: Exception) { return null }
+    return total.takeIf { seen.isNotEmpty() }
 }
