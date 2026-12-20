@@ -550,20 +550,8 @@ internal fun ProtocolClientOperationsPanel(
             }
         }
         if (showMove) {
-            Text("Copies only the torrent job. The other client downloads its files itself; " +
-                "nothing on $clientLabel is changed unless you then remove it here.",
-                style = MaterialTheme.typography.bodySmall)
-            routingSuggestion?.let { (id, why) ->
-                moveTargets.firstOrNull { it.id == id }?.let { target ->
-                    Text("Smart Routing suggests ${target.label} ($why). Nothing moves until you copy and finish.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION))
-                }
-            }
             val copyHash = runCatching { ClientHashes.requireHash(hash) }.getOrNull()
-            if (copyHash == null) {
-                Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
-            }
+            JobCopySummary(clientLabel, moveTargets, routingSuggestion, copyHash)
             JobCopyTargets(moveTargets, routingSuggestion?.first) { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
@@ -1197,5 +1185,23 @@ private fun JobCopyTargets(targets: List<ProtocolMoveTarget>, suggested: String?
                            actions: @Composable (ProtocolMoveTarget) -> Unit) {
     targets.sortedByDescending { it.id == suggested }.forEach { target ->
         key(target.id, target.connectionWitness) { actions(target) }
+    }
+}
+
+@Composable
+private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTarget>,
+    routingSuggestion: Pair<String, String>?, copyHash: String?) {
+    Text("Copies only the torrent job. The other client downloads its files itself; " +
+        "nothing on $clientLabel is changed unless you then remove it here.",
+        style = MaterialTheme.typography.bodySmall)
+    routingSuggestion?.let { (id, why) ->
+        moveTargets.firstOrNull { it.id == id }?.let { target ->
+            Text("Smart Routing suggests ${target.label} ($why). Nothing moves until you copy and finish.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION))
+        }
+    }
+    if (copyHash == null) {
+        Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
     }
 }
