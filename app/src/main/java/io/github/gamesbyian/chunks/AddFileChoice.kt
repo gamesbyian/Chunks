@@ -214,14 +214,25 @@ internal fun AddFileChoice(
                 style = MaterialTheme.typography.bodySmall)
             return@Column
         }
+        var query by remember(files) { mutableStateOf("") }
         if (snapshotChoices != null) {
-            val suggestion = remember(snapshotChoices, files, priorityLevels) { snapshotChoices.match(files, priorityLevels) }
-            if (suggestion == null) Text("The saved file choices don’t match this layout or client. Choose files here.")
-            else {
+            val suggestion = remember(snapshotChoices, files) { snapshotChoices.matchingLayout(files) }
+            if (suggestion == null) Text("The saved file choices don’t match this layout. Choose files here.")
+            else if (!priorityLevels.containsAll(suggestion.priorities.values)) {
+                val changed = skipped != suggestion.skipped
+                Text("This client can’t use all saved priorities. Restore only which files to download " +
+                    "across the whole torrent (${suggestion.skipped.size} skipped). " +
+                    "Kept files retain their draft priorities. Newly selected files use Normal.")
+                OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    query = ""
+                    onSkippedChange(suggestion.skipped)
+                }) { Text(if (changed) "Use saved selection only" else "File selection matches snapshot") }
+            } else {
                 val changed = skipped != suggestion.skipped || priorities != suggestion.priorities
                 Text("Snapshot · ${suggestion.skipped.size} skipped · ${suggestion.priorities.size} with Low or High priority. " +
-                    "Using these choices replaces the current file selection in this draft.")
+                    "Using these choices replaces the file selection and priorities for the whole draft.")
                 OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    query = ""
                     onSkippedChange(suggestion.skipped)
                     for (index in priorities.keys + suggestion.priorities.keys) {
                         if (index !in suggestion.skipped && priorities[index] != suggestion.priorities[index])
@@ -237,13 +248,13 @@ internal fun AddFileChoice(
                 ") to download it " + (if (io.github.gamesbyian.chunks.rpc.ClientFilePriority.LOW in priorityLevels)
                     "sooner or later than the others." else "before the others."),
             style = MaterialTheme.typography.bodySmall)
-        var query by remember(files) { mutableStateOf("") }
-        val visible = remember(files, query, filterLocalFiles) {
-            if (!filterLocalFiles || query.isEmpty()) files
+        val filter = filterLocalFiles || files.size >= 6
+        val visible = remember(files, query, filter) {
+            if (!filter || query.isEmpty()) files
             else if (query.isBlank()) emptyList()
             else files.filter { it.path.contains(query.trim(), ignoreCase = true) }
         }
-        if (filterLocalFiles) LocalAddFileFilter(query, { query = it }, visible, skipped, enabled, onSkippedChange)
+        if (filter) AddFileFilter(query, { query = it }, visible, skipped, enabled, onSkippedChange)
         for (file in visible) {
             val selected = file.index !in skipped
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -282,7 +293,7 @@ internal fun AddFileChoice(
 }
 
 @Composable
-private fun LocalAddFileFilter(
+private fun AddFileFilter(
     query: String, change: (String) -> Unit, visible: List<DeclaredAddFile>,
     skipped: Set<Int>, enabled: Boolean, onSkippedChange: (Set<Int>) -> Unit
 ) {
