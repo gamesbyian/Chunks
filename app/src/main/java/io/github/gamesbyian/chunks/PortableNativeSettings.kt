@@ -106,6 +106,11 @@ internal object PortableNativeSettings {
             put("sequential", sequencePreference())
             put("peers", count("Transfer peer limit"))
             if (deluge) put("upload-slots", count("Transfer upload slots"))
+            else {
+                put("session-limits", Field("Honor session speed limits", { it in 0L..1L },
+                    { if (it == 1L) "On" else "Off" }))
+                put("bandwidth-priority", Field("Bandwidth priority", { it in -1L..1L }, ::bandwidthPriorityName))
+            }
             val step = if (client == Client.TRANSMISSION_TRANSFER) 1000L else 1024L
             val valid: (Long) -> Boolean = { it in 0L..Int.MAX_VALUE.toLong() && it % step == 0L }
             for (direction in listOf("download", "upload")) {
