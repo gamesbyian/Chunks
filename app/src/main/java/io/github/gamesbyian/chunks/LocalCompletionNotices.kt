@@ -894,7 +894,10 @@ internal fun LocalCompletionNoticePanel(
                 if (collection.isEmpty() && !webhookMode) androidx.compose.runtime.key(view, openReview, onError) {
                     LocalCompletionTemplatePicker(!pending,
                         if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null,
-                        onError = onError
+                        onError = onError,
+                        selection = remember(key, openReview) {
+                            LocalCompletionTemplates.Selection(key, openReview.wantedBytes, openReview.selectedFiles)
+                        }
                     ) { preset ->
                         requireCharging = preset.requireCharging
                         requireUnmetered = preset.requireUnmetered

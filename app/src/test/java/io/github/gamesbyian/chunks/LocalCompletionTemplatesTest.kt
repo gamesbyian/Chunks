@@ -81,6 +81,36 @@ class LocalCompletionTemplatesTest {
         assertFalse(file.readText().contains(rule.name))
     }
 
+    @Test fun restrictedPreviewSurvivesRestartButNotChangesInLocationTopicsOrSelection() {
+        val original = store.save(context, emptyList(), rule)!!
+        val legacy = file.readBytes()
+        val hash = "a".repeat(40)
+        val identity = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "b".repeat(64))
+        val key = LocalCompletionWatches.Key(hash, "session", identity, "/private/example")
+        val files = listOf(0, 3)
+        fun selection(job: LocalCompletionWatches.Key = key, indices: List<Int> = files, bytes: Long = 42L) =
+            LocalCompletionTemplates.Selection(job, bytes, indices)
+        val restricted = store.restrict(context, original, original.single(), selection())!!
+        val saved = requireNotNull(store.read(context)).single()
+        assertEquals(restricted.single(), saved)
+        assertFalse(saved.accepts(null))
+        assertTrue(saved.accepts(selection(key.copy(generation = "restarted"))))
+        assertFalse(saved.accepts(selection(key.copy(place = "/other"))))
+        assertFalse(saved.accepts(selection(key.copy(topics = identity.copy(v2 = "c".repeat(64))))))
+        assertFalse(saved.accepts(selection(indices = listOf(0, 4))))
+        assertFalse(saved.accepts(selection(bytes = 43)))
+        assertFalse(file.readText().contains(key.place))
+        assertFalse(file.readText().contains(hash))
+        assertNull(store.restrict(context, original, original.single(), selection()))
+        val bytes = file.readBytes()
+        file.writeBytes(bytes.copyOf(bytes.size - 1))
+        assertNull(store.read(context))
+        assertNull(store.restrict(context, restricted, saved, null))
+        file.writeBytes(bytes)
+        assertEquals(original, store.restrict(context, restricted, saved, null))
+        assertArrayEquals(legacy, file.readBytes())
+    }
+
     @Test fun privacyAndCapacityFenceEveryChange() {
         var saved = store.read(context)!!
         repeat(store.LIMIT) {

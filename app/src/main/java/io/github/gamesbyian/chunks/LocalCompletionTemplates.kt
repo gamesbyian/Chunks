@@ -10,13 +10,32 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
 
-/** Inert presets for device completion and engine errors. No names, job identifiers, grants or recipients. */
+/** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    private const val SCOPED_FORMAT = 0x43540103
     private const val EVENT_FORMAT = 0x43540102
     private const val FORMAT = 0x43540101
-    data class Template(val id: UUID, val rule: Rule) {
-        init { require(rule.name == Rule.SUGGESTED_NAME) }
+    data class Template(val id: UUID, val rule: Rule, val selection: String? = null) {
+        init {
+            require(rule.name == Rule.SUGGESTED_NAME)
+            require(selection == null || selection.matches(Regex("[0-9a-f]{64}")))
+        }
+        fun accepts(current: Selection?) = selection == null || current?.fingerprint(id) == selection
+        override fun toString() = "Download template"
+    }
+
+    // Session tokens change after engine restart. This hint is only for the new manual preview.
+    class Selection(key: LocalCompletionWatches.Key, bytes: Long, indices: List<Int>) {
+        private val evidence = buildString {
+            append("local-selection-v1:").append(key.topics?.encode() ?: key.hash)
+            append(':').append(key.place.length).append(':').append(key.place)
+            append(':').append(bytes)
+            for (index in indices) append(':').append(index)
+        }
+        private val digest by lazy { io.github.gamesbyian.chunks.storage.sha256(evidence.toByteArray()) }
+        fun fingerprint(id: UUID) = io.github.gamesbyian.chunks.storage.sha256("$id:$digest".toByteArray())
+        override fun toString() = "Reviewed file selection"
     }
 
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "completion-templates.bin"))
@@ -40,6 +59,13 @@ internal object LocalCompletionTemplates {
     }
 
     @Synchronized
+    fun restrict(context: Context, expected: List<Template>, row: Template, selection: Selection?): List<Template>? {
+        if (row !in expected || (row.selection == null) == (selection == null)) return null
+        val changed = row.copy(selection = selection?.fingerprint(row.id))
+        return replace(context, expected, expected.map { if (it == row) changed else it })
+    }
+
+    @Synchronized
     fun remove(context: Context, expected: List<Template>, row: Template): List<Template>? =
         if (row in expected) replace(context, expected, expected - row) else null
 
@@ -50,10 +76,11 @@ internal object LocalCompletionTemplates {
         var finished = false
         try {
             val out = DataOutputStream(stream)
-            val withEvent = next.any { it.rule.onError }
-            out.writeInt(if (withEvent) EVENT_FORMAT else FORMAT)
+            val scoped = next.any { it.selection != null }
+            val withEvent = scoped || next.any { it.rule.onError }
+            out.writeInt(if (scoped) SCOPED_FORMAT else if (withEvent) EVENT_FORMAT else FORMAT)
             out.writeByte(next.size)
-            for ((id, rule) in next) {
+            for ((id, rule, selection) in next) {
                 out.writeLong(id.mostSignificantBits)
                 out.writeLong(id.leastSignificantBits)
                 out.writeByte(when (rule.match) {
@@ -67,6 +94,10 @@ internal object LocalCompletionTemplates {
                 out.writeByte(rule.minimumBatteryPercent ?: 0)
                 out.writeBoolean(rule.offerHandoff)
                 if (withEvent) out.writeBoolean(rule.onError)
+                if (scoped) {
+                    out.writeBoolean(selection != null)
+                    if (selection != null) out.write(selection.toByteArray(Charsets.US_ASCII))
+                }
             }
             out.flush()
             stream.fd.sync()
@@ -97,7 +128,7 @@ internal object LocalCompletionTemplates {
         }
         return DataInputStream(stream).use { input ->
             val version = input.readInt()
-            require(version == FORMAT || version == EVENT_FORMAT)
+            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT)
             val count = input.readUnsignedByte()
             require(count <= LIMIT)
             fun flag() = input.readUnsignedByte().also { require(it <= 1) } == 1
@@ -109,8 +140,11 @@ internal object LocalCompletionTemplates {
                     2 -> Rule.Match.NONE
                     else -> throw IOException("Unknown condition group")
                 }
-                Template(id, Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
-                    input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version == EVENT_FORMAT && flag()))
+                val rule = Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
+                    input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag())
+                val selection = if (version == SCOPED_FORMAT && flag())
+                    ByteArray(64).also { input.readFully(it) }.toString(Charsets.US_ASCII) else null
+                Template(id, rule, selection)
             }
             require(input.read() == -1 && rows.distinctBy { it.id }.size == count &&
                 rows.distinctBy { it.rule }.size == count)
