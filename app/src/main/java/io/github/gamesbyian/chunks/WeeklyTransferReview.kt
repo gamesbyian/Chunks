@@ -172,7 +172,11 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
                 }
                 if (saved && current()) {
                     rule = next
-                    if (show && before != null) apply(before.filter)
+                    if (show && before != null && LocalCompletionNotices.activityVisible(context)) {
+                        val at = System.currentTimeMillis()
+                        if (next?.handled == at / WeeklyTransferReview.DAY &&
+                            latest?.let { before.matches(it, at) } != null) apply(before.filter)
+                    }
                 } else failure = true
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { failure = true }
@@ -183,6 +187,14 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     if (snapshot != null) {
         val now = System.currentTimeMillis()
         val count = before?.matches(snapshot, now) ?: return
+        val cutoff = minOf(requireNotNull(snapshot.observedAtEpochMillis) + 15_001,
+            now - now % WeeklyTransferReview.DAY + (before.lastMinute + 1) * 60_000L)
+        var expired by remember(cutoff) { mutableStateOf(false) }
+        LaunchedEffect(cutoff) {
+            delay((cutoff - System.currentTimeMillis()).coerceAtLeast(1))
+            expired = true
+        }
+        if (expired) return
         val day = now / WeeklyTransferReview.DAY
         Text("Weekly Local review · ${before.label} · $count")
         OutlinedButton({ change(before.decide(day, true), true) }, button, enabled = !busy) { Text("Apply this Local filter") }
