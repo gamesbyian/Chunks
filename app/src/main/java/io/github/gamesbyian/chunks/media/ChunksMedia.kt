@@ -52,7 +52,7 @@ class ChunksMedia private constructor(context: Context) {
         val byId = providers.associateBy { it.info.id }
         TransferMediaController(
             service = service,
-            artwork = ArtworkRepository(http, lazyDisk(), hostPolicyFor = { id: String ->
+            artwork = ArtworkRepository(UrlConnectionMediaHttp(artwork = true), lazyDisk(), hostPolicyFor = { id: String ->
                 // Provider disable is a network revocation, including stored matches. Cached
                 // derivatives still load offline because ArtworkRepository checks disk first.
                 // Removing a user's API key revokes an uncached provider image

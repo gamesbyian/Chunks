@@ -31,11 +31,13 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     val scope = rememberCoroutineScope()
     val button = Modifier.heightIn(min = 48.dp)
     var saved by remember { mutableStateOf<String?>(null) }
+    var lease by remember { mutableStateOf<WebTraffic.Lease?>(null) }
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     LaunchedEffect(traffic) {
+        lease = traffic.lease()
         saved = withContext(Dispatchers.IO) {
             try { traffic.raw() }
             catch (_: java.io.IOException) { null }
@@ -56,14 +58,28 @@ private fun WebRouteEditor(traffic: WebTraffic) {
         if (busy || current != saved) return
         busy = true
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { traffic.save(current, value) }
+            val confirmed = withContext(Dispatchers.IO) {
+                synchronized(traffic) { if (traffic.save(current, value)) traffic.lease() else null }
+            }
+            val ok = confirmed != null
             if (ok) {
+                lease = confirmed
                 saved = value
                 editing = false
             }
             message = if (ok) "Route saved." else "Could not verify the route. Check the addresses and reopen settings."
             busy = false
         }
+    }
+    val reviewed = lease
+    if (!busy && !editing && current.isNotEmpty() && reviewed != null && reviewed.current() &&
+        remember(current) { runCatching { WebProxyRoute.parse(current) }.isSuccess }) {
+        val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+        val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
+            !busy && !editing && lease === reviewed && reviewed.current() && current == saved &&
+                foreground == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+        }
+        OutlinedButton({ clipboard.copy(current) }, button) { Text("Copy saved proxy and host mappings for ${traffic.label}") }
     }
     if (editing) {
         val port = if (traffic == WebTraffic.SFTP) 22 else 443

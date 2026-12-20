@@ -88,7 +88,10 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     PROWLARR("Prowlarr connection and import", DISCOVERY),
     PUBLISHING("Public Atom checks and release publishing", DELIVERY),
     WEBHOOKS("Completion webhooks", DELIVERY),
-    PLEX("Plex library scans", MANAGERS);
+    PLEX("Plex library scans and checks", MANAGERS),
+    SONARR("Sonarr", MANAGERS),
+    RADARR("Radarr", MANAGERS),
+    ARTWORK("Artwork downloads and custom image URLs", MEDIA);
 
     @Volatile private var generation = 0L
     @Volatile private var failed = false
@@ -148,5 +151,10 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     }
 }
 
-internal fun managerHttp(traffic: WebTraffic = WebTraffic.MANAGERS) = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
+internal fun managerHttp(kind: io.github.gamesbyian.chunks.media.MediaManagerKind) = managerHttp(when (kind) {
+    io.github.gamesbyian.chunks.media.MediaManagerKind.SONARR -> WebTraffic.SONARR
+    io.github.gamesbyian.chunks.media.MediaManagerKind.RADARR -> WebTraffic.RADARR
+})
+
+internal fun managerHttp(traffic: WebTraffic) = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
     defaultTorrentLinkResolver(traffic), defaultTorrentLinkTransport(traffic))

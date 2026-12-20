@@ -56,7 +56,8 @@ object MediaUserAgent {
 class UrlConnectionMediaHttp(
     private val connectTimeoutMs: Int = 8_000,
     private val readTimeoutMs: Int = 12_000,
-    private val userAgent: String = MediaUserAgent.VALUE
+    private val userAgent: String = MediaUserAgent.VALUE,
+    private val artwork: Boolean = false
 ) : MediaHttp {
     override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse =
         request(url, hosts, headers, maxBytes, body.toByteArray(Charsets.UTF_8))
@@ -66,7 +67,7 @@ class UrlConnectionMediaHttp(
 
     private fun request(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int, post: ByteArray?): MediaHttpResponse {
         if (post != null && post.size > 64 * 1024) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Request too large")
-        val lease = WebTraffic.MEDIA.lease()
+        val lease = (if (artwork) WebTraffic.ARTWORK else WebTraffic.MEDIA).lease()
         val route = try { lease.route() } catch (_: IOException) {
             throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route unavailable")
         }
