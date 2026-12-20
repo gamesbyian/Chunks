@@ -140,6 +140,8 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     val due = if (rule.nextDueMillis > 0) DateFormat.getDateTimeInstance().format(Date(rule.nextDueMillis)) else null
                     if (rule.conditions.enabled) Text("Requires on this phone · " +
                         rule.conditions.unmet(DeviceTransferConditions(null, null, null, null)).joinToString())
+                    if (rule.utcDays != 127) Text("UTC days · " + java.time.DayOfWeek.values()
+                        .filter(rule::includes).joinToString { it.name.take(3) })
                     rule.window?.let { Text("Intake window · $it UTC") }
                     Text("Up to ${rule.perCheck} Add attempts per check")
                     Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
@@ -219,6 +221,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }
+    var days by remember(feed) { mutableStateOf(existing?.utcDays ?: 127) }
     var window by remember(feed) { mutableStateOf(existing?.window?.toString().orEmpty()) }
     val range = CompletionHours.parse(window)
     val validHours = window.isEmpty() || range != null
@@ -294,6 +297,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Other matches wait for a later check if still listed. All feeds share a limit of three Add attempts per client. " +
                     "This feed’s .torrent downloads have the same separate limit as its Add attempts.")
                 IntakeInterval(hours) { hours = it }
+                IntakeDays(days) { days = it }
                 OutlinedTextField(window, { window = it.take(12) }, singleLine = true, isError = !validHours,
                     label = { Text("Daily intake hours in UTC (optional)") })
                 Text("For example, 22:30-06:00 includes the start and excludes the end. Leave blank for any time. " +
@@ -305,14 +309,14 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
         confirmButton = {
             val chosenFilter = filter
             val chosenClient = client
-            TextButton(enabled = validHours && chosenFilter != null && chosenClient != null, onClick = {
-                if (!validHours || chosenFilter == null || chosenClient == null) return@TextButton
+            TextButton(enabled = days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
+                if (days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,
                     localClosed = closed && background && chosenClient == "local",
-                    perCheck = limit, intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
+                    utcDays = days, perCheck = limit, intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
@@ -433,4 +437,18 @@ private fun IntakeConditions(current: LocalTransferConditions, update: (LocalTra
             update(current.copy(minimumBatteryPercent = if (it) percent else null))
         }
     }
+}
+
+
+@Composable
+private fun IntakeDays(mask: Int, change: (Int) -> Unit) {
+    Text("Automatic intake days in UTC")
+    for (day in java.time.DayOfWeek.values()) {
+        val bit = 1 shl day.ordinal
+        SwitchRow(day.name.lowercase().replaceFirstChar { it.titlecase() }, mask and bit != 0) {
+            change(if (it) mask or bit else mask and bit.inv())
+        }
+    }
+    Text(if (mask == 0) "Choose at least one day."
+        else "An overnight window checks each UTC day separately. Select both days to allow checks across midnight.")
 }

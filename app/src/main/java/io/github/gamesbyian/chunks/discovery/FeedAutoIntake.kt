@@ -92,14 +92,20 @@ internal object FeedAutoIntake {
         val conditions: LocalTransferConditions = LocalTransferConditions(),
         val localClosed: Boolean = false,
         val localFolders: Boolean = false,
-        val perCheck: Int = MAX_PER_CHECK
+        val perCheck: Int = MAX_PER_CHECK,
+        val utcDays: Int = 127
     ) {
         init {
-            require(perCheck in 1..MAX_PER_CHECK)
+            require(utcDays in 1..127 && perCheck in 1..MAX_PER_CHECK)
             require(intervalHours in intervals && conditions.activityWindow == null)
         }
-        fun inWindow(now: Long) = window?.includes(java.time.Instant.ofEpochMilli(now)
-            .atOffset(java.time.ZoneOffset.UTC).toLocalTime()) != false
+        fun includes(day: java.time.DayOfWeek) = utcDays and (1 shl day.ordinal) != 0
+
+        // Restrict both halves of an overnight window to explicitly chosen UTC calendar days.
+        fun inWindow(now: Long): Boolean {
+            val time = java.time.Instant.ofEpochMilli(now).atOffset(java.time.ZoneOffset.UTC)
+            return includes(time.dayOfWeek) && window?.includes(time.toLocalTime()) != false
+        }
 
         val intervalMillis get() = intervalHours * INTERVAL_MS
     }
@@ -326,7 +332,7 @@ internal object FeedAutoIntake {
                     .put("unmetered", c.requireUnmetered).put("charging", c.requireCharging)
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
-            .put("perCheck", r.perCheck).put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
+            .put("utcDays", r.utcDays).put("perCheck", r.perCheck).put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localFolders", r.localFolders).put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
@@ -339,7 +345,8 @@ internal object FeedAutoIntake {
                     LocalTransferConditions(d.get("wifi") as Boolean, d.get("unmetered") as Boolean,
                         d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
                 } else LocalTransferConditions(), o.opt("localClosed") == true, o.opt("localFolders") == true,
-                if (o.has("perCheck")) o.get("perCheck") as Int else MAX_PER_CHECK)
+                if (o.has("perCheck")) o.get("perCheck") as Int else MAX_PER_CHECK,
+                if (o.has("utcDays")) o.get("utcDays") as Int else 127)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
