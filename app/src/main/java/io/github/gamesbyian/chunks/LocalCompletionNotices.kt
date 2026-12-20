@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.util.UUID
 
 internal data class LocalCompletionObservation(
@@ -745,7 +746,23 @@ internal fun LocalCompletionNoticePanel(
     var blocked by remember(view) { mutableStateOf(false) }
     var notice by remember(view) { mutableStateOf<String?>(null) }
     val outcome = outcomes[key]
-    if (outcome == null && !canWatch) return
+    fun usePreset(preset: LocalCompletionWatches.Rule) {
+        requireCharging = preset.requireCharging
+        requireUnmetered = preset.requireUnmetered
+        requireWifi = preset.requireWifi
+        sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
+        batteryText = preset.minimumBatteryPercent?.toString().orEmpty()
+        match = preset.match
+        offerHandoff = preset.offerHandoff
+        checkedConditions = null
+    }
+    val finished = current && shown.nativeReviewToken.isNotBlank() && LocalCompletionWatches.completed(shown)
+    if (outcome == null && !canWatch) {
+        if (finished) androidx.compose.runtime.key(view, TransferPrivacyRuntime.lifecycleRevision) {
+            SavedSelectionRecovery(key, true, true, readSelection) { _, _ -> }
+        }
+        return
+    }
 
     if (outcome == LocalCompletionWatches.Outcome.WATCHING) {
         Text("Watching this download while its current engine session runs.",
@@ -845,6 +862,16 @@ internal fun LocalCompletionNoticePanel(
                         webhookAction = null
                         checkSelection(null)
                     }) { Text("Notify on download error") }
+                androidx.compose.runtime.key(view, TransferPrivacyRuntime.lifecycleRevision) {
+                    SavedSelectionRecovery(key, false, !pending, readSelection) { preset, observation ->
+                        collection = ""
+                        onError = preset.onError
+                        name = if (onError) "Download error" else LocalCompletionWatches.Rule.SUGGESTED_NAME
+                        usePreset(preset)
+                        notice = "Saved settings restored for review. No rule is active yet."
+                        review = CompletionReview.from(observation)
+                    }
+                }
             } else {
                 OutlinedTextField(value = name, onValueChange = {
                     if (it.length <= LocalCompletionWatches.Rule.MAX_NAME_LENGTH) name = it
@@ -916,14 +943,7 @@ internal fun LocalCompletionNoticePanel(
                             LocalCompletionTemplates.Selection(key, openReview.wantedBytes, openReview.selectedFiles)
                         }
                     ) { preset ->
-                        requireCharging = preset.requireCharging
-                        requireUnmetered = preset.requireUnmetered
-                        requireWifi = preset.requireWifi
-                        sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
-                        batteryText = preset.minimumBatteryPercent?.toString().orEmpty()
-                        match = preset.match
-                        offerHandoff = preset.offerHandoff
-                        checkedConditions = null
+                        usePreset(preset)
                         notice = "Template applied to this preview. No notice was scheduled."
                     }
                 }
