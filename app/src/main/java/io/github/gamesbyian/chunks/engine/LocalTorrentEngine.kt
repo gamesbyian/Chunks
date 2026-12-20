@@ -4730,10 +4730,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
-     * Repair the missing announce list in a PRE-#392 local .torrent already in
+     * Repair the missing announce list in a stopped torrent already in
      * this engine, without removing, resuming, rechecking, moving, or replacing
      * any payload. The caller must separately review a user-chosen, strictly
-     * validated original .torrent; this method independently verifies its v1
+     * validated original .torrent; this method independently verifies its full
      * identity and refuses any transfer that is running or already has trackers.
      *
      * An uncertain native write or resume-data flush MUST NOT be retried
@@ -4743,7 +4743,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun repairMissingTrackers(
         review: LocalTransferStatus,
-        originalTorrent: ByteArray
+        originalTorrent: ByteArray, authorized: () -> Boolean = { true }
     ): LocalTrackerRepairOutcome {
         check(started) { "Engine not started" }
         val key = normal(review.infoHash)
@@ -4752,9 +4752,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!originalTorrent.size.let { it in 1..TorrentMetainfoReader.MAX_BYTES })
             return LocalTrackerRepairOutcome.REFUSED
         val bytes = originalTorrent.copyOf()
-        val verified = try { TorrentMetainfoReader.preview(bytes) }
+        val verified = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
             catch (_: Exception) { return LocalTrackerRepairOutcome.REFUSED }
-        if (verified.infoHashV1 != key || verified.v2InfoHash != null || verified.trackerCount == 0)
+        if (verified.identity.legacyLocator() != key || verified.trackerCount == 0 ||
+            verified.v2InfoHash != null && (verified.isPrivate || verified.identity != review.verifiedV2Identity ||
+                exactStatus(verified.identity)?.matchesTrackerRepair(review) != true))
             return LocalTrackerRepairOutcome.REFUSED
         val before = try { snapshot(key, handle) }
             catch (_: Exception) { null }
@@ -4775,6 +4777,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val proposed = urls.mapIndexed { index, url ->
             AnnounceEntry(url).also { it.tier(tiers[index].toShort()) }
         }
+        if (!authorized() || sourceRegistration(key, handle) != owner ||
+            snapshot(key, handle)?.matchesTrackerRepair(review) != true ||
+            handle.trackers().isNotEmpty()) return LocalTrackerRepairOutcome.REFUSED
         try { handle.replaceTrackers(proposed) } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
         }
