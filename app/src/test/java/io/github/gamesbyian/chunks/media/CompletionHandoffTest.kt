@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.receiverEvent
+
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
@@ -272,6 +274,13 @@ class CompletionHandoffTest {
         assertEquals(State.UNACKNOWLEDGED, store.journal().single { it.hash == hash(5) }.state)
         assertEquals(0, run(client))
         assertEquals(3, receiver.bodies.size)
+        for (n in listOf(2, 4, 5)) {
+            val record = store.journal().single { it.hash == hash(n) }
+            val sent = JSONObject(receiver.bodies[listOf(2, 4, 5).indexOf(n)]).getString("id")
+            assertEquals(sent, record.receiverEvent(setOf(hook.id)))
+            assertEquals(if (n == 4) null else sent, record.receiverEvent(emptySet()))
+            assertNull(record.copy(state = State.UNMAPPED).receiverEvent(setOf(hook.id)))
+        }
         // A changed DNS answer sends nothing and pauses the rule; the item is kept for later.
         dns = listOf(java.net.InetAddress.getByName("93.184.216.35"))
         client.put(6)
