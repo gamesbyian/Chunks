@@ -194,6 +194,16 @@ class LocalDetailsOperationsTest {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
 
+    @Test fun exactStatisticsKeepLargeCountsAndMissingDurationsDistinctFromZero() {
+        val report = exactTransferStatistics(io.github.gamesbyian.chunks.engine.LocalTransferCounters(
+            101, 90, 108, 85, 5, 6, Long.MAX_VALUE, 1, 0, null, -1))
+        assertTrue(report.contains("overhead 11 bytes"))
+        assertTrue(report.contains("overhead 23 bytes"))
+        assertTrue(report.contains("${Long.MAX_VALUE} bytes"))
+        assertTrue(report.contains("0 seconds"))
+        assertEquals(2, report.lines().count { it.contains("unavailable") })
+    }
+
     @Test fun stopRetainsOnlyTheDonorHintThroughStaleReadbackOfTheSameDestination() {
         val live = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, status.copy(stopped = false))
         val stopped = live.copy(started = false)
