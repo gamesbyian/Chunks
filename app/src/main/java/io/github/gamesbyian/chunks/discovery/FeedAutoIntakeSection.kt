@@ -164,7 +164,9 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         }) { Text("Allow") } },
         dismissButton = { TextButton(onClick = { confirmIntake = false }) { Text("Cancel") } })
     val feed = editing ?: return
-    RuleEditor(feed, savedFilters, view?.clients.orEmpty(), view?.rules?.get(feed.id), onDismiss = { editing = null }) { rule ->
+    RuleEditor(feed, savedFilters, view?.clients.orEmpty(), view?.rules?.get(feed.id)?.takeIf {
+        it.feedBinding == FeedAutoIntake.binding(feed)
+    }, onDismiss = { editing = null }) { rule ->
         editing = null
         save({ FeedAutoIntake.Store(context).setRule(rule, feed.id) }, "Could not save this rule. It is unchanged.")
     }
@@ -189,7 +191,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }
     var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
-    var fileStart by remember(feed, client, start, links) {
+    var fileStart by remember(feed) {
         mutableStateOf(existing?.localFileStart == true && client == "local" && start && links)
     }
     AlertDialog(onDismissRequest = onDismiss,
@@ -199,7 +201,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Only items matching this saved filter are added.")
                 if (usable.isEmpty()) Text("Save a filter in Filters first. An empty filter is not allowed here.")
                 usable.forEach { text ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(filter == text, role = Role.RadioButton) { filter = text },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(filter == text, role = Role.RadioButton) { if (filter != text) fileStart = false; filter = text },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(filter == text, onClick = null)
                         Text(text)
@@ -208,13 +210,13 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                 Text("Add to this saved client")
 
                 clients.forEach { (id, label) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false; background = false } },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(client == id, role = Role.RadioButton) { if (client != id) { client = id; start = false; links = false; background = false; fileStart = false } },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(client == id, onClick = null)
                         Text(label)
                     }
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { start = it },
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(start, role = Role.Checkbox) { start = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(start, onCheckedChange = null)
                     Text("Start after adding. Also needs Start automatically after auto-add.")
@@ -224,7 +226,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     if (background) Text("Scheduled checks can use mobile data and saved sign-ins while the screen is off. Closing the activity ends checks. Checks never start a background service.")
                     Text("With Local privacy lock off, add v1 magnets containing a hash and optional name to Downloads/Chunks Downloads. Use only trusted public feeds. Fetching metadata can reveal your IP even with Start off. Trackerless magnets need peer discovery such as DHT. Downloads can check and replace matching files in this folder. No artwork lookup. Local .torrent links register stopped first and require a single public file up to 64 MiB, with only an info dictionary and no trackers or web seeds.")
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it },
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it; if (!it) fileStart = false },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(links, onCheckedChange = null)
                     Text("Also download .torrent links from this feed's own site, using any saved sign-in for that site. " +
