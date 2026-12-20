@@ -376,10 +376,13 @@ class LocalStoppedSwarmInstrumentedTest {
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true,
             noTargetPieces = true, unstarted = true, group = true)
 
+    @Test fun uploadOnlyActiveMergePreservesDonorAndPersistsCredit() =
+        reconstruct(false, false, active = true, activeMerge = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
-                            startPartial: Boolean = false, shortDonor: Boolean = false,
+                            activeMerge: Boolean = false, startPartial: Boolean = false, shortDonor: Boolean = false,
                             shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
@@ -474,6 +477,25 @@ class LocalStoppedSwarmInstrumentedTest {
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
                         target.key.environment, requireNotNull(started.status))
                     assertEquals(true, running.started)
+                    if (activeMerge) {
+                        assertEquals(io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED,
+                            engine.setUploadOnly(locator, true))
+                        val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                            verify = listOf(source)) { true }).single()
+                        val review = requireNotNull(LocalActiveMerge.review(engine, running, match) { true })
+                        assertNull(LocalActiveMerge.review(engine, running.copy(localRegistration = "old"), match) { true })
+                        assertTrue(fence.beginMutation())
+                        assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { false })
+                        checkOriginal()
+                        assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(storage, engine, review) { true })
+                        assertArrayEquals(bytes, b.readBytes())
+                        assertArrayEquals(first, a.readBytes())
+                        assertFalse(requireNotNull(engine.status(locator)).stopped)
+                        assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { true })
+                        assertEquals(32768L, LocalActiveMerge.recoveredBytes(storage, engine, running) { true })
+                        assertEquals("unchanged", canary.readText())
+                        return
+                    }
                     if (startPartial) {
                         val leftKey = source.key.identity.legacyLocator()
                         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(leftKey).outcome)
