@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
+import io.github.gamesbyian.chunks.DeliveryFolderCheck
+import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.create.AtomDelivery
@@ -92,6 +94,46 @@ class WebDavDeliveryInteropTest {
         assertArrayEquals(expected, Files.readAllBytes(destination))
         assertArrayEquals(expected, Files.readAllBytes(source))
         assertEquals(listOf("PROPFIND", "PROPFIND", "PUT", "GET", "PUT"), requests)
+
+        // Independent provider tree, private app journal and a second payload spanning upload blocks.
+        val folderReceipts = Files.createTempDirectory("folder-receipts")
+        val secondName = "verified-folder.bin"
+        val second = ByteArray(524291) { (it % 251).toByte() }
+        val other = Path.of(root).resolve(secondName)
+        val members = listOf(expected, second).mapIndexed { index, data ->
+            val scope = sha256("member-$index".encodeToByteArray())
+            val filename = if (index == 0) name else secondName
+            val length = data.size.toLong()
+            val intent = LocalWebDavReceiptJournal.Intent(scope, place.scope, filename, length, sha256(data))
+            val log = LocalWebDavReceiptJournal(folderReceipts)
+            requireNotNull(log.tryBegin((index + 1).toString().repeat(32), intent)).use {
+                val version = if (index == 0) tag else requireNotNull(delivery.create(review, filename, data) { true })
+                it.append(org.json.JSONObject().put("etag", version).toString())
+                assertTrue(delivery.verify(review, filename, length, intent.digest, version) { true })
+                it.append(LocalWebDavReceiptJournal.CONFIRMED)
+            }
+            DeliveryFolderCheck.Member(scope, length)
+        }
+        assertArrayEquals(second, Files.readAllBytes(other))
+        val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(folderReceipts), place.scope)
+        val rows = folder.plan(members)
+        fun compare() = requireNotNull(folder.compare(rows, { true }, { member ->
+            sha256(if (member == members.first()) Files.readAllBytes(source) else second)
+        }) { receipt ->
+            delivery.readback(review, receipt.name, receipt.size, receipt.digest, receipt.etag) { true }
+        })
+        requests.clear()
+        assertEquals(listOf(true, true), compare().map { it.matched })
+        // Change only the disposable provider side. The comparison must never repair or replace it.
+        Files.write(other, byteArrayOf(42))
+        val changed = compare()
+        assertTrue(changed.first().matched)
+        assertFalse(changed.last().matched)
+        assertTrue(changed.last().message.contains(WebDavDelivery.Readback.VERSION.description))
+        assertEquals(List(4) { "GET" }, requests)
+        assertArrayEquals(byteArrayOf(42), Files.readAllBytes(other))
+        assertArrayEquals(expected, Files.readAllBytes(destination))
+        assertArrayEquals(expected, Files.readAllBytes(source))
 
         val store = PublicShareCollectionStore(object : PublicShareCollectionStore.Storage {
             var saved: String? = null
