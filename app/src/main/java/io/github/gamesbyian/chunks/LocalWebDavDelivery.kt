@@ -164,7 +164,7 @@ internal object LocalWebDavDelivery {
               current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
-        if (from.place.sameFolder(to.place) ||
+        if (!to.place.relayDestination() || from.place.sameFolder(to.place) ||
             source.size != record.size || !current()) return refused
         fun active() = current() && matches(source) &&
             record in journal.verified(source.scope, from.place.scope) && current()
@@ -180,7 +180,7 @@ internal object LocalWebDavDelivery {
     internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,
                                       to: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String,
                                       current: () -> Boolean): Outcome {
-        if (bytes.size.toLong() != source.size || io.github.gamesbyian.chunks.storage.sha256(bytes) != digest)
+        if (!to.place.relayDestination() || bytes.size.toLong() != source.size || io.github.gamesbyian.chunks.storage.sha256(bytes) != digest)
             return Outcome.Refused("Could not verify the received copy.")
         return publish(journal, source, to.owner, to, bytes, digest, false, current, true) {}
     }

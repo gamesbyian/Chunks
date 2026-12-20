@@ -251,6 +251,11 @@ class InstalledSftpDeliveryTest {
                 "https://DAV.interop.example:443/%63ollection/", "receiver", "separate"))
             assertTrue(destination.place.sameFolder(alias))
             val (mirror, requests) = installedDav(context, false, mirror = true)
+            val escaped = requireNotNull(io.github.gamesbyian.chunks.storage.WebDavPlace.review(
+                mirror.place.collection.toString().replace("/mirror/", "/%6Dirror/"), mirror.place.principal, "fixture"))
+            assertTrue(escaped.sameFolder(mirror.place))
+            assertFalse(escaped.relayDestination())
+            assertTrue(mirror.place.relayDestination())
             fun relay(saved: LocalWebDavReceiptJournal.Pending = confirmed, allowed: Boolean = true) =
                 LocalWebDavDelivery.relay(context, member, destination, saved, mirror) { allowed }
             assertTrue(LocalWebDavDelivery.relay(context, member, destination, confirmed, destination) { true }
@@ -268,6 +273,18 @@ class InstalledSftpDeliveryTest {
             assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
             assertEquals(9, verbs.size)
             assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
+            val sync = DeliveryFolderSync(context, members, destination)
+            val rows = check.plan(members.map { DeliveryFolderCheck.Member(it.scope, it.size) })
+            assertThrows(IllegalArgumentException::class.java) { sync.relay(rows.reversed(), mirror) { true } }
+            assertThrows(IllegalStateException::class.java) { sync.relay(rows, mirror) { false } }
+            assertTrue(sync.relay(rows, mirror) { true }.startsWith("1 of 2"))
+            val remaining = members.last()
+            val interrupted = requireNotNull(journal.findPending(remaining.scope, mirror.place.scope))
+            assertTrue(LocalWebDavDelivery.checkPrior(context, remaining, mirror.owner, mirror, interrupted) { true }
+                is LocalWebDavDelivery.Outcome.Verified)
+            assertTrue(sync.relay(rows, mirror) { true }.startsWith("2 of 2"))
+            assertEquals(10, verbs.size)
+            assertEquals(listOf("PROPFIND", "PUT", "GET", "GET", "PUT", "GET", "GET", "GET"), requests)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()

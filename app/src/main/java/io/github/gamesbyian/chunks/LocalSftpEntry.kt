@@ -234,7 +234,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                         "Copy or resume SFTP file to WebDAV…", !busy, {
                             current() && selected === review && checking === record && engine() === review.source.engine
                         }, canOpen = ready, takePassword = { password.also { password = "" } }) { app, target, credential, active ->
-                        SftpRetrieval.relay(app, review, record, credential, target, current = active)
+                        SftpRetrieval.relay(app, review, record, credential, target, current = active).copyMessage()
                     }
                 }
                 if (record != null) OutlinedButton(enabled = ready, onClick = { submit(false, retrieve = true) }) {
