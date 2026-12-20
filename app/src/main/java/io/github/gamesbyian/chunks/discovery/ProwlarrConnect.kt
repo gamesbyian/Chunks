@@ -57,11 +57,14 @@ import org.json.JSONObject
  * anything in Prowlarr, and adds only the torrent indexers the person ticks, each as an ordinary Torznab source at
  * Prowlarr's own per-indexer endpoint. Every request checks the Discovery switch when it is sent.
  */
-data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, val enabled: Boolean, val privacy: String) {
+data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, val enabled: Boolean, val privacy: String,
+                           val categories: Map<Int, String> = emptyMap(), val textSearch: Boolean? = null,
+                           val categoriesIncomplete: Boolean = false) {
     /** Why Chunks cannot use this indexer, or null when it can. */
     val unsupported: String? get() = when {
         protocol != "torrent" -> "Usenet indexer: Chunks searches torrent indexers only."
         !enabled -> "Turned off in Prowlarr."
+        textSearch == false -> "No general text search reported by Prowlarr."
         else -> null
     }
     override fun toString() = "ProwlarrIndexer($id, ${name.take(40)}, $protocol)"
@@ -237,9 +240,7 @@ class ProwlarrClient internal constructor(
         val array = (listed as Reply).json as? JSONArray ?: return ProwlarrCheck.Refused(UNEXPECTED)
         val indexers = (0 until minOf(array.length(), MAX_INDEXERS)).mapNotNull { i ->
             val o = array.optJSONObject(i) ?: return@mapNotNull null
-            val id = o.optInt("id", -1).takeIf { it > 0 } ?: return@mapNotNull null
-            ProwlarrIndexer(id, o.optString("name").filterNot { it.isISOControl() }.take(80).ifEmpty { "Indexer $id" },
-                o.optString("protocol").lowercase(Locale.ROOT), o.optBoolean("enable", false), o.optString("privacy"))
+            readProwlarrIndexer(o)
         }
         if (indexers.distinctBy(ProwlarrIndexer::id).size != indexers.size) return ProwlarrCheck.Refused(UNEXPECTED)
         return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source)
@@ -480,7 +481,18 @@ internal fun ProwlarrConnectSection(
             if (connected.indexers.isEmpty()) return@let
             Text("Prowlarr ${connected.version}: ${connected.indexers.size} indexer(s). Nothing is added until you choose.",
                 style = MaterialTheme.typography.bodyMedium)
-            connected.indexers.forEach { ix ->
+            var category by remember(connected) { mutableStateOf("") }
+            val number = category.toIntOrNull()
+            if (connected.indexers.any { it.categories.isNotEmpty() }) {
+                OutlinedTextField(category, { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) category = it },
+                    label = { Text("Find indexers by category number") }, enabled = !busy, singleLine = true)
+                Text("Only reported categories are searchable here. Selected sources stay visible. This filter does not change saved searches.")
+            }
+            val shown = connected.indexers.filter { ix ->
+                category.isEmpty() || ix.id in chosen || number != null && number in ix.categories
+            }
+            if (shown.isEmpty()) Text("No indexer in this response reported that category.")
+            shown.forEach { ix ->
                 val reason = ix.unsupported
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = ix.id in chosen, enabled = reason == null && !busy,
                     role = Role.Checkbox, onValueChange = { on -> chosen = if (on) chosen + ix.id else chosen - ix.id })
@@ -493,6 +505,7 @@ internal fun ProwlarrConnectSection(
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                if (ix.protocol == "torrent") ProwlarrCategoryReview(ix, number)
             }
             Button(onClick = {
                 if (busy || !stillEnabled || result !== connected || !connected.current()) return@Button
