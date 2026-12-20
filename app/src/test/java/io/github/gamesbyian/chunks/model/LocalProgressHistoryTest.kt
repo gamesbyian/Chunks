@@ -88,6 +88,24 @@ class LocalProgressHistoryTest {
         assertTrue(h.observe(listOf(item(b)), 24000).isEmpty())
     }
 
+    @Test fun changedPlaceSelectionAndWaitingRestartMeasurementAndUnresolvedOwnersHaveNoSample() {
+        val row = item()
+        for (other in listOf(row.copy(savePath = "/other"), row.copy(wantedBytes = 500),
+            row.copy(waitingForSlot = true), row.copy(uploadOnly = true), row.copy(selectionHeld = true),
+            row.copy(state = LocalTransferState.CHECKING), row.copy(metadataKnown = false))) {
+            val history = LocalProgressHistory()
+            history.observe(listOf(row), 1000)
+            assertTrue(history.observe(listOf(other), 5000).isEmpty())
+            assertTrue(history.observe(listOf(row), 9000).isEmpty())
+            assertTrue(history.observe(listOf(row.copy(identityUnresolved = true)), 13000).isEmpty())
+            assertTrue(history.observe(listOf(row), 17000).isEmpty())
+        }
+        assertNull(row.payloadWait())
+        assertTrue(row.copy(waitingForSlot = true).payloadWait()!!.contains("slot"))
+        assertTrue(row.copy(uploadOnly = true).payloadWait()!!.contains("Upload-only"))
+        assertTrue(row.copy(metadataKnown = false).payloadWait()!!.contains("metadata"))
+    }
+
     @Test fun horizonAndInputCapacityAreBounded() {
         val h = LocalProgressHistory(maxTracked = 1, horizonMs = 6_000, minWindowMs = 3_000)
         h.observe(listOf(item(verified = 1)), 1000)
