@@ -70,7 +70,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
             !transfer.metadataKnown || transfer.progressPpm != 1_000_000 ||
             transfer.state !in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING))
             return null
-        val source = LocalLibraryCopySource.of(engine, transfer)?.takeIf { eligible(it, flatten) } ?: return null
+        val source = LocalLibraryCopySource.forDownloads(engine, transfer)?.takeIf { eligible(it, flatten) } ?: return null
         Review(engine, infoHash, expectedToken, source, flatten)
     }.getOrNull()
 

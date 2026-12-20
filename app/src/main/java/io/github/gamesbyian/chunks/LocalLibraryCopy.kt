@@ -67,7 +67,14 @@ internal class LocalLibraryCopySource(
          * Null unless every wanted file is complete. A multi-file torrent's own top
          * folder becomes the new folder, so its contents are not nested twice.
          */
-        fun of(engine: LocalTorrentEngine, transfer: LocalTransferStatus): LocalLibraryCopySource? {
+        fun of(engine: LocalTorrentEngine, transfer: LocalTransferStatus): LocalLibraryCopySource? =
+            inventory(engine, transfer, downloads = false)
+
+        fun forDownloads(engine: LocalTorrentEngine, transfer: LocalTransferStatus): LocalLibraryCopySource? =
+            inventory(engine, transfer, downloads = true)
+
+        private fun inventory(engine: LocalTorrentEngine, transfer: LocalTransferStatus,
+                              downloads: Boolean): LocalLibraryCopySource? {
             // A 10,000-row response is ambiguous unless the 10,001st row is
             // probed. Fail closed if an extra row exists; never publish a
             // possibly incomplete multi-file collection.
@@ -85,7 +92,10 @@ internal class LocalLibraryCopySource(
             val proof = transfer.verifiedV2Identity?.let { identity ->
                 if (!engine.registrationCurrent(transfer)) return null
                 val bytes = engine.comparisonMetainfo(transfer.infoHash) ?: return null
-                LocalLibraryPieceProof.bind(bytes, identity, save, scanned) ?: return null
+                LocalLibraryPieceProof.bind(bytes, identity, save, scanned)
+                    ?: if (downloads) LocalLibraryPieceProof.bindConfirmedLayout(engine, transfer, bytes, scanned)
+                        ?: return null
+                    else return null
             }
             return LocalLibraryCopySource(root, selected, proof)
         }

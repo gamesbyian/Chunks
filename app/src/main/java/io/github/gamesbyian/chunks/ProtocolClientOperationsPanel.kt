@@ -895,7 +895,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
             RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client,
-                folderPicker = picker)
+                copyOwner = copyOwner, folderPicker = picker)
         }
         // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
         if (!moveOnly && operations.client.reportsMetainfo) {
@@ -1004,6 +1004,8 @@ internal fun Aria2AdmissionReview(
     val chosen = shown.candidates.filter { it.gid in selected }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("Start · $label · ${shown.target.infoHash}")
+    if (shown.detached > 0)
+        Text("Active seeds outside the slot limit · ${shown.detached}. Pausing them would not free a slot.")
     if (shown.startsNow) {
         Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
     } else {

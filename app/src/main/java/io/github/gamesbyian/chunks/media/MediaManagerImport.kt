@@ -161,13 +161,14 @@ internal class MediaManagerImport(
 
     /** [onDispatch] runs immediately before the command leaves the device; earlier failures sent nothing. */
     suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?,
-                        onDispatch: () -> Unit = {}): Outcome {
+                        current: () -> Boolean = { true }, onDispatch: () -> Unit = {}): Outcome {
         val base = ProwlarrClient.normalBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return refused(MediaManagerCheckResult.Refused.KEY)
         val path = normalPath(managerPath) ?: return Outcome.Refused(PATH, item = true)
         val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH, item = true) }
         val receipt = receiptKey(base, path)
         io { receipts.lookup(receipt) }.let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
+        if (!current()) return Outcome.Refused("The handoff changed.")
         // The same authenticated identity check as the connection check, immediately before the write.
         when (val checked = MediaManagerConnectionCheck(kind, http).read(base, key)) {
             is MediaManagerCheckResult.Checked -> Unit
@@ -189,6 +190,11 @@ internal class MediaManagerImport(
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             io { receipts.releaseUnsent(receipt) }
             throw cancel
+        }
+        // Identity checks and the durable claim can outlive a saved client or rule.
+        if (!current()) {
+            io { receipts.releaseUnsent(receipt) }
+            return Outcome.Refused("The handoff changed.")
         }
         onDispatch()
         val reply = try {

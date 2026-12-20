@@ -229,9 +229,10 @@ internal object LocalStoppedReconstruction {
                 sync(folder)
                 val staged = requireNotNull(LocalExclusiveRename.observe(file.toPath()))
                 check(staged.links == 1)
+                val pin = LocalPinnedReadIdentity.from(Os.lstat(file.absolutePath))
                 fun identical(stop: () -> Boolean): Boolean {
                     val stat = Os.lstat(file.absolutePath)
-                    if (stat.st_nlink != 1L || LocalExclusiveRename.observe(file.toPath()) != staged) return false
+                    if (stat.st_nlink != 1L || !pin.matches(stat) || LocalExclusiveRename.observe(file.toPath()) != staged) return false
                     val observed = LocalPinnedPayloadRead.captureForReview(folder, file, LocalPinnedReadIdentity.from(stat), stop) {}
                     return bytes.contentEquals(observed) && review.b.plan.verifiedMap(observed, review.expected, stop)
                 }
@@ -240,7 +241,12 @@ internal object LocalStoppedReconstruction {
                 if (cancelled()) return blocked("Stopped before switching. Independent copy kept at ${folder.path}.")
                 journal.append("SWITCH")
                 attempted = true
-                val result = engine.switchToReconstruction(left, right, folder, name, staged) { !cancelled() }
+                // The switch marker must reach disk before native dispatch. Revalidate after
+                // that gap under the engine command lock, before reserving the new backing.
+                val result = engine.switchToReconstruction(left, right, folder, name, staged) {
+                    !cancelled() && LocalStoppedSwarmReview.unchanged(engine, review) &&
+                        pin.matches(Os.lstat(file.absolutePath)) && !cancelled()
+                }
                 if (result is LocalMovedFolderRebind.Refused) {
                     journal.append("REFUSED")
                     return blocked("The folder switch was refused. Independent copy kept at ${folder.path}.")

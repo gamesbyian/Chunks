@@ -610,7 +610,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
   "kind": "broad-catch",
-  "fingerprint": "81ee732f5f0b352eca079e69",
+  "fingerprint": "a51fcdee420ca90fbfca7b92",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding handler settles the record (uncertain once sent, withdrawn before) and rethrows cancellation. Other failures after dispatch are recorded as uncertain and never resent."
