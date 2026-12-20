@@ -97,30 +97,44 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
     val locked by LocalMutationFence.revision.blockingState
     var choosing by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
+    var choosingCopies by remember { mutableStateOf(false) }
+    var copies by remember { mutableStateOf(emptyList<android.net.Uri>()) }
     var proposal by remember { mutableStateOf<LocalPendingDefinition?>(null) }
     var problem by remember { mutableStateOf("") }
+    val copyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (!choosingCopies) return@rememberLauncherForActivityResult
+        choosingCopies = false
+        if (uris.isEmpty() || !allowed()) return@rememberLauncherForActivityResult
+        val next = addLayerDocuments(copies, uris)
+        if (next == null) problem = "Choose up to 32 distinct files. Your previous selection is unchanged."
+        else copies = next
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (!choosing) return@rememberLauncherForActivityResult
         choosing = false
         if (uri == null || !allowed()) return@rememberLauncherForActivityResult
+        val sources = copies
         reading = true
         scope.launch {
             try {
                 val review = withContext(Dispatchers.IO) {
                     try {
                         val bytes = SharedTorrentDocument.readCandidate(resolver, uri)
-                        if (allowed()) LocalPendingDefinition.review(engine, hash, token, place, bytes) else null
+                        if (!allowed() || uri in sources) return@withContext null
+                        val payload = if (sources.isEmpty()) null else resolver.readLayerCopies(sources) ?: return@withContext null
+                        if (allowed()) LocalPendingDefinition.review(engine, hash, token, place, bytes, payload) else null
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { null }
                 }
                 if (allowed()) {
                     proposal = review
+                    if (review != null) copies = emptyList()
                     if (review == null) problem = "Could not confirm the public definition, requested files or stopped folder. The magnet is unchanged."
                 }
             } finally { reading = false }
         }
     }
-    val enabled = !choosing && !reading && !locked && LocalDetailsRuns.running[hash] != true
+    val enabled = !choosing && !choosingCopies && !reading && !locked && LocalDetailsRuns.running[hash] != true
     val touch = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = {
         if (allowed()) {
@@ -135,6 +149,24 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
         }
     }, enabled = enabled, modifier = touch) {
         Text(if (reading) "Checking definition…" else "Check a matching .torrent offline")
+    }
+    if (proposal == null) {
+        Text("If a hybrid .torrent lacks piece layers, choose the matching files first. Chunks reads up to 32 files and 8 MiB total without changing them.")
+        OutlinedButton(onClick = {
+            if (allowed()) {
+                choosingCopies = true
+                problem = ""
+                try { copyPicker.launch(arrayOf("*/*")) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    choosingCopies = false
+                    problem = "No document picker is available."
+                }
+            }
+        }, enabled = enabled && copies.size < 32, modifier = touch) {
+            Text(if (copies.isEmpty()) "Choose files for missing layers" else "Add matching files")
+        }
+        if (copies.isNotEmpty()) OutlinedButton(onClick = { copies = emptyList(); problem = "" },
+            enabled = enabled, modifier = touch) { Text("Clear ${copies.size} selected files") }
     }
     if (problem.isNotEmpty()) Text(problem)
     val review = proposal ?: return

@@ -22,11 +22,17 @@ internal class LocalPendingDefinition private constructor(
 
     companion object {
         fun review(engine: LocalTorrentEngine, key: String, token: String, place: String,
-                   document: ByteArray): LocalPendingDefinition? {
+                   document: ByteArray, copies: List<ByteArray>? = null): LocalPendingDefinition? {
             if (document.size !in 1..TorrentMetainfoReader.MAX_BYTES) return null
             return try {
                 val digest = engine.stoppedRequestDigest(key, token, place) ?: return null
-                val frozen = document.copyOf()
+                val frozen = if (copies == null) document.copyOf() else {
+                    val input = TorrentMetainfoReader.layerInput(document.copyOf())
+                    if (input.identity.v1 != key) return null
+                    val request = engine.pendingRequest(key, token, place) ?: return null
+                    if (request.proposedV2 != null && input.identity.v2 != request.proposedV2) return null
+                    LocalPeerLayers.repair(input, copies) ?: return null
+                }
                 val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
                 val id = preview.identity
                 if (preview.isPrivate || id.v1 != key) return null

@@ -2627,7 +2627,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!row.stopped || row.nativeReviewToken == review.token || row.savePath != review.place ||
                 row.payloadDownloadedBytes != 0L || proof.nativeRegistration != row.nativeReviewToken ||
                 proof.identity != review.identity || checkedStartProblems.containsKey(key) ||
-                files(key)?.filter { it.wanted }?.map { it.index }?.toSet() != replacement.wanted ||
+                handles[key]?.let { readNativeFilePriorities(key, it, LocalPayloadCollisionSurvey.MAX_NATIVE_PATHS) }
+                    ?.files?.filter { it.wanted }?.map { it.index }?.toSet() != replacement.wanted ||
                 !pendingMagnets.clearMatching(key, review.identity, place, digest)) return unknown
             return LocalCommandOutcome.VERIFIED
         } catch (interrupted: InterruptedException) {
