@@ -258,7 +258,8 @@ internal data class NativeBandwidth(
     val download: Limit,
     val upload: Limit,
     val alternate: Alternate?,
-    val nativeStepBytes: Long?
+    val nativeStepBytes: Long?,
+    val canStoreDisabledRate: Boolean = false
 ) {
     data class Limit(val enabled: Boolean, val bytesPerSecond: Long, val unlimitedWireValue: Long? = null)
     /** [zeroIsUnlimited]: the client encodes an unlimited alternate rate as 0 (qBittorrent). */
