@@ -4141,12 +4141,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
         recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
 
-    /** The command lock is held. A previous snapshot can be restored separately while pending.
-     * After confirmation, only the exact same mapped files can return through a fresh check. */
-    private fun reviewedBackingForCheck(key: String, handle: TorrentHandle, recover: Boolean): Boolean {
-        val record = effectiveMaps[key] ?: return key !in unresolvedBacking
-        val root = File(handle.savePath())
-        val intact = runCatching {
+    private fun mappedFilesIntact(root: File, record: LocalRetainedFileMap.Record): Boolean =
+        runCatching {
             record.identities.all { (index, id) ->
                 val path = record.map.getValue(index)
                 val folder = LocalExclusiveRename.exactFolder(root.toPath(), path.substringBeforeLast('/', ""))
@@ -4155,6 +4151,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 file?.links == 1 && file.identity.backing == id
             }
         }.getOrDefault(false)
+
+    /** The command lock is held. A previous snapshot can be restored separately while pending.
+     * After confirmation, only the exact same mapped files can return through a fresh check. */
+    private fun reviewedBackingForCheck(key: String, handle: TorrentHandle, recover: Boolean): Boolean {
+        val record = effectiveMaps[key] ?: return key !in unresolvedBacking
+        val root = File(handle.savePath())
+        val intact = mappedFilesIntact(root, record)
         if (!intact) {
             unresolvedBacking += key
             checkedStartProblems[key] = UNRESOLVED_BACKING
@@ -5790,16 +5793,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (renameJournal?.present(key) == true) return UNRESOLVED_RENAME
         val record = effectiveMaps[key] ?: return null
         if (!record.verified || record.prior != null) return UNCHECKED_REATTACHMENT
-        val safe = runCatching {
-            val root = File(handle.savePath()).toPath()
-            record.identities.all { (index, id) ->
-                val path = record.map.getValue(index)
-                val parent = LocalExclusiveRename.exactFolder(root, path.substringBeforeLast('/', "")) ?: return@all false
-                val pin = LocalExclusiveRename.observe(parent.resolve(path.substringAfterLast('/')))
-                pin?.links == 1 && pin.identity.backing == id
-            }
-        }.getOrDefault(false)
-        return if (safe) null else UNRESOLVED_BACKING
+        return if (mappedFilesIntact(File(handle.savePath()), record)) null else UNRESOLVED_BACKING
     }
 
     private fun checkedPriorityMutationProblem(key: String, handle: TorrentHandle): String? {
