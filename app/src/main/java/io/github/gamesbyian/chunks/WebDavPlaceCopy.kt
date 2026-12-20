@@ -37,6 +37,7 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
 internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, receipt: LocalWebDavReceiptJournal.Pending,
                        label: String, enabled: Boolean, current: () -> Boolean, previous: WebDavPlace? = null,
                        canOpen: Boolean = true, takePassword: () -> String = { "" },
+                       initialRequirements: FolderRequirements = FolderRequirements(),
                        batch: List<Pair<LocalWebDavDelivery.Source, LocalWebDavReceiptJournal.Pending>> = emptyList(),
                        relay: (android.content.Context, WebDavDelivery.ReviewedPlace, String, () -> Boolean) -> String) {
     val context = LocalContext.current.applicationContext
@@ -60,6 +61,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     var message by remember { mutableStateOf("") }
     fun active() = open && allowed && current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         visibility == TransferPrivacyRuntime.visibilityRevision && LocalMutationFence.revision.isCurrent(fence)
+    var requirements by remember(initialRequirements) { mutableStateOf(initialRequirements) }
     val checked = destination
     fun submit() {
         if (busy || finished || !active() || checked !== destination) return
@@ -68,6 +70,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
             message = "Use a different HTTPS folder ending in / without a trailing host dot or unnecessary escapes. Check prior deliveries at their original address before copying."
             return
         }
+        val guard = requirements.guard(context)
         busy = true
         message = if (checked == null) "Checking destination…" else "Checking, copying and reading back…"
         scope.launch {
@@ -88,16 +91,16 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                     val result = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
                         relay(context, checked, credential) {
-                            job.isActive && active() && destination === checked
+                            job.isActive && active() && destination === checked && guard.permits() && active()
                         }
                     }
-                    message = result
+                    message = result + guard.explanation()
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 message = if (checked == null) "Could not confirm this folder."
-                    else "Copy unconfirmed. Check delivery history at the destination before continuing."
+                    else "Copy unconfirmed. Check delivery history at the destination before continuing." + guard.explanation()
             } finally { busy = false }
         }
     }
@@ -119,6 +122,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                     Text("To ${checked.place.collection} · ${checked.place.principal}")
                     if (batch.isNotEmpty()) {
                         FolderNetworkReview()
+                        FolderConditions(requirements, busy || finished) { requirements = it }
                         Text(batch.joinToString("\n") { it.first.destinationPattern(false) })
                         Text("Check existing destination copies against saved digests and copy only missing files through this device. " +
                             "Up to ${3 * batch.sumOf { it.second.size }} bytes of file traffic. Stop at the first uncertain result. " +
