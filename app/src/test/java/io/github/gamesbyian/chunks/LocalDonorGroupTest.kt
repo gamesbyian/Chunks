@@ -437,16 +437,22 @@ class LocalDonorGroupTest {
 
     @Test fun stoppedDestinationCanRequestSourceStopWithoutStarting() = runningPair(true, keepStopped = true)
 
-    private fun runningPair(complementary: Boolean, keepStopped: Boolean = false) {
+    @Test fun emptyRunningHybridCanStopLongerV2DonorWithFullCoverage() = runningPair(true, empty = true)
+
+    @Test fun emptyStoppedHybridCannotStopADonorWithOnlyPartialCoverage() =
+        runningPair(false, keepStopped = true, empty = true)
+
+    private fun runningPair(complementary: Boolean, keepStopped: Boolean = false, empty: Boolean = false) {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("merge").canonicalFile
         val bytes = kotlin.random.Random(177).nextBytes(65536)
         val source = File(temp.newFolder("source"), "seed.bin").apply { writeBytes(bytes) }
-        val target = File(temp.newFolder("target"), "target.bin").apply { writeBytes(bytes) }
+        val wanted = if (empty && complementary) bytes.copyOf(32768) else bytes
+        val target = File(temp.newFolder("target"), "target.bin").apply { writeBytes(wanted) }
         val left = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
-        val right = TorrentBuilder().path(target).pieceSize(32768).generate().entry().bencode()
+        val right = TorrentBuilder().path(target).pieceSize(if (empty) 16384 else 32768).generate().entry().bencode()
         val first = bytes.copyOf().apply { fill(0, 32768, size) }
-        val partial = if (complementary) bytes.copyOf().apply { fill(0, 0, 32768) } else first.copyOf()
+        val partial = if (empty) ByteArray(wanted.size) else if (complementary) bytes.copyOf().apply { fill(0, 0, 32768) } else first.copyOf()
         source.writeBytes(first)
         target.writeBytes(partial)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
@@ -468,7 +474,7 @@ class LocalDonorGroupTest {
                 EnvironmentSnapshots.LOCAL, requireNotNull(engine.toggleReviewed(stopped).status))
             assertEquals(listOf(true, true, false, false),
                 engine.swarmSearchPieces(owner, seed.nativeReviewToken, seed.savePath))
-            assertEquals(listOf(!complementary, complementary),
+            assertEquals(if (empty) List(wanted.size / 16384) { false } else listOf(!complementary, complementary),
                 engine.swarmSearchPieces(destination, stopped.nativeReviewToken, stopped.savePath))
             if (!complementary) {
                 assertNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
@@ -505,7 +511,7 @@ class LocalDonorGroupTest {
             val id = LocalStoppedReconstruction.newId()
             val result = LocalStoppedReconstruction.run(engine, approved, root, id, { false }) {}
             assertEquals(result.message, 32768L, result.recovered)
-            assertArrayEquals(bytes, File(LocalStoppedReconstruction.destination(root, id), target.name).readBytes())
+            assertArrayEquals(wanted, File(LocalStoppedReconstruction.destination(root, id), target.name).readBytes())
             assertArrayEquals(first, source.readBytes())
             assertArrayEquals(partial, target.readBytes())
             assertTrue(engine.list().all { it.stopped && it.payloadDownloadedBytes == 0L })
@@ -519,7 +525,7 @@ class LocalDonorGroupTest {
                 assertEquals(expected, requireNotNull(checked.status).doneBytes)
             }
             verifyCold(requireNotNull(engine.exactStatus(owner)), 32768L)
-            verifyCold(requireNotNull(engine.exactStatus(destination)), 65536L)
+            verifyCold(requireNotNull(engine.exactStatus(destination)), wanted.size.toLong())
         }
     }
 

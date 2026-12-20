@@ -107,11 +107,33 @@ class ForeignPartialAddPlanTest {
         assertFalse(File(dest, "Show/a.mkv").exists())
     }
 
-    @Test fun adoptedPartialIsVerifiedByTheCheckedAddWithCorruptPiecesRejected() {
+    @Test fun customMarkerRefusesControlsAndAnInterveningConventionalCopy() {
+        val t = torrent()
+        val dest = destWith("a.mkv.az!" to data)
+        assertNull(ForeignPartialAddPlan.offer(t, dest))
+        for (bad in listOf(".aria2", ".parts", ".piece_part.bc!", ".fastresume", ".bin", ".!qB", ".!/other", "..", "")) {
+            assertNull(ForeignPartialAddPlan.offer(t, dest, bad))
+            assertFalse(ForeignPartialLayoutScanner.validSuffix(bad))
+        }
+        val offer = requireNotNull(ForeignPartialAddPlan.offer(t, dest, ".az!"))
+        assertEquals("Show/a.mkv.az!", offer.reusable.single().relativeCandidatePath)
+        assertTrue(ForeignPartialAddPlan.adoptReviewed(t, dest, offer.copy(suffix = ".!test")) is ForeignPartialAddPlan.Adoption.Refused)
+        val other = File(dest, "Show/a.mkv.part").apply { writeBytes(data) }
+        assertTrue(ForeignPartialAddPlan.adoptReviewed(t, dest, offer) is ForeignPartialAddPlan.Adoption.Refused)
+        assertArrayEquals(data, other.readBytes())
+        assertArrayEquals(data, File(dest, "Show/a.mkv.az!").readBytes())
+        assertFalse(File(dest, "Show/a.mkv").exists())
+    }
+
+    @Test fun configuredMarkerChecksCorruptPiecesOnAdd() = checkCorrupt(".az!")
+
+    @Test fun adoptedPartialIsVerifiedByTheCheckedAddWithCorruptPiecesRejected() = checkCorrupt(null)
+
+    private fun checkCorrupt(suffix: String?) {
         val t = torrent()
         val partial = data.copyOf(4 * pieceSize).also { it[pieceSize + 3] = (it[pieceSize + 3] + 1).toByte() }
-        val dest = destWith("a.mkv.!qB" to partial)
-        val offer = requireNotNull(ForeignPartialAddPlan.offer(t, dest))
+        val dest = destWith(("a.mkv" + (suffix ?: ".!qB")) to partial)
+        val offer = requireNotNull(ForeignPartialAddPlan.offer(t, dest, suffix))
         assertTrue(ForeignPartialAddPlan.adoptReviewed(t, dest, offer) is ForeignPartialAddPlan.Adoption.Renamed)
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
             .also { it.start(); engines += it }
@@ -167,14 +189,18 @@ class ForeignPartialStartRecoveryTest {
         assertFalse(File(folder, "film.mkv").exists())
     }
 
-    @Test fun stoppedJobAdoptsReviewedPartialStaysStoppedAndVerifiesOnStart() {
+    @Test fun stoppedJobAdoptsReviewedPartialStaysStoppedAndVerifiesOnStart() = stoppedRecovery(null)
+
+    @Test fun stoppedJobAdoptsOneExplicitCustomMarkerOnlyAfterReview() = stoppedRecovery(".custom.incomplete")
+
+    private fun stoppedRecovery(suffix: String?) {
         val (engine, hash, dest) = setup()
         assertNull("Nothing to offer before another client's file exists", engine.foreignPartialOffer(hash))
         File(dest, "Film").mkdirs()
-        File(dest, "Film/film.mkv.part").writeBytes(data.copyOf(5 * pieceSize))
-        val offer = requireNotNull(engine.foreignPartialOffer(hash))
+        File(dest, "Film/film.mkv" + (suffix ?: ".part")).writeBytes(data.copyOf(5 * pieceSize))
+        val offer = requireNotNull(engine.foreignPartialOffer(hash, suffix))
         assertEquals(listOf("Film/film.mkv"), offer.reusable.map { it.declaredPath })
-        assertTrue(File(dest, "Film/film.mkv.part").isFile) // the offer is read-only
+        assertTrue(File(dest, "Film/film.mkv" + (suffix ?: ".part")).isFile) // the offer is read-only
         val adoption = engine.adoptForeignPartialsForStart(hash, offer)
         assertTrue(adoption.toString(), adoption is ForeignPartialAddPlan.Adoption.Renamed)
         assertTrue(File(dest, "Film/film.mkv").isFile)

@@ -18,6 +18,7 @@ import kotlinx.coroutines.*
 internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, destination: WebDavDelivery.ReviewedPlace,
                                 lastMember: LocalWebDavDelivery.Source?,
                                 sessionResults: Map<String, LocalWebDavDelivery.Outcome>,
+                                recovered: (List<LocalWebDavReceiptJournal.Pending>) -> Unit,
                                 current: () -> Boolean, choose: (LocalWebDavDelivery.Source) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -26,6 +27,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     var start by remember(sources) { mutableStateOf(sources.indexOf(lastMember).coerceAtLeast(0) / 5 * 5) }
     var all by remember(sources) { mutableStateOf(false) }
     val shown = remember(sources, start, all) { if (all) sources else sources.drop(start).take(5) }
+    var recovering by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var stopping by remember(shown, foreground) { mutableStateOf(false) }
     var checking by remember { mutableStateOf<String?>(null) }
@@ -35,8 +37,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     val button = Modifier.heightIn(min = 48.dp)
     fun active() = current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
-    fun run(review: List<DeliveryFolderCheck.Plan>?) {
-        if (busy || !active()) return
+    fun run(review: List<DeliveryFolderCheck.Plan>?, recover: Boolean = false) {
+        if (busy || !active() || review !== plan) return
+        recovering = recover
         busy = true
         stopping = false
         failed = false
@@ -52,25 +55,36 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                     if (review == null) rows to null else {
                         check(rows.map { it.member } == members)
                         val byScope = shown.associateBy { it.scope }
-                        rows to folder.compare(rows, ::allowed, { member ->
+                        fun local(member: DeliveryFolderCheck.Member): String? {
                             val source = byScope.getValue(member.scope)
                             checking = source.memberPath
-                            LocalWebDavDelivery.read(source, ::allowed)?.sha256
-                        }) { receipt ->
-                            val member = byScope.getValue(receipt.source)
-                            destination.owner.readback(destination, receipt.name, receipt.size, receipt.digest, receipt.etag) {
-                                allowed() && LocalWebDavDelivery.matches(member)
-                            }
+                            return LocalWebDavDelivery.read(source, ::allowed)?.sha256
                         }
+                        fun remote(receipt: LocalWebDavReceiptJournal.Pending): WebDavDelivery.Readback {
+                            val member = byScope.getValue(receipt.source)
+                            fun unchanged() = allowed() && LocalWebDavDelivery.matches(member)
+                            val result = destination.owner.readback(destination, receipt.name, receipt.size,
+                                receipt.digest, receipt.etag, current = ::unchanged)
+                            return if (unchanged()) result else WebDavDelivery.Readback.UNKNOWN
+                        }
+                        if (recover) {
+                            val result = folder.recover(rows, ::allowed, ::local, ::remote)
+                            folder.plan(members) to result
+                        } else rows to folder.compare(rows, ::allowed, ::local, ::remote)
                     }
                 }
                 if (!stopping && active() && (review == null || checked != null)) {
                     plan = rows
                     results = checked
-                } else failed = !stopping
+                    if (recover && checked != null) recovered(checked.mapNotNull { it.recovered })
+                } else {
+                    if (recover) plan = null
+                    failed = !stopping
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
+                if (recover) plan = null
                 failed = !stopping
             } finally { checking = null; busy = false }
         }
@@ -111,17 +125,24 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     }
     if (start + shown.size < sources.size) OutlinedButton({ start += 5 }, button, enabled = !busy) { Text("More files") }
     val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-    if (stopping && !busy) Text("Stopped. No files changed by Chunks.", feedback)
+    if (stopping && !busy) Text(if (recovering) "Stopped. Confirmed receipts are kept. Find receipts again to see current results."
+        else "Stopped. No files changed by Chunks.", feedback)
     when {
         busy -> {
             Text(if (stopping) "Stopping after the current read…" else checking?.let { "Checking $it…" } ?: "Checking files…", feedback)
-            OutlinedButton({ stopping = true }, button, enabled = !stopping) { Text("Stop comparison") }
+            OutlinedButton({ stopping = true }, button, enabled = !stopping) { Text(if (recovering) "Stop recovery" else "Stop comparison") }
         }
         failed -> Text("Could not confirm the reviewed files. Reopen the folder to check again.", feedback)
         rows == null -> OutlinedButton({ run(null) }, button) { Text("Find saved receipts for these files") }
         else -> {
             val eligible = rows.mapNotNull { it.receipt }
-            if (checked != null) Text("${checked.count { it.matched }} of ${shown.size} files matched in the last check. No files changed by Chunks.", feedback)
+            val pending = rows.mapNotNull { it.pending }
+            if (pending.isNotEmpty()) {
+                Text("Check Local files and read up to ${pending.sumOf { it.size }} bytes from ${pending.size} pending WebDAV copies. Only matching receipts are confirmed. No uploads or replacements.")
+                OutlinedButton({ run(rows, recover = true) }, button) { Text("Check and confirm pending deliveries") }
+            }
+            if (checked != null && recovering) Text("${checked.count { it.recovered != null }} deliveries confirmed in this check.", feedback)
+            if (checked != null && !recovering) Text("${checked.count { it.matched }} of ${shown.size} files matched in the last check. No files changed by Chunks.", feedback)
             if (checked != null && checked.all { it.matched }) FolderChecksumTools(rows, checked,
                 shown.associate { it.scope to it.memberPath }, ::active)
             if (eligible.isNotEmpty()) {

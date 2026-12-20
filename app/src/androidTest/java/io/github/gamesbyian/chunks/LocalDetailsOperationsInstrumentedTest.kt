@@ -503,21 +503,25 @@ class LocalDetailsOperationsInstrumentedTest {
     @Test fun mappedPureV2MemberCopiesOnlyItsConfirmedBacking() = renamedCopy(false, mapped = true)
     @Test fun mappedHybridMemberCopiesOnlyItsConfirmedBacking() = renamedCopy(true, mapped = true)
 
-    private fun renamedCopy(hybrid: Boolean, mapped: Boolean = false) {
+    @Test fun hybridToReorderedV1UsesEntireEqualLengthMemberSignatures() =
+        renamedCopy(hybrid = true, v1Candidate = true)
+
+    private fun renamedCopy(hybrid: Boolean, mapped: Boolean = false, v1Candidate: Boolean = false) {
         val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
         val to = java.nio.file.Files.createTempDirectory(root.toPath(), "renamed-candidate-").toFile()
         try {
             assertTrue(to.canonicalFile == to)
-            checkRenamedCopy(to, hybrid, mapped)
+            checkRenamedCopy(to, hybrid, mapped, v1Candidate)
         } finally {
             assertTrue("Retire only the renamed copy fixture", to.deleteRecursively())
         }
     }
 
-    private fun checkRenamedCopy(to: File, hybrid: Boolean, mapped: Boolean) {
+    private fun checkRenamedCopy(to: File, hybrid: Boolean, mapped: Boolean, v1Candidate: Boolean) {
         val dir = File(work.canonicalFile, "season").apply { check(mkdir()) }
-        val a = ByteArray(50_001).also { Random(613).nextBytes(it) }
-        val b = ByteArray(70_003).also { Random(617).nextBytes(it) }
+        val a = ByteArray(if (v1Candidate) 32768 else 50_001).also { Random(613).nextBytes(it) }
+        val b = ByteArray(if (v1Candidate) 32768 else 70_003).also { Random(617).nextBytes(it) }
+        if (v1Candidate) a.copyInto(b, 0, 0, 16384)
         File(dir, "a.bin").writeBytes(a)
         File(dir, "b.bin").writeBytes(b)
         val other = File(work.canonicalFile, "renamed").apply { check(mkdir()) }
@@ -528,7 +532,15 @@ class LocalDetailsOperationsInstrumentedTest {
             .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
         val metadata = definition(dir, 16_384)
         val sourceIdentity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
-        val candidateBytes = definition(other, 32_768)
+        val candidateBytes = if (!v1Candidate) definition(other, 32_768) else {
+            val rows = "d6:lengthi32768e4:pathl9:first.binee" +
+                "d6:lengthi32768e4:pathl6:nested8:last.binee"
+            fun signatures(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-1").run {
+                digest(data.copyOfRange(0, 16384)) + digest(data.copyOfRange(16384, 32768))
+            }
+            ("d4:infod5:filesl" + rows + "e4:name7:renamed12:piece lengthi16384e6:pieces80:").toByteArray() +
+                signatures(b) + signatures(a) + "ee".toByteArray()
+        }
         val candidate = SharedTorrentDocument.comparisonStream(candidateBytes.inputStream())
         val identity = candidate.preview.identity
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"), fileRenameRoots = { listOf(work.canonicalFile) })
@@ -560,6 +572,14 @@ class LocalDetailsOperationsInstrumentedTest {
             val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
             val ticket = requireNotNull(report.verification) { report.result.name }
             assertEquals(hybrid, identity.v1 != null)
+            if (v1Candidate) {
+                assertEquals(LocalCrossSeedComparison.Result.REARRANGED_LAYOUT, report.result)
+                assertNull(identity.v2)
+                val duplicate = candidateBytes.copyOf()
+                candidateBytes.copyInto(duplicate, duplicate.size - 42, duplicate.size - 82, duplicate.size - 42)
+                val ambiguous = SharedTorrentDocument.comparisonStream(duplicate.inputStream())
+                assertNull(LocalCrossSeedComparison.compareReport(port, hash, source, ambiguous).verification)
+            }
             assertEquals(hybrid, sourceIdentity.v1 != null)
             assertTrue(ticket.mappingRequired)
             assertEquals(listOf(1, 0), ticket.candidateSourceOrdinals.filterNotNull())
@@ -596,7 +616,9 @@ class LocalDetailsOperationsInstrumentedTest {
             if (mapped) assertEquals("unrelated occupant", File(dir, "a.bin").readText())
             assertArrayEquals(b, File(dir, "b.bin").readBytes())
             assertEquals(listOf(hash), engine.completeIdentityInventory())
-            val second = (engine.addStoppedChecked(candidateBytes, to, identity) as LocalAddResult.AddedStopped).status
+            val registration = if (v1Candidate) engine.addStoppedChecked(candidateBytes, to)
+                else engine.addStoppedChecked(candidateBytes, to, identity)
+            val second = (registration as LocalAddResult.AddedStopped).status
             assertEquals(1_000_000, engine.recheckRegistration(second).status?.progressPpm)
             assertEquals(0L, second.payloadDownloadedBytes)
             assertTrue(requireNotNull(engine.exactStatus(sourceIdentity)).stopped)

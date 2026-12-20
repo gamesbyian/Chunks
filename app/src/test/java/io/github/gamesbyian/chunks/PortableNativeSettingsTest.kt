@@ -8,6 +8,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PortableNativeSettingsTest {
+    @Test fun rtorrentJobLimitsAreSeparateFromDaemonDefaults() {
+        val client = PortableNativeSettings.Client.RTORRENT_TRANSFER
+        val values = mapOf("d.peers_min" to 0L, "d.uploads_max" to 17L, "d.downloads_min" to 4L)
+        val text = PortableNativeSettings.export(client, values)
+        assertEquals(values, PortableNativeSettings.parse(client, text))
+        assertNull(PortableNativeSettings.parse(PortableNativeSettings.Client.RTORRENT_NETWORK, text))
+        assertNull(PortableNativeSettings.parse(client, text.replace("17", "0")))
+        assertNull(PortableNativeSettings.parse(client, text.replace("d.peers_min", "d.peers_min.set")))
+    }
+
     @Test fun groupedReportsRejectMixedClientsDuplicateSectionsAndNonSettings() {
         for (kind in listOf("rTorrent", "Transmission", "qBittorrent", "Deluge")) {
             val fields = mapOf(requireNotNull(PortableBandwidthSettings.client(kind)) to mapOf("download-policy" to 4096L),

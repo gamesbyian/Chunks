@@ -49,10 +49,12 @@ internal object LocalFileRenamePlan {
     const val MAX_CHOICES = 50
 
     class Review(val files: List<LocalTransferFile>, val sources: Map<Int, LocalRenameSource>,
-                 val originalNames: Map<Int, String>)
+                 val originalNames: Map<Int, String>, val query: String, val start: Int, val matches: Int,
+                 val total: Int, val registration: LocalFolderOwner)
 
     /** The complete files of a stopped transfer, largest first, or the reason there are none. */
-    fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null): Pair<Review?, String?> {
+    fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null,
+                query: String = "", offset: Int = 0): Pair<Review?, String?> {
         val status = port?.status(infoHash) ?: return null to "The transfer is not available."
         if (owner != null && (status.nativeReviewToken != owner.token || status.savePath != owner.place ||
                 status.identityUnresolved || !matches(port, infoHash, owner)))
@@ -65,15 +67,21 @@ internal object LocalFileRenamePlan {
         val registration = LocalFolderOwner(proof.identity, proof.nativeRegistration, status.savePath)
         if (owner != null && owner != registration) return null to "The transfer changed since review."
         val files = port.files(infoHash)?.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
-            ?.sortedByDescending { it.sizeBytes }?.take(MAX_CHOICES)
+            ?.sortedWith(compareByDescending<LocalTransferFile> { it.sizeBytes }.thenBy { it.index })
             ?: return null to "The transfer's file list is unavailable."
         if (files.isEmpty()) return null to "Only a complete file can be renamed, and none is complete."
-        val sources = files.mapNotNull { file ->
+        if (files.any { it.registration != registration } || files.distinctBy { it.index }.size != files.size)
+            return null to "The file list changed. Review it again."
+        val matching = files.filter { it.path.contains(query, ignoreCase = true) }
+        val start = offset.takeIf { it in matching.indices && it % MAX_CHOICES == 0 } ?: 0
+        val page = matching.drop(start).take(MAX_CHOICES)
+        val sources = page.mapNotNull { file ->
             LocalRenameSource.capture(registration, file)?.let { file.index to it }
         }.toMap()
-        if (sources.isEmpty()) return null to "No complete file has an independent backing file that can be confirmed."
+        if (sources.isEmpty() && query.isEmpty() && files.size <= MAX_CHOICES) return null to "No complete file has an independent backing file that can be confirmed."
         if (port.verifiedInfohashes(infoHash) != proof) return null to "The transfer changed since review."
-        return Review(files.filter { it.index in sources }, sources, port.originalNamesForRename(registration)) to null
+        return Review(page.filter { it.index in sources }, sources, port.originalNamesForRename(registration),
+            query, start, matching.size, files.size, registration) to null
     }
 
     fun matches(port: LocalDetailsPort, infoHash: String, owner: LocalFolderOwner): Boolean {
@@ -130,14 +138,18 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
     var message by remember { mutableStateOf<String?>(null) }
     var sampledAt by remember { mutableStateOf(0L) }
 
-    fun begin() {
+    var search by remember { mutableStateOf("") }
+    fun begin(query: String = "", offset: Int = 0, expected: LocalFolderOwner? = owner) {
+        if (busy) return
+        confirm = false
+        search = query
         busy = true
         message = null
         chosen = null
         scope.launch {
             try {
                 sampledAt = fence.snapshot()
-                val (captured, problem) = withContext(Dispatchers.IO) { LocalFileRenamePlan.capture(currentEngine(), infoHash, owner) }
+                val (captured, problem) = withContext(Dispatchers.IO) { LocalFileRenamePlan.capture(currentEngine(), infoHash, expected, query, offset) }
                 review = captured
                 message = problem
                 captured?.files?.singleOrNull()?.let { chosen = it; name = LocalFileRenamePlan.leaf(it.path) }
@@ -171,15 +183,20 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(TAG)) {
-        OutlinedButton(onClick = ::begin, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.begin")) {
+        OutlinedButton(onClick = { begin() }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.begin")) {
             Text("Rename a file on this device…")
         }
         review?.let { reviewed ->
             Text("Choose a complete file. Only its name changes; it stays in the same folder.",
                 style = MaterialTheme.typography.bodySmall)
-            if (reviewed.files.size == LocalFileRenamePlan.MAX_CHOICES)
-                Text("Showing the ${LocalFileRenamePlan.MAX_CHOICES} largest complete files.", style = MaterialTheme.typography.bodySmall)
-            reviewed.files.forEach { file ->
+            if (reviewed.total > LocalFileRenamePlan.MAX_CHOICES || reviewed.query.isNotEmpty()) {
+                RenamePages(reviewed, search, !busy, { search = it; chosen = null; confirm = false }) { query, offset ->
+                    begin(query, offset, reviewed.registration)
+                }
+            }
+            if (search != reviewed.query) Text("Search to refresh the file list.")
+            else if (reviewed.files.isEmpty()) Text("No independently backed match on this page.")
+            if (search == reviewed.query) reviewed.files.forEach { file ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .selectable(selected = chosen == file, enabled = !busy, role = Role.RadioButton) {
                         chosen = file
@@ -215,7 +232,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                     onDismissRequest = { confirm = false },
                     title = { Text("Rename this file?") },
                     text = {
-                        Text("“$current” becomes “$name” in the same folder. A file that already has that name is " +
+                        Text("“${file.path}” becomes “$name” in the same folder. A file that already has that name is " +
                             "never replaced; nothing changes instead. Afterwards Chunks checks every piece of the " +
                             "file, and the transfer stays stopped until the check verifies it. Apps that remember " +
                             "the old name, such as a media library, will see a new file.")
@@ -235,3 +252,26 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
 }
 
 private const val TAG = "local.fileRename"
+
+@Composable
+private fun RenamePages(page: LocalFileRenamePlan.Review, search: String, enabled: Boolean,
+                        edit: (String) -> Unit, load: (String, Int) -> Unit) {
+    OutlinedTextField(value = search, onValueChange = edit, enabled = enabled, singleLine = true,
+        label = { Text("Find by file or folder name") }, modifier = Modifier.fillMaxWidth().testTag("$TAG.search"))
+    Row {
+        TextButton({ load(search, 0) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)
+            .testTag("$TAG.find")) { Text("Search") }
+        TextButton({ load("", 0) }, enabled = enabled && (search.isNotEmpty() || page.query.isNotEmpty()),
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Show all") }
+    }
+    if (search != page.query || page.matches == 0) return
+    val limit = LocalFileRenamePlan.MAX_CHOICES
+    val end = minOf(page.start + limit, page.matches)
+    Text("Checked ${page.start + 1}–$end of ${page.matches} complete files. Only independent files appear below.")
+    Row {
+        TextButton({ load(search, page.start - limit) }, enabled = enabled && page.start > 0,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous") }
+        TextButton({ load(search, end) }, enabled = enabled && end < page.matches,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.next")) { Text("Next") }
+    }
+}

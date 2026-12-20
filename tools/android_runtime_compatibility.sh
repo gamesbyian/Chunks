@@ -195,6 +195,8 @@ if [[ "$scope" == browser-sharing ]]; then
 fi
 if [[ "$scope" == local-layout ]]; then
     cases=('InstalledLocalFileReattachTest#confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen'
+           'InstalledLocalFileRenameTest#confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen'
+           'InstalledLocalFileRenameTest#renameSmallestFileAfterPagingAndPathSearchRetainsAllLargerSiblings'
            'InstalledLocalFileReattachTest#pureV2ReattachmentRequiresMerkleProofAndColdReadback'
            'InstalledLocalFileReattachTest#hybridReattachmentRequiresBothHashesAndColdReadback'
            'InstalledLocalFileReattachTest#v1SharedBoundaryReattachesBothEqualLengthFilesInReversePickerOrder'
@@ -209,6 +211,7 @@ if [[ "$scope" == cross-seed-copy ]]; then
     cases=('LocalDetailsOperationsInstrumentedTest#independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback'
            'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd'
            'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures'
+           'LocalDetailsOperationsInstrumentedTest#hybridToReorderedV1UsesEntireEqualLengthMemberSignatures'
            'LocalDetailsOperationsInstrumentedTest#mappedPureV2MemberCopiesOnlyItsConfirmedBacking'
            'LocalDetailsOperationsInstrumentedTest#mappedHybridMemberCopiesOnlyItsConfirmedBacking')
 fi

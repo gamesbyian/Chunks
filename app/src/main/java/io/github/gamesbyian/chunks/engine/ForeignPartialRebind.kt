@@ -52,7 +52,10 @@ internal object ForeignPartialRebind {
         if (approved.map { it.declaredPath }.toSet().size != approved.size)
             return Result.Refused("Several candidates approved for one file", true)
         // Revalidate against the live filesystem instead of trusting a stale scan.
-        val fresh = ForeignPartialLayoutScanner.scan(root, approved.map { it.declaredPath })
+        val custom = approved.filter { it.kind == ForeignPartialLayoutScanner.Kind.CUSTOM }
+            .map { it.relativeCandidatePath.removePrefix(it.declaredPath) }.distinct()
+        if (custom.size > 1) return Result.Refused("Review one custom suffix at a time", true)
+        val fresh = ForeignPartialLayoutScanner.scan(root, approved.map { it.declaredPath }, custom.singleOrNull())
         if (fresh !is ForeignPartialLayoutScanner.Result.Found)
             return Result.Refused((fresh as ForeignPartialLayoutScanner.Result.Unknown).problem, true)
         if (fresh.ambiguous.isNotEmpty() && fresh.ambiguous.any { d -> approved.any { it.declaredPath == d } })
