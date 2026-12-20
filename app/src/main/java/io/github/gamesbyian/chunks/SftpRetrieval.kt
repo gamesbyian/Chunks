@@ -54,6 +54,46 @@ internal object SftpRetrieval {
         return Copy(result.publishedName, result.uri, resumedAt, false)
     }
 
+    /** Fresh authorization covers one immutable SFTP roster. Reopen with both sign-ins to continue. */
+    fun relayFolder(context: Context, rows: List<LocalSftpDelivery.Member>, password: String,
+                    to: io.github.gamesbyian.chunks.storage.WebDavDelivery.ReviewedPlace,
+                    current: () -> Boolean): String {
+        val reviews = rows.map { it.review }
+        fun sameRoster() = current() && LocalSftpDelivery.folder(context, reviews) == rows && current()
+        require(password.length in 1..512 && rows.size in 2..32 && rows.all { it.verified != null } &&
+            to.place.relayDestination() && sameRoster())
+        val target = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), to.place.scope)
+        val planned = target.plan(reviews.map { DeliveryFolderCheck.Member(it.source.scope, it.source.size) })
+        val results = mutableListOf<String>()
+        fun summary(reason: String) = "${results.size} of ${rows.size} verified at the destination. $reason" +
+            results.joinToString("") { "
+$it" }
+        for ((index, member) in rows.withIndex()) {
+            val prior = planned[index]
+            val source = member.review.source
+            val proof = requireNotNull(member.verified)
+            fun active() = current() && LocalWebDavDelivery.matches(source) && current()
+            if (!sameRoster() || !target.unchanged(listOf(prior)) || !active())
+                return summary("Review changed. Check receipts before continuing.")
+            if (!prior.missing) {
+                val existing = prior.receipt
+                if (existing == null || existing.digest != proof.digest ||
+                    !to.owner.verify(to, existing.name, existing.size, existing.digest, existing.etag, current = ::active) ||
+                    !target.unchanged(listOf(prior)) || !active())
+                    return summary("Review pending or conflicting destination receipts before continuing.")
+                results += "${source.memberPath} → ${existing.name} · already present"
+                continue
+            }
+            when (val outcome = relay(context, member.review, proof, password, to, current = ::active)) {
+                is LocalWebDavDelivery.Outcome.Verified -> results += "${source.memberPath} → ${outcome.name}"
+                is LocalWebDavDelivery.Outcome.Held ->
+                    return summary("Check ${outcome.name} at the destination before continuing. Do not resend.")
+                else -> return summary("Copy stopped. Review both folders and sign-ins.")
+            }
+        }
+        return summary("No files replaced.")
+    }
+
     @Synchronized
     fun relay(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
               password: String, to: io.github.gamesbyian.chunks.storage.WebDavDelivery.ReviewedPlace,
