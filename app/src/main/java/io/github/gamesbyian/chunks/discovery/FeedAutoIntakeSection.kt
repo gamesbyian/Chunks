@@ -144,6 +144,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     if (rule.utcDays != 127) Text("UTC days · " + java.time.DayOfWeek.values()
                         .filter(rule::includes).joinToString { it.name.take(3) })
                     rule.window?.let { Text("Intake window · $it UTC") }
+                    rule.maxPayloadMiB?.let { Text("Only .torrent links · verified size up to $it MiB each") }
                     Text("Up to ${rule.perCheck} Add attempts per check")
                     Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
                 }
@@ -266,6 +267,10 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var closed by remember(feed) { mutableStateOf(existing?.localClosed == true) }
     var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
+    var maximum by remember(feed) { mutableStateOf(existing?.maxPayloadMiB?.toString().orEmpty()) }
+    val upper = if (client == "local") 64 else 1048576
+    val cap = maximum.toIntOrNull()?.takeIf { it in 1..upper }
+    val validCap = maximum.isEmpty() || (links && cap != null)
     var fileStart by remember(feed) {
         mutableStateOf(existing?.localFileStart == true && client == "local" && start && links)
     }
@@ -318,6 +323,19 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Text(if (start && fileStart) "Each eligible file can download immediately and use mobile data. A refused Start is never retried."
                         else "Local .torrent files stay stopped.")
                 }
+                if (links || maximum.isNotEmpty()) {
+                    OutlinedTextField(maximum, { value ->
+                        if (value.length <= 7 && value.all { it in '0'..'9' }) {
+                            maximum = value
+                            closed = false
+                            fileStart = false
+                        }
+                    }, singleLine = true, isError = !validCap, label = { Text("Maximum payload per torrent in MiB (optional)") })
+                    Text("Enter 1–$upper to accept only same-site .torrent links without magnets. " +
+                        "Chunks checks the size in the hash-matched definition before Add. Reading that file still uses data. " +
+                        "Clear the limit to allow magnets again.")
+                    if (!links) Text("Allow same-site links or clear the limit before saving.")
+                }
                 IntakeConditions(conditions) { conditions = it }
                 Text("Maximum new Add attempts from this feed per check")
                 for (count in 1..FeedAutoIntake.MAX_PER_CHECK) {
@@ -339,21 +357,21 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     "Already submitted work, active downloads and separate subscription alerts can continue.")
                 val previewFilter = filter
                 if (previewFilter != null && previewFilter in usable && clients.any { it.first == client })
-                    IntakeSample(feed, previewFilter, client == "local", links)
+                    IntakeSample(feed, previewFilter, client == "local", links, maximum.isNotEmpty())
                 Text("Saving starts again from the feed as it is now. The first check records existing items. Later checks may be delayed by connection, permission or retry limits.")
             }
         },
         confirmButton = {
             val chosenFilter = filter
             val chosenClient = client
-            TextButton(enabled = days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
-                if (days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
+            TextButton(enabled = validCap && days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
+                if (!validCap || days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, revision = java.util.UUID.randomUUID().toString(), links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,
                     localClosed = closed && background && chosenClient == "local",
-                    utcDays = days, perCheck = limit, intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
+                    utcDays = days, perCheck = limit, maxPayloadMiB = cap, intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
@@ -491,7 +509,7 @@ private fun IntakeDays(mask: Int, change: (Int, Boolean) -> Unit) {
 }
 
 @Composable
-private fun IntakeSample(feed: FeedSubscription, filter: String, local: Boolean, links: Boolean) {
+private fun IntakeSample(feed: FeedSubscription, filter: String, local: Boolean, links: Boolean, capped: Boolean) {
     val snapshot = DiscoveryResults.states[feed.id].fromCurrentSource(feed) as? FeedRefreshState.Updated
     if (snapshot == null) {
         Text("Refresh this feed in Discovery to preview the rule.")
@@ -506,6 +524,6 @@ private fun IntakeSample(feed: FeedSubscription, filter: String, local: Boolean,
     Text("Offline preview · " + DateFormat.getDateTimeInstance().format(Date(snapshot.atMillis)) +
         if (snapshot.truncated) " · partial feed" else "")
     Text("${counts.matches} of ${snapshot.entries.size} entries matched the filter. " +
-        "Distinct v1 candidates per format · ${counts.magnets} magnets · ${counts.documents} same-site .torrent links. " +
+        "Distinct v1 candidates per format · ${if (capped) 0 else counts.magnets} magnets · ${counts.documents} same-site .torrent links. " +
         "Formats can overlap. Files, duplicates, client and device conditions are checked at run time. No Adds from this preview.")
 }
