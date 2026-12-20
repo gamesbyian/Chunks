@@ -144,7 +144,7 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: Nat
             else if (field.forNewJobs) {
                 Text("This changes the default for future additions only. Existing jobs keep their settings. Individual overrides and overall caps still apply.")
                 if (field == Aria2Limit.STOP_TIMEOUT && target > 0)
-                    Text("aria2 stops a new torrent if its download speed stays at zero for this long. This can interrupt a stalled download.")
+                    Text("If a new torrent stays at zero download speed this long, aria2 can end it with an error. This is not a resumable pause.")
                 if (field == Aria2Limit.KEEP_ALIVE)
                     Text("Keep-alive lets aria2 use the same HTTP connection for more than one request.")
                 if (field == Aria2Limit.FTP_REUSE)

@@ -1002,6 +1002,8 @@ internal fun Aria2AdmissionReview(
     val chosen = shown.candidates.filter { it.gid in selected }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("Start · $label · ${shown.target.infoHash}")
+    if (shown.detached > 0)
+        Text("Active seeds outside the slot limit · ${shown.detached}. Pausing them would not free a slot.")
     if (shown.startsNow) {
         Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
     } else {
