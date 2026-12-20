@@ -59,6 +59,45 @@ internal object LocalSftpDelivery {
         journal(context).verified(review.source.scope, scope(review.destination))
             .filter { resumable(it, review.source.size) }
 
+    data class Member(val review: Review, val verified: LocalWebDavReceiptJournal.Pending?) {
+        val name get() = verified?.name ?: review.name
+    }
+
+    /** A folder grant covers exactly the displayed complete selection. Ambiguous or
+     * unfinished members require individual reconciliation before another batch. */
+    @Synchronized fun folder(context: Context, reviews: List<Review>): List<Member>? {
+        if (reviews.size !in 2..32) return null
+        val first = reviews.first()
+        val source = first.source
+        if (!first.destination.relayDestination() || reviews.map { it.source.file } != source.inventory ||
+            reviews.distinctBy { it.source.scope }.size != reviews.size) return null
+        val place = scope(first.destination)
+        val receipts = journal(context)
+        return reviews.map { item ->
+            val file = item.source
+            if (item.destination !== first.destination || file.engine !== source.engine ||
+                file.transfer != source.transfer || file.root != source.root || file.inventory != source.inventory ||
+                item.blocked || item.prior != null || receipts.findPending(file.scope, place) != null) return null
+            val rows = receipts.verified(file.scope, place)
+            if (rows.size > 1 || rows.any { !resumable(it, file.size) }) return null
+            Member(item, rows.singleOrNull())
+        }.takeIf { rows -> rows.distinctBy { it.name }.size == reviews.size }
+    }
+
+    @Synchronized fun sync(context: Context, rows: List<Member>, password: String, soleWriter: Boolean,
+                           completed: (Int) -> Unit, current: () -> Boolean): Int {
+        if (!soleWriter || !current() || folder(context, rows.map { it.review }) != rows) return 0
+        var count = 0
+        for ((review, saved) in rows) {
+            if (!current() || !LocalWebDavDelivery.matches(review.source)) break
+            val verified = if (saved != null) recheck(context, review, saved, password, current)
+                else send(context, review, password, soleWriter, current)
+            if (!verified || !current()) break
+            completed(++count)
+        }
+        return count
+    }
+
     @Synchronized
     fun recheck(context: Context, review: Review, record: LocalWebDavReceiptJournal.Pending,
                 password: String, current: () -> Boolean): Boolean {

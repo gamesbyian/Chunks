@@ -21,8 +21,8 @@ BUILD
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
         chown fixture /metered
         chmod 0700 /metered
-        mkdir -p /shared/child /delivery/unknown /published /reverse
-        chown fixture /delivery/unknown /published /reverse
+        mkdir -p /shared/child /delivery/unknown /published /reverse /batch
+        chown fixture /delivery/unknown /published /reverse /batch
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -77,6 +77,7 @@ elif [[ "$1" == verify ]]; then
     cmp "$dir/published-before" "$dir/published-after"
     docker exec "$id" cat /published/copy-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin > "$dir/published"
     docker exec "$id" sh -ec 'test "$(ls -A /reverse | wc -l)" = 1; cat /reverse/copy-*.bin' > "$dir/reverse"
+    docker cp "$id:/batch" "$dir/batch"
     quota_id="$(cat "$dir/quota-id")"
     [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
     docker exec "$id" cat "/metered/copy-$quota_id.bin" > "$dir/quota-final"
@@ -114,6 +115,9 @@ first, second, dav = objects
 assert all(obj.is_file() and not obj.is_symlink() for obj in objects)
 assert first.read_bytes() == bytes(i % 241 for i in range(16384))
 assert second.read_bytes() == bytes(i % 251 for i in range(32768))
+batch = sorted((root/"batch").iterdir(), key=lambda path: path.stat().st_size)
+assert all(obj.is_file() and not obj.is_symlink() for obj in batch)
+assert [obj.read_bytes() for obj in batch] == [first.read_bytes(), second.read_bytes()]
 assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'local-payload').read_bytes()
 requests = (root/'dav-requests').read_text().splitlines()
 assert requests[:4] == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',

@@ -292,6 +292,23 @@ class InstalledSftpDeliveryTest {
             assertTrue(sync.relay(rows, mirror) { true }.startsWith("2 of 2"))
             assertEquals(11, verbs.size)
             assertEquals(listOf("PROPFIND", "PUT", "GET", "GET", "PUT", "GET", "GET", "GET"), requests)
+            val (pin, password) = File(context.dataDir, "sftp-fixture").readLines()
+            val account = SftpDelivery("sftp://127.0.0.1:42224/batch", "fixture", pin)
+            fun plan() = requireNotNull(LocalSftpDelivery.folder(context, members.map {
+                LocalSftpDelivery.review(context, it, account)
+            }))
+            val fresh = plan()
+            assertTrue(fresh.all { it.verified == null })
+            assertEquals(0, LocalSftpDelivery.sync(context, fresh, password, false, {}) { true })
+            assertEquals(0, LocalSftpDelivery.sync(context, fresh.reversed(), password, true, {}) { true })
+            var live = true
+            assertEquals(1, LocalSftpDelivery.sync(context, fresh, password, true, { live = false }) { live })
+            assertEquals(0, LocalSftpDelivery.sync(context, fresh, password, true, {}) { true })
+            val afterStop = plan()
+            assertNotNull(afterStop.first().verified)
+            assertNull(afterStop.last().verified)
+            assertEquals(2, LocalSftpDelivery.sync(context, afterStop, password, true, {}) { true })
+            assertEquals(2, LocalSftpDelivery.sync(context, plan(), password, true, {}) { true })
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()
