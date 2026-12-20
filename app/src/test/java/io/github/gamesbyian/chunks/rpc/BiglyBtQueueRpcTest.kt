@@ -468,6 +468,42 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun sequentialRequiresNativeFlagExactReviewAndIndependentQueueReadback() = runBlocking {
+        for (case in listOf("on", "off", "missing", "string", "active", "stale", "ignored", "lost", "changed")) {
+            val fixture = Fixture(lostAcknowledgement = case == "lost", changeBystander = case == "changed")
+            fixture.sequential = when (case) {
+                "missing" -> null
+                "string" -> "false"
+                else -> case == "off"
+            }
+            val rpc = fixture.client()
+            val snapshot = rpc.transfers()
+            val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+            val hash = "a".repeat(40)
+            val desired = case != "off"
+            if (case == "stale") fixture.registrationTime++
+            fixture.started = case == "active"
+            fixture.ignoreSelection = case == "ignored"
+            assertTrue(client.changeSequential(hash, desired) is ClientOperationOutcome.Refused)
+            var leases = 0
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { leases++ }) {
+                assertTrue(client.changeSequential("b".repeat(40), desired) is ClientOperationOutcome.Refused)
+                val result = client.changeSequential(hash, desired)
+                when (case) {
+                    "stale", "active", "missing", "string" -> assertTrue(result is ClientOperationOutcome.Refused)
+                    "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                    "ignored", "changed" -> assertTrue(result is ClientOperationOutcome.Pending)
+                    else -> {
+                        assertTrue(result is ClientOperationOutcome.Verified)
+                        assertEquals(desired, fixture.sequential)
+                    }
+                }
+                assertEquals(if (result is ClientOperationOutcome.Refused) 0 else 1, leases)
+                assertEquals(leases, fixture.writes.size)
+            }
+        }
+    }
+
     private class Fixture(val lostAcknowledgement: Boolean = false, val changeBystander: Boolean = false,
         val firstActive: Boolean = false) {
         private val order = mutableListOf('A', 'B', 'C')
@@ -485,6 +521,7 @@ class BiglyBtQueueRpcTest {
         var autoStart: Any = true
         var suffix = false
         var started = false
+        var sequential: Any? = false
         var registrationTime = 1L
         var ignoreLifecycle = false
         val bands = mutableListOf(0, 0)
@@ -566,6 +603,10 @@ class BiglyBtQueueRpcTest {
                         assertEquals("[65]", args.getJSONArray("ids").toString())
                         assertTrue(!args.has("files-unwanted") && !args.has("files-delete"))
                         writes += method to 65L
+                        if (args.has("sequential")) {
+                            assertEquals(2, args.length())
+                            if (!ignoreSelection) sequential = args.getBoolean("sequential")
+                        }
                         fun indices(key: String) = args.optJSONArray(key)?.let { list ->
                             List(list.length()) { list.getInt(it) } } ?: emptyList()
                         if (!ignoreSelection) {
@@ -626,6 +667,7 @@ class BiglyBtQueueRpcTest {
             put("isPrivate", false)
             put("error", 0)
             put("isForced", false)
+            put("sequential", if (letter == 'A') sequential else false)
             put("status.biglybt", 70)
             val selected = if (letter == 'A') 50L * wanted.count { it } else 100L
             put("totalSize", 100)
