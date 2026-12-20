@@ -83,7 +83,7 @@ class InstalledBiglyBtQueueTest {
         press("Close BiglyBT queue")
         assertEquals(before, profiles.list().map { it.id })
 
-        rule.openConnectionFormIfNeeded()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-biglybt"))
         LazyComposeActions.replaceText(rule, hasText("BiglyBT XMWebUI RPC URL"), "http://127.0.0.1:19096")
         LazyComposeActions.replaceText(rule, hasText("BiglyBT WebUI username"), "chunks-fixture")
@@ -124,6 +124,14 @@ class InstalledBiglyBtQueueTest {
             change("All active transfers", 4)
             change("Download speed limit", 125)
             change("Download speed limit", 0)
+            for (ratio in listOf("2.25", "0")) {
+                press("Change Stop ratio")
+                LazyComposeActions.replaceText(rule, hasText("Stop ratio"), ratio)
+                press("Review BiglyBT limit")
+                press("Apply BiglyBT limit")
+                val expected = if (ratio == "0") "Off" else ratio
+                rule.waitUntil(55_000) { count("Verified on BiglyBT · Stop ratio · $expected") == 1 }
+            }
             fun toggle(label: String, expected: String) {
                 press("Change $label")
                 press("Apply BiglyBT default")
@@ -175,11 +183,18 @@ class InstalledBiglyBtQueueTest {
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES) and hasText("Files"))
                 if (raise) press("#0 · Witness-0.bin · Normal") else {
                     press("#0 · Witness-0.bin · High")
+                    // Skip is only a draft step. The relay allows just High and Normal writes.
+                    press("#0 · Witness-0.bin · Skip")
                     press("#0 · Witness-0.bin · Low")
                 }
                 reportContains(if (raise) "#0 · Witness-0.bin · High" else "#0 · Witness-0.bin · Normal")
                 press("Apply 1 priority change")
                 reportContains("File priorities: confirmed")
+            }
+            for (mode in listOf("on", "off")) {
+                press("Turn $mode sequential download…")
+                press("Turn $mode sequential download")
+                reportContains("Turn sequential download $mode: confirmed")
             }
             for (start in listOf(true, false)) {
                 val action = if (start) "Start" else "Stop"

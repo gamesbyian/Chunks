@@ -52,6 +52,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
   done
   for method in activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart \
       partialHybridRecoveryRetainsOnlyProvenRangesAcrossRestart activeSeedSurvivesRunningHybridHandoffAndColdPeerTransfer \
+      liveHybridSeedDonatesOneMemberWithoutStoppingItsSiblings livePureV2SeedDonatesOneMemberWithoutStoppingItsSiblings \
       bothPartialDownloadsStopSeparatelyAndColdHybridServesAllBytes; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#$method"
     raw="$RUNNER_TEMP/chunks-$method-status.txt"

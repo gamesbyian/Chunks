@@ -9,8 +9,13 @@ internal data class StoppedTransferRates(
     val generation: Any, val hash: String, private val added: Long, private val path: String, private val size: Long,
     val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null,
     val counts: Map<String, Long> = emptyMap(),
-    val sequential: Boolean? = null, val bandwidthPriority: Long? = null
+    private val sequentialFlag: Boolean? = null, val bandwidthPriority: Long? = null,
+    private val normalFiles: Int? = null, private val edgeFlag: Boolean? = null
 ) {
+    // Deluge rebuilds piece priorities from the file list on disable. Restrict both
+    // directions to complete normal-priority selections with sequential mode off.
+    val firstLast get() = edgeFlag?.takeIf { transmissionId == null && normalFiles != null && sequentialFlag == false }
+    val sequential get() = sequentialFlag?.takeIf { transmissionId != null || edgeFlag == false }
     val step = if (transmissionId == null) 1024L else 1000L
     val allowsUnlimitedCount get() = transmissionId == null
     private val consumed = AtomicBoolean()
@@ -37,9 +42,13 @@ internal data class StoppedTransferRates(
                 bandwidthPriority == target) return null
             return copy(bandwidthPriority = target)
         }
+        if (field == "first-last") {
+            if (firstLast == null || target !in 0L..1L || firstLast == (target == 1L)) return null
+            return copy(edgeFlag = target == 1L)
+        }
         if (field == "sequential") {
             if (target !in 0L..1L || sequential == null || sequential == (target == 1L)) return null
-            return copy(sequential = target == 1L)
+            return copy(sequentialFlag = target == 1L)
         }
         if (field in counts) {
             if (target == counts[field] ||

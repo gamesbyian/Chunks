@@ -105,8 +105,10 @@ internal object PortableNativeSettings {
                 { if (it == -1L) "Unlimited" else it.toString() })
             put("sequential", sequencePreference())
             put("peers", count("Transfer peer limit"))
-            if (deluge) put("upload-slots", count("Transfer upload slots"))
-            else {
+            if (deluge) {
+                put("upload-slots", count("Transfer upload slots"))
+                put("first-last", Field("First and last piece priority", { it in 0L..1L }, { if (it == 1L) "On" else "Off" }))
+            } else {
                 put("session-limits", Field("Honor session speed limits", { it in 0L..1L },
                     { if (it == 1L) "On" else "Off" }))
                 put("bandwidth-priority", Field("Bandwidth priority", { it in -1L..1L }, ::bandwidthPriorityName))

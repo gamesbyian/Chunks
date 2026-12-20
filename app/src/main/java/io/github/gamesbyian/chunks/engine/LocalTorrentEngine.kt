@@ -2627,7 +2627,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!row.stopped || row.nativeReviewToken == review.token || row.savePath != review.place ||
                 row.payloadDownloadedBytes != 0L || proof.nativeRegistration != row.nativeReviewToken ||
                 proof.identity != review.identity || checkedStartProblems.containsKey(key) ||
-                files(key)?.filter { it.wanted }?.map { it.index }?.toSet() != replacement.wanted ||
+                handles[key]?.let { readNativeFilePriorities(key, it, LocalPayloadCollisionSurvey.MAX_NATIVE_PATHS) }
+                    ?.files?.filter { it.wanted }?.map { it.index }?.toSet() != replacement.wanted ||
                 !pendingMagnets.clearMatching(key, review.identity, place, digest)) return unknown
             return LocalCommandOutcome.VERIFIED
         } catch (interrupted: InterruptedException) {
@@ -3190,7 +3191,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             !live.automaticallyManaged && !live.waitingForSlot && !live.stopsAfterCheck &&
             live.wantedBytes in 1L..StoppedPieceComparison.LIMIT.toLong() &&
             live.doneBytes == live.wantedBytes && live.progressPpm == 1_000_000 &&
-            independentBacking(live, donor = false)
+            // A running seed can contribute one complete independently verifiable
+            // member. Keep every sibling in the collision and hard-link survey.
+            independentBacking(live, donor = true)
     }
 
     private fun independentBacking(row: LocalTransferStatus, donor: Boolean): Boolean {

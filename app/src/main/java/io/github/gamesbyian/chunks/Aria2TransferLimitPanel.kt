@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun Aria2TransferLimitPanel(
     client: Aria2LimitOwner, label: String, current: () -> Boolean,
+    comparison: MutableState<Map<String, Long>?>,
     submit: (Aria2TransferLimits, Aria2TransferLimit, Long) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -61,10 +62,10 @@ internal fun Aria2TransferLimitPanel(
         if (client.waiting) Text("Waiting for a slot. This edit does not request Start. The queue may advance on its own.")
         var portableDraft by remember(before) { mutableStateOf<NativeSettingsDraft?>(null) }
         PortableNativeSettingsControls(PortableNativeSettings.Client.ARIA2_TRANSFER, before,
-            PortableNativeSettings.capture(before),
+            PortableNativeSettings.capture(before), comparison = comparison,
             reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
             onReview = { portableDraft = it }) { valid() && review === before }
-        Aria2TransferLimitForm(before, label, close = { review = null }, draft = portableDraft) { field, target ->
+        Aria2TransferLimitForm(before, label, close = { comparison.value = null; review = null }, draft = portableDraft) { field, target ->
             if (valid() && review === before) {
                 review = null
                 submit(before, field, target)

@@ -57,7 +57,7 @@ class LocalV2DiskCheckTest {
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
     @Test fun offlineSavedMagnetBindsV1AndHybridWithOriginalSelectionAndOrder() {
-        for (mode in 0..2) {
+        for (mode in 0..3) {
             val state = temp.newFolder("pending-$mode")
             val place = temp.newFolder("target-$mode")
             val set = temp.newFolder("set-$mode")
@@ -72,7 +72,7 @@ class LocalV2DiskCheckTest {
                 (0 until files.numFiles()).last { !files.padFileAt(it) }
             }
             val key = requireNotNull(id.v1)
-            val magnet = "magnet:?xt=urn:btih:$key&so=$index" + if (mode == 2) "&xt=urn:btmh:1220${id.v2}" else ""
+            val magnet = "magnet:?xt=urn:btih:$key&so=$index" + if (mode >= 2) "&xt=urn:btmh:1220${id.v2}" else ""
             val order = "f".repeat(32)
             val first = engine(state)
             val initial = (first.addMagnet(magnet, place, orderId = order) as LocalAddResult.FetchingMetadata).status
@@ -86,7 +86,17 @@ class LocalV2DiskCheckTest {
             assertNull(LocalPendingDefinition.review(local, key, initial.nativeReviewToken, place.path, bytes))
             assertNull(review(TorrentBuilder().path(canary).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
                 .generate().entry().bencode()))
-            val proposal = requireNotNull(review(bytes)) { "mode $mode" }
+            val proposal = if (mode < 3) requireNotNull(review(bytes)) { "mode $mode" } else {
+                val partial = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
+                val files = (0..1).map { File(set, "$it.bin").readBytes() }
+                fun supply(selected: List<ByteArray>) = LocalPendingDefinition.review(local, key,
+                    row.nativeReviewToken, place.path, partial, selected)
+                assertNull(review(partial))
+                assertNull(supply(files.drop(1)))
+                assertNull(supply(files + files.first()))
+                assertNull(supply(listOf(files.first(), ByteArray(32769))))
+                requireNotNull(supply(files.reversed())).also { files.forEach { it.fill(0) } }
+            }
             bytes.fill(0)
             assertEquals(id, proposal.identity)
             assertEquals(0, reader.reviewLocalFile(proposal.bytes()).trackerCount)
