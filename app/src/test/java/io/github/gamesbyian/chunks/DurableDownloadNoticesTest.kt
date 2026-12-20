@@ -47,6 +47,33 @@ class DurableDownloadNoticesTest {
         assertEquals(DurableDownloadNotices.State.CLAIMED, store.read(context)!!.single().state)
     }
 
+    @Test fun editsSurviveRestartAndInvalidateOldObservationsWithoutRearming() {
+        enable()
+        val old = store.read(context)!!.single()
+        val draft = old.rule.copy(minimumSelectedMiB = 1)
+        assertFalse(store.revise(context, old, draft) { false })
+        assertFalse(store.revise(context, old, old.rule.copy(onError = true)) { true })
+        store.observe(context, listOf(complete), { true }, {
+            assertTrue(store.revise(context, old, draft) { true })
+            LocalCompletionObservation(complete, listOf(0), true)
+        }, { null }) { _, _ -> error("Old check") }
+        val updated = store.read(context)!!.single()
+        assertEquals(old.copy(rule = draft, at = updated.at), updated)
+        assertFalse(store.pause(context, old))
+        assertTrue(store.pause(context, updated))
+        val paused = store.read(context)!!.single()
+        assertTrue(store.revise(context, paused, draft.copy(offerHandoff = true)) { true })
+        val edited = store.read(context)!!.single()
+        assertEquals(DurableDownloadNotices.State.PAUSED, edited.state)
+        assertTrue(store.resume(context, edited, LocalCompletionObservation(downloading, listOf(0), false)) { true })
+        store.observe(context, listOf(complete), { true }, {
+            LocalCompletionObservation(complete, listOf(0), true)
+        }, { null }) { _, _ -> error("Size condition") }
+        val finished = store.read(context)!!.single()
+        assertEquals(DurableDownloadNotices.State.CONDITIONS, finished.state)
+        assertFalse(store.revise(context, finished, old.rule) { true })
+    }
+
     @Test fun cancelledDuringNativeReadCannotPost() {
         enable()
         store.observe(context, listOf(complete), { true }, {

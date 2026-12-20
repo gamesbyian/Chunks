@@ -16,7 +16,8 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 @Composable
 internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, saved: List<Template>, enabled: Boolean,
                                      cancel: () -> Unit, test: ((Rule) -> Unit)?, save: (Rule) -> Unit,
-                                     active: Rule? = null, selection: LocalCompletionTemplates.Selection? = null) {
+                                     active: Rule? = null, selection: LocalCompletionTemplates.Selection? = null,
+                                     durable: Boolean = false) {
     val base = active ?: original?.rule ?: imported ?: Rule.DEFAULT
     var charging by remember { mutableStateOf(base.requireCharging) }
     var wifi by remember { mutableStateOf(base.requireWifi) }
@@ -36,7 +37,8 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     val conditions = hours != null || charging || unmetered || wifi || level != null || size != null || upper != null
     val button = Modifier.heightIn(min = 48.dp)
     if (active != null) {
-        Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
+        if (durable) Text("Keep this download, event and selection across restarts. A paused notice stays paused. Changes apply immediately and leave saved templates unchanged.")
+        else Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
         Text("Choosing a template replaces only the settings in this preview.")
         LocalCompletionTemplatePicker(enabled = enabled, onError = base.onError, selection = selection, applyDraft = { preset ->
             charging = preset.requireCharging
@@ -77,7 +79,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             active != null -> {
                 CompareCompletionDraft(active, rule, selection?.bytes)
                 OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {
-                    Text("Apply to this active rule")
+                    Text(if (durable) "Apply across restarts" else "Apply to this active rule")
                 }
             }
             original?.rule == rule -> Text("No changes yet.")
