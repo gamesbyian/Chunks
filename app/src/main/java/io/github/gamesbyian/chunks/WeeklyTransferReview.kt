@@ -20,8 +20,20 @@ import kotlinx.coroutines.*
 /** An in-app offer for one UTC day. No background polling, job mutation or saved transfer list. */
 internal data class WeeklyTransferReview(
     val id: UUID, val days: Set<DayOfWeek>, val filter: UnifiedTransferFilter, val minimum: Int, val handled: Long = -1,
-    val paused: Boolean = false, val startMinute: Int = 0
+    val paused: Boolean = false, val startMinute: Int = 0, val lastMinute: Int = 1439,
+    val history: List<Decision> = emptyList()
 ) {
+    data class Decision(val day: Long, val filter: UnifiedTransferFilter, val requested: Boolean)
+    init {
+        require(lastMinute in startMinute..1439 && history.size <= 14)
+        require(history.all { it.day in 0..handled && it.filter != UnifiedTransferFilter.ALL })
+        require(history.zipWithNext().all { (a, b) -> a.day > b.day })
+    }
+    fun decide(day: Long, requested: Boolean): WeeklyTransferReview {
+        require(day > handled)
+        return copy(handled = day, history = (listOf(Decision(day, filter, requested)) + history).take(14))
+    }
+    val until get() = java.time.LocalTime.ofSecondOfDay(lastMinute * 60L).toString()
     init { require(days.isNotEmpty() && minimum in 1..500 && handled in -1L..(Long.MAX_VALUE / DAY)) }
     init { require(filter != UnifiedTransferFilter.ALL && startMinute in 0..1439) }
     val label get() = reviewLabel(filter)
@@ -32,7 +44,7 @@ internal data class WeeklyTransferReview(
         val observed = snapshot.observedAtEpochMillis ?: return null
         if (paused || snapshot.environment != EnvironmentSnapshots.LOCAL || !snapshot.canClaimCompleteLiveInventory ||
             observed !in (now - 15_000)..now || observed / DAY != date || observed % DAY < startMinute * 60_000L ||
-            date <= handled || LocalDate.ofEpochDay(date).dayOfWeek !in days) return null
+            now % DAY >= (lastMinute + 1) * 60_000L || date <= handled || LocalDate.ofEpochDay(date).dayOfWeek !in days) return null
         return snapshot.transfers.count { filter.includes(it) }.takeIf { it >= minimum }
     }
 
@@ -45,7 +57,7 @@ internal data class WeeklyTransferReview(
             if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
             return DataInputStream(file.openRead()).use { input ->
                 val version = input.readInt()
-                check(version in 1..3)
+                check(version in 1..4)
                 val result = if (!input.readBoolean()) null else {
                     val id = UUID(input.readLong(), input.readLong())
                     val value = input.readInt()
@@ -57,7 +69,12 @@ internal data class WeeklyTransferReview(
                         else if (input.readBoolean()) UnifiedTransferFilter.ATTENTION else UnifiedTransferFilter.STOPPED
                     WeeklyTransferReview(id, days, filter, input.readInt(), input.readLong(),
                         paused = version >= 2 && input.readUnsignedByte().also { check(it in 0..1) } == 1,
-                        startMinute = if (version >= 3) input.readInt() else 0)
+                        startMinute = if (version >= 3) input.readInt() else 0,
+                        lastMinute = if (version >= 4) input.readInt() else 1439,
+                        history = if (version < 4) emptyList() else List(input.readUnsignedByte().also { check(it <= 14) }) {
+                            Decision(input.readLong(), UnifiedTransferFilter.valueOf(input.readUTF()),
+                                input.readUnsignedByte().also { check(it in 0..1) } == 1)
+                        })
                 }
                 check(input.read() == -1)
                 result
@@ -71,7 +88,7 @@ internal data class WeeklyTransferReview(
             val stream = file.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                out.writeInt(3)
+                out.writeInt(4)
                 out.writeBoolean(after != null)
                 if (after != null) {
                     out.writeLong(after.id.mostSignificantBits)
@@ -82,6 +99,13 @@ internal data class WeeklyTransferReview(
                     out.writeLong(after.handled)
                     out.writeBoolean(after.paused)
                     out.writeInt(after.startMinute)
+                    out.writeInt(after.lastMinute)
+                    out.writeByte(after.history.size)
+                    after.history.forEach {
+                        out.writeLong(it.day)
+                        out.writeUTF(it.filter.name)
+                        out.writeBoolean(it.requested)
+                    }
                 }
                 out.flush()
                 stream.fd.sync()
@@ -148,7 +172,11 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
                 }
                 if (saved && current()) {
                     rule = next
-                    if (show && before != null) apply(before.filter)
+                    if (show && before != null && LocalCompletionNotices.activityVisible(context)) {
+                        val at = System.currentTimeMillis()
+                        if (next?.handled == at / WeeklyTransferReview.DAY &&
+                            latest?.let { before.matches(it, at) } != null) apply(before.filter)
+                    }
                 } else failure = true
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { failure = true }
@@ -159,18 +187,35 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     if (snapshot != null) {
         val now = System.currentTimeMillis()
         val count = before?.matches(snapshot, now) ?: return
-        val done = before.copy(handled = now / WeeklyTransferReview.DAY)
+        val cutoff = minOf(requireNotNull(snapshot.observedAtEpochMillis) + 15_001,
+            now - now % WeeklyTransferReview.DAY + (before.lastMinute + 1) * 60_000L)
+        var expired by remember(cutoff) { mutableStateOf(false) }
+        LaunchedEffect(cutoff) {
+            delay((cutoff - System.currentTimeMillis()).coerceAtLeast(1))
+            expired = true
+        }
+        if (expired) return
+        val day = now / WeeklyTransferReview.DAY
         Text("Weekly Local review · ${before.label} · $count")
-        OutlinedButton({ change(done, true) }, button, enabled = !busy) { Text("Apply this Local filter") }
-        OutlinedButton({ change(done) }, button, enabled = !busy) { Text("Skip today") }
+        OutlinedButton({ change(before.decide(day, true), true) }, button, enabled = !busy) { Text("Apply this Local filter") }
+        OutlinedButton({ change(before.decide(day, false)) }, button, enabled = !busy) { Text("Skip today") }
         return
     }
     Text("Once per selected UTC day, Transfers offers a Local filter when a fresh list meets your minimum. " +
         "Only while viewing Transfers with Local visible. Missed days are skipped. No job will start or stop.")
     var editing by remember(before) { mutableStateOf(false) }
     if (before != null && !editing) {
-        Text(before.days.sorted().joinToString() + " from ${before.time} UTC · ${before.label} · at least ${before.minimum}")
-        if (before.handled >= 0) Text("Last reviewed or skipped · ${LocalDate.ofEpochDay(before.handled)} UTC")
+        Text(before.days.sorted().joinToString() + " from ${before.time} through ${before.until} UTC · ${before.label} · at least ${before.minimum}")
+        if (before.history.isNotEmpty()) {
+            var showHistory by remember { mutableStateOf(false) }
+            OutlinedButton({ showHistory = !showHistory }, button) {
+                Text(if (showHistory) "Hide decisions" else "Recent decisions (${before.history.size})")
+            }
+            if (showHistory) for (entry in before.history) {
+                Text("${LocalDate.ofEpochDay(entry.day)} UTC · ${reviewLabel(entry.filter)} · " +
+                    if (entry.requested) "Filter requested" else "Skipped")
+            }
+        } else if (before.handled >= 0) Text("Last reviewed or skipped · ${LocalDate.ofEpochDay(before.handled)} UTC")
         OutlinedButton({ change(before.copy(paused = !before.paused)) }, button, enabled = !busy) {
             Text(if (before.paused) "Resume weekly review" else "Pause weekly review")
         }
@@ -196,6 +241,7 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
     var days by remember { mutableStateOf(before?.days ?: setOf(DayOfWeek.MONDAY)) }
     var filter by remember { mutableStateOf(before?.filter ?: UnifiedTransferFilter.STOPPED) }
     var time by remember { mutableStateOf(before?.time ?: "00:00") }
+    var end by remember { mutableStateOf(before?.until ?: "23:59") }
     var threshold by remember { mutableStateOf(before?.minimum?.toString() ?: "1") }
     val button = Modifier.heightIn(min = 48.dp)
     Text("When · Select one or more UTC days")
@@ -206,7 +252,12 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
     val minute = time.takeIf { it.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")) }
         ?.let { java.time.LocalTime.parse(it).toSecondOfDay() / 60 }
     OutlinedTextField(time, { time = it.take(5) }, enabled = !busy, singleLine = true, isError = minute == null,
-        label = { Text("From UTC time (HH:mm) until midnight") })
+        label = { Text("From UTC time (HH:mm)") })
+    val last = end.takeIf { it.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")) }
+        ?.let { java.time.LocalTime.parse(it).toSecondOfDay() / 60 }?.takeIf { minute != null && it >= minute }
+    OutlinedTextField(end, { end = it.take(5) }, enabled = !busy, singleLine = true, isError = last == null,
+        label = { Text("Through UTC minute on the same day (HH:mm)") })
+    Text("The last 14 decisions keep the date, filter and choice until replaced or the review is removed.")
     Text("If at least this many Local jobs match")
     for (choice in UnifiedTransferFilter.values().filterNot { it == UnifiedTransferFilter.ALL }) {
         FilterChip(filter == choice, { filter = choice }, label = { Text(reviewLabel(choice)) }, enabled = !busy)
@@ -217,9 +268,9 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
     Text("Then · Offer the matching Local filter")
     if (before?.paused == true) Text("Saving keeps this review paused.")
     OutlinedButton({
-        if (minute != null) save(WeeklyTransferReview(before?.id ?: UUID.randomUUID(), days, filter, minimum,
-            before?.handled ?: -1L, before?.paused ?: false, minute))
-    }, button, enabled = !busy && minute != null && days.isNotEmpty() && minimum in 1..500) {
+        if (minute != null && last != null) save(WeeklyTransferReview(before?.id ?: UUID.randomUUID(), days, filter, minimum,
+            before?.handled ?: -1L, before?.paused ?: false, minute, last, before?.history.orEmpty()))
+    }, button, enabled = !busy && minute != null && last != null && days.isNotEmpty() && minimum in 1..500) {
         Text(if (before == null) "Enable weekly review" else "Save review changes")
     }
     if (before != null) OutlinedButton(cancel, button, enabled = !busy) { Text("Cancel edit") }
