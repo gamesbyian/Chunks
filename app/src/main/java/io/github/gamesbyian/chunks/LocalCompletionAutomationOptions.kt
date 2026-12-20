@@ -437,6 +437,9 @@ private fun DurableNoticeList(context: android.content.Context) {
         if (entry.rule.offerHandoff && entry.state == DurableDownloadNotices.State.POSTED) {
             Text("Check History for a delivery review. It expires on restart or when history is cleared. Clearing this result leaves History unchanged.")
         }
+        if (waiting || entry.state == DurableDownloadNotices.State.PAUSED) {
+            EditDurableNotice(context, entry, id) { issue = it }
+        }
         if (waiting) OutlinedButton({
             scope.launch {
                 issue = !withContext(Dispatchers.IO) {
@@ -457,4 +460,40 @@ private fun DurableNoticeList(context: android.content.Context) {
             Text(if (waiting || entry.state == DurableDownloadNotices.State.PAUSED) "Cancel notice $id" else "Clear result $id")
         }
     }
+}
+
+@Composable
+private fun EditDurableNotice(context: android.content.Context, entry: DurableDownloadNotices.Entry,
+                              id: String, reportIssue: (Boolean) -> Unit) {
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var open by remember(entry, policy, foreground) { mutableStateOf(false) }
+    OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("Edit notice $id") }
+    if (!open) return
+    val scope = rememberCoroutineScope()
+    var busy by remember(entry) { mutableStateOf(false) }
+    fun current() = open && policy == TransferPrivacyPolicyStore.revision &&
+        foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED
+    AlertDialog(onDismissRequest = { if (!busy) open = false }, confirmButton = {},
+        title = { Text("Notice $id · ${entry.state.label}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CompletionTemplateEditor(null, null, emptyList(), !busy, cancel = { open = false },
+                    test = null, active = entry.rule, durable = true, save = { draft ->
+                        if (!busy && current()) {
+                            busy = true
+                            scope.launch {
+                                val changed = withContext(Dispatchers.IO) {
+                                    DurableDownloadNotices.revise(context, entry, draft) {
+                                        LocalCompletionNotices.activityVisible(context) && current()
+                                    }
+                                }
+                                if (current()) reportIssue(!changed)
+                                open = false
+                            }
+                        }
+                    })
+            }
+        })
 }

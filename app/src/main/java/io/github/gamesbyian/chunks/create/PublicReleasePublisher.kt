@@ -19,8 +19,8 @@ import org.json.JSONObject
  * followed by an anonymous readback. A lost reply is reported as uncertain and is never replayed.
  */
 internal class PublicReleasePublisher(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY),
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.PUBLISHING),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.PUBLISHING),
     private val listing: PublicReleaseListing = PublicReleaseListing(resolve, transport)
 ) {
     enum class Action { PUBLISH, REVISE, WITHDRAW }

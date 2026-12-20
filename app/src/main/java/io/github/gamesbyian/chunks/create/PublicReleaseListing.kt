@@ -16,8 +16,8 @@ import org.json.JSONObject
 
 /** Public releases on root-hosted Gitea or GitHub.com. No write token or authenticated fallback. */
 internal class PublicReleaseListing(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.PUBLISHING),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.PUBLISHING)
 ) {
     enum class Result(val description: String) {
         INVALID("Check the public repository URL, login, tag and page."),
