@@ -313,6 +313,15 @@ review even if every registration is identical. A stopping job can report
 starting a higher-ranked job at capacity displaced another download. Do
 not infer safe admission or exact waiting order from a successful reply.
 
+BiglyBT numbers downloads and seeds separately. In a stopped queue with
+all files selected, each group must have contiguous ranks starting at one.
+A move stays within its group. In Details, an incomplete download can also
+switch sequential download on or off while both groups stay stopped. This
+preference does not guarantee piece order. Both native speed limits for
+the download must read zero because XMWebUI can clear them during the edit.
+Other jobs can retain their own limits. A mixed queue does not enable
+file selection or registration removal.
+
 Use front, previous, next or back for BiglyBT. XMWebUI 1.3.3 returned
 success for `torrent-set` with `queuePosition=1` on the third of three
 disposable stopped jobs. The same registrations still occupied positions

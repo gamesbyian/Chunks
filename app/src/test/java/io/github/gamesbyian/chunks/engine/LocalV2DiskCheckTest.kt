@@ -407,8 +407,15 @@ class LocalV2DiskCheckTest {
     @Test fun stoppedHybridRecoversLayersFromSeparateV1AndPureV2Transfers() =
         checkTrackerRecovery(null, useLocal = true, multiple = true)
 
+    @Test fun partialSourcesRecoverStoppedHybridWithoutACompleteCopy() =
+        checkTrackerRecovery(null, useLocal = true, partial = true)
+
+    @Test fun partialSourcesProvePeerLayersBeforeAddWithoutPublishingOrRegistering() {
+        LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true, useLocal = true, partial = true) }
+    }
+
     private fun checkTrackerRecovery(other: LoopbackTracker?, beforeAdd: Boolean = false,
-                                     useLocal: Boolean = false, multiple: Boolean = false) {
+                                     useLocal: Boolean = false, multiple: Boolean = false, partial: Boolean = false) {
         fun awaitState(label: String, check: () -> Boolean) {
             val end = System.nanoTime() + 30_000_000_000L
             while (!check()) {
@@ -439,6 +446,43 @@ class LocalV2DiskCheckTest {
             val uri = "magnet:?xt=urn:btih:$key&tr=" + java.net.URLEncoder.encode(tracker.announceUrl, "UTF-8")
             val extra = other?.let { "&tr=" + java.net.URLEncoder.encode(
                 it.announceUrl.replace("127.0.0.1", "localhost"), "UTF-8") }.orEmpty()
+            fun partialSources(target: LocalTransferStatus?,
+                               verify: (List<LocalStoppedSwarmReview.Sample>) -> Any?): List<LocalStoppedSwarmReview.Sample> {
+                val before = tracker.starts.get()
+                val original = file.readBytes()
+                fun donor(name: String, pure: Boolean, first: Boolean): Pair<File, LocalStoppedSwarmReview.Sample> {
+                    val root = temp.newFolder(name)
+                    val physical = File(root, "$name.bin").apply { writeBytes(original) }
+                    val meta = TorrentBuilder().path(physical).pieceSize(if (pure) 32768 else 16384)
+                        .flags(if (pure) TorrentBuilder.V2_ONLY else TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                    val id = if (pure) reader.inspectV2(meta).identity else null
+                    physical.writeBytes(original.copyOf().apply {
+                        if (first) fill(0, 32768, size) else fill(0, 0, 32768)
+                    })
+                    val result = if (id == null) receiver.addStoppedChecked(meta, root)
+                        else receiver.addStoppedChecked(meta, root, id)
+                    val row = (result as LocalAddResult.AddedStopped).status
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(row).outcome)
+                    val selected = LocalStoppedSwarmReview.layerSources(receiver, target, id?.v2 ?: row.infoHash) { true }.single()
+                    assertTrue(selected.have.any { it } && selected.have.any { !it })
+                    return physical to selected
+                }
+                val (a, left) = donor("prefix", false, true)
+                val (_, same) = donor("same", true, true)
+                val (b, right) = donor("suffix", true, false)
+                assertNull(verify(listOf(left)))
+                assertNull(verify(listOf(left, left)))
+                assertNull(verify(listOf(left, same)))
+                val saved = b.readBytes()
+                b.writeBytes(ByteArray(saved.size))
+                assertNull(verify(listOf(left, right)))
+                b.writeBytes(saved)
+                val refreshed = LocalStoppedSwarmReview.layerSources(receiver, target,
+                    requireNotNull(right.job.key.identity.v2)) { true }.single()
+                assertArrayEquals(original.copyOf().apply { fill(0, 32768, size) }, a.readBytes())
+                assertEquals(before, tracker.starts.get())
+                return listOf(refreshed, left)
+            }
             if (beforeAdd) {
                 val topic = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220${identity.v2}"
                 val proposal = requireNotNull(LocalPeerDefinition.forLocalDraft(
@@ -450,7 +494,15 @@ class LocalV2DiskCheckTest {
                 assertEquals(listOf(tracker.announceUrl), selected.reviewedParameters(receiver)?.trackers)
                 val before = tracker.starts.get()
                 val definition = if (!useLocal) requireNotNull(receiver.reviewPeerDefinition(selected, cache) { true })
-                else {
+                else if (partial) {
+                    val donors = partialSources(null) { LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, it) { true } }
+                    val original = donors.map { it.backing.readBytes() }
+                    val result = requireNotNull(LocalStoppedSwarmReview.draftLayers(receiver, selected, cache, donors) { true })
+                    assertEquals(3, receiver.list().size)
+                    assertTrue(receiver.list().all { it.stopped && it.payloadDownloadedBytes == 0L })
+                    donors.forEachIndexed { index, sample -> assertArrayEquals(original[index], sample.backing.readBytes()) }
+                    result
+                } else {
                     val root = temp.newFolder("draft-copy")
                     val copy = file.copyTo(File(root, "different.bin"))
                     val torrent = TorrentBuilder().path(copy).pieceSize(32768).flags(TorrentBuilder.V1_ONLY)
@@ -506,7 +558,14 @@ class LocalV2DiskCheckTest {
             assertNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { false })
             val otherStarts = other?.starts?.get()
             val starts = tracker.starts.get()
-            val review = if (useLocal) {
+            val review = if (partial) {
+                val donors = partialSources(row) { LocalStoppedSwarmReview.rebuildLayers(receiver, row, it) { true } }
+                val original = donors.map { it.backing.readBytes() }
+                val result = requireNotNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, donors) { true })
+                assertEquals(starts, tracker.starts.get())
+                donors.forEachIndexed { index, sample -> assertArrayEquals(original[index], sample.backing.readBytes()) }
+                result
+            } else if (useLocal) {
                 val root = temp.newFolder("local-copy")
                 val pack = File(root, "source").apply { mkdir() }
                 val copy = file.copyTo(File(pack, "other.bin"))

@@ -1066,7 +1066,7 @@ private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBt
     }
     val current = client.sequential(hash) ?: return
     key(client, hash, generation, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
-        SequentialPreferenceForm(PortableNativeSettings.Client.BIGLYBT_TRANSFER, client, current, ownerCurrent, apply)
+        SequentialPreferenceForm(PortableNativeSettings.Client.BIGLYBT_TRANSFER, client, current, ownerCurrent, apply = apply)
     }
 }
 
