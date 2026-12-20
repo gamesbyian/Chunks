@@ -332,6 +332,27 @@ object TorrentMetainfoReader {
             trackerCount(root), trackerHosts(root), info["private"] == 1L, files, trackerCount(root, browser = true))
     }
 
+    /** Untrusted inputs for offline layer reconstruction only. Never a preview or Add authority. */
+    internal class LayerInput(val identity: TorrentIdentity, val raw: ByteArray, val pieceSize: Int,
+                              val layers: Map<String, ByteArray>)
+
+    internal fun layerInput(bytes: ByteArray): LayerInput {
+        require(bytes.size in 1..MAX_BYTES)
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val root = reader.readRoot()
+        val info = root["info"] as Map<*, *>
+        require(info["meta version"] == 2L && (info["private"] == null || info["private"] == 0L))
+        val width = positive(info["piece length"])
+        require(width in 16_384L..64L * 1024 * 1024 && width.countOneBits() == 1)
+        val id = reader.identity(v1 = listOf("pieces", "files", "length").any(info::containsKey), v2 = true)
+        val supplied = (root["piece layers"] ?: emptyMap<String, ByteArray>()) as Map<*, *>
+        val layers = supplied.entries.associate { (key, value) ->
+            require(key is String && key.length == 32 && value is ByteArray && value.isNotEmpty() && value.size % 32 == 0)
+            key.toByteArray(Charsets.ISO_8859_1).toHexString() to value
+        }
+        return LayerInput(id, bytes.copyOfRange(reader.infoStart, reader.infoEnd), width.toInt(), layers)
+    }
+
     /** Independently inspect BEP 52 before enabling any adapter or storage operation. */
     internal fun inspectV2(bytes: ByteArray): TorrentV2Definition {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
