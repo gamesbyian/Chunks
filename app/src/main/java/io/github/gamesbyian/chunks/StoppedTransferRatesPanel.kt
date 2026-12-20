@@ -90,7 +90,7 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     val unit = if (shown.step == 1000L) "kB/s" else "KiB/s"
     fun display(value: Long) = "${value / shown.step} $unit"
     var draft by remember(shown) { mutableStateOf<NativeSettingsDraft?>(null) }
-    Text("Limits for this transfer on $label. An active Smart Seeding rule may reapply its upload limit.")
+    Text("Settings for this transfer on $label. An active Smart Seeding rule may reapply its upload limit.")
     shown.honorsSession?.let { Text(if (it) "Session limits also apply." else "This job ignores session limits.") }
     val settings = buildMap {
         putAll(shown.values)
@@ -99,7 +99,7 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     }
     if (shown.sequential != null) {
         Text("Sequential download · " + if (shown.sequential) "On" else "Off")
-        Text("Requests pieces in order when you start. This can reduce speed and does not set file order.")
+        Text("Prefers earlier pieces when you start. The client may request the last piece early. This can reduce speed and does not set file order.")
     }
     val saved = draft
     if (saved != null) {
