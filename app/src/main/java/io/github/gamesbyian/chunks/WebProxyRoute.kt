@@ -12,7 +12,10 @@ import java.util.Locale
 
 /** Only numeric CONNECT. Neither the system resolver nor a proxy DNS answer may substitute the origin. */
 internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress,
-                                                 private val pins: Map<String, InetAddress>) {
+                                                 private val pins: Map<String, InetAddress>,
+                                                 private val socks: Boolean) {
+    val protocol get() = if (socks) "SOCKS5" else "HTTP CONNECT"
+
     fun resolve(host: String): List<InetAddress> = listOf(pins[host.lowercase(Locale.ROOT)]
         ?: throw UnknownHostException("No proxy route for this host"))
 
@@ -24,10 +27,16 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
     }
 
     fun establish(socket: Socket, origin: InetSocketAddress, timeout: Int) {
+        if (origin.address !in pins.values || origin.port !in 1..65535) throw IOException("Unlisted origin")
         val destination = "${origin.address.hostAddress}:${origin.port}"
         val previous = socket.soTimeout
         socket.soTimeout = if (timeout in 1..15000) timeout else 15000
         val deadline = System.nanoTime() + socket.soTimeout * 1_000_000L
+        if (socks) {
+            socksConnect(socket, origin, deadline)
+            socket.soTimeout = previous
+            return
+        }
         socket.getOutputStream().write("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\n\r\n".toByteArray(Charsets.US_ASCII))
         val input = socket.getInputStream()
         val header = StringBuilder()
@@ -46,6 +55,32 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
         throw IOException("Proxy response too large")
     }
 
+    /** RFC 1928 CONNECT. No platform proxy selector, destination DNS or sign-in negotiation. */
+    private fun socksConnect(socket: Socket, origin: InetSocketAddress, deadline: Long) {
+        val input = socket.getInputStream()
+        val output = socket.getOutputStream()
+        fun octet(): Int {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) throw IOException("Proxy timed out")
+            socket.soTimeout = (remaining / 1_000_000L).toInt().coerceAtLeast(1)
+            return input.read().also { if (it < 0) throw IOException("Incomplete SOCKS reply") }
+        }
+        output.write(byteArrayOf(5, 1, 0))
+        if (octet() != 5 || octet() != 0) throw IOException("SOCKS5 requires a no-authentication proxy")
+        val ip = origin.address.address
+        if (ip.size != 4) throw IOException("IPv4 required")
+        output.write(byteArrayOf(5, 1, 0, 1) + ip + byteArrayOf((origin.port ushr 8).toByte(), origin.port.toByte()))
+        if (octet() != 5 || octet() != 0 || octet() != 0) throw IOException("SOCKS tunnel refused")
+        // Consume exactly BND.ADDR and BND.PORT. These are opaque, never a replacement destination.
+        val size = when (octet()) {
+            1 -> 4
+            3 -> octet().also { if (it == 0) throw IOException("Missing bound name") }
+            4 -> 16
+            else -> throw IOException("Invalid bound address")
+        }
+        repeat(size + 2) { octet() }
+    }
+
     companion object {
         private fun ip(value: String): InetAddress {
             val octets = value.split('.')
@@ -61,9 +96,11 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
             require(value.length in 1..8192)
             val lines = value.trim().lines()
             require(lines.size in 2..65)
-            val proxy = ip(lines.first().substringBefore(':'))
+            val socks = lines.first().startsWith("socks5://")
+            val endpoint = lines.first().removePrefix("socks5://")
+            val proxy = ip(endpoint.substringBefore(':'))
             require(!proxy.isAnyLocalAddress && !proxy.isMulticastAddress)
-            val port = lines.first().substringAfter(':').toInt()
+            val port = endpoint.substringAfter(':').toInt()
             require(port in 1..65535)
             val pins = mutableMapOf<String, InetAddress>()
             for (line in lines.drop(1)) {
@@ -73,7 +110,7 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
                 require(TorrentLinkAddressPolicy.allowed(address))
                 pins[host] = address
             }
-            return WebProxyRoute(InetSocketAddress(proxy, port), pins)
+            return WebProxyRoute(InetSocketAddress(proxy, port), pins, socks)
         }
     }
 }

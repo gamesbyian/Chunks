@@ -17,7 +17,7 @@ internal fun WebProxyOptions() {
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ open = !open }, button) { Text(if (open) "Hide web proxy settings" else "Web proxies…") }
     if (!open) return
-    Text("Set a separate HTTP CONNECT proxy for each group. Only listed HTTPS or SFTP hosts can connect through a configured proxy. " +
+    Text("Set a separate HTTP CONNECT or SOCKS5 proxy for each group. Only listed HTTPS or SFTP hosts can connect through a configured proxy. " +
         "Use trusted IPv4 addresses. The proxy sees the destination address and may see the host name. " +
         "TLS or the SSH key pin still checks the host. No proxy sign-in or DNS lookup. Unlisted hosts and redirects are blocked.")
     Text("These settings do not cover peer traffic, browser handoffs or remote client control. " +
@@ -51,7 +51,8 @@ private fun WebRouteEditor(traffic: WebTraffic) {
         busy -> "Checking…"
         current == null -> "Settings unavailable"
         current.isEmpty() -> traffic.parent?.let { "Uses ${it.label}" } ?: "Default route"
-        else -> "Proxy required"
+        current.startsWith("socks5://") -> "SOCKS5 required"
+        else -> "HTTP CONNECT required"
     })
     if (current == null) return
     fun save(value: String) {
@@ -83,7 +84,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     }
     if (editing) {
         val port = if (traffic == WebTraffic.SFTP) 22 else 443
-        Text("First line · proxy IPv4:port. Then one host=public IPv4 per line. Do not enter URLs, passwords or tokens.")
+        Text("First line · IPv4:port for HTTP CONNECT or socks5://127.0.0.1:1080 for SOCKS5 with your own address and port. Then one host=public IPv4 per line. Do not enter passwords or tokens.")
         OutlinedTextField(draft, { draft = it.take(8193) }, enabled = !busy, minLines = 3,
             label = { Text(traffic.label) }, placeholder = { Text("127.0.0.1:8080\nfeeds.example.org=93.184.216.34") })
         OutlinedButton({
@@ -98,7 +99,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
                       catch (_: IllegalArgumentException) { false }
                       catch (_: SecurityException) { false }
                 }
-                message = if (accepted) "Proxy accepted CONNECT. Server identity and credentials were not tested."
+                message = if (accepted) "Proxy accepted the tunnel. Server identity and credentials were not tested."
                     else "Tunnel not confirmed. Check the route and proxy permissions."
                 busy = false
             }

@@ -76,7 +76,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
             try {
                 val tunnel = route.route()
                 if (tunnel == null) "Direct HTTPS"
-                else "Required HTTP CONNECT proxy · ${tunnel.endpoint.address.hostAddress}:${tunnel.endpoint.port}"
+                else "Required ${tunnel.protocol} proxy · ${tunnel.endpoint.address.hostAddress}:${tunnel.endpoint.port}"
             } catch (_: java.net.UnknownHostException) {
                 null
             }
