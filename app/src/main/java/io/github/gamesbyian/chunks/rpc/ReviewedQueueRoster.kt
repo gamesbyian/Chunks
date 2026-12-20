@@ -138,7 +138,7 @@ internal data class ReviewedQueueRoster private constructor(
         fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
             read(owner, torrents, "priority", 1, ::qBittorrentRow)
 
-        fun legacyPausedDownloads(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
+        private fun legacyPausedDownloads(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
             read(owner, torrents, "priority", 1) { row ->
                 val registration = qBittorrentRow(row)
                 if (row.opt("state") != "pausedDL" || row.opt("force_start") != false)
@@ -147,7 +147,7 @@ internal data class ReviewedQueueRoster private constructor(
             }
 
         /** Keep every seed in equality checks even though only downloads have positions. */
-        fun qBittorrentOrder(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
+        fun qBittorrentOrder(owner: Any, torrents: JSONArray, legacy: Boolean = false): ReviewedQueueRoster {
             if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
             val downloads = JSONArray()
             val seeds = mutableListOf<Row>()
@@ -158,15 +158,18 @@ internal data class ReviewedQueueRoster private constructor(
                 if (row.exactFileInteger("priority") == 0L) {
                     requireSeedRegistration(row)
                     val total = row.exactFileInteger("total_size")
-                    if (row.opt("state") != "stoppedUP" || total == null || total <= 0)
+                    val stopped = if (legacy) "pausedUP" else "stoppedUP"
+                    if (row.opt("state") != stopped || total == null || total <= 0 ||
+                        legacy && row.opt("force_start") != false)
                         throw IOException("Review a fully stopped queue before moving a download")
-                    seeds += qBittorrentRow(row).copy(totalBytes = total)
+                    seeds += qBittorrentRow(row).copy(totalBytes = total, stopped = true)
                 } else {
                     if (row.opt("state") == "stoppedUP") throw IOException("Unexpected stopped seed position")
                     downloads.put(row)
                 }
             }
-            return qBittorrent(owner, downloads).copy(stoppedSeeds = seeds.sortedBy(Row::hash))
+            val ranked = if (legacy) legacyPausedDownloads(owner, downloads) else qBittorrent(owner, downloads)
+            return ranked.copy(stoppedSeeds = seeds.sortedBy(Row::hash))
         }
 
         /** Finished seeds share priority zero and do not form part of the download order. */
