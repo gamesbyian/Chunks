@@ -79,6 +79,31 @@ class InstalledSftpDeliveryTest {
     @Test fun interruptAfterTheLocalCreateReceipt() = hybrid(false)
     @Test fun resumeFromTheLocalJournalAndVerifiedHybridSource() = hybrid(true)
 
+    // Invoked separately by the disposable OpenSSH fixture. The next ordinary test owns the verdict.
+    @Test fun dieWithExclusiveHandleBeforeAcknowledgingCreate() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("chunksKillAtCreate") == "authorized")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val (pin, password) = File(context.dataDir, "sftp-fixture").readLines()
+        val destination = SftpDelivery("sftp://127.0.0.1:42224/delivery/unknown", "fixture", pin)
+        val journal = LocalWebDavReceiptJournal(context.noBackupFilesDir.toPath().resolve("sftp-delivery-receipts"))
+        val work = context.filesDir.resolve("sftp-hybrid-fixture")
+        val bytes = work.resolve("source/fixture.bin").readBytes()
+        val id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val intent = LocalWebDavReceiptJournal.Intent(work.resolve("scope").readText(),
+            sha256(destination.identity().toByteArray()), "copy-$id.bin", bytes.size.toLong(), sha256(bytes))
+        var handle: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal? = null
+        destination.deliver(password, id, bytes, false, { true }, object : SftpDelivery.Receipt {
+            override fun beforeCreate() { handle = checkNotNull(journal.tryBegin(id, intent)) }
+            override fun created() {
+                checkNotNull(handle)
+                work.resolve("opened").writeText(process)
+                android.os.Process.killProcess(android.os.Process.myPid())
+                error("Expected process termination")
+            }
+        })
+        fail("Missing exclusive open")
+    }
+
     private fun hybrid(restarting: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val fixture = File(context.dataDir, "sftp-fixture")
@@ -124,9 +149,21 @@ class InstalledSftpDeliveryTest {
                 val pending = requireNotNull(journal.findPending(original.source.scope, place))
                 assertEquals(original.id, pending.id)
                 assertNotNull(pending.etag)
+                work.resolve("scope").writeText(original.source.scope)
                 witness.writeText("$process\n${original.id}")
                 return
             }
+            val killed = work.resolve("opened").readText()
+            assertTrue(killed.isNotEmpty() && killed != process && killed != witness.readLines().first())
+            val unknown = SftpDelivery("sftp://127.0.0.1:42224/delivery/unknown", "fixture", pin)
+            val blocked = LocalSftpDelivery.review(context, source(), unknown)
+            assertTrue(blocked.blocked)
+            val pending = requireNotNull(blocked.prior)
+            assertNull(pending.etag)
+            assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pending.id)
+            assertEquals(sha256(bytes), pending.digest)
+            assertFalse(LocalSftpDelivery.send(context, blocked, password) { true })
+            assertEquals(pending, LocalSftpDelivery.review(context, source(), unknown).prior)
             val recovery = LocalSftpDelivery.review(context, source(), destination)
             val expectedId = witness.readLines().last()
             assertEquals(expectedId, requireNotNull(recovery.prior).id)

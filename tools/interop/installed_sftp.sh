@@ -14,7 +14,8 @@ BUILD
         head -c32 /dev/urandom | base64 > /run/pass
         echo "fixture:$(cat /run/pass)" | chpasswd
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
-        mkdir -p /shared/child
+        mkdir -p /shared/child /delivery/unknown
+        chown fixture /delivery/unknown
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -33,6 +34,12 @@ BUILD
 elif [[ "$1" == verify ]]; then
     id="$(cat "$dir/container")"
     docker exec "$id" sh -ec 'test -z "$(ls -A /shared/child)"'
+    docker exec "$id" sh -ec '
+        cd /delivery/unknown
+        part=.chunks-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.part
+        test "$(ls -A)" = "$part" && test -f "$part" && test ! -L "$part" && test ! -s "$part"
+    '
+    echo "Unacknowledged exclusive open left only the original empty stage"
     token=0123456789abcdef0123456789abcdef
     docker exec "$id" cat "/delivery/copy-$token.bin" > "$dir/payload"
     docker exec "$id" cat "/delivery/.chunks-$token.part" > "$dir/partial"
