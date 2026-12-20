@@ -13,7 +13,14 @@ class RemoteCapabilitiesTest {
         fun settings(version: String, listed: Set<String>?) = RemoteCapabilities.panel(RemoteProbe(version, listed))
             .filter { it.feature.operation == null }
         val checks = settings("0.9.8", methods)
-        assertEquals(12, checks.size)
+        assertEquals(14, checks.size)
+        for (setter in listOf("throttle.min_peers.normal.set", "throttle.min_peers.seed.set")) {
+            assertEquals(listOf(setter), checks.single { setter in it.feature.methods }.missing)
+            val withSetter = settings("0.9.8", methods + setter)
+            assertEquals(RemoteCapabilities.Status.ADVERTISED, withSetter.single { setter in it.feature.methods }.status)
+            val missing = settings("0.9.8", methods + setter - "throttle.max_peers.seed")
+            assertEquals(listOf("throttle.max_peers.seed"), missing.single { setter in it.feature.methods }.missing)
+        }
         assertEquals(listOf("throttle.max_peers.seed.set"),
             checks.single { "throttle.max_peers.seed.set" in it.feature.methods }.missing)
         assertEquals(listOf("throttle.max_downloads.set"),
