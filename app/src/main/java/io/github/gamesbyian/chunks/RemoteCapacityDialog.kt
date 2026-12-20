@@ -130,7 +130,7 @@ internal class RemoteCapacityDialog(
         if (result is ClientOperationOutcome.Verified) confirmed = when (choice.mode) {
             Mode.WAIT -> "Queued next on $backend. Waiting for a ${category.lowercase()} slot."
             Mode.FORCE -> if (plan.transmission) "Transmission confirmed an active ${category.lowercase()} above the normal limit."
-                else "Forced download confirmed on $backend. Stop to end the override."
+                else "Forced ${category.lowercase()} confirmed on $backend. Stop to end the override."
             Mode.MAKE_ROOM -> if (removals.isEmpty()) "$category admitted on $backend after ${done.size} confirmed stops."
                 else "$category admitted on $backend. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. No data deletion requested."
         }
@@ -278,7 +278,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                             OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = touch) { Text("Queue next") }
                             OutlinedButton(onClick = { mode = Mode.FORCE }, enabled = plan.canForce, modifier = touch) { Text("Review Start anyway") }
                             if (plan.deluge) Text("Deluge has no verified forced Start. Choose active transfers to free capacity.")
-                            else if (!plan.canForce) Text("Forced Start has not been verified with seeding jobs.")
+                            else if (!plan.canForce) Text("Forced Start is unavailable for this combination of limits.")
                         } else {
                             val sufficient = plan.permits(Mode.MAKE_ROOM, selected, removals)
                             if (!sufficient) Text(if (plan.target.seed) "Choose at least one active seed."
@@ -293,6 +293,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                             Mode.WAIT -> "Request the next ${if (plan.target.seed) "seed" else "download"} slot. Later changes to queue order can affect admission."
                             Mode.FORCE -> if (plan.transmission)
                                 "Request Start Now above the ${if (plan.target.seed) "seed" else "download"} limit. This can increase network and disk usage. Transmission reports activity without a persistent forced flag."
+                            else if (plan.target.seed) "Force this seed beyond normal limits until stopped. It can upload immediately and use additional bandwidth."
                             else "Force this job beyond the normal limits until stopped. This can increase network and disk usage."
                             Mode.MAKE_ROOM -> if (removals.isEmpty())
                                 "Stop every selected transfer before starting. A later refusal leaves confirmed stops in place."

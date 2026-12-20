@@ -25,6 +25,7 @@ internal object PortableCompletionTemplate {
         .put("wifi", rule.requireWifi)
         .put("unmetered", rule.requireUnmetered)
         .put("minimumBattery", rule.minimumBatteryPercent ?: 0)
+        .put("utcHours", rule.hours?.toString())
         .put("maximumSelectedMiB", rule.maximumSelectedMiB)
         .put("minimumSelectedMiB", rule.minimumSelectedMiB)
         .put("offerDeliveryReview", rule.offerHandoff)
@@ -42,13 +43,14 @@ internal object PortableCompletionTemplate {
             } else null
             val size = bound("minimumSelectedMiB")
             val maximum = bound("maximumSelectedMiB")
-            require(data.length() == 7 + listOfNotNull(size, maximum).size && (format == FORMAT || format == ERROR_FORMAT))
+            val hours = if (data.has("utcHours")) requireNotNull(CompletionHours.parse(data.get("utcHours") as String)) else null
+            require(data.length() == 7 + listOfNotNull(size, maximum, hours).size && (format == FORMAT || format == ERROR_FORMAT))
             val level = requireNotNull(exactWireInteger(data.opt("minimumBattery")))
             require(level in 0..100)
             Rule(Rule.SUGGESTED_NAME, data.get("charging") as Boolean, data.get("unmetered") as Boolean,
                 data.get("wifi") as Boolean, Rule.Match.valueOf(data.get("match") as String),
                 level.toInt().takeUnless { it == 0 }, data.get("offerDeliveryReview") as Boolean, onError = format == ERROR_FORMAT,
-                minimumSelectedMiB = size, maximumSelectedMiB = maximum)
+                minimumSelectedMiB = size, maximumSelectedMiB = maximum, hours = hours)
         }.getOrNull()
     }
 }

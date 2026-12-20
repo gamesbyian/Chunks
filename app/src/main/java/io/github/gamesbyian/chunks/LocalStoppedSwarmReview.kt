@@ -352,7 +352,7 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Hash the declared range, but select and open only its current, confirmed physical member. */
-    private fun memberPlans(engine: LocalTorrentEngine, bytes: ByteArray, job: Job,
+    internal fun memberPlans(engine: LocalTorrentEngine, bytes: ByteArray, job: Job,
                             files: List<LocalTransferFile>, metadataOnly: Boolean = false):
         Map<LocalTransferFile, StoppedPieceComparison>? {
         val owner = files.firstOrNull()?.registration ?: return null
@@ -485,6 +485,21 @@ internal object LocalStoppedSwarmReview {
             request.matchDocument(document, copies)
         }
 
+    /** A v1-only source cannot select between two different BEP 52 roots of equal size. */
+    fun partialGroups(partial: List<Sample>): List<List<Sample>>? {
+        val groups = partial.groupBy { it.plan.size }.values.flatMap { sameLength ->
+            val byRoot = sameLength.groupBy { it.plan.memberRoot }
+            when {
+                byRoot.keys.filterNotNull().size <= 1 -> listOf(sameLength)
+                null in byRoot -> return null
+                else -> byRoot.values
+            }
+        }
+        return groups.takeIf { all -> all.all { group ->
+            group.size >= 2 && group.distinctBy { it.job.key }.size == group.size
+        } }
+    }
+
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
         selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
@@ -496,12 +511,9 @@ internal object LocalStoppedSwarmReview {
         if (selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || it.job.seeding || it.have.none { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
             !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(sizes)) return null
-        // Complete files are independent even at equal lengths. Partial copies of each size
-        // must together verify as the very same file against every contributing definition.
         val (whole, partial) = selected.partition { sample -> sample.have.all { it } }
-        val groups = partial.groupBy { it.plan.size }
-        if (groups.values.any { it.size < 2 || it.distinctBy { sample -> sample.job.key }.size != it.size }) return null
-        val lengths = whole.map { it.plan.size } + groups.keys + documents.map { it.size }
+        val groups = partialGroups(partial) ?: return null
+        val lengths = whole.map { it.plan.size } + groups.map { it.first().plan.size } + documents.map { it.size }
         if (target != null && engine.stoppedLayerInput(target, lengths) == null) return null
         fun read(source: Sample): ByteArray? {
             if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
@@ -512,7 +524,8 @@ internal object LocalStoppedSwarmReview {
             val bytes = read(source) ?: return null
             if (!source.plan.verifiesWholeFile(bytes, ::cancelled)) return null
             bytes
-        } + groups.map { (size, sources) ->
+        } + groups.map { sources ->
+            val size = sources.first().plan.size
             val combined = ByteArray(size)
             val covered = java.util.BitSet(size)
             for (source in sources) {

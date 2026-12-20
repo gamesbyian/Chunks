@@ -219,7 +219,7 @@ class WebDavFolderInteropTest {
         val auth = "Basic " + java.util.Base64.getEncoder().encodeToString("fixture:$key".encodeToByteArray())
         val names = mutableListOf<String>()
         fun read(name: String, tag: String?): HttpResponse<ByteArray> {
-            require(name in setOf("check-0.bin", "check-1.bin"))
+            require(name in setOf("check-0.bin", "check-1.bin", "check-2.bin"))
             val request = HttpRequest.newBuilder(URI("http://127.0.0.1:20896/collection/$name"))
                 .timeout(Duration.ofSeconds(5)).header("Authorization", auth)
             if (tag != null) request.header("If-Match", tag)
@@ -244,7 +244,7 @@ class WebDavFolderInteropTest {
         }
         val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(journal), place)
         val rows = folder.plan(members)
-        fun compare() = requireNotNull(folder.compare(rows, { true }, { member ->
+        fun compare(review: List<DeliveryFolderCheck.Plan> = rows) = requireNotNull(folder.compare(review, { true }, { member ->
             sha256(payloads[members.indexOf(member)])
         }) { receipt ->
             val response = read(receipt.name, requireNotNull(receipt.etag))
@@ -264,6 +264,25 @@ class WebDavFolderInteropTest {
         Files.write(changed, byteArrayOf(42))
         assertEquals(listOf(true, false), compare().map { it.matched })
         assertEquals(listOf("check-0.bin", "check-1.bin", "check-0.bin", "check-1.bin"), names)
+        val extra = "check-2.bin"
+        val member = members.last()
+        val intent = LocalWebDavReceiptJournal.Intent(member.scope, place, extra, member.size, sha256(payloads.last()))
+        requireNotNull(LocalWebDavReceiptJournal(journal).tryBegin("3".repeat(32), intent)).use {
+            Files.write(Path.of(root).resolve(extra), payloads.last(), java.nio.file.StandardOpenOption.CREATE_NEW)
+            val response = read(extra, null)
+            assertEquals(200, response.statusCode())
+            assertArrayEquals(payloads.last(), response.body())
+            it.append(org.json.JSONObject().put("etag", response.headers().firstValue("ETag").get()).toString())
+            it.append(LocalWebDavReceiptJournal.CONFIRMED)
+        }
+        names.clear()
+        assertNull(folder.compare(rows, { true }, { error("Local") }) { error("Remote") })
+        val fresh = folder.plan(members)
+        val second = fresh.last()
+        assertNull(second.receipt)
+        val picked = second.choose(second.choices.single { it.name == extra })
+        assertEquals(listOf(true, true), compare(listOf(fresh.first(), picked)).map { it.matched })
+        assertEquals(listOf("check-0.bin", extra), names)
         assertArrayEquals(byteArrayOf(42), Files.readAllBytes(changed))
     }
 }
