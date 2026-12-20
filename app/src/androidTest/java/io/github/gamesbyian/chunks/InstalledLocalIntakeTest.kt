@@ -52,7 +52,7 @@ class InstalledLocalIntakeTest {
             val controller = UniversalAddAttemptController { owner }
             var feedReads = 0
             var lease: LocalEngineService.Companion.ActiveLease? = null
-            suspend fun tick(active: Boolean = true, minimized: Boolean = false): Int {
+            suspend fun tick(active: Boolean = true, minimized: Boolean = false, closed: Boolean = false): Int {
                 val target = LocalFeedTarget(app, controller, ChunksMedia.get(app).controller, minimized)
                 now += FeedAutoIntake.INTERVAL_MS + 1
                 val runner = FeedAutoIntake.Runner(FeedAutoIntake.Store(app), gate, { listOf(feed) }, { listOf("ubuntu") },
@@ -68,7 +68,7 @@ class InstalledLocalIntakeTest {
                         }
                         TorrentLinkResult.Fetched(source, TorrentMetainfoReader.reviewLocalFile(source), "fixture")
                     })
-                return runner.tickLocal({ active && (!minimized || lease?.current() == true) }, target, minimized)
+                return runner.tickLocal({ active && (!minimized || lease?.current() == true) }, target, minimized, closed)
             }
             charging = true
             assertEquals(0, tick()) // 17 UTC, outside the authorized window
@@ -126,6 +126,9 @@ class InstalledLocalIntakeTest {
             assertEquals(0, tick(active = false, minimized = true))
             assertNull(engine.status(fileHash))
             assertTrue(lease?.current() == true)
+            val denied = feedReads
+            tick(minimized = true, closed = true)
+            assertEquals(denied, feedReads)
             tick(minimized = true)
             val added = requireNotNull(engine.status(fileHash))
             assertTrue(added.metadataKnown)
@@ -133,11 +136,11 @@ class InstalledLocalIntakeTest {
             assertFalse(store.journal().single { it.hash == fileHash }.started)
             tick()
             assertEquals(added.nativeReviewToken, engine.status(fileHash)?.nativeReviewToken)
-            assertTrue(store.setRule(rule.copy(localFiles = true, localFileStart = true), feed.id))
+            assertTrue(store.setRule(rule.copy(localFiles = true, localFileStart = true, localBackground = true, localClosed = true), feed.id))
             tick()
             assertTrue(gate.setAutoStart(false))
             items = items + link("held", gatedHash)
-            tick()
+            tick(minimized = true, closed = true)
             assertTrue(requireNotNull(engine.status(gatedHash)).stopped)
             assertFalse(store.journal().single { it.hash == gatedHash }.started)
             assertTrue(gate.setAutoStart(true))
@@ -152,9 +155,7 @@ class InstalledLocalIntakeTest {
             assertTrue(requireNotNull(engine.status(optedHash)).stopped)
             assertEquals(running.nativeReviewToken, engine.status(optedHash)?.nativeReviewToken)
             val before = feedReads
-            var charging: Boolean? = null
-        assertTrue(store.setRule(rule.copy(conditions = LocalTransferConditions(requireCharging = true),
-            window = requireNotNull(CompletionHours.parse("20:00-05:00"))), feed.id))
+            assertTrue(store.setRule(rule, feed.id))
             assertEquals(0, tick(minimized = true))
             assertEquals(before, feedReads)
             engine.pause(hash)

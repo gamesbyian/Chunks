@@ -177,3 +177,45 @@ private fun localFeedDocument(bytes: ByteArray, hash: String): PendingLocalAdd? 
     require(plan.infoHashV1 == hash && plan.name.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,179}")))
     PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
 }.getOrNull()
+
+/** Main-thread lifecycle handoff. No Activity, intent, credential or restart token survives here. */
+internal object LocalIntakeContinuation {
+    private val screens = mutableSetOf<Any>()
+    private var continuation: Job? = null
+
+    fun opened(token: Any) {
+        screens.add(token)
+        continuation?.cancel()
+        continuation = null
+    }
+
+    fun closed(app: Context, token: Any, finished: Boolean) {
+        if (!screens.remove(token) || screens.isNotEmpty() || !finished) return
+        val lease = LocalEngineService.activeLease?.takeIf { it.current() } ?: return
+        continuation = CoroutineScope(Dispatchers.Main.immediate).launch {
+            val controller = UniversalAddAttemptController { this }
+            withContext(Dispatchers.IO) {
+                val privacy = TransferPrivacyPolicyStore(app)
+                while (isActive && lease.current()) {
+                    delay(60_000)
+                    val revision = TransferPrivacyPolicyStore.revision
+                    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+                    fun current() = isActive && lease.current() &&
+                        revision == TransferPrivacyPolicyStore.revision &&
+                        lifecycle == TransferPrivacyRuntime.lifecycleRevision
+                    try {
+                        if (!current() || privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) != TransferLockMode.NEVER) break
+                        val media = io.github.gamesbyian.chunks.media.ChunksMedia.get(app).controller
+                        FeedAutoIntake.runner(app).tickLocal(::current,
+                            LocalFeedTarget(app, controller, media, minimized = true), closed = true)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // On failure, leave any dispatch record for reconciliation when the app reopens.
+                        break
+                    }
+                }
+            }
+        }
+    }
+}

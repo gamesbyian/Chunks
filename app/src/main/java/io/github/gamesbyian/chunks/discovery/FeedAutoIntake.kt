@@ -89,7 +89,8 @@ internal object FeedAutoIntake {
         /** A separate permission. Old links and a magnet Start grant never imply this. */
         val localFileStart: Boolean = false,
         val window: CompletionHours? = null,
-        val conditions: LocalTransferConditions = LocalTransferConditions()
+        val conditions: LocalTransferConditions = LocalTransferConditions(),
+        val localClosed: Boolean = false
     ) {
         init {
             require(intervalHours in intervals && conditions.activityWindow == null)
@@ -159,6 +160,7 @@ internal object FeedAutoIntake {
 
         /** Null when any stored rule cannot be read. */
         fun rulesOrNull(): Map<String, Rule>? = synchronized(LOCK) {
+            if (recoveryRules != null) return@synchronized null
             try {
                 val json = JSONObject(prefs.getString(K_RULES, "{}") ?: "{}")
                 json.keys().asSequence().toList().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
@@ -195,7 +197,7 @@ internal object FeedAutoIntake {
                 if (feedId !in all && all.size >= MAX_RULES) return@synchronized false
                 all[feedId] = rule.copy(baseline = null, nextDueMillis = 0, failures = 0)
             }
-            writeRules(all) && rules()[feedId] == all[feedId]
+            writeRules(all, all - feedId) && rules()[feedId] == all[feedId]
         }
 
         /** Saves the outcome of a check only if the rule was not edited or removed meanwhile. */
@@ -203,7 +205,7 @@ internal object FeedAutoIntake {
             val all = rulesOrNull()?.toMutableMap() ?: return@synchronized false
             if (all[expected.feedId] != expected) return@synchronized false
             all[expected.feedId] = next
-            writeRules(all)
+            writeRules(all, all + (expected.feedId to expected))
         }
 
         /** True when this feed item was ever sent, and also whenever the store cannot be read. */
@@ -271,18 +273,26 @@ internal object FeedAutoIntake {
          * the feed as it is and adds nothing already listed. Unreadable rules are removed.
          */
         fun reset(): Boolean = synchronized(LOCK) {
+            recoveryRules?.let { return@synchronized writeRules(it, it) }
             val rules = rulesOrNull()?.mapValues { it.value.copy(baseline = null, nextDueMillis = 0, failures = 0) }.orEmpty()
-            write { putString(K_JOURNAL, "[]").putString(K_SENT, "{}") } && writeRules(rules)
+            write { putString(K_JOURNAL, "[]").putString(K_SENT, "{}") } && writeRules(rules, rules)
         }
 
         private fun write(block: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor) =
             try { prefs.edit().block().commit() } catch (_: RuntimeException) { false }
 
-        private fun writeRules(all: Map<String, Rule>) = try {
-            val json = JSONObject()
-            all.forEach { (id, r) -> json.put(id, encodeRule(r)) }
-            write { putString(K_RULES, json.toString()) }
-        } catch (_: RuntimeException) { false }
+        private fun writeRules(all: Map<String, Rule>, fallback: Map<String, Rule>): Boolean {
+            // Failed commits can still change the cache. Replace it under LOCK before another
+            // journal write could flush that grant. Schedule failures keep the previous baseline.
+            fun persist(values: Map<String, Rule>): Boolean = try {
+                val json = JSONObject()
+                values.forEach { (id, r) -> json.put(id, encodeRule(r)) }
+                write { putString(K_RULES, json.toString()) }
+            } catch (_: RuntimeException) { false }
+            val saved = persist(all)
+            recoveryRules = if (saved || persist(fallback)) null else fallback
+            return saved
+        }
 
         private fun encodeJournal(records: List<Record>): String {
             val json = JSONArray()
@@ -314,7 +324,7 @@ internal object FeedAutoIntake {
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
             .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -325,7 +335,7 @@ internal object FeedAutoIntake {
                 if (o.has("device")) o.getJSONObject("device").let { d ->
                     LocalTransferConditions(d.get("wifi") as Boolean, d.get("unmetered") as Boolean,
                         d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
-                } else LocalTransferConditions())
+                } else LocalTransferConditions(), o.opt("localClosed") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -337,6 +347,7 @@ internal object FeedAutoIntake {
 
         private companion object {
             val LOCK = Any()
+            var recoveryRules: Map<String, Rule>? = null
             const val K_RULES = "rules"
             const val K_JOURNAL = "journal"
             const val K_SENT = "sent"
@@ -400,14 +411,14 @@ internal object FeedAutoIntake {
             }
         }
 
-        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false) =
-            pass("local", ownerCurrent, background) { target }
+        suspend fun tickLocal(ownerCurrent: () -> Boolean, target: Target, background: Boolean = false, closed: Boolean = false) =
+            pass("local", ownerCurrent, background || closed, closed) { target }
 
-        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, operations: () -> Target): Int {
+        private suspend fun pass(profileId: String, ownerCurrent: () -> Boolean, background: Boolean = false, closed: Boolean = false, operations: () -> Target): Int {
             if (!gate.automaticIntakeAllowed || !ownerCurrent()) return 0
             val rules = store.rules().values.filter {
                 it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
-                    (!background || it.localBackground)
+                    (!background || it.localBackground) && (!closed || it.localClosed)
             }
             fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device()).isEmpty()
             val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) && ready(rule) } }
