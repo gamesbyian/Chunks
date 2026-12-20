@@ -378,19 +378,19 @@ internal fun LocalEngineScreen(
     var showLocalTools by rememberSaveable { mutableStateOf(false) }
     var showListOptions by rememberSaveable { mutableStateOf(false) }
     // Exact hash of the latest acknowledged local Add, for "hidden by view" only.
-    var lastAddedHash by remember { mutableStateOf<String?>(null) }
+    var lastAdded by remember { mutableStateOf<LocalAddNotice?>(null) }
     // The search/filter in effect when that Add happened. Any later deliberate
     // view change retires the notice, so an old Add is never called "new".
     var lastAddedView by remember { mutableStateOf<String?>(null) }
     // The outcome text an acknowledged Add produced, with its exact hash, so
     // only that notice offers "Show new transfer". Process memory only.
-    var addedOutcome by remember { mutableStateOf<Pair<String?, String>?>(null) }
-    fun rememberAdded(hash: String?, outcome: String?,
+    var addedOutcome by remember { mutableStateOf<String?>(null) }
+    fun rememberAdded(hash: String?, outcome: String?, notice: LocalAddNotice?,
                       identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
         val key = hash?.let { localAddedKey(it, identity) }
-        lastAddedHash = key?.storedIdentity()
+        lastAdded = notice.takeIf { key != null }
         lastAddedView = key?.let { listSettings.query + "\u0000" + listSettings.filter.name }
-        addedOutcome = key?.let { outcome to it.infoHash }
+        addedOutcome = outcome
         key?.let(onAcknowledgedAdd)
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
@@ -408,6 +408,9 @@ internal fun LocalEngineScreen(
     }
     var collectionRevision by remember { mutableStateOf(0) }
     var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
+    val observedAdd = remember(lastAdded, transfers, inventoryStale) {
+        if (inventoryStale) null else lastAdded?.observed(transfers)
+    }
     val localHashes = remember(transfers) { transfers.mapNotNull { localTransferKey(it)?.storedIdentity() } }
     LaunchedEffect(localHashes, collectionRevision, registeredNames) {
         TransferCollectionStore.membershipRevision.collectLatest {
@@ -708,7 +711,7 @@ internal fun LocalEngineScreen(
                 // the reviewed Place/Start outcome, never sends a second notice.
                 if (session.announceVerifiedRegistrationOnce(ticket))
                     rememberAdded(session.coordinator.receiptIdentity?.legacyLocator()
-                        ?: ticket.intent.source.expectedInfoHash, message, session.coordinator.receiptIdentity)
+                        ?: ticket.intent.source.expectedInfoHash, message, session.noticeFor(ticket), session.coordinator.receiptIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
                 noteProblem("This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry occurred.")
@@ -1161,7 +1164,7 @@ internal fun LocalEngineScreen(
                                 } else message = message.orEmpty() +
                                     " Magnet registered but its Chunks display name was not saved."
                             }
-                            rememberAdded(registeredHash, message)
+                            rememberAdded(registeredHash, message, LocalAddNotice.magnet(result, selectedMagnet))
                         }
                         if (result !is LocalAddResult.Refused) {
                             automaticArtwork = true
@@ -1490,7 +1493,7 @@ internal fun LocalEngineScreen(
                                 originalAddDocument.deletion = retired.deletion
                                 originalAddDocument.note = retired.note
                             }
-                            rememberAdded(added.status.infoHash, message, added.status.verifiedV2Identity)
+                            rememberAdded(added.status.infoHash, message, LocalAddNotice.from(added, add.preview.identity), added.status.verifiedV2Identity)
                         }
                         if (added !is LocalAddResult.Refused) {
                             automaticArtwork = true
@@ -1922,8 +1925,7 @@ internal fun LocalEngineScreen(
                     message?.let { text ->
                         // Only an Add outcome whose exact hash is in the observed
                         // inventory can offer to show it; refusals never do.
-                        val newHash = addedOutcome?.takeIf { it.first == text }?.second
-                            ?.takeIf { hash -> transfers.any { it.infoHash.equals(hash, ignoreCase = true) } }
+                        val newHash = observedAdd?.takeIf { addedOutcome == text }?.let { it.identity.v2 ?: it.infoHash }
                         LocalOutcomeNotice(text,
                             needsAttention = problemOutcome == text,
                             actionLabel = if (newHash != null && onViewAddTransfer == null) "Show new transfer" else null,
@@ -2603,10 +2605,10 @@ internal fun LocalEngineScreen(
         )
         }
         } // !firstRunVisible: end transfer search, batch, filter and sort tools
-        val addedHidden = remember(lastAddedHash, lastAddedView, transfers, displayedTransfers,
+        val addedHidden = remember(observedAdd, lastAddedView, transfers, displayedTransfers,
             listSettings.query, listSettings.filter) {
             lastAddedView == listSettings.query + "\u0000" + listSettings.filter.name &&
-                LocalAddedVisibility.hiddenByView(lastAddedHash, localHashes,
+                LocalAddedVisibility.hiddenByView(observedAdd?.storedIdentity(), localHashes,
                     displayedTransfers.map { it.localRecordIdentity() })
         }
         if (!searchPending && addedHidden) {

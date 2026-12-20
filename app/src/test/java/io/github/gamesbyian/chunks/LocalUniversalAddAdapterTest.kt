@@ -53,6 +53,37 @@ class LocalUniversalAddAdapterTest {
             nativeReviewToken = nativeToken
         )
 
+    @Test fun noticeFollowsOnlyTheReturnedMagnetAtTheSamePlaceWithBothRequestedTopics() {
+        val v2 = "b".repeat(64)
+        val pair = io.github.gamesbyian.chunks.model.TorrentIdentity(infohash, v2)
+        val pending = status(metadataKnown = false)
+        val returned = LocalAddResult.FetchingMetadata(pending)
+        val receipt = requireNotNull(LocalAddNotice.magnet(returned,
+            "magnet:?xt=urn:btih:$infohash&xt=urn:btmh:1220$v2"))
+        val bound = status().copy(verifiedV2Identity = pair)
+        assertEquals(pair, receipt.observed(listOf(bound))?.identity)
+        for (other in listOf(pending, status(), bound.copy(nativeReviewToken = "new"),
+            bound.copy(savePath = "/other"), bound.copy(identityUnresolved = true),
+            bound.copy(verifiedV2Identity = pair.copy(v2 = "c".repeat(64))))) {
+            assertNull(receipt.observed(listOf(other)))
+            assertNull(receipt.observed(listOf(bound, other)))
+        }
+        assertNull(LocalAddNotice.from(LocalAddResult.Refused("duplicate")))
+        val old = requireNotNull(LocalAddNotice.from(LocalAddResult.AddedStopped(status())))
+        assertNull(old.observed(listOf(bound)))
+        assertEquals(infohash, old.observed(listOf(status()))?.infoHash)
+    }
+
+    @Test fun noticeUsesTheFullPureV2KeyAndRejectsASharedPrefix() {
+        val second = infohash + "c".repeat(24)
+        val owner = io.github.gamesbyian.chunks.model.TorrentIdentity(null, second)
+        val row = status().copy(verifiedV2Identity = owner)
+        val receipt = requireNotNull(LocalAddNotice.from(LocalAddResult.AddedStopped(row), owner))
+        assertEquals(second, receipt.observed(listOf(row))?.infoHash)
+        assertNull(receipt.observed(listOf(status())))
+        assertNull(receipt.observed(listOf(row.copy(verifiedV2Identity = owner.copy(v2 = infohash + "d".repeat(24))))))
+    }
+
     @Test fun aProposedPairCannotConfirmAPendingMagnetOrAConflictingNativeJob() {
         val second = "b".repeat(64)
         val checked = MagnetDraftCheck.inspect("magnet:?xt=urn:btih:$infohash&xt=urn:btmh:1220$second")
