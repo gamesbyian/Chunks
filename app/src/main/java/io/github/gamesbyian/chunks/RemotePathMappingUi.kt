@@ -275,7 +275,14 @@ internal fun RemoteFilesOnThisDevice(
     Column(Modifier.fillMaxWidth().testTag(REMOTE_PATHS_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Files on this device", style = MaterialTheme.typography.titleSmall)
         val saved = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-        fun find(allPieces: Boolean) {
+        fun find(allPieces: Boolean, member: MappingCheck.Found? = null) {
+            val binding = checkedRoot
+            val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
+            fun admitted() = member == null || (latestCurrent && copyOwner != null &&
+                latestOwner?.generation == copyOwner.generation && latestOwner?.current?.invoke() == true &&
+                foreground == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision &&
+                lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (member != null && (binding == null || member !in found || !admitted())) return
             if (busy || !current) return
             busy = true; status = null; found = emptyList(); checkedRoot = null; reviewing = null
             scope.launch {
@@ -289,16 +296,17 @@ internal fun RemoteFilesOnThisDevice(
                         else -> when (val check = withContext(Dispatchers.IO) {
                             fun stillMapped() = rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                             val changed = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
-                            if (!stillMapped()) changed else {
+                            if (!admitted() || !stillMapped() || (member != null && binding != (rule to dir))) changed else {
                                 val result = RemotePathMapper.check(rule.remoteRoot, treeFactory(context, rule.treeUri),
-                                    torrent, metainfo, allPieces = allPieces)
-                                if (stillMapped()) result else changed
+                                    torrent, metainfo, allPieces = allPieces, selected = member, current = ::admitted)
+                                if (admitted() && stillMapped()) result else changed
                             }
                         }) {
-                            is MappingCheck.Verified -> {
+                            is MappingCheck.Verified -> if (admitted()) {
                                 if (dir != null) checkedRoot = rule to dir
                                 found = check.files
-                                status = "Found ${check.files.size} " +
+                                status = if (member != null) "Checked every v1 piece touching this file (${check.pieces}). Find again to see other files."
+                                else "Found ${check.files.size} " +
                                 (if (check.files.size == 1) "file" else "files") +
                                 if (allPieces) " here. All ${check.pieces} v1 pieces match the torrent."
                                 else " here; ${check.pieces} pieces match the torrent." }
@@ -338,7 +346,8 @@ internal fun RemoteFilesOnThisDevice(
             }
             val openScope = rememberCoroutineScope()
             var opening by remember { mutableStateOf(false) }
-            MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null) { file ->
+            MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null,
+                if (canReview && !opening && selected == null) ({ file -> find(false, file) }) else null) { file ->
                 if (binding != null && !opening && !busy && file in found) {
                     val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
                     val (rule, directory) = binding
@@ -466,6 +475,7 @@ private const val MAX_LISTED = 20
 @Composable
 internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: DetailCopyOwner? = null,
                                inspect: ((MappingCheck.Found) -> Unit)? = null,
+                               checkMember: ((MappingCheck.Found) -> Unit)? = null,
                                open: (MappingCheck.Found) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
@@ -497,6 +507,11 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
             OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
                 Text("Open ${file.path}")
             }
+            if (file.payloadSha256 == null && checkMember != null && (file.node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES) {
+                Text("Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { checkMember(file) }, modifier = button) { Text("Verify all bytes of ${file.path}") }
+            }
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
                 CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
@@ -516,7 +531,10 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
 @Composable
 private fun MappedChecksumTools(files: List<MappingCheck.Found>, owner: DetailCopyOwner) {
     val rows = remember(files) { MappedChecksums.rows(files) } ?: return
-    PayloadChecksumTools(rows, owner, "all ${files.size} mapped files",
+    if (files.size == 1) {
+        PayloadChecksumTools(rows, owner, "this mapped file",
+            "Only this file is included. Verify it again if it may have changed.")
+    } else PayloadChecksumTools(rows, owner, "all ${files.size} mapped files",
         "Uses the last full check across all pages. Run another full check if the files may have changed.")
 }
 
