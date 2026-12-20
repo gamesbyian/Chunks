@@ -43,7 +43,8 @@ class FeedAutoIntakeTest {
         override suspend fun session() = if (sessionDown) throw IOException("down") else ClientSessionInfo(kind, "test", "/dl",
             setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED))
         override suspend fun torrents() = listed.values.toList()
-        override suspend fun torrent(hash: String) = listed[hash]
+        var afterLookup: () -> Unit = {}
+        override suspend fun torrent(hash: String) = listed[hash].also { afterLookup() }
         override suspend fun files(hash: String) = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
         override suspend fun add(request: ClientAddRequest) {
             adds += request
@@ -223,6 +224,33 @@ class FeedAutoIntakeTest {
         assertEquals(1, fetches)
         gate.setEnabled(true)
         assertEquals(0, tick(client) { false })
+        assertTrue(client.adds.isEmpty())
+    }
+
+    @Test fun interruptedReceiptRejectsOtherIdentitiesAndRevokedOrStaleReadbacks() {
+        val client = Client()
+        val hash = hash(8)
+        val record = FeedAutoIntake.Record(FeedAutoIntake.recordKey(feed.id, hash), feed.id, "client-1",
+            hash, State.SUBMITTING, now, false)
+        assertTrue(store.begin(record))
+        val exact = ClientTorrent(hash, "x", ClientRunState.STOPPED, 1, 0, 0, 0, "/dl")
+        client.listed[hash] = exact.copy(hash = "f".repeat(40))
+        tick(client)
+        val uncertain = store.journal().single()
+        assertEquals(State.UNCERTAIN, uncertain.state)
+        client.listed[hash] = exact.copy(reportedBep52 = io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity(
+            hash, io.github.gamesbyian.chunks.model.TorrentIdentity(null, hash + "b".repeat(24)), 1, "/dl"))
+        later()
+        tick(client)
+        assertEquals(uncertain, store.journal().single())
+        client.listed[hash] = exact
+        client.afterLookup = { gate.setAutomaticIntake(false) }
+        later()
+        tick(client)
+        assertEquals(uncertain, store.journal().single())
+        assertTrue(store.settle(record.key, State.ADDED, now))
+        assertFalse(store.settleObserved(uncertain, State.PENDING, now))
+        assertEquals(State.ADDED, store.journal().single().state)
         assertTrue(client.adds.isEmpty())
     }
 
