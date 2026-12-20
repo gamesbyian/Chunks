@@ -180,7 +180,8 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                         Text("No private note")
                         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && copyOwner != null &&
                             !localRegistration.isNullOrBlank()) {
-                            EarlierLocalNoteReview(infoHash, localRegistration, store, copyOwner) { reload++ }
+                            EarlierLocalRecordReview(infoHash, localRegistration, copyOwner, "note",
+                                store::earlierNote, store::copyEarlierNote, { reload++ }) { Text(it.text) }
                         }
                     }
                     else {
@@ -203,20 +204,24 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
 }
 
 @Composable
-private fun EarlierLocalNoteReview(hash: String, token: String, store: TransferNotesStore,
-                                   owner: DetailCopyOwner, reload: () -> Unit) {
+internal fun <T : Any> EarlierLocalRecordReview(
+    hash: String, token: String, owner: DetailCopyOwner, label: String,
+    load: (io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes) -> T?,
+    copy: (T, io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes, () -> Boolean) -> Boolean,
+    reload: () -> Unit, display: @Composable (T) -> Unit
+) {
     val pair = remember(hash) { TorrentIdentity.decode(hash) } ?: return
     val v1 = pair.v1 ?: return
     if (pair.v2 == null) return
     val engine = LocalEngineHolder.current() ?: return
     val allowed by rememberUpdatedState(owner.current)
     key(pair, token, engine, owner.generation) {
-        var choice by remember { mutableStateOf<TransferNotesStore.EarlierNote?>(null) }
+        var choice by remember { mutableStateOf<T?>(null) }
         var busy by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         fun current() = allowed() && LocalEngineHolder.current() === engine
-        fun review(selected: TransferNotesStore.EarlierNote?) {
+        fun review(selected: T?) {
             if (busy || !current()) return
             choice = null
             problem = false
@@ -227,8 +232,8 @@ private fun EarlierLocalNoteReview(hash: String, token: String, store: TransferN
                         synchronized(engine) {
                             val proof = engine.readVerifiedInfohashes(v1)
                             if (!isActive || proof == null || proof.identity != pair || proof.nativeRegistration != token || !current()) null
-                            else if (selected == null) store.earlierNote(proof)
-                            else selected.takeIf { store.copyEarlierNote(it, proof) { isActive && current() } }
+                            else if (selected == null) load(proof)
+                            else selected.takeIf { copy(it, proof) { isActive && current() } }
                         }
                     }
                     if (current()) {
@@ -245,14 +250,14 @@ private fun EarlierLocalNoteReview(hash: String, token: String, store: TransferN
         val touch = Modifier.heightIn(min = 48.dp)
         if (selected == null) {
             OutlinedButton(onClick = { review(null) }, enabled = !busy, modifier = touch) {
-                Text("Review earlier Local note")
+                Text("Review earlier Local $label")
             }
         } else if (current()) {
-            Text("This private note was saved for the v1 hash. It may belong to an earlier registration. Copy it only if you recognize it. The earlier note stays unchanged.")
-            Text(selected.text)
-            OutlinedButton(onClick = { review(selected) }, modifier = touch) { Text("Copy note to this hybrid transfer") }
-            OutlinedButton(onClick = { choice = null }, modifier = touch) { Text("Cancel note copy") }
+            Text("Saved under the v1 hash, possibly for an earlier registration. Copy only what you recognize. The original stays unchanged.")
+            display(selected)
+            OutlinedButton(onClick = { review(selected) }, modifier = touch) { Text("Copy $label to this hybrid transfer") }
+            OutlinedButton(onClick = { choice = null }, modifier = touch) { Text("Cancel $label copy") }
         }
-        if (problem) Text("No confirmed earlier note is available to copy. Check this transfer and reload the saved note.")
+        if (problem) Text("Could not confirm earlier $label for this transfer. Reload to check saved values.")
     }
 }
