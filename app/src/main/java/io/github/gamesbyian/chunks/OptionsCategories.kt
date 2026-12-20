@@ -143,7 +143,7 @@ internal fun SavedClientSettingsResults(
  */
 internal data class SavedClientSettingsShortcut(val profileId: String, val label: String, val clientName: String) {
     fun matches(query: String, settingsMatched: Boolean): Boolean {
-        val words = query.trim()
+        val words = query.trim().replace(whitespace, " ")
         if (words.length < 2) return settingsMatched
         if (label.contains(words, ignoreCase = true)) return true
         if (protocolAccountReference(profileId)?.replace(" ", "")?.equals(words.replace(" ", ""), true) == true)
@@ -152,6 +152,18 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
         if (engine != null && engine != clientName) return false
         val term = (if (engine == null) words else words.drop(engine.length)).trim()
         if (term.isEmpty() || clientName.contains(words, ignoreCase = true)) return true
+        val terms = term.split(' ')
+        if (terms.size > 1) {
+            val exactKeys = terms.filter { token ->
+                (token.any { it in "-_." } || token.startsWith("seedRatio", true)) &&
+                    nativeKeys.values.any { token.lowercase(java.util.Locale.ROOT) in it }
+            }
+            if (exactKeys.isNotEmpty()) {
+                return exactKeys.all { it.lowercase(java.util.Locale.ROOT) in nativeKeys[clientName].orEmpty() } &&
+                    matchesAccountSearch(terms.filterNot { it in exactKeys }.joinToString(" "), label, clientName, profileId)
+            }
+        }
+        if (matchesAccountSearch(term, label, clientName, profileId)) return true
         val key = term.lowercase(java.util.Locale.ROOT)
         // Plain words such as DHT are also general search terms across protocols.
         if (key.any { it in "-_." } || key.startsWith("seedratio")) {
@@ -164,6 +176,7 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
 
     companion object {
         const val PAGE_SIZE = 8
+        private val whitespace = Regex("""\s+""")
         // Discovery only. The authenticated editor decides which options the live version supports.
         private val nativeKeys = mapOf(
             "aria2" to io.github.gamesbyian.chunks.rpc.Aria2Limit.entries.map { it.key },
