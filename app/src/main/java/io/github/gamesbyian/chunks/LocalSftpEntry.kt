@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -154,9 +153,8 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                         Text("Only the final file can be checked. No more partial files will be created.")
                     else Text("Check the final copy or verify the longest saved prefix and reuse it in a new file. Requires OpenSSH copy-data and room for a full copy.")
                 }
-                OutlinedTextField(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy, singleLine = true,
-                    label = { Text("SFTP password for this delivery") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                SecurePasswordInput(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy,
+                    label = "SFTP password for this delivery")
                 if (record == null && review.prior != null) {
                     OutlinedButton(enabled = !busy && password.length in 1..512, onClick = {
                         if (!busy && !finished) {

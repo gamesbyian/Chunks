@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
@@ -67,5 +68,24 @@ class SecurePasswordInputInstrumentedTest {
         }
         rule.onNodeWithContentDescription("Show password").assertIsNotEnabled()
         assertEquals("unsubmitted", password)
+    }
+
+    @Test fun serviceKeyKeepsCursorAndHidesAgainAfterPause() {
+        var secret by mutableStateOf("abcd")
+        rule.setContent {
+            MaterialTheme {
+                SecurePasswordInput(secret, { secret = it }, label = "Service API key")
+            }
+        }
+        val field = rule.onNode(hasSetTextAction())
+        field.performClick().performTextInputSelection(androidx.compose.ui.text.TextRange(2))
+        rule.onNodeWithContentDescription("Show Service API key").performClick()
+        rule.onNodeWithContentDescription("Hide Service API key").assertIsDisplayed()
+        field.performTextInput("X")
+        rule.runOnIdle { assertEquals("abXcd", secret) }
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.onNodeWithContentDescription("Show Service API key").assertIsDisplayed()
+        rule.runOnIdle { assertEquals("abXcd", secret) }
     }
 }

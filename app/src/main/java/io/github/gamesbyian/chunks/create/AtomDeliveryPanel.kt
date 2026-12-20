@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -12,7 +13,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -122,10 +122,8 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                         label = { Text("HTTPS folder ending in /") })
                     OutlinedTextField(account, { account = it }, enabled = !busy, singleLine = true,
                         label = { Text("Username") })
-                    OutlinedTextField(password, { password = it }, enabled = !busy, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        label = { Text("Password") })
+                    SecurePasswordInput(password, { password = it }, enabled = !busy,
+                        label = "Password")
                     OutlinedButton(onClick = { perform(false) }, enabled = !busy, modifier = button) { Text("Review destination") }
                 } else {
                     Text(plan.destination.place.principal)

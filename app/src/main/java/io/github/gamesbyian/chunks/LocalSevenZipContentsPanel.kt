@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
@@ -65,14 +64,10 @@ internal fun LocalSevenZipContentsPanel(
             }
         }
         if (attempt == null) {
-            OutlinedTextField(
+            SecurePasswordInput(
                 value = password,
                 onValueChange = { if (it.length <= LocalSevenZipWorkerService.MAX_PASSWORD) password = it },
-                label = { Text(if (memberToSave == null && allToSave == null) "Archive password (optional)" else "Re-enter archive password if required") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                visualTransformation = PasswordVisualTransformation()
-            )
+                label = if (memberToSave == null && allToSave == null) "Archive password (optional)" else "Re-enter archive password if required")
             OutlinedButton(onClick = {
                 if (!open || attempt != null || !owner.current() || memberToSave !== currentReviewedMember())
                     return@OutlinedButton

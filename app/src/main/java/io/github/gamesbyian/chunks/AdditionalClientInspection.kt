@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -308,10 +307,9 @@ internal fun AdditionalClientInspectionDialog(
                         username, { if (it.length <= 256) { username = it; clearReview() } },
                         label = { Text("WebUI username") }, enabled = !busy, singleLine = true
                     )
-                    OutlinedTextField(secret, { if (it.length <= 512) { secret = it; clearReview() } },
-                        label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
-                        enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                    SecurePasswordInput(secret, { if (it.length <= 512) { secret = it; clearReview() } },
+                        label = if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password",
+                        enabled = !busy)
                 }
                 if (busy) Text(if (result == null) "Reading authenticated inventory…" else "Reading the selected job…",
                     modifier = Modifier.semantics {
