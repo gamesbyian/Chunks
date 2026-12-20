@@ -32,7 +32,7 @@ internal object LocalStoppedSwarmReview {
         val complete = allowComplete && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
             row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
         if (!row.stopped && (!allowSeed || !complete || row.state != LocalTransferState.SEEDING ||
-                row.wantedBytes > StoppedPieceComparison.LIMIT)) return null
+                row.wantedBytes > StoppedPieceComparison.SEARCH_LIMIT)) return null
         if (row.identityUnresolved || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             (!complete && row.state != LocalTransferState.DOWNLOADING) || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..limit.toLong() || !File(row.savePath).isAbsolute ||
