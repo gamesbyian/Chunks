@@ -62,6 +62,7 @@ data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, 
                            val categoriesIncomplete: Boolean = false) {
     /** Why Chunks cannot use this indexer, or null when it can. */
     val unsupported: String? get() = when {
+        protocol !in setOf("torrent", "usenet") -> "Unknown protocol. Check this source in Prowlarr."
         protocol != "torrent" -> "Usenet indexer: Chunks searches torrent indexers only."
         !enabled -> "Turned off in Prowlarr."
         textSearch == false -> "No general text search reported by Prowlarr."
@@ -76,7 +77,7 @@ sealed class ProwlarrCheck {
         private val base: String, private val apiKey: String,
         private val gate: DiscoveryGate, private val ticket: DiscoveryGate.Ticket,
         private val source: FeedSubscriptionStore.SourceTicket?,
-        private val client: ProwlarrClient
+        private val client: ProwlarrClient, val skipped: Int
     ) : ProwlarrCheck() {
         internal fun current(): Boolean = gate.stillAllowed(ticket) && source?.current != false
 
@@ -249,7 +250,7 @@ class ProwlarrClient internal constructor(
             readProwlarrIndexer(o)
         }
         if (indexers.distinctBy(ProwlarrIndexer::id).size != indexers.size) return ProwlarrCheck.Refused(UNEXPECTED)
-        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source, this)
+        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source, this, array.length() - indexers.size)
     }
 
     private class Reply(val json: Any?)
@@ -377,6 +378,7 @@ internal fun ProwlarrConnectSection(
     var message by remember { mutableStateOf<String?>(null) }
     var showSaved by remember { mutableStateOf(false) }
     var reviewDisconnect by remember { mutableStateOf<ProwlarrDisconnectReview?>(null) }
+    var differences by remember { mutableStateOf(emptyList<IndexerChange>()) }
     var refresh by remember { mutableStateOf<ProwlarrRefresh?>(null) }
     fun stopRefresh() {
         refresh?.stop()
@@ -385,6 +387,7 @@ internal fun ProwlarrConnectSection(
     fun discardReview() {
         stopRefresh()
         result = null
+        differences = emptyList()
         chosen = emptySet()
         message = null
     }
@@ -486,10 +489,10 @@ internal fun ProwlarrConnectSection(
             val comparison = connected.compareSaved(savedSources)
             if (comparison != null) {
                 ProwlarrRefreshControl(connected, refresh, !busy && chosen.isEmpty() && reviewDisconnect == null,
-                    start = {
+                    start = { once ->
                         if (result === connected && stillEnabled && !busy && chosen.isEmpty() &&
                             reviewDisconnect == null && refresh == null && connected.current()) {
-                            refresh = ProwlarrRefresh(connected)
+                            refresh = ProwlarrRefresh(connected, once)
                         }
                     }, stop = { stopRefresh() },
                     received = { session, response ->
@@ -500,7 +503,8 @@ internal fun ProwlarrConnectSection(
                                 val fresh = response.indexers.associateBy { it.id }
                                 val changed = fresh.count { (id, item) -> old[id] != item }
                                 session.stop()
-                                refresh = ProwlarrRefresh(response)
+                                refresh = if (session.once) null else ProwlarrRefresh(response, false)
+                                differences = compareIndexers(connected.indexers, response.indexers)
                                 result = response
                                 message = "Refreshed at ${java.text.DateFormat.getTimeInstance().format(java.util.Date())}. " +
                                     "$changed new or changed · ${(old.keys - fresh.keys).size} no longer listed."
@@ -511,12 +515,14 @@ internal fun ProwlarrConnectSection(
                             }
                         }
                     })
+                IndexerChanges(differences)
                 Text("Compared saved endpoints with this response. Links, names and sign-ins stay unchanged.")
                 if (comparison.absent.isNotEmpty()) {
                     Text("Not listed in this response for the selected sign-in. The list may be incomplete.")
                     comparison.absent.forEach { label -> Text(label) }
                 }
             }
+            if (connected.skipped > 0) Text("Incomplete response review · ${connected.skipped} entries exceeded the limit or lacked a usable ID. Absence does not establish removal.")
             if (connected.indexers.isEmpty()) return@let
             Text("Prowlarr ${connected.version}: ${connected.indexers.size} indexer(s). Nothing is added until you choose.",
                 style = MaterialTheme.typography.bodyMedium)
@@ -571,7 +577,7 @@ internal fun ProwlarrConnectSection(
     }
 }
 
-private class ProwlarrRefresh(val owner: ProwlarrCheck.Connected) {
+private class ProwlarrRefresh(val owner: ProwlarrCheck.Connected, val once: Boolean) {
     @Volatile var active = true
         private set
     fun stop() { active = false }
@@ -579,7 +585,7 @@ private class ProwlarrRefresh(val owner: ProwlarrCheck.Connected) {
 
 @Composable
 private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: ProwlarrRefresh?, available: Boolean,
-                                   start: () -> Unit, stop: () -> Unit,
+                                   start: (Boolean) -> Unit, stop: () -> Unit,
                                    received: (ProwlarrRefresh, ProwlarrCheck) -> Unit) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val deliver by androidx.compose.runtime.rememberUpdatedState(received)
@@ -595,7 +601,7 @@ private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: Pro
     }
     LaunchedEffect(session, review) {
         if (session == null || session.owner !== review || !session.active) return@LaunchedEffect
-        kotlinx.coroutines.delay(15 * 60_000L)
+        if (!session.once) kotlinx.coroutines.delay(15 * 60_000L)
         val job = coroutineContext[kotlinx.coroutines.Job]!!
         val response = withContext(Dispatchers.IO) {
             try { review.refresh { job.isActive && session.active } }
@@ -605,9 +611,12 @@ private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: Pro
         deliver(session, response)
     }
     val running = session?.active == true
+    if (!running) OutlinedButton({
+        if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(true)
+    }, enabled = available, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh and compare now") }
     OutlinedButton(onClick = {
         if (running) stop()
-        else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start()
+        else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(false)
     }, enabled = running || available, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
     }
