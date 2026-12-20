@@ -241,6 +241,24 @@ class ProtocolOperationReceiptOwnerTest {
         assertNull(restored.begin(pair, "new", ProtocolOperationKind.START))
     }
 
+    @Test fun hybridQueueDeletePersistsBothTopicsAndRefusesRemoteOrAliasOwnership() {
+        val journal = MemoryJournal()
+        val owner = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+        val pair = key.copy(profileId = "local", hash = "1:${key.hash}:${"bc".repeat(32)}")
+        assertThrows(IllegalArgumentException::class.java) {
+            owner.begin(pair.copy(profileId = "de".repeat(32)), "token", ProtocolOperationKind.REMOVE_DATA)
+        }
+        val ticket = requireNotNull(owner.begin(pair, "token", ProtocolOperationKind.REMOVE_DATA))
+        assertTrue(owner.possibleWrite(ticket))
+        val cold = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+        assertNull(cold.begin(pair.copy(hash = key.hash), "other", ProtocolOperationKind.REMOVE_DATA))
+        val saved = cold.checkable("local").single()
+        assertEquals(pair, saved.ticket.key)
+        assertTrue(saved.ticket.kind.localQueueReadback)
+        assertTrue(cold.reconcile(saved.ticket, false))
+        assertTrue(requireNotNull(cold.receipt(pair)).description().contains("still not independently verified"))
+    }
+
     @Test fun pureV2StartBlocksItsLocatorButNeverPromotesItOrExtendsRemotePermission() {
         val owner = ProtocolOperationReceiptOwner()
         val full = key.copy(profileId = "local", hash = key.hash + "ac".repeat(12))
