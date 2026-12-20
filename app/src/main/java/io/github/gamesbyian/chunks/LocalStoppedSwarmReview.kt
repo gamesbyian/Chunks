@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.engine.LocalPendingDefinition
 
 import android.system.Os
+import android.system.OsConstants
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
@@ -390,11 +392,24 @@ internal object LocalStoppedSwarmReview {
     }
 
     internal class Sample(val job: Job, val plan: StoppedPieceComparison, val file: LocalTransferFile,
-                         val have: List<Boolean>, val physical: LocalPinnedReadIdentity) {
+                         val have: List<Boolean>, val physical: LocalPinnedReadIdentity,
+                         val absent: Boolean) {
         val root = File(job.place)
         val backing = File(root, file.path)
+        val v1MemberKey by lazy { plan.v1MemberKey() }
         fun unchanged(other: Sample?) = other != null && job == other.job && file == other.file &&
-            have == other.have && physical == other.physical
+            have == other.have && absent == other.absent && physical == other.physical
+
+        /** For a never-started destination the pin belongs to its immediate parent.
+         * No file is opened or created there, even if one appears after review. */
+        fun readOriginal(cancelled: () -> Boolean, progress: (Long) -> Unit): ByteArray {
+            if (!absent) return LocalPinnedPayloadRead.captureForReview(root, backing, physical, cancelled, progress)
+            check(!cancelled() && backing.parentFile == root && file.doneBytes == 0L && have.none { it })
+            val parent = Os.lstat(root.absolutePath)
+            check(OsConstants.S_ISDIR(parent.st_mode) && LocalPinnedReadIdentity.from(parent) == physical &&
+                LocalExclusiveRename.absent(backing.toPath()) && LocalPinnedReadIdentity.from(Os.lstat(root.absolutePath)) == physical)
+            return byteArrayOf()
+        }
     }
 
     private fun singleSourceMatches(engine: LocalTorrentEngine, job: Job, file: LocalTransferFile,
@@ -442,11 +457,21 @@ internal object LocalStoppedSwarmReview {
             file.sizeBytes != expected.readSize || file.sizeBytes != plan.size.toLong()) return null
         val root = File(expected.place)
         val disk = LocalFileDiskCheck.check(root, listOf(file)).results.singleOrNull() ?: return null
-        if (disk.status != LocalFileDiskCheck.Status.PRESENT && disk.status != LocalFileDiskCheck.Status.PARTIAL) return null
-        val stat = Os.lstat(File(root, file.path).absolutePath)
-        val physical = LocalPinnedReadIdentity.from(stat)
-        if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != disk.observedBytes ||
-            physical.size !in 1L..expected.readSize || physical.size < file.doneBytes) return null
+        val absent = destination && disk.status == LocalFileDiskCheck.Status.NOT_STARTED
+        val backing = File(root, file.path)
+        val physical = if (absent) {
+            val parent = Os.lstat(root.absolutePath)
+            if (file.doneBytes != 0L || backing.parentFile != root || !OsConstants.S_ISDIR(parent.st_mode) ||
+                !LocalExclusiveRename.absent(backing.toPath())) return null
+            LocalPinnedReadIdentity.from(parent)
+        } else {
+            if (disk.status != LocalFileDiskCheck.Status.PRESENT && disk.status != LocalFileDiskCheck.Status.PARTIAL) return null
+            val stat = Os.lstat(backing.absolutePath)
+            val pin = LocalPinnedReadIdentity.from(stat)
+            if (stat.st_nlink != 1L || !pin.matches(stat) || pin.size != disk.observedBytes ||
+                pin.size !in 0L..expected.readSize || pin.size < file.doneBytes || !destination && pin.size == 0L) return null
+            pin
+        }
         val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
         if (plan.missingBytes(have)?.toLong() != file.sizeBytes - file.doneBytes) return null
         // A stopped complete donor must have every native piece. Conversely, a
@@ -455,7 +480,7 @@ internal object LocalStoppedSwarmReview {
         if (completeMap != (file.doneBytes == file.sizeBytes) || expected.complete && !completeMap ||
             member == null && expected.complete != completeMap) return null
         if (engine.status(hash)?.let(expected::matches) != true) return null
-        return Sample(expected, plan, file, have, physical)
+        return Sample(expected, plan, file, have, physical, absent)
     }
 
     /** Metadata and stat only. Retain the exact physical file for the separate read consent. */
@@ -511,14 +536,29 @@ internal object LocalStoppedSwarmReview {
         }
     }
 
-    /** A v1-only source cannot select between two different BEP 52 roots of equal size. */
+    /** A hybrid can link an unpadded v1 piece sequence to exactly one file root.
+     * Grouping only routes candidates. Every assembled file must still pass all definitions. */
     fun partialGroups(partial: List<Sample>): List<List<Sample>>? {
         val groups = partial.groupBy { it.plan.size }.values.flatMap { sameLength ->
-            val byRoot = sameLength.groupBy { it.plan.memberRoot }
-            when {
-                byRoot.keys.filterNotNull().size <= 1 -> listOf(sameLength)
-                null in byRoot -> return null
-                else -> byRoot.values
+            val roots = sameLength.mapNotNull { it.plan.memberRoot }.distinct()
+            val sequences = sameLength.mapNotNull { it.v1MemberKey }.distinct()
+            // Retain mixed-grid recovery when the definitions do not distinguish multiple files.
+            if (roots.size <= 1 && sequences.distinctBy { it.first }.size == sequences.size) {
+                listOf(sameLength)
+            } else {
+                val byRoot = sameLength.filter { it.plan.memberRoot != null }
+                    .groupBy { it.plan.memberRoot }.mapValues { it.value.toMutableList() }
+                val separate = mutableListOf<List<Sample>>()
+                for ((key, members) in sameLength.filter { it.plan.memberRoot == null }.groupBy { it.v1MemberKey }) {
+                    if (key == null) return null
+                    val matches = byRoot.values.filter { files -> files.any { it.v1MemberKey == key } }
+                    when (matches.size) {
+                        0 -> separate.add(members)
+                        1 -> matches.single().addAll(members)
+                        else -> return null
+                    }
+                }
+                byRoot.values + separate
             }
         }
         return groups.takeIf { all -> all.all { group ->
@@ -576,8 +616,7 @@ internal object LocalStoppedSwarmReview {
         /** Reopen both original files after the switch and compare the entire pinned contents. */
         fun originalsIntact(): Boolean {
             fun matches(sample: Sample, expected: String): Boolean {
-                val bytes = LocalPinnedPayloadRead.captureForReview(
-                    sample.root, sample.backing, sample.physical, { false }) {}
+                val bytes = sample.readOriginal({ false }) {}
                 return java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString() == expected
             }
             return matches(a, sourceDigest) && matches(b, targetDigest)
@@ -630,8 +669,7 @@ internal object LocalStoppedSwarmReview {
             val a = sample(engine, source) ?: return null
             val b = sample(engine, target, destination = true) ?: return null
             if (a.physical.dev == b.physical.dev && a.physical.inode == b.physical.inode) return null
-            fun read(sample: Sample, base: Long) = LocalPinnedPayloadRead.captureForReview(
-                sample.root, sample.backing, sample.physical, cancelled) { progress(base + it) }
+            fun read(sample: Sample, base: Long) = sample.readOriginal(cancelled) { progress(base + it) }
             val sourceBytes = read(a, 0)
             val targetBytes = read(b, a.physical.size * 2)
             val evidence = b.plan.compare(a.plan, sourceBytes, a.have, targetBytes, b.have, cancelled) ?: return null

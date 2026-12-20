@@ -608,7 +608,17 @@ class LocalV2DiskCheckTest {
     @Test fun stoppedHybridRecoversLayersFromSeparateV1AndPureV2Transfers() =
         checkTrackerRecovery(null, useLocal = true, multiple = true)
 
-    @Test fun equalLengthPartialMembersRebuildSeparateHybridLayersByRoot() {
+    @Test fun equalLengthPartialMembersRebuildSeparateHybridLayersByRoot() = equalLengthRecovery()
+
+    @Test fun equalLengthPartialMembersRebuildWithShortV1Prefixes() {
+        equalLengthRecovery(v1Prefix = true)
+    }
+
+    @Test fun equalLengthPartialMembersRebuildFromV1Only() {
+        equalLengthRecovery(v1Prefix = true, v1Suffix = true)
+    }
+
+    private fun equalLengthRecovery(v1Prefix: Boolean = false, v1Suffix: Boolean = false) {
         val receiver = engine(temp.newFolder())
         val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
         val payloads = (0..1).map { ByteArray(65536).also { bytes -> Random(81L + it).nextBytes(bytes) } }
@@ -622,27 +632,31 @@ class LocalV2DiskCheckTest {
         val incomplete = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
         fun donor(name: String, first: Boolean): List<LocalStoppedSwarmReview.Sample> {
             val root = directory(name)
-            val torrent = TorrentBuilder().path(root).pieceSize(if (first) 16384 else 32768)
-                .apply { if (first) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
-            val identity = reader.inspectV2(torrent).identity
+            val v1 = if (first) v1Prefix else v1Suffix
+            val torrent = TorrentBuilder().path(root).pieceSize(if (first || v1Prefix) 16384 else 32768)
+                .apply { if (v1) flags(TorrentBuilder.V1_ONLY) else if (first) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val identity = if (v1) reader.reviewForAdd(torrent).identity else reader.inspectV2(torrent).identity
             payloads.forEachIndexed { i, payload ->
-                File(root, "$i.bin").writeBytes(payload.copyOf().apply {
+                File(root, "$i.bin").writeBytes(if (first && v1) payload.copyOf(32769) else payload.copyOf().apply {
                     if (first) fill(0, 32768, size) else fill(0, 0, 32768)
                 })
             }
-            val row = (receiver.addStoppedChecked(torrent, root.parentFile, identity) as LocalAddResult.AddedStopped).status
+            val added = if (v1) receiver.addStoppedChecked(torrent, root.parentFile)
+                else receiver.addStoppedChecked(torrent, root.parentFile, identity)
+            val row = (added as LocalAddResult.AddedStopped).status
             assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(row).outcome)
-            return LocalStoppedSwarmReview.layerSources(receiver, null, requireNotNull(identity.v2)) { true }
+            return LocalStoppedSwarmReview.layerSources(receiver, null, identity.v2 ?: requireNotNull(identity.v1)) { true }
                 .also { assertEquals(2, it.size) }
         }
-        val left = donor("prefix", true)
-        val right = donor("suffix", false)
+        val left = donor("prefix", true).sortedBy { it.file.path }
+        val right = donor("suffix", false).sortedBy { it.file.path }
         val all = left + right.reversed()
         val saved = all.map { it.backing.readBytes() }
         fun repair(files: List<LocalStoppedSwarmReview.Sample>) =
             LocalStoppedSwarmReview.documentLayers(receiver, request, incomplete, files, emptyList()) { true }
         assertNull(repair(all.dropLast(1)))
         assertNull(repair(left + left))
+        assertNull(LocalStoppedSwarmReview.partialGroups(listOf(left.first(), right.last())))
         val result = requireNotNull(repair(all))
         assertEquals(id, reader.inspectV2(result).identity)
         assertEquals(2, receiver.list().size)
@@ -653,7 +667,7 @@ class LocalV2DiskCheckTest {
         assertTrue(receiver.addMagnet(magnet, place) is LocalAddResult.FetchingMetadata)
         assertEquals(LocalCommandOutcome.VERIFIED, receiver.pause(key).outcome)
         val token = requireNotNull(receiver.status(key)).nativeReviewToken
-        val donor = requireNotNull(left.first().job.key.identity.v2)
+        val donor = left.first().job.key.storedIdentity()
         fun candidates(request: LocalPendingDefinition.Target?) =
             LocalStoppedSwarmReview.layerSources(receiver, null, donor, request) { true }
         assertTrue(candidates(null).isEmpty())

@@ -12,7 +12,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 
 /** Explicit source Stop only. No read authority, destination Stop or automatic continuation. */
 internal object LocalSwarmSourceStop {
-    data class Owner(val key: UnifiedTransferKey, val token: String, val place: String, val have: List<Boolean>)
+    data class Owner(val key: UnifiedTransferKey, val token: String, val place: String, val have: List<Boolean>, val stopped: Boolean)
     data class Review(val source: Owner, val target: Owner, val possible: Int, val memberPaths: List<String> = emptyList()) {
         override fun toString() = "Local source Stop review"
     }
@@ -26,7 +26,7 @@ internal object LocalSwarmSourceStop {
 
     private fun inspect(engine: LocalTorrentEngine, row: LocalTransferStatus, source: Boolean): Inventory? {
         val limit = if (source) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
-        if (row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
+        if (source && row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
             row.error != null || !row.metadataKnown || row.identityUnresolved || row.state != LocalTransferState.DOWNLOADING ||
             row.wantedBytes !in 1L..limit.toLong() || row.doneBytes !in 1L until row.wantedBytes) return null
         val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
@@ -50,12 +50,12 @@ internal object LocalSwarmSourceStop {
             val members = LocalStoppedSwarmReview.memberPlans(engine, bytes, job, files) ?: return null
             members.mapKeys { it.key.path }.takeIf { it.size == members.size } ?: return null
         }
-        return Inventory(Owner(key, row.nativeReviewToken, row.savePath, have), plans, files.size > 1)
+        return Inventory(Owner(key, row.nativeReviewToken, row.savePath, have, row.stopped), plans, files.size > 1)
     }
 
     fun review(engine: LocalTorrentEngine, target: UnifiedTransferObservation, input: String,
                current: () -> Boolean): Review? {
-        if (!current() || target.started != true || target.localIdentityUnresolved) return null
+        if (!current() || target.started == null || target.localIdentityUnresolved) return null
         val topics = LocalStoppedSwarmReview.sourceTopics(input) ?: return null
         val source = engine.list().singleOrNull { row ->
             val identity = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)

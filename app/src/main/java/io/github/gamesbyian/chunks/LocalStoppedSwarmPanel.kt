@@ -176,7 +176,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (work == null) MetadataSourceSearch(observation, engine, choose = {
                 reviewPair(it.key.storedIdentity(), it)
             }, current = ::current)
-            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one nonempty file. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination can be a single file that has not started yet. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
@@ -287,6 +287,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (approved != null && storage != null && work == null) {
                 val target = approved.b.job
                 val folder = LocalStoppedReconstruction.destination(storage, operation)
+                if (approved.b.absent) Text("The destination file is absent. Its original folder will stay untouched. If a file appears there, check again.")
                 if (approved.evidence.shiftedOffsets.isNotEmpty()) {
                     Text("Pieces matched at a different position: ${approved.evidence.shiftedOffsets.size}. " +
                         "Each will be checked against the destination at its new position.")
@@ -297,7 +298,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                         "Unverified ranges in the new file will be filled with zeros.")
                 }
                 Text("An independent copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
-                    "Both originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
+                    "Existing originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
                 OutlinedButton(modifier = touch, onClick = {
                     if (!current() || approval !== approved) return@OutlinedButton
                     approval = null
@@ -478,7 +479,7 @@ private fun MetadataSourceSearch(
         Text("Matches for ${target.path}")
     }
     val matches = results
-    if (!reading && matches == null && source.isNotEmpty() && target == null && stop != null) {
+    if (!reading && matches == null && source.isNotEmpty() && target == null && (stop != null || choose != null)) {
         key(request, source) {
             RunningSourceStop(engine, observation, source, current)
         }
@@ -640,12 +641,13 @@ private fun RunningSourceStop(engine: io.github.gamesbyian.chunks.engine.LocalTo
     }
     val review = offer ?: return
     Text("Running source · ${review.source.key.storedIdentity()}\n${review.source.place}")
-    Text("Running destination · ${review.target.key.storedIdentity()}\n${review.target.place}")
+    val state = if (review.target.stopped) "Stopped" else "Running"
+    Text("$state destination · ${review.target.key.storedIdentity()}\n${review.target.place}")
     if (review.memberPaths.isNotEmpty()) {
         Text("Stopping this source pauses every file in it. Matching files:")
         for (path in review.memberPaths) Text(path)
     }
-    Text("Matching hashes suggest ${review.possible} missing bytes. No file bytes checked. Stop and save only the source, then refresh to check its bytes. The destination keeps running. Resume the source manually.")
+    Text("Matching hashes suggest ${review.possible} missing bytes. No file bytes checked. Stop and save only the source, then refresh to check its bytes. The destination stays ${state.lowercase(java.util.Locale.ROOT)}. Resume the source manually.")
     OutlinedButton(onClick = {
         if (allowed() && LocalDetailsRuns.run(mergeReceipt(review.target.key, review.target.token)) {
             LocalSwarmSourceStop.stop(engine, observation, review) { allowed() }.message

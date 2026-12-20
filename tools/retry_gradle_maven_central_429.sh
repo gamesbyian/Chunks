@@ -118,6 +118,41 @@ b561ded426a21a1781905c408b48dc1c2ab3aeec2c4e41d886d21d5a358667a4  sshj-0.50.0.mo
 9fa5aef244caa567f74281cc3280d7de0cb5dfdef1d53dcb5e39b2820e66ed2e  sshj-0.50.0.jar
 PINS
   fi
+  # Once SSHJ resolves, Gradle can report both dependencies on the next
+  # attempt. Resolve the SLF4J parent chain in the same bounded fallback.
+  if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/(com/hierynomus/asn-one/0\.8\.0/asn-one-0\.8\.0\.(pom|module|jar)|org/slf4j/(slf4j-(api|parent|bom))/2\.0\.17/\4-2\.0\.17\.(pom|jar))'\. Received status code 429 " "$build_log"; then
+    family_ok=true
+    if [[ $family_ok == true && ! -e "$work/asn-one.gradle" ]]; then
+      stage_fixture com.hierynomus asn-one 0.8.0 pom module jar <<'PINS' || family_ok=false
+01117d104a1d98f6c00783a500aee7b7f1b60a46a5b09db183a5e3ec30bcbc27  asn-one-0.8.0.pom
+515b2bec4fa221344ccf924da9f3d62330075e65b8a1a6bbe76f63ce55804fee  asn-one-0.8.0.module
+9077467e27d52e39343384624e3916131b9b184de3485eab9a45e8c0fbb41638  asn-one-0.8.0.jar
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/slf4j-bom.gradle" ]]; then
+      stage_fixture org.slf4j slf4j-bom 2.0.17 pom <<'PINS' || family_ok=false
+f78d27b642b4b886eb839fc102b5cd9fe7f30f37599ffe68185be4e1609031e9  slf4j-bom-2.0.17.pom
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/slf4j-parent.gradle" ]]; then
+      stage_fixture org.slf4j slf4j-parent 2.0.17 pom <<'PINS' || family_ok=false
+95cd71e852dfdb29126e58b7b939d57ec2b2e6024391852e0b545dee082bbf3b  slf4j-parent-2.0.17.pom
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/slf4j-api.gradle" ]]; then
+      stage_fixture org.slf4j slf4j-api 2.0.17 pom jar <<'PINS' || family_ok=false
+150c40287f7cecdc21b9380caac98e928c4f33c023db6b348df1c5ac977026bf  slf4j-api-2.0.17.pom
+7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832  slf4j-api-2.0.17.jar
+PINS
+    fi
+  fi
+  if [[ ! -e "$work/bc-jdk18on-bom.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/bouncycastle/bc-jdk18on-bom/1\.85/bc-jdk18on-bom-1\.85\.(pom|module)'\. Received status code 429 " "$build_log"; then
+    stage_fixture org.bouncycastle bc-jdk18on-bom 1.85 pom module <<'PINS' || :
+d9628899e9fcb11a0751e7f2f0d42785ab729d1bb69831b9c63c3b1d05c3357b  bc-jdk18on-bom-1.85.pom
+e875dd54bcaf36f38c0e9442b413e2ffd309ba1cde028c36e65aa0ef8c89158b  bc-jdk18on-bom-1.85.module
+PINS
+  fi
   echo "::warning::Maven Central rate-limited the Android dependency download. Retrying the same Gradle build in $delay seconds."
   sleep "$delay"
 done
