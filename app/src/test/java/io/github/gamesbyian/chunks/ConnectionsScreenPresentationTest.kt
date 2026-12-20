@@ -147,41 +147,7 @@ class ConnectionsScreenPresentationTest {
     }
 
     @Test fun connectedClientSettingsReadBandwidthOnlyAfterOpening() {
-        val reads = AtomicInteger()
-        val fixture = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        fixture.createContext("/RPC2") { exchange ->
-            exchange.use {
-                val request = exchange.requestBody.bufferedReader().use { it.readText() }
-                if (exchange.requestHeaders.getFirst("Authorization").isNullOrEmpty()) {
-                    exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"fixture\"")
-                    exchange.sendResponseHeaders(401, -1)
-                    return@createContext
-                }
-                val reply = when {
-                    "<methodName>system.client_version</methodName>" in request -> "<string>0.9.8</string>"
-                    "<methodName>system.multicall</methodName>" in request &&
-                        "throttle.global_down.max_rate" in request && "throttle.global_up.max_rate" in request -> {
-                        reads.incrementAndGet()
-                        "<array><data>" + listOf(72_704, 0).joinToString("") { limit ->
-                            "<value><array><data><value><i8>$limit</i8></value></data></array></value>"
-                        } + "</data></array>"
-                    }
-                    else -> {
-                        exchange.sendResponseHeaders(405, -1)
-                        return@createContext
-                    }
-                }
-                val xml = "<methodResponse><params><param><value>$reply</value></param></params></methodResponse>"
-                    .toByteArray(Charsets.UTF_8)
-                exchange.sendResponseHeaders(200, xml.size.toLong())
-                exchange.responseBody.use { it.write(xml) }
-            }
-        }
-        fixture.start()
-        try {
-            val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${fixture.address.port}/RPC2",
-                "fixture", "fixture-only"))
-            assertEquals("0.9.8", runBlocking { remote.version() })
+        withBandwidthFixture { remote, reads ->
             render(connected = "Studio", remote = remote)
             rule.onNodeWithText("Manage").performClick()
             assertEquals(0, reads.get())
@@ -192,8 +158,6 @@ class ConnectionsScreenPresentationTest {
             }
             rule.onNodeWithText("Upload limit off").assertExists()
             assertEquals(1, reads.get())
-        } finally {
-            fixture.stop(0)
         }
     }
 
@@ -245,8 +209,12 @@ class ConnectionsScreenPresentationTest {
                 }
                 val reply = when {
                     "<methodName>system.client_version</methodName>" in request -> "<string>0.9.8</string>"
+                    // The separate network report also checks both rate getters before slot edits.
+                    // Only the dedicated two-field read is a bandwidth panel request.
                     "<methodName>system.multicall</methodName>" in request &&
-                        "throttle.global_down.max_rate" in request && "throttle.global_up.max_rate" in request -> {
+                        Regex("<name>methodName</name><value><string>([^<]+)</string></value>")
+                            .findAll(request).map { it.groupValues[1] }.toList() ==
+                            listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate") -> {
                         reads.incrementAndGet()
                         "<array><data>" + listOf(72_704, 0).joinToString("") { limit ->
                             "<value><array><data><value><i8>$limit</i8></value></data></array></value>"
