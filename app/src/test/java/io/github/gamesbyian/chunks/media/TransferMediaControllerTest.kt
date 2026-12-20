@@ -58,6 +58,16 @@ class TransferMediaControllerTest {
             automationStoreFactory = { FileMediaAutomationPreferences(File(dir, "automation.json")) })
     }
 
+    @Test fun offlineCollectionHintsRespectExclusionAfterReopenWithoutProviderAccess() {
+        val c = controller()
+        val name = "Babylon.5.S02E07.Soul.Mates.1080p.WEB-DL.mkv"
+        assertEquals("Babylon 5", c.collectionHint(local, name)?.title)
+        assertTrue(c.setAutomaticLookupEnabled(local, false))
+        assertNull(controller().collectionHint(local, name))
+        assertEquals("Babylon 5", c.collectionHint(server, name)?.title)
+        assertTrue(http.requests.isEmpty())
+    }
+
     @Test fun similarUsesPersistedPreferencesAndExactVisibleHashWithoutAnObserver() = kotlinx.coroutines.runBlocking {
         val source = UnifiedTransferKey.of(EnvironmentId("local"), "a".repeat(40))
         val duplicate = UnifiedTransferKey.of(EnvironmentId("rtorrent:seedbox-2"), source.infoHash)
