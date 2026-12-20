@@ -98,6 +98,7 @@ class FeedAutoIntakeTest {
         fun find(outcome: IntakeOutcome, query: String) = intakeMatches(records, outcome, query,
             { "Open Releases" }, { "Home client" }).map { it.state }
         assertEquals(listOf(State.SUBMITTING, State.UNCERTAIN), find(IntakeOutcome.OPEN, "ABCDEF"))
+        assertEquals(listOf(State.OBSERVED), find(IntakeOutcome.OBSERVED, "home"))
         assertEquals(listOf(State.PENDING), find(IntakeOutcome.PENDING, " home "))
         assertEquals(listOf(State.REFUSED), find(IntakeOutcome.REFUSED, "releases"))
         assertTrue(find(IntakeOutcome.ALL, "private").isEmpty())
@@ -287,6 +288,27 @@ class FeedAutoIntakeTest {
         assertTrue(client.adds.isEmpty())
     }
 
+    @Test fun laterObservationMatchesOnlyTheRequestedRunStateAndNeverClaimsTheOriginalAdd() {
+        val client = Client()
+        val expected = mutableMapOf<String, State>()
+        for ((index, run) in listOf(ClientRunState.STOPPED, ClientRunState.DOWNLOADING, ClientRunState.SEEDING,
+                ClientRunState.QUEUED, ClientRunState.CHECKING, ClientRunState.ERROR).withIndex()) {
+            for (start in listOf(true, false)) {
+                val id = hash(index * 2 + if (start) 1 else 2)
+                val receipt = FeedAutoIntake.Record(FeedAutoIntake.recordKey(feed.id, id), feed.id,
+                    "client-1", id, State.SUBMITTING, now, start)
+                assertTrue(store.begin(receipt))
+                client.listed[id] = ClientTorrent(id, "x", run, 1, 0, 0, 0, "/dl")
+                val matches = if (start) run == ClientRunState.DOWNLOADING || run == ClientRunState.SEEDING
+                    else run == ClientRunState.STOPPED
+                expected[id] = if (matches) State.OBSERVED else State.PENDING
+            }
+        }
+        assertEquals(0, tick(client))
+        assertEquals(expected, FeedAutoIntake.Store(context).journal().associate { it.hash to it.state })
+        assertTrue(client.adds.isEmpty())
+    }
+
     @Test fun aLostReplyIsNeverSentAgainAndIsSettledOnlyByReadingTheClient() {
         val client = Client().apply { loseReply = true }
         entries = emptyList()
@@ -304,7 +326,7 @@ class FeedAutoIntakeTest {
         client.listed[hash(8)] = ClientTorrent(hash(8), "x", ClientRunState.STOPPED, 1, 0, 0, 0, "/dl")
         later()
         tick(client)
-        assertEquals(State.PENDING, store.journal().single().state)
+        assertEquals(State.OBSERVED, FeedAutoIntake.Store(context).journal().single().state)
         assertEquals(1, client.adds.size)
         assertTrue(store.clear(includeUnconfirmed = false))
         assertTrue(store.journal().isEmpty())
