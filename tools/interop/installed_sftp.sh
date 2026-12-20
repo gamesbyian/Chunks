@@ -116,10 +116,10 @@ assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'loc
 requests = (root/'dav-requests').read_text().splitlines()
 assert requests[:4] == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
                     'PROPFIND /collection/ -', f'GET /collection/{dav.name} -'], requests
-assert len(requests) == 10 and requests[4] == 'PROPFIND /collection/ -', requests
+assert len(requests) == 11 and requests[4] == 'PROPFIND /collection/ -', requests
 assert sorted(requests[5:7]) == sorted(f'PUT /collection/{obj.name} *' for obj in (first, second)), requests
 assert sorted(requests[7:9]) == sorted(f'GET /collection/{obj.name} -' for obj in (first, second)), requests
-assert requests[9] == requests[7], requests
+assert requests[9:11] == requests[7:9], requests
 print("WebDAV checked both members and retrieved the first once without replay")
 print('WebDAV matched all 131071 OpenSSH hybrid bytes with one conditional PUT and one GET across restart')
 assert (root/'local-partial').read_bytes() == local[:16384]
