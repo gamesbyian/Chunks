@@ -5,6 +5,9 @@ import io.github.gamesbyian.chunks.AnnotationType
 import io.github.gamesbyian.chunks.TransferAnnotation
 import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.boundLocalDetailTarget
+import io.github.gamesbyian.chunks.restoreCombinedDetailTarget
+import io.github.gamesbyian.chunks.definitionRecoveryTarget
 import io.github.gamesbyian.chunks.belongsToStoppedTransfer
 import io.github.gamesbyian.chunks.LocalEngineService
 import io.github.gamesbyian.chunks.LocalServicePauseBudget
@@ -14,6 +17,7 @@ import io.github.gamesbyian.chunks.localRecordIdentity
 import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
+import io.github.gamesbyian.chunks.LocalRenamedFileCheck
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -49,6 +53,43 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun confirmedBep52MappingUsesDeclaredPieceRootsAndCurrentPathsForAnotherReview() {
+        for (pure in listOf(true, false)) {
+            val device = engine(temp.newFolder())
+            val place = temp.newFolder()
+            val folder = File(place, "set").apply { mkdir() }
+            val first = File(folder, "a.bin").apply { writeBytes(ByteArray(35001) { 3 }) }
+            File(folder, "b.bin").writeBytes(ByteArray(42000) { 4 })
+            val bytes = TorrentBuilder().path(folder).pieceSize(16384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val row = (device.addStoppedChecked(bytes, place, id) as LocalAddResult.AddedStopped).status
+            val hash = row.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, device.toggleReviewed(row).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline) { "Waiting for seed" }
+                Thread.sleep(50)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+            val port = EngineLocalDetailsPort(device)
+            fun reviews() = requireNotNull(LocalRenamedFileCheck.capture(port, hash))
+            val old = reviews().single { it.window.path == "set/a.bin" }
+            val name = "set/moved.bin"
+            val moved = java.nio.file.Files.move(first.toPath(), File(place, name).toPath())
+            val index = old.window.index
+            val result = device.relinkFiles(hash, row.nativeReviewToken, row.savePath,
+                mapOf(index to name), mapOf(index to requireNotNull(LocalBackingIdentity.of(moved))))
+            assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+            assertTrue(!old.current(port))
+            val fresh = reviews()
+            assertEquals(setOf(name, "set/b.bin"), fresh.map { it.window.path }.toSet())
+            val mapped = fresh.single { it.window.index == index }
+            assertEquals(first, requireNotNull(mapped.bep52).second)
+            assertTrue(mapped.current(port))
+        }
+    }
 
     @Test fun interactiveFileEditsReadBackTheWholeCheckpointBeforeRestart() {
         for (kind in 1..3) {
@@ -407,6 +448,13 @@ class LocalV2DiskCheckTest {
             assertTrue(receiver.saveResumeDataFor(key))
             val row = requireNotNull(receiver.status(key))
             assertTrue(LocalDefinitionBinding.eligible(row))
+            val detail = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(localRegistration = "stale")))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(reportedSaveFolder = place.path)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(started = true)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(metadataPending = true)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(localIdentityUnresolved = false)))
+            assertEquals(row.nativeReviewToken, receiver.definitionRecoveryTarget(detail)?.nativeReviewToken)
             val choices = receiver.stoppedBindingTrackers(row)
             val count = if (other == null) 1 else 2
             assertEquals(count, choices.size)
@@ -468,6 +516,22 @@ class LocalV2DiskCheckTest {
             assertEquals(0, reader.reviewLocalFile(review.bytes()).trackerCount)
             assertTrue(cache.list().orEmpty().isEmpty())
             assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, receiver.bindStoppedDefinition(review))
+            assertNull(receiver.definitionRecoveryTarget(detail))
+            val bound = requireNotNull(receiver.exactStatus(identity))
+            assertEquals(row.nativeReviewToken, bound.nativeReviewToken)
+            val boundKey = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key
+            assertEquals(identity, boundKey.identity)
+            val saved = listOf(detail.key.environment.value, detail.key.storedIdentity())
+            fun follow(next: LocalTransferStatus) =
+                restoreCombinedDetailTarget(boundLocalDetailTarget(saved, listOf(row), listOf(next)))
+            assertEquals(boundKey, follow(bound))
+            assertNull(follow(bound.copy(nativeReviewToken = "replacement")))
+            assertNull(follow(bound.copy(savePath = place.path)))
+            assertNull(follow(bound.copy(identityUnresolved = true)))
+            assertNull(follow(bound.copy(verifiedV2Identity = identity.copy(v1 = null))))
+            assertNull(boundLocalDetailTarget(saved, listOf(row), listOf(bound, bound)))
+            assertNull(boundLocalDetailTarget(saved, listOf(row.copy(identityUnresolved = false)), listOf(bound)))
+            assertNull(boundLocalDetailTarget(saved, emptyList(), listOf(bound)))
             assertTrue(receiver.stoppedBindingTrackers(row).isEmpty())
             receiver.close()
             val restored = requireNotNull(engine(state).exactStatus(identity))

@@ -22,6 +22,7 @@ internal class RemoteAdmission private constructor(
     val jobs: List<Job>,
     val target: Job,
     val stalledMinutes: Long? = null,
+    private val version: String? = null,
 ) {
     enum class Mode { WAIT, FORCE, MAKE_ROOM }
     enum class State { STOPPED, ACTIVE, WAITING, FORCED, TRANSITION }
@@ -45,6 +46,9 @@ internal class RemoteAdmission private constructor(
     private val maxDownloads = limits.downloads.ceiling()
     private val maxSeeds = limits.seeds.ceiling()
     private val categoryFull = if (target.seed) seeds.toLong() == maxSeeds else downloads.toLong() == maxDownloads
+    // Registration removal needs independent evidence even when a Stop can release the same slot.
+    val stopOnly = version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
+        version == QBittorrentClient.NON_REMOVAL_ADMISSION_VERSION
     val ready = countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&
         (if (target.seed) maxSeeds else maxDownloads) > 0 && (categoryFull || active.size.toLong() == total) &&
         jobs.all { it.state == State.STOPPED || it.state == State.ACTIVE } && target.state == State.STOPPED
@@ -58,7 +62,7 @@ internal class RemoteAdmission private constructor(
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
 
     fun permits(mode: Mode, stops: Set<String>, removals: Set<String> = emptySet()) =
-        ready && stops.containsAll(removals) && when (mode) {
+        ready && (!stopOnly || removals.isEmpty()) && stops.containsAll(removals) && when (mode) {
         Mode.WAIT -> stops.isEmpty() && canWait
         Mode.FORCE -> stops.isEmpty() && canForce
         Mode.MAKE_ROOM -> stops.isNotEmpty() && active.map { it.hash }.containsAll(stops) &&
@@ -79,7 +83,7 @@ internal class RemoteAdmission private constructor(
 
     fun matches(other: RemoteAdmission?, stopped: Set<String>, mode: Mode? = null,
         removed: Set<String> = emptySet()): Boolean {
-        if (other == null || owner !== other.owner || session !== other.session || limits != other.limits ||
+        if (other == null || version != other.version || owner !== other.owner || session !== other.session || limits != other.limits ||
             stalledMinutes != other.stalledMinutes || countsSlow != other.countsSlow || target.hash != other.target.hash || !stopped.containsAll(removed) ||
             jobs.size - removed.size != other.jobs.size || !active.map { it.hash }.containsAll(stopped)) return false
         // qBittorrent compacts positions after deletion. Only approved absences may shift survivors.
@@ -142,7 +146,7 @@ internal class RemoteAdmission private constructor(
         }
 
         fun transmission(owner: TransmissionClient, generation: Any, hash: String, limits: NativeQueue,
-            rows: JSONArray, pressureOnly: Boolean, stalledMinutes: Long?): RemoteAdmission? {
+            rows: JSONArray, pressureOnly: Boolean, stalledMinutes: Long?, version: String? = null): RemoteAdmission? {
             // Verify unique ids, hashes, statuses and contiguous global positions first.
             TransmissionQueueActivity.read(rows)
             val all = (0 until rows.length()).map { rows.getJSONObject(it) }
@@ -186,12 +190,12 @@ internal class RemoteAdmission private constructor(
                 fun rate(field: String) = row.number(field).also { require(it >= 0) }
                 Job(key, state, "${progress.toInt()}% · Down ${rate("rateDownload")} B/s · Up ${rate("rateUpload")} B/s · Ratio $ratio")
             }.sortedBy { it.key.priority }
-            return RemoteAdmission(owner, generation, limits, true, jobs, jobs.single { it.hash == hash }, stalledMinutes)
+            return RemoteAdmission(owner, generation, limits, true, jobs, jobs.single { it.hash == hash }, stalledMinutes, version)
         }
 
         /** Strict cohort: known v1 transfers, no competing waiters, no implicit slow-job exceptions. */
         fun read(owner: Any, session: Any, hash: String, limits: NativeQueue, countsSlow: Boolean,
-            array: JSONArray): RemoteAdmission {
+            array: JSONArray, version: String? = null): RemoteAdmission {
             require(array.length() <= ReviewedQueueRoster.MAX_ROWS)
             val downloads = JSONArray()
             for (index in 0 until array.length()) {
@@ -226,7 +230,7 @@ internal class RemoteAdmission private constructor(
                 Job(key, state, "$progress · Down ${rate("dlspeed")} · Up ${rate("upspeed")} · Ratio $ratio")
             }.sortedWith(compareBy<Job> { it.key.priority }.thenBy { it.hash })
             require(rows.map { it.hash }.toSet().size == rows.size)
-            return RemoteAdmission(owner, session, limits, countsSlow, rows, rows.single { it.hash == hash })
+            return RemoteAdmission(owner, session, limits, countsSlow, rows, rows.single { it.hash == hash }, version = version)
         }
     }
 }

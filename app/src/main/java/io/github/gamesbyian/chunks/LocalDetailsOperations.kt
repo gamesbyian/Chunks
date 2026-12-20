@@ -83,6 +83,8 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Restoring is unavailable")
     /** O103: rename one complete file of a stopped transfer within its own folder; never replaces a file. */
     fun fileRenamePlaceProblem(savePath: String): String? = "Renaming files is unavailable"
+    fun declaredRelinkRoster(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner,
+                             roster: List<LocalTransferFile>): List<LocalTransferFile>? = roster
     fun originalNamesForRename(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner): Map<Int, String> = emptyMap()
     fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
@@ -270,6 +272,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun pendingReattachment(infoHash: String) = engine.pendingReattachment(infoHash)
     override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun fileRenamePlaceProblem(savePath: String) = engine.fileRenamePlaceProblem(savePath)
+    override fun declaredRelinkRoster(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner,
+                                      roster: List<LocalTransferFile>) = engine.declaredRelinkRoster(owner, roster)
     override fun originalNamesForRename(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner) =
         engine.originalNamesForRename(owner)
     override fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String) =
@@ -466,10 +470,7 @@ internal fun LocalDetailsOperations(
     val lockHeld by LocalMutationFence.revision.blockingState
     val running = LocalDetailsRuns.running[infoHash] == true
     val locked = !current || stale || lockHeld || running
-    val swarmSource = remember(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
-        reviewedRegistration?.reportedSaveFolder, copyOwner?.generation) {
-        mutableStateOf<LocalStoppedSwarmReview.Job?>(null)
-    }
+    val swarmSource = rememberSwarmSource(reviewedRegistration)
     val outcome = LocalDetailsRuns.outcomes[infoHash]
     // Retained across the job leaving the list; dropped when the person leaves Details
     // (unless a change is still settling), so a later same-hash job starts clean.
@@ -487,6 +488,10 @@ internal fun LocalDetailsOperations(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (current && reviewedRegistration != null) {
             if (!locked) VerifiedLocalPeers(reviewedRegistration)
+            if (!locked && copyOwner != null && reviewedRegistration.localIdentityUnresolved &&
+                reviewedRegistration.metadataPending == false && reviewedRegistration.started == false) {
+                LocalDetailsDefinitionRecovery(reviewedRegistration, copyOwner)
+            }
             LocalMergeStatus(reviewedRegistration, if (locked) null else copyOwner)
             LocalCandidateCopyProgress(reviewedRegistration)
             if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)

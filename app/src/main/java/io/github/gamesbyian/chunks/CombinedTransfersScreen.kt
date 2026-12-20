@@ -620,15 +620,13 @@ internal fun CombinedTransfersScreen(
 
     // Local: observe a running engine or restore an authorized saved session
     // stopped, as the device controls do. No saved session state means no start.
-    var localFrame by remember { mutableStateOf(LocalInventoryFrame<LocalTransferStatus>(emptyList(), stale = false)) }
-    var localConfirmed by remember { mutableStateOf(false) }
-    var localRunning by remember { mutableStateOf(LocalEngineHolder.current() != null) }
+    val inventory = remember { CombinedLocalInventory() }
     // No native engine can also mean saved torrents waiting for restoration.
     // Positive absence comes from read-only durable discovery, never an empty
     // in-memory list. Repeat after engine stop/list count change to avoid
     // stale absence evidence from a prior Add.
     var noPersistedLocalJobs by remember(context) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(context, localRunning, localFrame.entries.size) {
+    LaunchedEffect(context, inventory.localRunning, inventory.localFrame.entries.size) {
         noPersistedLocalJobs = try {
             withContext(Dispatchers.IO) {
                 !io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery.shouldAttemptRestore(
@@ -638,9 +636,9 @@ internal fun CombinedTransfersScreen(
             throw cancel
         } catch (_: Exception) { false }
     }
-    var localObservedAt by remember { mutableStateOf<Long?>(null) }
     // Restores only a read-only detail target, never an in-flight command or batch selection.
-    var savedDetailTarget by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    val detailTargetState = rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    var savedDetailTarget by detailTargetState
     LaunchedEffect(returnToCatalogRevision) {
         if (returnToCatalogRevision > 0L) savedDetailTarget = null
     }
@@ -731,42 +729,7 @@ internal fun CombinedTransfersScreen(
                 TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) == true &&
             privacySession.mayAct(localPrivacyScope)
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            when (val outcome = CombinedLocalReader.pump.takeCompleted()) {
-                is LocalScreenPollOutcome.Fresh -> {
-                    val (list, sample) = outcome.value
-                    localRunning = list != null
-                    if (list == null) {
-                        // The engine went away: nothing here is live any more.
-                        localConfirmed = false
-                        localFrame = LocalInventoryFrame(emptyList(), stale = false)
-                        localObservedAt = null
-                    }
-                    // A read sampled before or during a local command cannot clear its readback latch.
-                    if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
-                        localFrame = LocalInventoryFrame(list, stale = false)
-                        localConfirmed = true
-                        localObservedAt = System.currentTimeMillis()
-                    }
-                }
-                LocalScreenPollOutcome.Unavailable -> localFrame = localFrame.copy(stale = true)
-                null -> Unit
-            }
-            if ((CombinedLocalReader.pump.inFlightMillis() ?: 0L) >= 15_000L)
-                localFrame = localFrame.copy(stale = true)
-            val sample = LocalMutationFence.revision.snapshot()
-            CombinedLocalReader.pump.tryObserve {
-                // Reuse the existing stopped-only restore path. Fresh/remote-only
-                // installs with no saved local session never open a native engine.
-                // Unknown/locked privacy cannot initiate restoration.
-                val engine = LocalEngineHolder.current() ?: if (mayRestoreLocal.value())
-                    LocalEngineHolder.restoreIfSaved(context) else null
-                engine?.list() to sample
-            }
-            delay(1_000)
-        }
-    }
+    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState)
     val serverPrivacy = serverPrivacyScope?.let {
         privacyEvidence?.decision(it, privacySession, deviceSecure) ?: CombinedPrivacyEvidence.LOCKED
     }
@@ -957,7 +920,7 @@ internal fun CombinedTransfersScreen(
             }) else null
 
     // Keyed on data only: MainActivity rebuilds the server source (and its lifecycle lambdas) each frame.
-    val rawSources = remember(localFrame, localConfirmed, localRunning, localObservedAt, localPrivacy,
+    val rawSources = remember(inventory.localFrame, inventory.localConfirmed, inventory.localRunning, inventory.localObservedAt, localPrivacy,
         server?.aliasScope, server?.transfers, server?.stale, server?.fullView, server?.observedAtEpochMillis,
         serverPrivacy, savedPrivacy, activeSavedScopes, listings,
         protocolSources.sources, now, batchControls.batchRunning, batchControls.quickRunning,
@@ -967,10 +930,10 @@ internal fun CombinedTransfersScreen(
         // The ticker invalidates old reads; use the actual clock when a newer
         // observation arrives between ticks so it is not mistaken for a future read.
         val snapshotNow = System.currentTimeMillis()
-        val localStale = localFrame.stale || LocalMutationFence.revision.blocksMutations() || commandInFlight
-        val local = if (localRunning || localConfirmed) EnvironmentSnapshots.local(
-            localFrame.copy(stale = localStale), localConfirmed,
-            locked = !localPrivacy.mayShow, observedAtEpochMillis = localObservedAt)
+        val localStale = inventory.localFrame.stale || LocalMutationFence.revision.blocksMutations() || commandInFlight
+        val local = if (inventory.localRunning || inventory.localConfirmed) EnvironmentSnapshots.local(
+            inventory.localFrame.copy(stale = localStale), inventory.localConfirmed,
+            locked = !localPrivacy.mayShow, observedAtEpochMillis = inventory.localObservedAt)
         else EnvironmentTransferSnapshot(EnvironmentSnapshots.LOCAL,
             if (localPrivacy.mayShow) EnvironmentAvailability.OFFLINE else EnvironmentAvailability.LOCKED,
             false, null, emptyList())
@@ -1053,7 +1016,7 @@ internal fun CombinedTransfersScreen(
             completeLiveInventory = sourcesByEnvironment[key.environment]?.canClaimCompleteLiveInventory == true,
             isLocal = key.environment == EnvironmentSnapshots.LOCAL,
             localPrivacyMayShow = localPrivacy.mayShow,
-            localRunning = localRunning,
+            localRunning = inventory.localRunning,
             isAuthenticatedServer = isServer,
             serverLifecyclePresent = server?.lifecycle != null,
             verifiedServerOwner = isServer && verifiedCombinedLifecycleOwner(server, serverId) != null,
@@ -1063,10 +1026,10 @@ internal fun CombinedTransfersScreen(
     }
     val firstRunVisible = enableFirstRunWelcome && showCanonicalFirstRunWelcome(
         noPersistedJobs = noPersistedLocalJobs,
-        nativeRunning = localRunning,
-        nativeConfirmed = localConfirmed,
-        nativeStale = localFrame.stale || LocalMutationFence.revision.blocksMutations(),
-        nativeCount = localFrame.entries.size,
+        nativeRunning = inventory.localRunning,
+        nativeConfirmed = inventory.localConfirmed,
+        nativeStale = inventory.localFrame.stale || LocalMutationFence.revision.blocksMutations(),
+        nativeCount = inventory.localFrame.entries.size,
         hasRemoteProfile = configuredRemoteForWelcome(
             server != null, savedProfiles.isNotEmpty() || protocolProfiles.isNotEmpty(),
             hasRememberedRemoteLogin),
@@ -1077,7 +1040,7 @@ internal fun CombinedTransfersScreen(
             sharedTorrentError != null || recentlyAddedTransfer != null
     )
     val checkingFreshLocal = enableFirstRunWelcome && noPersistedLocalJobs == null &&
-        !localRunning && !localConfirmed && savedProfiles.isEmpty() && server == null &&
+        !inventory.localRunning && !inventory.localConfirmed && savedProfiles.isEmpty() && server == null &&
         !hasRememberedRemoteLogin &&
         !CombinedViewPreferences.narrowingActive(query) && !sessionView.narrowing && localPrivacy.mayShow &&
         !pendingSharedMagnet && !pendingSharedTorrent && !readingSharedTorrent &&
@@ -1190,12 +1153,12 @@ internal fun CombinedTransfersScreen(
         val exactRemoteRow = authenticatedExactRemovalRow(focusedKey, server, serverId)
         val canShowExactRemoval = exactRemoteRow != null &&
             serverPrivacy?.mayShow == true && verifiedOwner != null
-        val localSource = remember(localRunning) { LocalEngineHolder.current() }
+        val localSource = remember(inventory.localRunning) { LocalEngineHolder.current() }
         val localMoveSession = localSource != null && localPrivacy.mayShow
         val localMoveReadable = localMoveSession &&
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
         val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL) {
-            localFrame.entries.singleOrNull {
+            inventory.localFrame.entries.singleOrNull {
                 it.infoHash.equals(focusedKey.identity.legacyLocator(), ignoreCase = true) &&
                     it.verifiedV2Identity == focusedKey.identity.takeIf { id -> id.v2 != null }
             }
@@ -1224,7 +1187,7 @@ internal fun CombinedTransfersScreen(
             ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
                 aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestDetailScope.value.localMayShow },
                 createOperations = localTargetOperations) else null
-        val localMoveTarget = localMoveConnection?.takeUnless { localRunning && localFrame.stale }
+        val localMoveTarget = localMoveConnection?.takeUnless { inventory.localRunning && inventory.localFrame.stale }
         val rtorrentMoveConnection = (server?.authenticatedSession as? RTorrentRemote)?.takeIf {
             serverId != null && serverPrivacy?.mayShow == true && it.addAccountScope() == server?.aliasScope
         }?.let { remote ->
@@ -1423,13 +1386,13 @@ internal fun CombinedTransfersScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (focusedKey.identity.v2 != null && localSource != null && localQueueRegistration != null) {
                         LocalVerifiedQueueOrder(focusedKey, localQueueRegistration, localSource,
-                            details.observation, copyOwner, current && !localFrame.stale && localMoveReadable)
+                            details.observation, copyOwner, current && !inventory.localFrame.stale && localMoveReadable)
                     }
                     if (localSource != null && copyOwner != null) {
                         LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
-                            copyOwner, current && !localFrame.stale)
+                            copyOwner, current && !inventory.localFrame.stale)
                     }
-                    if (current && !localFrame.stale && details.observation?.started == false && localSource != null) {
+                    if (current && !inventory.localFrame.stale && details.observation?.started == false && localSource != null) {
                         val row = requireNotNull(details.observation)
                         val token = row.localRegistration
                         val place = row.reportedSaveFolder
@@ -1479,11 +1442,11 @@ internal fun CombinedTransfersScreen(
                             }
                         }
                     }
-                    if (current && !localFrame.stale && details.observation?.started == false) {
+                    if (current && !inventory.localFrame.stale && details.observation?.started == false) {
                         LocalForeignPartialStartRecovery(focusedKey.identity.legacyLocator(), copyOwner, details.observation)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
-                    LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
+                    LocalDetailsOperations(focusedKey.infoHash, current = current, stale = inventory.localFrame.stale,
                         copyOwner = copyOwner, reviewedRegistration = details.observation)
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
@@ -1711,7 +1674,7 @@ internal fun CombinedTransfersScreen(
             lifecycleEligible(key, live) -> null
             key.environment != EnvironmentSnapshots.LOCAL && key.environment != serverId ->
                 "Connect to this remote client in Connections to control its transfers."
-            key.environment == EnvironmentSnapshots.LOCAL && !localRunning ->
+            key.environment == EnvironmentSnapshots.LOCAL && !inventory.localRunning ->
                 "Open transfers on this device to start the local client."
             else -> "This transfer list is out of date. Refresh or reconnect before making changes."
         }
@@ -2613,5 +2576,62 @@ private fun ariaDetailsControls(
             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
         if (current && !listing.loading && !listing.failed)
             AriaRegistrationReports(registration, row) { ownerCurrent(profile) }
+    }
+}
+
+private class CombinedLocalInventory {
+    var localFrame by mutableStateOf(LocalInventoryFrame<LocalTransferStatus>(emptyList(), stale = false))
+    var localConfirmed by mutableStateOf(false)
+    var localRunning by mutableStateOf(LocalEngineHolder.current() != null)
+    var localObservedAt by mutableStateOf<Long?>(null)
+}
+
+@Composable
+private fun ObserveLocalInventory(
+    inventory: CombinedLocalInventory,
+    context: android.content.Context,
+    mayRestoreLocal: androidx.compose.runtime.State<() -> Boolean>,
+    target: androidx.compose.runtime.MutableState<ArrayList<String>?>
+) {
+    LaunchedEffect(inventory) {
+        with(inventory) {
+            while (true) {
+                when (val outcome = CombinedLocalReader.pump.takeCompleted()) {
+                    is LocalScreenPollOutcome.Fresh -> {
+                        val (list, sample) = outcome.value
+                        localRunning = list != null
+                        if (list == null) {
+                            // The engine went away: nothing here is live any more.
+                            localConfirmed = false
+                            localFrame = LocalInventoryFrame(emptyList(), stale = false)
+                            localObservedAt = null
+                        }
+                        // A read sampled before or during a local command cannot clear its readback latch.
+                        if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
+                            if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal.value()) {
+                                boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
+                            }
+                            localFrame = LocalInventoryFrame(list, stale = false)
+                            localConfirmed = true
+                            localObservedAt = System.currentTimeMillis()
+                        }
+                    }
+                    LocalScreenPollOutcome.Unavailable -> localFrame = localFrame.copy(stale = true)
+                    null -> Unit
+                }
+                if ((CombinedLocalReader.pump.inFlightMillis() ?: 0L) >= 15_000L)
+                    localFrame = localFrame.copy(stale = true)
+                val sample = LocalMutationFence.revision.snapshot()
+                CombinedLocalReader.pump.tryObserve {
+                    // Reuse the existing stopped-only restore path. Fresh/remote-only
+                    // installs with no saved local session never open a native engine.
+                    // Unknown/locked privacy cannot initiate restoration.
+                    val engine = LocalEngineHolder.current() ?: if (mayRestoreLocal.value())
+                        LocalEngineHolder.restoreIfSaved(context) else null
+                    engine?.list() to sample
+                }
+                delay(1_000)
+            }
+        }
     }
 }

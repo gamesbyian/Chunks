@@ -451,7 +451,7 @@ internal fun ProtocolClientOperationsPanel(
         val reviewedStart = admission?.takeIf { !moveOnly && when (capacityClient) {
             is DelugeClient -> session?.version == DELUGE_REVIEWED_QUEUE_VERSION
             is TransmissionClient -> session?.version in TransmissionClient.admissionVersions
-            is QBittorrentClient -> session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION
+            is QBittorrentClient -> session?.version in QBittorrentClient.admissionVersions
             else -> false
         } }
         reviewedStart?.Host(clientLabel, current)

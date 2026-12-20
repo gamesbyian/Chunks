@@ -65,6 +65,14 @@ internal fun LocalStoppedSwarmOption(modifier: Modifier = Modifier) {
     }
 }
 
+// Stop makes the inventory stale and temporarily revokes the copy owner. Keep just
+// the hint across that gap. The registration token includes the engine session UUID.
+@Composable
+internal fun rememberSwarmSource(row: UnifiedTransferObservation?) =
+    remember(row?.key, row?.localRegistration, row?.reportedSaveFolder) {
+        mutableStateOf<LocalStoppedSwarmReview.Job?>(null)
+    }
+
 @Composable
 internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, owner: DetailCopyOwner,
                                      handoff: androidx.compose.runtime.MutableState<LocalStoppedSwarmReview.Job?>) {
@@ -117,7 +125,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         fun reviewPair(input: String, expected: LocalStoppedSwarmReview.Job?) {
             if (!current() || work != null) return
             selectedHint = expected
-            id = input
+            id = if (expected == null) input else ""
             suggestions = emptyList()
             val hash = input.lowercase(java.util.Locale.ROOT)
             pair = null
@@ -130,6 +138,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                         LocalStoppedSwarmReview.comparisonPair(engine, observation, hash, expected)
                     }
                     if (current()) {
+                        if (found != null) id = input
                         choices = found?.first.orEmpty()
                         pair = found?.let { (expected ?: it.first.first()) to it.second }
                         message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
@@ -143,7 +152,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             work?.start()
         }
         handoff.value?.let { donor ->
-            Text("From the running download · ${donor.member?.path ?: donor.name}\n${donor.key.storedIdentity()}\n${donor.place}")
+            // Never display cached donor details. Resolve the exact pair on demand.
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (current() && work == null) {
                     handoff.value = null

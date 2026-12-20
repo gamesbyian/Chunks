@@ -159,7 +159,8 @@ internal class QBittorrentClient(
 
     private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean,
         pendingRemoval: Pair<RemoteAdmission, String>? = null): RemoteAdmission? {
-        if (text(request("GET", "app/version", maxResponseBytes = 128), 128) != REVIEWED_QUEUE_VERSION)
+        val version = text(request("GET", "app/version", maxResponseBytes = 128), 128)
+        if (version !in admissionVersions)
             throw IOException("Review the connected qBittorrent version")
         val generation = loginGeneration
         val prefs = ExactRpcJson.objectBody(
@@ -180,7 +181,7 @@ internal class QBittorrentClient(
             if (!activity.pressure(hash, limits)) return null
         }
         return RemoteAdmission.read(this, generation, hash, limits,
-            prefs.opt("dont_count_slow_torrents") == false, rows)
+            prefs.opt("dont_count_slow_torrents") == false, rows, version)
     }
 
     override suspend fun reviewAdmission(hash: String): RemoteAdmission? {
@@ -1970,6 +1971,8 @@ internal class QBittorrentClient(
         val pieceMapVersions = setOf(PIECE_MAP_VERSION, "v5.1.0")
         const val MAX_PIECE_RESPONSE = 150_000
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
+        const val NON_REMOVAL_ADMISSION_VERSION = "v5.1.0"
+        val admissionVersions = setOf(REVIEWED_QUEUE_VERSION, NON_REMOVAL_ADMISSION_VERSION)
         val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.0")
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
         // refresh. Observe through that window after one ACK, without sending a second write.
