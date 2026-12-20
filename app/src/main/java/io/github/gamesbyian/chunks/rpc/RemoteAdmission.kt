@@ -69,6 +69,15 @@ internal class RemoteAdmission private constructor(
             (!categoryFull || active.any { it.hash in stops && it.seed == target.seed })
     }
 
+    /** One Start needs at most one additional Stop on a settled, non-overcommitted roster.
+     * Prefer the last eligible entry in native review order. Never propose a removal. */
+    fun suggestStop(selected: Set<String>, excluded: Set<String>): Job? {
+        if (!ready || selected.any { it in excluded } || permits(Mode.MAKE_ROOM, selected)) return null
+        return active.lastOrNull { job ->
+            job.hash !in selected && job.hash !in excluded && (!categoryFull || job.seed == target.seed)
+        }?.takeIf { permits(Mode.MAKE_ROOM, selected + it.hash) }
+    }
+
     /** Readback-only. A hole left by the exact removal is never an actionable roster. */
     fun removalGap(rows: JSONArray, removed: String): Boolean {
         if (rows.length() != jobs.size - 1 || removed == jobs.last().hash || jobs.any { it.hash == removed && it.seed }) return false

@@ -198,7 +198,7 @@ internal fun ConnectionScreen(
     readOnlySavedProfiles: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
     connectedTransientProtocolProfile: CombinedReadOnlyProtocolProfile? = null,
     readOnlyConnectedProfileId: String? = null,
-    onViewReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
+    onViewReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile, BiglyAccount.Panel) -> Unit = { _, _ -> },
     onRenameReadOnlyProfile: suspend (RememberedRemoteProtocolProfiles.Profile, String) -> Boolean = { _, _ -> false },
     onForgetReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
     /** One-shot request from Options search: open the connected client's settings directly. */
@@ -422,7 +422,7 @@ internal fun ConnectionScreen(
                             else "Saved connection",
                             style = MaterialTheme.typography.bodySmall)
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
-                            OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },
+                            OutlinedButton(onClick = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) },
                                 enabled = !loading, modifier = cell.heightIn(min = 48.dp)
                                     .testTag("protocol-profile-view-" + profile.id)) {
                                 Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
@@ -669,9 +669,12 @@ internal fun ConnectionScreen(
                         else if (inventoryOnly) "Read inventory to review queue order and limits. Open Transfers for eligible actions or enable stopped Add for a public v1 .torrent."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },
+                    OutlinedButton(onClick = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
+                    }
+                    if (inventoryOnly && pendingForget != profile.id) {
+                        BiglyManageActions(!loading) { panel -> onViewReadOnlyProfile(profile, panel) }
                     }
                     if (!inventoryOnly && readOnlyConnectedProfileId == profile.id)
                         ProtocolBandwidthSettingsEntry(profile,
@@ -2111,4 +2114,16 @@ private fun RemoteCardFileEvidence(environmentId: String?, transfer: RemoteTrans
     val key = rememberRemoteTransferKey(environmentId, transfer.hash)
     val hints = remember(files) { files.map { io.github.gamesbyian.chunks.media.MediaFileHint(it.path, it.sizeBytes.takeIf { s -> s >= 0 }) } }
     io.github.gamesbyian.chunks.media.OfferShownFileEvidence(key, transfer.name, hints)
+}
+
+@Composable
+private fun BiglyManageActions(enabled: Boolean, open: (BiglyAccount.Panel) -> Unit) {
+    Text("Each review reconnects and checks this account’s inventory first.", style = MaterialTheme.typography.bodySmall)
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    OutlinedButton(onClick = { open(BiglyAccount.Panel.LIMITS) }, enabled = enabled, modifier = button) {
+        Text("Review BiglyBT settings")
+    }
+    OutlinedButton(onClick = { open(BiglyAccount.Panel.ORDER) }, enabled = enabled, modifier = button) {
+        Text("Review BiglyBT queue order")
+    }
 }

@@ -212,6 +212,8 @@ internal object LocalRenamedFileCheck {
 
     fun check(resolver: ContentResolver, document: Uri, review: Review, currentPort: () -> LocalDetailsPort?,
               siblingDocuments: List<Uri> = emptyList(), expected: LocalPinnedReadIdentity? = null,
+              expectedSiblings: List<LocalPinnedReadIdentity>? = null,
+              matched: ((FileDescriptor, List<LocalPinnedReadIdentity>) -> Unit)? = null,
               cancelled: () -> Boolean = { false }): Result {
         if (cancelled()) return Result.CANCELLED
         val selections = listOf(document) + siblingDocuments
@@ -228,7 +230,8 @@ internal object LocalRenamedFileCheck {
             val first = opened.removeAt(0)
             ParcelFileDescriptor.AutoCloseInputStream(first).use { input ->
                 if (expected != null && !expected.matches(Os.fstat(first.fileDescriptor))) return Result.CHANGED
-                checkOpened(input, first.fileDescriptor, review, currentPort, opened.map { it.fileDescriptor }, cancelled)
+                checkOpened(input, first.fileDescriptor, review, currentPort, opened.map { it.fileDescriptor },
+                    expectedSiblings, matched, cancelled)
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -241,6 +244,8 @@ internal object LocalRenamedFileCheck {
 
     private fun checkOpened(input: InputStream, fd: FileDescriptor, review: Review,
                             currentPort: () -> LocalDetailsPort?, siblingFds: List<FileDescriptor>,
+                            expectedSiblings: List<LocalPinnedReadIdentity>?,
+                            matched: ((FileDescriptor, List<LocalPinnedReadIdentity>) -> Unit)?,
                             cancelled: () -> Boolean): Result {
         val window = review.window
         val pinned = pin(fd, window.length) ?: return Result.UNAVAILABLE
@@ -250,6 +255,7 @@ internal object LocalRenamedFileCheck {
             if (!identities.add(observed.dev to observed.inode)) return Result.UNAVAILABLE
             observed
         }
+        if (expectedSiblings != null && expectedSiblings != siblingPins) return Result.CHANGED
         if (cancelled()) return Result.CANCELLED
         if (!review.current(currentPort())) return Result.CHANGED
         val buffer = ByteArray(64 * 1024)
@@ -284,7 +290,10 @@ internal object LocalRenamedFileCheck {
             siblingFds.zip(siblingPins).any { (siblingFd, identity) -> !identity.matches(Os.fstat(siblingFd)) })
             return Result.UNAVAILABLE
         return when (verification) {
-            LocalCrossSeedComparison.Verification.MATCH -> Result.MATCH
+            LocalCrossSeedComparison.Verification.MATCH -> {
+                matched?.invoke(fd, listOf(pinned) + siblingPins)
+                if (cancelled()) Result.CANCELLED else Result.MATCH
+            }
             LocalCrossSeedComparison.Verification.MISMATCH -> Result.MISMATCH
             else -> Result.UNAVAILABLE
         }
@@ -357,7 +366,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     var message by remember { mutableStateOf<String?>(null) }
     var receipt by remember(copyOwner?.generation) { mutableStateOf<Pair<Long, String>?>(null) }
     // A matching check offers an explicit in-place reattachment of those exact documents.
-    var matched by remember { mutableStateOf<Pair<LocalRenamedFileCheck.Review, List<Uri>>?>(null) }
+    var matched by remember { mutableStateOf<LocalFileReattachment.Offer?>(null) }
     var confirmReattach by remember { mutableStateOf(false) }
     val fence = LocalMutationFence.revision
     val contract = remember {
@@ -383,14 +392,19 @@ internal fun LocalRenamedFileReview(infoHash: String,
                 val sampledAt = fence.snapshot()
                 checking = scope.launch {
                     try {
+                        var offer: LocalFileReattachment.Offer? = null
                         val checked = withContext(Dispatchers.IO) {
                             val operation = currentCoroutineContext()
                             LocalRenamedFileCheck.check(context.contentResolver, chosen.first(),
-                                selected, { currentEngine() }, chosen.drop(1)) { !operation.isActive }
+                                selected, { currentEngine() }, chosen.drop(1), matched = { fd, pins ->
+                                    offer = LocalFileReattachment.offer(selected, chosen, currentEngine(), fd, pins) {
+                                        !operation.isActive || !fence.isCurrent(sampledAt)
+                                    }
+                                }) { !operation.isActive }
                         }
                         message = selected.message(checked)
                         matched = if (checked == LocalRenamedFileCheck.Result.MATCH && fence.isCurrent(sampledAt))
-                            selected to chosen else null
+                            offer else null
                         val owner = currentCopyOwner
                         if (owner != null && owner.generation == copyOwner?.generation && owner.current() &&
                             fence.isCurrent(sampledAt)) {
@@ -423,7 +437,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         openPicker()
     }
     fun reattach() {
-        val (selected, chosen) = matched ?: return
+        val approved = matched ?: return
         confirmReattach = false
         matched = null
         busy = true
@@ -436,7 +450,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
                 else try {
                     withContext(Dispatchers.IO) {
                         val operation = currentCoroutineContext()
-                        LocalFileReattachment.reattach(context.contentResolver, selected, chosen,
+                        LocalFileReattachment.reattach(context.contentResolver, approved,
                             { currentEngine() }) { !operation.isActive }
                     }.message
                 } finally { fence.settledMutation() }
@@ -470,6 +484,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
             }
         }
     }
+    Text("For a match, Chunks checks the names in this transfer’s folder to find the selected file before offering reattachment.")
     OutlinedButton(onClick = { begin(false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Check a renamed file…")
     }
@@ -525,7 +540,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(RENAMED_FILE_MESSAGE_TAG))
     }
-    matched?.let { (selected, _) ->
+    matched?.let { offer ->
         if (!busy) OutlinedButton(onClick = { confirmReattach = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Use this file for the transfer…")
         }
@@ -533,8 +548,8 @@ internal fun LocalRenamedFileReview(infoHash: String,
             onDismissRequest = { confirmReattach = false },
             title = { Text("Use the renamed file?") },
             text = {
-                Text("The transfer will read ${selected.window.path} from the file you selected, under its current " +
-                    "name. No file is moved, renamed or deleted, and a file now at the original name is left alone. " +
+                Text("Current file · ${offer.review.window.path}\nUse · ${offer.relative}\nFolder · ${offer.place.root}\n" +
+                    "No file is moved, renamed or deleted. A file now at the original name is left alone. " +
                     "The transfer stays stopped while Chunks rechecks it, and Start stays refused unless every piece verifies.")
             },
             confirmButton = {

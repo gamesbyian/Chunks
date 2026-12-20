@@ -1,7 +1,15 @@
 package io.github.gamesbyian.chunks.rpc
 
 /** One client-wide queue limit a person can change. */
-internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING, EXEMPT_SLOW, STALLED_MINUTES;
+internal enum class QueueField(val thresholdKey: String? = null) {
+    DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING, EXEMPT_SLOW, STALLED_MINUTES,
+    SLOW_DOWNLOAD("slow_torrent_dl_rate_threshold"),
+    SLOW_UPLOAD("slow_torrent_ul_rate_threshold"),
+    SLOW_SECONDS("slow_torrent_inactive_timer");
+
+    val thresholdUnit get() = if (this == SLOW_SECONDS) "seconds" else "KiB/s"
+    // qBittorrent multiplies rates by 1024 into a signed libtorrent setting.
+    val thresholdRange get() = if (this == SLOW_SECONDS) 0L..86400L else 0L..(Int.MAX_VALUE / 1024L)
     val isSwitch get() = this == QUEUEING || this == EXEMPT_SLOW
 }
 
@@ -10,6 +18,7 @@ internal sealed interface QueueTarget {
     data object Unlimited : QueueTarget
     /** Change only the native count behind an already disabled Transmission queue. */
     data class StoredSlots(val count: Long) : QueueTarget
+    data class Threshold(val count: Long) : QueueTarget
     data class Minutes(val count: Long) : QueueTarget
     data class Slots(val count: Long) : QueueTarget
     /** Master queueing or the separate slow-transfer exemption. */
@@ -47,6 +56,7 @@ internal class ClientQueueEditor(
             QueueField.DOWNLOADS -> queue.downloads
             QueueField.SEEDS -> queue.seeds
             QueueField.TOTAL -> queue.total
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS,
             QueueField.QUEUEING, QueueField.EXEMPT_SLOW, QueueField.STALLED_MINUTES -> null
             QueueField.CHECKING -> queue.checking
         }
@@ -59,6 +69,7 @@ internal class ClientQueueEditor(
 
         fun present(queue: NativeQueue, field: QueueField): Boolean =
             when {
+                field.thresholdKey != null -> queue.queueing != null && queue.exemptSlow != null && field in queue.thresholds
                 field == QueueField.STALLED_MINUTES -> queue.stalledMinutes != null && queue.exemptSlow != null
                 field.isSwitch -> switchOf(queue, field) != null
                 else -> limitOf(queue, field) != null
@@ -71,6 +82,13 @@ internal class ClientQueueEditor(
         }
 
         fun representable(reviewed: NativeQueue, field: QueueField, target: QueueTarget): String? {
+            if (field.thresholdKey != null) return when {
+                !present(reviewed, field) -> "No verified slow transfer thresholds"
+                target !is QueueTarget.Threshold || target.count !in field.thresholdRange ->
+                    "Choose 0 to ${field.thresholdRange.last} ${field.thresholdUnit}"
+                else -> null
+            }
+            if (target is QueueTarget.Threshold) return "Choose a slow transfer threshold first"
             if (target is QueueTarget.StoredSlots) return when {
                 storedSlots(reviewed, field) == null -> "Review an unlimited queue with a saved count"
                 target.count !in 1L..MAX_SLOTS -> "Choose between 1 and $MAX_SLOTS slots"
@@ -105,6 +123,8 @@ internal class ClientQueueEditor(
         }
 
         fun satisfies(observed: NativeQueue, field: QueueField, target: QueueTarget): Boolean {
+            if (field.thresholdKey != null)
+                return target is QueueTarget.Threshold && observed.thresholds[field] == target.count
             if (field == QueueField.STALLED_MINUTES)
                 return target is QueueTarget.Minutes && observed.stalledMinutes == target.count
             if (field.isSwitch) return target is QueueTarget.Switch && target.on == switchOf(observed, field)
@@ -113,12 +133,13 @@ internal class ClientQueueEditor(
                 is QueueTarget.StoredSlots -> storedSlots(observed, field) == target.count
                 QueueTarget.Unlimited -> !limit.limited
                 is QueueTarget.Slots -> limit.limited && limit.slots == target.count
-                is QueueTarget.Minutes, is QueueTarget.Switch -> false
+                is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> false
             }
         }
 
         fun unchangedExcept(reviewed: NativeQueue, observed: NativeQueue, field: QueueField): Boolean =
             observed.localActivity?.session === reviewed.localActivity?.session &&
+                (observed.thresholds - field) == (reviewed.thresholds - field) &&
                 (field == QueueField.STALLED_MINUTES || observed.stalledMinutes == reviewed.stalledMinutes) &&
                 (field == QueueField.EXEMPT_SLOW || observed.exemptSlow == reviewed.exemptSlow) &&
                 ((observed.exemptSlow == null) == (reviewed.exemptSlow == null)) &&

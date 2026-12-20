@@ -39,13 +39,27 @@ class AddHandoffRecreationTest {
         for (format in listOf("v2", "hybrid")) {
             val bytes = requireNotNull(javaClass.getResourceAsStream("/bep52/$format.torrent")).use { it.readBytes() }
             val original = TorrentMetainfoReader.reviewLocalFile(bytes)
-            val row = SnapshotManifestV1.Bep52Inventory(original.identity, original.name, hasDefinition = true)
+            val row = SnapshotManifestV1.Bep52Inventory(original.identity, original.name, hasDefinition = true, displayAlias = "Studio copy")
             val hash = requireNotNull(original.v2InfoHash)
             val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T18:00:00Z",
                 SnapshotManifestV1.Source.LOCAL, emptyList(), listOf(row))
             val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, mapOf(hash to bytes)))
             assertThrows(IllegalArgumentException::class.java) { archive.addSource(hash.take(40), row) }
             assertThrows(IllegalArgumentException::class.java) { archive.addSource(hash, row.copy(originalName = "wrong")) }
+            val named = SnapshotAddDraft.Definition.prepare(archive, hash, row, true)
+            assertNull(SnapshotAddDraft.Definition.prepare(archive, hash, row, false).alias)
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotAddDraft.Definition.prepare(archive, hash, row.copy(displayAlias = "Changed"), true)
+            }
+            val namedOwner = LocalAddAttemptOwner()
+            namedOwner.aliasDraft.value = "In progress"
+            assertFalse(namedOwner.stageSnapshotSource(named))
+            assertEquals("In progress", namedOwner.aliasDraft.value)
+            namedOwner.aliasDraft.value = ""
+            assertTrue(namedOwner.stageSnapshotSource(named))
+            assertEquals("Studio copy", namedOwner.aliasDraft.value)
+            assertEquals(original.identity, namedOwner.reviewedTorrent.value?.preview?.identity)
+            assertNull(namedOwner.session.attemptedTicket)
             val (review, copy) = archive.addSource(hash, row)
             val draft = PendingLocalAdd(review, copy)
             val owner = LocalAddAttemptOwner()
@@ -71,7 +85,8 @@ class AddHandoffRecreationTest {
         val hash = "c".repeat(40)
         val link = magnet + "&tr=https%3A%2F%2Fexample.invalid%2Fprivate-key"
         fun archive(raw: String): SnapshotManifestV1.Verified {
-            val item = SnapshotManifestV1.Item(hash, "handoff", SnapshotManifestV1.Recovery.MAGNET, raw)
+            val item = SnapshotManifestV1.Item(hash, "handoff", SnapshotManifestV1.Recovery.MAGNET, raw,
+                settings = SnapshotManifestV1.Settings(displayAlias = "Saved title"))
             val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T18:00:00Z",
                 SnapshotManifestV1.Source.LOCAL, listOf(item))
             return SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, emptyMap()))
@@ -79,6 +94,13 @@ class AddHandoffRecreationTest {
         val source = archive(link)
         val item = source.manifest.items.single()
         val draft = SnapshotAddDraft.Magnet.prepare(source, item)
+        assertNull(draft.alias)
+        val named = SnapshotAddDraft.Magnet.prepare(source, item, true)
+        val namedOwner = LocalAddAttemptOwner()
+        assertTrue(namedOwner.stageSnapshotSource(named))
+        assertEquals("Saved title", namedOwner.aliasDraft.value)
+        assertEquals(link, namedOwner.sourceDraft.value)
+        assertFalse(named.toString().contains("Saved title"))
         assertFalse(draft.toString().contains("private-key"))
         assertThrows(IllegalArgumentException::class.java) {
             SnapshotAddDraft.Magnet.prepare(source, item.copy(magnet = magnet))

@@ -993,6 +993,8 @@ private fun Aria2AdmissionActions(
 internal fun Aria2AdmissionReview(
     shown: Aria2Admission, label: String, cancel: () -> Unit, submit: (List<Aria2Rpc.Torrent>) -> Unit
 ) {
+    var filter by remember(shown) { mutableStateOf("") }
+    var excluded by remember(shown) { mutableStateOf(emptySet<String>()) }
     var selected by remember(shown) { mutableStateOf(emptySet<String>()) }
     var confirming by remember(shown) { mutableStateOf(false) }
     fun display(job: Aria2Rpc.Torrent) = job.name.filterNot {
@@ -1014,9 +1016,37 @@ internal fun Aria2AdmissionReview(
             OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
         } else {
             Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
-            shown.candidates.forEach { job ->
+            val matches = shown.candidates.filter { matchesCapacitySearch(filter, display(it), it.infoHash) }
+                .mapTo(mutableSetOf()) { it.gid }
+            if (shown.candidates.size > 1) {
+                ClearableTransferSearchField(filter, { filter = it.take(200) }, "Find active transfers by name or hash")
+                Text("${matches.size} matches · ${selected.size} selected · ${excluded.size} excluded. Selected transfers stay visible.")
+                val eligible = matches - excluded
+                OutlinedButton(onClick = { selected = selected + eligible }, enabled = eligible.isNotEmpty(), modifier = touch) {
+                    Text("Select eligible matches for Pause")
+                }
+                OutlinedButton(onClick = { selected = emptySet() }, enabled = selected.isNotEmpty(), modifier = touch) {
+                    Text("Clear selection")
+                }
+            }
+            shown.candidates.filter { it.gid in matches || it.gid in selected }.forEach { job ->
                 val checked = job.gid in selected
-                Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
+                val blocked = job.gid in excluded
+                val status = when {
+                    job.metadataPending -> "Fetching metadata"
+                    job.seeder == true -> "Seeding"
+                    else -> "Active"
+                }
+                Text(status + (job.totalBytes?.let { " · ${io.github.gamesbyian.chunks.model.Units.bytes(it)}" } ?: ""))
+                if (shown.candidates.size > 1) {
+                    OutlinedButton(onClick = {
+                        selected = selected - job.gid
+                        excluded = if (blocked) excluded - job.gid else excluded + job.gid
+                    }, modifier = touch) {
+                        Text((if (blocked) "Allow selection" else "Exclude") + " · ${display(job)} · ${job.infoHash}")
+                    }
+                }
+                if (!blocked) Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
                     selected = if (it) selected + job.gid else selected - job.gid
                 })) {
                     Checkbox(checked, onCheckedChange = null)
@@ -1027,7 +1057,7 @@ internal fun Aria2AdmissionReview(
     }
     OutlinedButton(onClick = {
         if (chosen.isNotEmpty() && !confirming) confirming = true
-        else submit(chosen)
+        else if (chosen.none { it.gid in excluded }) submit(chosen)
     }, modifier = touch) {
         Text(when {
             confirming -> "Confirm pauses and start"

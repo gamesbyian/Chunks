@@ -208,6 +208,20 @@ class DelugeReviewedQueueTest {
         assertTrue(!requireNotNull(client(wire).reviewAdmission(third)).ready)
     }
 
+    @Test fun suggestionRespectsBothCapacityLimitsExistingChoicesAndExclusions() = runBlocking {
+        for (downloadLimit in listOf(1, 2)) {
+            val wire = Wire().apply { admission = true; limit = downloadLimit }
+            val plan = requireNotNull(client(wire).reviewAdmission(third))
+            assertEquals(first, plan.suggestStop(emptySet(), emptySet())?.hash)
+            assertEquals(null, plan.suggestStop(setOf(first), emptySet()))
+            assertEquals(null, plan.suggestStop(emptySet(), setOf(first, second)))
+            assertEquals(null, plan.suggestStop(setOf(first), setOf(first)))
+            assertEquals(if (downloadLimit == 1) null else second, plan.suggestStop(emptySet(), setOf(first))?.hash)
+            assertEquals(if (downloadLimit == 1) first else null, plan.suggestStop(setOf(second), emptySet())?.hash)
+            assertTrue(wire.writes.isEmpty())
+        }
+    }
+
     @Test fun admissionBindsLimitsAccountAndSessionAndNeverReplaysUnconfirmedRemoval() = runBlocking {
         repeat(4) { index ->
             val wire = Wire().apply { admission = true }

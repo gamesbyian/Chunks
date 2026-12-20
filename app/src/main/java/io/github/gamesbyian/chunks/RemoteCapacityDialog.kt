@@ -159,11 +159,20 @@ internal class RemoteCapacityDialog(
 internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
     finish: (RemoteCapacityDialog.Choice?) -> Unit) {
     var selected by remember(plan) { mutableStateOf(emptySet<String>()) }
+    var excluded by remember(plan) { mutableStateOf(emptySet<String>()) }
     var removals by remember(plan) { mutableStateOf(emptySet<String>()) }
     var mode by remember(plan) { mutableStateOf<Mode?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
     val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
     val chosen = mode
+    var filter by remember(plan) { mutableStateOf("") }
+    val matches = remember(plan, filter) {
+        plan.active.filter { matchesCapacitySearch(filter, it.name, it.hash) }.mapTo(mutableSetOf()) { it.hash }
+    }
+    val available = matches - excluded
+    val suggestion = remember(plan, selected, excluded, matches) {
+        plan.suggestStop(selected, excluded + plan.active.map { it.hash }.filterNot { it in matches || it in selected })
+    }
     val predicted = plan.active.size - selected.size + if (chosen == Mode.WAIT) 0 else 1
     val afterSeeds = plan.active.count { it.seed && it.hash !in selected } +
         if (plan.target.seed && chosen != Mode.WAIT) 1 else 0
@@ -192,13 +201,33 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                     else if (chosen == null) {
                         Text("Pause and Stop both hold until resumed. These jobs are already managed." +
                             if (plan.stopOnly) "" else " Remove unregisters a job. Deleting data needs a separate Details review.")
-                        OutlinedButton(onClick = { selected = plan.active.map { it.hash }.toSet(); removals = emptySet() }, modifier = touch) {
-                            Text("Select all for Stop")
+                        Text("Exclude a transfer to keep it out of this review’s actions. The client’s queue rules still apply.")
+                        if (plan.active.size > 1) {
+                            ClearableTransferSearchField(filter, { filter = it.take(200) }, "Find active transfers by name or hash")
+                            if (filter.isNotBlank()) Text("${matches.size} matches. Selected transfers stay visible.")
+                        }
+                        if (suggestion != null) {
+                            OutlinedButton(onClick = { selected = selected + suggestion.hash }, modifier = touch) {
+                                Text("Select suggested Stop · ${suggestion.name} · ${suggestion.hash}")
+                            }
+                        } else if (!plan.permits(Mode.MAKE_ROOM, selected)) {
+                            Text("No matching Stop can free this slot. Check the filter and exclusions.")
+                        }
+                        OutlinedButton(onClick = {
+                            selected = selected + available
+                            removals = removals - available
+                        }, enabled = available.isNotEmpty(), modifier = touch) {
+                            Text(when {
+                                filter.isNotBlank() -> "Set eligible matches to Stop"
+                                excluded.isEmpty() -> "Select all for Stop"
+                                else -> "Select all except excluded for Stop"
+                            })
                         }
                         OutlinedButton(onClick = { selected = emptySet(); removals = emptySet() }, modifier = touch) { Text("Clear selection") }
                     }
                 }
-                items(plan.active, key = { it.hash }) { row ->
+                val visible = if (chosen != null) plan.active else plan.active.filter { it.hash in matches || it.hash in selected }
+                items(visible, key = { it.hash }) { row ->
                     val checked = row.hash in selected
                     Column {
                         Text(row.name, Modifier.semantics { heading() })
@@ -206,7 +235,19 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         Text((if (plan.transmission) "${if (row.seed) "Seeds" else "Downloads"} · Position ${row.key.priority}" else if (row.seed) "Seeds · Overall" else "Downloads · Overall · Position ${row.key.priority}") +
                             if (row.state == RemoteAdmission.State.FORCED) " · Forced" else "")
                         Text(row.details)
+                        val isExcluded = row.hash in excluded
                         if (chosen == null && plan.ready) {
+                            val change = if (isExcluded) "Allow selection" else "Exclude from actions"
+                            OutlinedButton(onClick = {
+                                selected = selected - row.hash
+                                removals = removals - row.hash
+                                excluded = if (isExcluded) excluded - row.hash else excluded + row.hash
+                            }, modifier = touch.semantics {
+                                contentDescription = "$change · ${row.name} · ${row.hash} · $label"
+                            }) { Text(change) }
+                        }
+                        if (isExcluded) Text("Excluded from this review")
+                        else if (chosen == null && plan.ready) {
                             Column(touch.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = {
                                 removals = removals - row.hash
                                 selected = if (it) selected + row.hash else selected - row.hash
@@ -259,7 +300,10 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                 "Removal loses the client entry and its history. Files are kept by request. " +
                                 "Chunks cannot verify the remote disk. Earlier changes remain in place if a later step fails."
                         })
-                        Button(onClick = { finish(RemoteCapacityDialog.Choice(chosen, selected, removals)) }, modifier = touch) {
+                        Button(onClick = {
+                            if (selected.none { it in excluded } && plan.permits(chosen, selected, removals))
+                                finish(RemoteCapacityDialog.Choice(chosen, selected, removals))
+                        }, modifier = touch) {
                             Text(when (chosen) {
                                 Mode.WAIT -> "Confirm Queue next"
                                 Mode.FORCE -> "Start anyway"
@@ -273,4 +317,9 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
             }
         }
     }
+}
+
+internal fun matchesCapacitySearch(filter: String, name: String, hash: String): Boolean {
+    val term = filter.trim()
+    return term.isEmpty() || name.contains(term, ignoreCase = true) || hash.contains(term, ignoreCase = true)
 }

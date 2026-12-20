@@ -40,9 +40,26 @@ internal object LocalStoppedSwarmReview {
 
     const val MAX_BYTE_CHECKS = 4
 
+    /** A Stop proposal holds no payload or copy authority. A new native sample must still
+     * contain every earlier verified piece and leave some checked donor work outstanding. */
+    class StopEvidence(
+        private val source: Sample, private val destination: UnifiedTransferKey, private val registration: String,
+        private val before: List<Boolean>, pieces: java.util.BitSet
+    ) {
+        private val checked = pieces.clone() as java.util.BitSet
+
+        fun current(engine: LocalTorrentEngine, row: LocalTransferStatus, job: Job): Boolean {
+            if (row.nativeReviewToken != registration || source.job != job ||
+                UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
+                !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
+            val after = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
+            return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
+        }
+    }
+
     class Suggestion(val source: Job, val bytes: Int, val additional: Int, val coverage: StoppedPieceComparison.Coverage,
                      val related: Boolean = false,
-                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0) {
+                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0, val stopEvidence: StopEvidence? = null) {
         fun summary() = if (bytes == 0) "No match from metadata alone"
             else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
@@ -194,7 +211,7 @@ internal object LocalStoppedSwarmReview {
             }
             return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
-        fun summarize(results: List<Pair<Job, java.util.BitSet>>): List<Suggestion>? {
+        fun summarize(results: List<Pair<Job, java.util.BitSet>>, samples: List<Sample> = emptyList()): List<Suggestion>? {
             val have = if (running) targetMap(false)?.have ?: return null else targetHave
             val available = if (have == targetHave) results else remainingMatches(targetHave, have, results,
                 keepEmpty = verify != null || includeUnmatched && sourceHash != null) ?: return null
@@ -218,7 +235,10 @@ internal object LocalStoppedSwarmReview {
                     bits.and(it)
                     bits.cardinality()
                 }
-                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0)
+                val evidence = if (running && member == null && bytes > 0) {
+                    samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job)) }
+                } else null
+                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence)
             }
         }
         if (verify != null) {
@@ -244,7 +264,7 @@ internal object LocalStoppedSwarmReview {
             for (before in samples) {
                 if (!valid() || !before.unchanged(sample(engine, before.job))) return null
             }
-            return summarize(checked)
+            return summarize(checked, samples)
         }
         val rows = if (sourceHash == null) {
             engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
