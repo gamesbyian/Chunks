@@ -76,7 +76,7 @@ internal fun LocalLayerSourcePicker(
     if (!expanded) return
     Text("Enter one public source hash at a time. Finding files checks names, sizes and native piece records only. " +
         "Selected files stay on the list when you search another source. Rebuilding reads up to 32 selected files (8 MiB total). All transfers stay stopped.")
-    Text("For a missing file, select partial copies from different stopped transfers. Chunks combines partial files of the same size in memory. Their verified pieces must cover the whole file and agree with every source. Nothing is written to them.")
+    Text("For a missing file, select partial copies from different stopped transfers. Chunks groups equal-size partial files by their v2 file roots and combines their pieces in memory. Their verified pieces must cover the whole file and agree with every source. Nothing is written to them.")
     OutlinedTextField(input, { value ->
         input = value.takeIf { it.length <= 110 && !it.contains('?') }.orEmpty()
         files = emptyList()
@@ -129,10 +129,8 @@ internal fun LocalLayerSourcePicker(
     }
     if (selected.isEmpty()) return
     val partial = selected.filter { sample -> sample.have.any { !it } }
-    if (partial.groupBy { it.job.readSize }.any { (_, files) ->
-        files.size < 2 || files.distinctBy { it.job.key }.size != files.size
-    }) {
-        Text("Choose partial copies of each size from at least two different transfers, one per transfer.")
+    if (LocalStoppedSwarmReview.partialGroups(partial) == null) {
+        Text("Choose each partial file from at least two different transfers. For several files of the same size, use v2 or hybrid sources so each file can be identified.")
         return
     }
     action(selected, total) { problem = it }
