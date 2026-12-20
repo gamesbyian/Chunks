@@ -508,8 +508,14 @@ class LocalDonorGroupTest {
         }
         LocalTorrentEngine(config).use { engine ->
             engine.start()
-            assertEquals(32768L, requireNotNull(engine.exactStatus(owner)).doneBytes)
-            assertEquals(65536L, requireNotNull(engine.exactStatus(destination)).doneBytes)
+            fun verifyCold(row: LocalTransferStatus, expected: Long) {
+                assertTrue(row.stopped)
+                val checked = engine.recheckRegistration(row)
+                assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
+                assertEquals(expected, requireNotNull(checked.status).doneBytes)
+            }
+            verifyCold(requireNotNull(engine.exactStatus(owner)), 32768L)
+            verifyCold(requireNotNull(engine.exactStatus(destination)), 65536L)
         }
     }
 
