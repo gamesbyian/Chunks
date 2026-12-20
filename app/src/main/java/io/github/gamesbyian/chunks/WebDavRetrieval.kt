@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import java.io.File
+import java.io.RandomAccessFile
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
@@ -8,30 +10,54 @@ import io.github.gamesbyian.chunks.storage.sha256
 
 /** One Downloads publication per exact saved WebDAV delivery. A prior attempt is read-only. */
 internal object WebDavRetrieval {
-    data class Copy(val name: String, val uri: android.net.Uri, val recovered: Boolean)
+    data class Copy(val name: String, val uri: android.net.Uri, val recovered: Boolean, val priorBytes: Long = 0)
 
-    fun copy(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
-             record: LocalWebDavReceiptJournal.Pending, current: () -> Boolean): Copy? {
+    @Synchronized fun copy(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
+             record: LocalWebDavReceiptJournal.Pending, checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
         val journal = LocalWebDavReceiptJournal(context)
         fun authorized() = current() && source.size == record.size && LocalWebDavDelivery.matches(source) &&
             record in journal.verified(source.scope, place.place.scope) && current()
         if (!authorized()) return null
         val id = sha256("retrieve-v1:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray()).take(32)
+        val stage = File(context.cacheDir, "dav-$id.part")
         val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
         if (prior != null) {
             if (prior.expectedSize != record.size || prior.expectedSha256 != record.digest) return null
             val result = OwnedMediaStorePublicationJournal.assess(context, id) { !current() }
             if (result.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED || !authorized()) return null
+            stage.delete()
             return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), true)
         }
-        val bytes = place.owner.retrieve(place, record.name, record.size, record.digest, record.etag, current)
-            ?: return null
+        val local = LocalWebDavDelivery.read(source, current) ?: return null
+        if (local.sha256 != record.digest || local.captured.size.toLong() != record.size || !authorized()) return null
+        if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
+        val bytes = ByteArray(local.captured.size)
+        val priorBytes = RandomAccessFile(stage, "rw").use { cache ->
+            val prefix = cache.length()
+            if (prefix !in 0 until record.size) return null
+            cache.readFully(bytes, 0, prefix.toInt())
+            for (i in 0 until prefix.toInt()) if (bytes[i] != local.captured[i]) return null
+            val ok = place.owner.resume(place, record.name, record.digest, record.etag, bytes, prefix.toInt(), { end ->
+                // Never keep the last block. A retry must still check the remote object and exact EOF.
+                val start = cache.filePointer
+                if (start < end && end < record.size) {
+                    check(current())
+                    for (i in start.toInt() until end.toInt()) check(bytes[i] == local.captured[i])
+                    cache.write(bytes, start.toInt(), (end - start).toInt())
+                    cache.fd.sync()
+                    checkpoint(end)
+                }
+            }, current)
+            if (!ok) return null
+            prefix
+        }
         if (!authorized()) return null
         // Never infer a file type or a local path from a remote name. The exclusive durable intent
         // also rejects concurrent attempts and damaged journals unreadable above.
         val receipt = OwnedMediaStoreDocumentPublication.publishVerified(context, "WebDAV.bin",
             "application/octet-stream", bytes.inputStream(), record.size, record.digest,
             exactOperationId = id, cancelled = { !current() })
-        return Copy(receipt.publishedName, receipt.uri, false)
+        stage.delete()
+        return Copy(receipt.publishedName, receipt.uri, false, priorBytes)
     }
 }

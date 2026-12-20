@@ -116,11 +116,14 @@ assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'loc
 requests = (root/'dav-requests').read_text().splitlines()
 assert requests[:4] == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
                     'PROPFIND /collection/ -', f'GET /collection/{dav.name} -'], requests
-assert len(requests) == 11 and requests[4] == 'PROPFIND /collection/ -', requests
+assert len(requests) == 12 and requests[4] == 'PROPFIND /collection/ -', requests
 assert sorted(requests[5:7]) == sorted(f'PUT /collection/{obj.name} *' for obj in (first, second)), requests
 assert sorted(requests[7:9]) == sorted(f'GET /collection/{obj.name} -' for obj in (first, second)), requests
-assert requests[9:11] == requests[7:9], requests
-print("WebDAV checked both members and retrieved the first once without replay")
+assert [requests[9], requests[11]] == requests[7:9], requests
+assert requests[10].startswith(requests[9][:-1] + 'bytes='), requests
+offset = int(requests[10].split('bytes=')[1].removesuffix('-'))
+assert 0 < offset <= 8192, requests
+print("WebDAV checked both members and resumed the first from a verified prefix without replay")
 print('WebDAV matched all 131071 OpenSSH hybrid bytes with one conditional PUT and one GET across restart')
 assert (root/'local-partial').read_bytes() == local[:16384]
 print('Local hybrid delivery and retained prefix matched', hashlib.sha256(local).hexdigest())
