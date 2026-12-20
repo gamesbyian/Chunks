@@ -40,6 +40,32 @@ class LocalStoppedMergeReceiptTest {
         }
     }
 
+    @Test fun completeGroupRequiresDistinctCanonicalOwnersAndAllPins() {
+        val second = TorrentIdentity("e".repeat(40), null)
+        val group = "G1 ${source.encode()}/${second.encode()} ${owner.encode()} 65536 65536 $digest:$digest:$digest"
+        fun read(line: String) = LocalStoppedMergeReceipt.parse(listOf(line, "SWITCH"))
+        assertEquals(listOf(source, second), requireNotNull(read(group)).sources)
+        assertNull(read(group.replace(second.encode(), source.encode())))
+        assertNull(read(group.replace(second.encode(), owner.encode())))
+        assertNull(read(group.replace("/${second.encode()}", "")))
+        assertNull(read(group.replace("G1", "V1")))
+        assertNull(read(group.substringBeforeLast(":")))
+    }
+
+    @Test fun fullSizePartialGroupRetainsAllFourOwnersAndTheFinalGap() {
+        val owners = listOf("1", "2", "3", "4").map { TorrentIdentity(it.repeat(40), it.repeat(64)) }
+        val map = "1".repeat(511) + "0"
+        val header = "G2 ${owners.joinToString("/") { it.encode() }} ${owner.encode()} 65536 8388608"
+        val line = "$header $digest:$digest:$digest $map 16384"
+        fun read(value: String) = LocalStoppedMergeReceipt.parse(listOf(value, "SWITCH"))
+        val receipt = requireNotNull(read(line))
+        assertEquals(owners, receipt.sources)
+        assertEquals(map, receipt.bitmap)
+        assertNull(read(line.replace("G2", "G1")))
+        assertNull(read(line.replace(map, map + "0")))
+        assertNull(read(line.replace("G2 ", "G2 ${source.encode()}/")))
+    }
+
     @Test fun missingByteCountUsesExactShortTailLength() {
         DesktopLibtorrent.ensureLoaded()
         val file = Files.createTempFile("merge-tail", ".bin").toFile()
