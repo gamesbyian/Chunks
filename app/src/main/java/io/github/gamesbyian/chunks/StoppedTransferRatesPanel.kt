@@ -66,7 +66,11 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
             StoppedRateForm(shown, format, label, { current() && review === shown }, { review = null }) { field, target ->
                 if (current() && review === shown) {
                     review = null
-                    val sequence = field == "sequential"
+                    val kind = when (field) {
+                        "sequential" -> ProtocolOperationKind.TRANSFER_SEQUENTIAL
+                        "first-last" -> ProtocolOperationKind.FIRST_LAST_PRIORITY
+                        else -> ProtocolOperationKind.TRANSFER_LIMIT
+                    }
                     val action = when (field) {
                         "first-last" -> "Turn first and last piece priority " + if (target == 1L) "on" else "off"
                         "sequential" -> "Turn sequential download " + if (target == 1L) "on" else "off"
@@ -74,7 +78,7 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                         "bandwidth-priority" -> "Bandwidth priority · ${bandwidthPriorityName(target)}"
                         else -> "Transfer limit · ${field.replace('-', ' ')}"
                     }
-                    run(action, if (sequence) ProtocolOperationKind.TRANSFER_SEQUENTIAL else ProtocolOperationKind.TRANSFER_LIMIT) {
+                    run(action, kind) {
                         when (client) {
                             is TransmissionClient -> client.changeStoppedRate(shown, field, target)
                             is DelugeClient -> client.changeStoppedRate(shown, field, target)
