@@ -32,4 +32,16 @@ class PortableBandwidthSettingsTest {
         assertNull(PortableBandwidthSettings.review(value, "alternate-active", 1))
         assertNull(PortableBandwidthSettings.review(value, "alternate-download", 0))
     }
+
+    @Test fun storedRatesRequireDisabledNormalLimitAndExplicitSupport() {
+        val saved = value.copy(canStoreDisabledRate = true)
+        assertEquals(BandwidthField.UPLOAD to BandwidthTarget.Stored(0),
+            PortableBandwidthSettings.review(saved, "upload-stored", 0))
+        assertEquals(BandwidthField.UPLOAD to BandwidthTarget.Stored(8192),
+            PortableBandwidthSettings.review(saved, "upload-stored", 8192))
+        assertNull(PortableBandwidthSettings.review(saved, "download-stored", 8192))
+        assertNull(PortableBandwidthSettings.review(saved, "upload-stored", 4096))
+        assertNull(PortableBandwidthSettings.review(saved, "upload-stored", 4000))
+        assertNull(PortableBandwidthSettings.review(saved.copy(nativeStepBytes = null), "upload-stored", 8192))
+    }
 }

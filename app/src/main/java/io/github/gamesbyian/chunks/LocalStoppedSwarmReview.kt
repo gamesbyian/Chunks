@@ -184,7 +184,7 @@ internal object LocalStoppedSwarmReview {
             val single = inventory.files.size == 1
             val plans = if (single) mapOf(inventory.files.single() to
                 (StoppedPieceComparison.searchMetadata(bytes, job.key.identity) ?: return null))
-                else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files, metadataOnly) ?: return null
+                else memberPlans(engine, bytes, job, inventory.files, metadataOnly) ?: return null
             val pieces = engine.swarmSearchPieces(job.key.identity, job.token, job.place) ?: return null
             val matches = mutableListOf<Pair<Job, java.util.BitSet>>()
             for (file in inventory.files) {
@@ -192,7 +192,7 @@ internal object LocalStoppedSwarmReview {
                 if (file.doneBytes <= 0 || !metadataOnly && file.sizeBytes > StoppedPieceComparison.LIMIT) continue
                 val candidate = if (single) job else job.copy(member = file)
                 val plan = plans[file]
-                if (plan == null || plan.name != file.path) continue
+                if (plan == null || single && plan.name != file.path) continue
                 val first = plan.firstNativePiece
                 if (plan.size.toLong() != candidate.readSize || first !in 0..(pieces.size - plan.count)) return null
                 val have = pieces.subList(first, first + plan.count)
@@ -346,6 +346,23 @@ internal object LocalStoppedSwarmReview {
         return options to target
     }
 
+    /** Hash the declared range, but select and open only its current, confirmed physical member. */
+    private fun memberPlans(engine: LocalTorrentEngine, bytes: ByteArray, job: Job,
+                            files: List<LocalTransferFile>, metadataOnly: Boolean = false):
+        Map<LocalTransferFile, StoppedPieceComparison>? {
+        val owner = files.firstOrNull()?.registration ?: return null
+        if (owner.identity != job.key.identity || owner.place != job.place || owner.token != job.token) return null
+        val declared = engine.declaredRelinkRoster(owner, files) ?: return null
+        val plans = StoppedPieceComparison.donors(bytes, owner.identity, declared, metadataOnly) ?: return null
+        val result = linkedMapOf<LocalTransferFile, StoppedPieceComparison>()
+        for ((i, row) in declared.withIndex()) {
+            val plan = plans[row] ?: continue
+            if (plan.name != row.path) return null
+            result[files[i]] = plan
+        }
+        return result
+    }
+
     /** Only list bounded members of a stopped public source. No path is accepted from text input. */
     fun choices(engine: LocalTorrentEngine, source: Job): List<Job> {
         val hash = source.key.identity.legacyLocator()
@@ -360,7 +377,7 @@ internal object LocalStoppedSwarmReview {
         if (info.isPrivate || info.v2InfoHash != source.key.identity.v2 || info.infoHashV1 != source.key.identity.v1)
             return emptyList()
         if (inventory.files.size == 1) return listOfNotNull(source.takeIf { it.size <= StoppedPieceComparison.LIMIT })
-        val plans = StoppedPieceComparison.donors(bytes, source.key.identity, inventory.files) ?: return emptyList()
+        val plans = memberPlans(engine, bytes, source, inventory.files) ?: return emptyList()
         return plans.keys.map { source.copy(member = it) }
     }
 
@@ -390,9 +407,9 @@ internal object LocalStoppedSwarmReview {
         } else {
             if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != expected.size)
                 return null
-            StoppedPieceComparison.donor(definition, key.identity, inventory.files, member)
+            memberPlans(engine, definition, expected, inventory.files)?.get(member)
         } ?: return null
-        if (!file.wanted || file.priority <= 0 || file.path != plan.name ||
+        if (!file.wanted || file.priority <= 0 || member == null && file.path != plan.name ||
             file.sizeBytes != expected.readSize || file.sizeBytes != plan.size.toLong()) return null
         val root = File(expected.place)
         if (LocalFileDiskCheck.check(root, listOf(file)).count(LocalFileDiskCheck.Status.PRESENT) != 1) return null
@@ -410,27 +427,42 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Metadata and stat only. Retain the exact physical file for the separate read consent. */
-    fun layerSources(engine: LocalTorrentEngine, target: LocalTransferStatus, digest: String,
+    fun layerSources(engine: LocalTorrentEngine, target: LocalTransferStatus?, digest: String,
                      current: () -> Boolean): List<Sample> {
         if (!current()) return emptyList()
         val source = source(engine, digest) ?: return emptyList()
-        if (target.infoHash == source.key.identity.legacyLocator()) return emptyList()
+        if (target?.infoHash == source.key.identity.legacyLocator()) return emptyList()
         return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
-            if (engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
+            if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
             sample(engine, job)?.takeIf { it.have.all { present -> present } }
         }
     }
 
     fun rebuildLayers(engine: LocalTorrentEngine, target: LocalTransferStatus, selected: List<Sample>,
                       current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
+        return withLayerCopies(engine, target, selected, current) { copies, _ ->
+            io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
+        }
+    }
+
+    /** Explicit Add review only. No selected source identifiers or network endpoints cross into the lookup. */
+    fun draftLayers(engine: LocalTorrentEngine, request: io.github.gamesbyian.chunks.engine.LocalPeerDefinition,
+                    cache: File, selected: List<Sample>, current: () -> Boolean): ByteArray? =
+        withLayerCopies(engine, null, selected, current) { copies, cancelled ->
+            engine.reviewPeerDefinition(request, cache, layerSource = copies) { !cancelled() }
+        }
+
+    private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
+        selected: List<Sample>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
         if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
-            selected.any { it.job.key.identity.legacyLocator() == target.infoHash || !it.have.all { bit -> bit } } ||
+            selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
-            engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
+            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(selected.map { it.job.readSize.toInt() }) ||
+            target != null && engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
         val copies = selected.map { source ->
             if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
             val bytes = LocalPinnedPayloadRead.captureForReview(
@@ -439,8 +471,7 @@ internal object LocalStoppedSwarmReview {
             bytes
         }
         if (cancelled()) return null
-        val review = io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
-            ?: return null
+        val review = verify(copies, ::cancelled) ?: return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
         return review.takeUnless { cancelled() }
     }

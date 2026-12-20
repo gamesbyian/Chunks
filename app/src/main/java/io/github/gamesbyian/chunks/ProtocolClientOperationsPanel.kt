@@ -1044,6 +1044,11 @@ internal fun Aria2AdmissionReview(
 @Composable
 private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient,
     hash: String, generation: String, apply: (Boolean) -> Unit) {
+    if (client.rateLimitsBlockSelection(hash)) {
+        Text("Change file selection, priorities and sequential download in BiglyBT. " +
+            "Its web plugin can clear transfer speed limits, and Chunks couldn’t confirm both limits are off.")
+        return
+    }
     val current = client.sequential(hash) ?: return
     var reviewing by remember(client, hash, generation, TransferPrivacyPolicyStore.revision,
         TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }

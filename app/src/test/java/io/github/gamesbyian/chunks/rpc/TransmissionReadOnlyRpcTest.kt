@@ -98,6 +98,27 @@ class TransmissionReadOnlyRpcTest {
         assertTrue(unsupported.seen.isEmpty())
     }
 
+    @Test fun restoresOnlyTheDisabledNormalRateAndChecksBothFlags() = runBlocking {
+        val native = """{"units":{"speed-bytes":1000},"speed-limit-down":75,"speed-limit-down-enabled":false,
+          "speed-limit-up":4,"speed-limit-up-enabled":true,"alt-speed-enabled":true,
+          "alt-speed-down":17,"alt-speed-up":3}"""
+        fun reply(args: String) = response(200, """{"result":"success","arguments":$args}""")
+        val restored = native.replace(":75", ":0")
+        val script = Scripted(reply(native), reply(native), reply("{}"), reply(restored),
+            reply(restored.replace("false", "true")))
+        val adapter = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        val before = requireNotNull(adapter.nativeBandwidth())
+        val editor = ClientBandwidthEditor(adapter, 1, 0)
+        val result = editor.apply(before, BandwidthField.DOWNLOAD, BandwidthTarget.Stored(0))
+        assertEquals(BandwidthEditOutcome.Verified(before.copy(download = NativeBandwidth.Limit(false, 0))), result)
+        val write = JSONObject(script.seen[2].body.decodeToString())
+        assertEquals("session-set", write.getString("method"))
+        assertEquals("""{"speed-limit-down":0}""", write.getJSONObject("arguments").toString())
+        assertTrue(editor.apply(before, BandwidthField.DOWNLOAD, BandwidthTarget.Stored(0))
+            is BandwidthEditOutcome.ChangedSinceReview)
+        assertEquals(5, script.seen.size)
+    }
+
     @Test fun nativeBandwidthUsesExactRatesUnitsAndEnableFlagsFromOneReply() = runBlocking {
         val native = """{"units":{"speed-bytes":1024},"speed-limit-down":75,"speed-limit-down-enabled":false,
           "speed-limit-up":4,"speed-limit-up-enabled":true,"alt-speed-enabled":true,
@@ -112,7 +133,7 @@ class TransmissionReadOnlyRpcTest {
             reply(native.replace("\"alt-speed-up\":3", "\"alt-speed-up\":3,\"alt-speed-up\":4")))
         val adapter: TorrentClient = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
         val expected = NativeBandwidth(NativeBandwidth.Limit(false, 76800),
-            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024)
+            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024, canStoreDisabledRate = true)
         assertEquals(expected, adapter.nativeBandwidth())
         assertEquals(expected, adapter.nativeBandwidth())
         repeat(5) { assertNull(adapter.nativeBandwidth()) }
