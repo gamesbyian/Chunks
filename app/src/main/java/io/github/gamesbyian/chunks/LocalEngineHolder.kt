@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
 import io.github.gamesbyian.chunks.engine.LocalPeerTuning
 import io.github.gamesbyian.chunks.engine.LocalSeedRotation
 import io.github.gamesbyian.chunks.engine.LocalPeerTransports
+import io.github.gamesbyian.chunks.engine.LocalHandshake
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -263,8 +264,12 @@ internal object LocalEngineHolder {
 
     private const val PEER_TRANSPORTS = "peer-transports-v1"
 
-    private fun savedTransports(context: Context) =
-        LocalPeerTransports.saved(prefs(context).getInt(PEER_TRANSPORTS, LocalPeerTransports().bits))
+    private const val PEER_HANDSHAKE = "peer-handshake-mode"
+
+    private fun savedTransports(context: Context) = with(prefs(context)) {
+        val mode = LocalHandshake.valueOf(requireNotNull(getString(PEER_HANDSHAKE, LocalHandshake.ALLOW.name)))
+        LocalPeerTransports.saved(getInt(PEER_TRANSPORTS, LocalPeerTransports().bits)).copy(handshake = mode)
+    }
 
     @Synchronized
     fun transportReview(context: Context) = LocalTransportReview(savedTransports(context), engine, engine?.transportStatus())
@@ -274,7 +279,8 @@ internal object LocalEngineHolder {
         if (!before.editable || target == before.saved || target.bits !in 4..15 ||
             transportReview(context) != before) return false
         val store = prefs(context)
-        fun persist(value: LocalPeerTransports) = store.edit().putInt(PEER_TRANSPORTS, value.bits).commit()
+        fun persist(value: LocalPeerTransports) = store.edit().putInt(PEER_TRANSPORTS, value.bits)
+            .putString(PEER_HANDSHAKE, value.handshake.name).commit()
         if (runCatching { persist(target) }.getOrDefault(false)) return true
         persist(before.saved)
         return false

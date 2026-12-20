@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalPeerTransports
+import io.github.gamesbyian.chunks.engine.LocalHandshake
 import io.github.gamesbyian.chunks.engine.LocalTransportStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,7 @@ internal fun LocalPeerTransports.description(): String {
         utp -> "uTP"
         else -> "none"
     }
-    return "Incoming ${names(acceptTcp, acceptUtp)} · Outgoing ${names(dialTcp, dialUtp)}"
+    return "Incoming ${names(acceptTcp, acceptUtp)} · Outgoing ${names(dialTcp, dialUtp)} · ${handshake.label}"
 }
 
 @Composable
@@ -99,6 +101,15 @@ internal fun TransportEditor(modifier: Modifier, read: () -> LocalTransportRevie
                 LocalPolicySwitch("Accept incoming uTP", draft.acceptUtp, !busy) { edit(draft.copy(acceptUtp = it)) }
                 LocalPolicySwitch("Allow outgoing TCP", draft.dialTcp, !busy) { edit(draft.copy(dialTcp = it)) }
                 LocalPolicySwitch("Allow outgoing uTP", draft.dialUtp, !busy) { edit(draft.copy(dialUtp = it)) }
+                Text("BitTorrent peer encryption")
+                Text("Message Stream Encryption (MSE) provides legacy obfuscation. It does not hide your address, " +
+                    "authenticate peers or change HTTPS tracker trust. Prefer still permits plaintext. " +
+                    "Require can exclude peers and stall transfers.")
+                LocalHandshake.entries.forEach { mode ->
+                    androidx.compose.material3.FilterChip(selected = draft.handshake == mode, enabled = !busy,
+                        onClick = { edit(draft.copy(handshake = mode)) }, label = { Text(mode.label) },
+                        modifier = Modifier.heightIn(min = 48.dp))
+                }
                 TextButton(onClick = { edit(LocalPeerTransports()) }, enabled = !busy) { Text("Use peer transport defaults") }
                 if (!draft.dialTcp && !draft.dialUtp) Text("Keep at least one outgoing protocol.")
                 else if (draft != current.saved) Button(onClick = { confirming = true }, enabled = !busy) {
@@ -110,6 +121,8 @@ internal fun TransportEditor(modifier: Modifier, read: () -> LocalTransportRevie
                     "Allowing more peers can expose your address. Restricting connections can stall transfers.")
                 Text("These choices affect BitTorrent peer connections only. Listening ports can stay open. " +
                     "Tracker, web seed and discovery traffic have separate settings.")
+                if (current.saved.handshake == LocalHandshake.REQUIRE && draft.handshake != LocalHandshake.REQUIRE)
+                    Text("This change permits plaintext peer payloads on the next start.")
                 if (!draft.dialTcp) Text("With a peer proxy this leaves no way to connect to peers.")
                 Button(onClick = {
                     busy = true

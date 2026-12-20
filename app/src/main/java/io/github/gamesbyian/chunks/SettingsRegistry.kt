@@ -137,7 +137,7 @@ internal object SettingsRegistry {
     val localPeerTransports = SettingDescriptor(
         "network.localPeerTransports", "Peer transports",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
-        setOf("TCP", "uTP", "UDP", "incoming", "outgoing", "peer connections")
+        setOf("TCP", "uTP", "UDP", "incoming", "outgoing", "peer connections", "encryption", "MSE", "RC4")
     )
 
     val localWebSeedLimit = SettingDescriptor(
