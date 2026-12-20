@@ -24,13 +24,15 @@ class InstalledLocalIntakeTest {
         })
         val rule = FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed),
             DiscoveryWatchPolicy.filterIdentity("ubuntu"), "local", start = true, localDownloads = true)
-        assertTrue(store.setRule(rule, feed.id))
+        var charging: Boolean? = null
+        assertTrue(store.setRule(rule.copy(conditions = LocalTransferConditions(requireCharging = true),
+            window = requireNotNull(CompletionHours.parse("20:00-05:00"))), feed.id))
         fun entry(n: Int, extra: String = ""): FeedEntry {
             val hash = n.toString().repeat(40)
             return FeedEntry("item-$n", "ubuntu $n", "magnet:?xt=urn:btih:$hash&dn=fixture$extra",
                 null, hash, null, null, null)
         }
-        var now = System.currentTimeMillis()
+        var now = 16 * FeedAutoIntake.INTERVAL_MS
         var items = listOf(entry(1))
         val info = "d6:lengthi1e4:name8:feed.bin12:piece lengthi16384e6:pieces20:01234567890123456789e"
         val bytes = "d4:info${info}e".toByteArray()
@@ -55,6 +57,7 @@ class InstalledLocalIntakeTest {
                 now += FeedAutoIntake.INTERVAL_MS + 1
                 val runner = FeedAutoIntake.Runner(FeedAutoIntake.Store(app), gate, { listOf(feed) }, { listOf("ubuntu") },
                     { _, _, _ -> feedReads++; FeedFetch.Fetched(FeedParse.Parsed("Feed", items, false), now) }, clock = { now },
+                    device = { DeviceTransferConditions(null, null, charging, null) },
                     fetchLink = { url, _ ->
                         reads++
                         val source = when {
@@ -67,6 +70,15 @@ class InstalledLocalIntakeTest {
                     })
                 return runner.tickLocal({ active && (!minimized || lease?.current() == true) }, target, minimized)
             }
+            charging = true
+            assertEquals(0, tick()) // 17 UTC, outside the authorized window
+            assertEquals(0, feedReads)
+            now = 19 * FeedAutoIntake.INTERVAL_MS
+            charging = null
+            assertEquals(0, tick())
+            charging = false
+            assertEquals(0, tick())
+            charging = true
             assertEquals(0, tick(minimized = true))
             assertEquals(0, feedReads)
             assertEquals(0, tick())
@@ -140,7 +152,9 @@ class InstalledLocalIntakeTest {
             assertTrue(requireNotNull(engine.status(optedHash)).stopped)
             assertEquals(running.nativeReviewToken, engine.status(optedHash)?.nativeReviewToken)
             val before = feedReads
-            assertTrue(store.setRule(rule, feed.id))
+            var charging: Boolean? = null
+        assertTrue(store.setRule(rule.copy(conditions = LocalTransferConditions(requireCharging = true),
+            window = requireNotNull(CompletionHours.parse("20:00-05:00"))), feed.id))
             assertEquals(0, tick(minimized = true))
             assertEquals(before, feedReads)
             engine.pause(hash)
