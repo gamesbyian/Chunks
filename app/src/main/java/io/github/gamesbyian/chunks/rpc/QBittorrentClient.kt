@@ -283,6 +283,7 @@ internal class QBittorrentClient(
      * transfer at once), so enabling always sends the pair; turning off sends only the switch.
      */
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        if (target.keepOff) throw ClientRefusedException("qBittorrent cannot restore inactive seeding values")
         val (enabledKey, valueKey) = when (field) {
             SeedingLimitField.RATIO -> "max_ratio_enabled" to "max_ratio"
             SeedingLimitField.SEEDING_TIME -> "max_seeding_time_enabled" to "max_seeding_time"

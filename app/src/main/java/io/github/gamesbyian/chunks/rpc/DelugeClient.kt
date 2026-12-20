@@ -472,7 +472,7 @@ internal class DelugeClientCore(
         val removes = result.opt("remove_seed_at_ratio") as? Boolean ?: return null
         return NativeSeedingLimits(
             NativeSeedingLimits.Ratio(result.opt("stop_seed_at_ratio") as? Boolean ?: return null, ratio),
-            null, null, if (removes) SeedLimitAction.REMOVE_JOB else SeedLimitAction.STOP)
+            null, null, if (removes) SeedLimitAction.REMOVE_JOB else SeedLimitAction.STOP, storesDisabledLimits = true)
     }
 
     /** Download defaults from one exact daemon config read; Deluge has no partial-file suffix. */
@@ -607,6 +607,8 @@ internal class DelugeClientCore(
 
     /** One `core.set_config` of only the changed stop-at-ratio keys. */
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        if (target.keepOff && ClientSeedingLimitEditor.representable(reviewed, field, target) != null)
+            throw ClientRefusedException("Review this inactive seeding limit again")
         val current = reviewed.ratio?.takeIf { field == SeedingLimitField.RATIO }
             ?: throw ClientRefusedException("Deluge has only a ratio limit")
         val config = JSONObject()
@@ -614,7 +616,7 @@ internal class DelugeClientCore(
             SeedingLimitTarget.Off -> config.put("stop_seed_at_ratio", false)
             is SeedingLimitTarget.Ratio -> {
                 config.put("stop_seed_ratio", target.value.toDouble())
-                if (!current.enabled) config.put("stop_seed_at_ratio", true)
+                if (!current.enabled && !target.keepOff) config.put("stop_seed_at_ratio", true)
             }
             else -> throw ClientRefusedException("Choose a ratio")
         }
