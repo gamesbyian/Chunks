@@ -80,7 +80,8 @@ internal fun UnifiedTransferDetailPanel(
     collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
     /** Exact owner for device-local Details preferences, authorized by the caller. */
     privateOwnerScope: String? = null
-) {
+) = androidx.compose.runtime.key(detail.key) {
+    // Binding a pending Local row starts a new review, including every remembered dialog.
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
     val technicalDetailsOpen = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {

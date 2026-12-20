@@ -5,6 +5,9 @@ import io.github.gamesbyian.chunks.AnnotationType
 import io.github.gamesbyian.chunks.TransferAnnotation
 import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.boundLocalDetailTarget
+import io.github.gamesbyian.chunks.restoreCombinedDetailTarget
+import io.github.gamesbyian.chunks.definitionRecoveryTarget
 import io.github.gamesbyian.chunks.belongsToStoppedTransfer
 import io.github.gamesbyian.chunks.LocalEngineService
 import io.github.gamesbyian.chunks.LocalServicePauseBudget
@@ -445,6 +448,13 @@ class LocalV2DiskCheckTest {
             assertTrue(receiver.saveResumeDataFor(key))
             val row = requireNotNull(receiver.status(key))
             assertTrue(LocalDefinitionBinding.eligible(row))
+            val detail = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(localRegistration = "stale")))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(reportedSaveFolder = place.path)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(started = true)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(metadataPending = true)))
+            assertNull(receiver.definitionRecoveryTarget(detail.copy(localIdentityUnresolved = false)))
+            assertEquals(row.nativeReviewToken, receiver.definitionRecoveryTarget(detail)?.nativeReviewToken)
             val choices = receiver.stoppedBindingTrackers(row)
             val count = if (other == null) 1 else 2
             assertEquals(count, choices.size)
@@ -506,6 +516,22 @@ class LocalV2DiskCheckTest {
             assertEquals(0, reader.reviewLocalFile(review.bytes()).trackerCount)
             assertTrue(cache.list().orEmpty().isEmpty())
             assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, receiver.bindStoppedDefinition(review))
+            assertNull(receiver.definitionRecoveryTarget(detail))
+            val bound = requireNotNull(receiver.exactStatus(identity))
+            assertEquals(row.nativeReviewToken, bound.nativeReviewToken)
+            val boundKey = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key
+            assertEquals(identity, boundKey.identity)
+            val saved = listOf(detail.key.environment.value, detail.key.storedIdentity())
+            fun follow(next: LocalTransferStatus) =
+                restoreCombinedDetailTarget(boundLocalDetailTarget(saved, listOf(row), listOf(next)))
+            assertEquals(boundKey, follow(bound))
+            assertNull(follow(bound.copy(nativeReviewToken = "replacement")))
+            assertNull(follow(bound.copy(savePath = place.path)))
+            assertNull(follow(bound.copy(identityUnresolved = true)))
+            assertNull(follow(bound.copy(verifiedV2Identity = identity.copy(v1 = null))))
+            assertNull(boundLocalDetailTarget(saved, listOf(row), listOf(bound, bound)))
+            assertNull(boundLocalDetailTarget(saved, listOf(row.copy(identityUnresolved = false)), listOf(bound)))
+            assertNull(boundLocalDetailTarget(saved, emptyList(), listOf(bound)))
             assertTrue(receiver.stoppedBindingTrackers(row).isEmpty())
             receiver.close()
             val restored = requireNotNull(engine(state).exactStatus(identity))

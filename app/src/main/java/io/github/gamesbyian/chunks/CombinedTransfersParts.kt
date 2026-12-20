@@ -143,6 +143,23 @@ internal fun restoreCombinedDetailTarget(saved: List<String>?): UnifiedTransferK
         runCatching { UnifiedTransferKey.restore(EnvironmentId(parts[0]), parts[1]) }.getOrNull()
     }
 
+/** Navigation only. Never transfer selection, receipts or approval from the pending key. */
+internal fun boundLocalDetailTarget(
+    saved: List<String>?, previous: List<LocalTransferStatus>, fresh: List<LocalTransferStatus>
+): ArrayList<String>? {
+    val key = restoreCombinedDetailTarget(saved) ?: return null
+    if (key.environment != EnvironmentSnapshots.LOCAL || key.identity.v2 != null) return null
+    val locator = key.identity.v1 ?: return null
+    val pending = previous.singleOrNull { it.infoHash == locator } ?: return null
+    if (pending.verifiedV2Identity != null || (pending.metadataKnown && !pending.identityUnresolved) ||
+        pending.nativeReviewToken.isBlank() || pending.savePath.isBlank()) return null
+    val bound = fresh.singleOrNull { it.infoHash == locator } ?: return null
+    val pair = bound.verifiedV2Identity ?: return null
+    if (pair.v1 != locator || pair.v2 == null || !bound.metadataKnown || bound.identityUnresolved ||
+        bound.nativeReviewToken != pending.nativeReviewToken || bound.savePath != pending.savePath) return null
+    return arrayListOf(key.environment.value, UnifiedTransferKey.fromLocal(key.environment, bound).storedIdentity())
+}
+
 /**
  * The persistent environment toggle row: every available environment is shown under All;
  * tapping one hides or shows only that environment. Re-selecting every available one returns

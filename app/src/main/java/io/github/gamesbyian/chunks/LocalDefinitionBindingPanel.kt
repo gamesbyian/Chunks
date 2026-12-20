@@ -14,6 +14,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -23,7 +24,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine.BindingTracker
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,9 +34,51 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** An unresolved locator is only a way to find the current native registration. */
+internal fun LocalTorrentEngine.definitionRecoveryTarget(expected: UnifiedTransferObservation): LocalTransferStatus? {
+    if (!expected.localIdentityUnresolved || expected.started != false || expected.metadataPending != false ||
+        expected.key.identity.v2 != null) return null
+    val hash = expected.key.identity.v1 ?: return null
+    return status(hash)?.takeIf {
+        expected.matchesLocalLifecycle(it) && LocalDefinitionBinding.eligible(it) && registrationCurrent(it)
+    }
+}
+
 @Composable
-internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (LocalDefinitionBinding) -> Unit) {
+internal fun LocalDetailsDefinitionRecovery(expected: UnifiedTransferObservation, owner: DetailCopyOwner) {
     val engine = LocalEngineHolder.current() ?: return
+    val allowed by rememberUpdatedState(owner.current)
+    fun current() = allowed() && engine === LocalEngineHolder.current()
+    key(engine, owner.generation, expected.key, expected.localRegistration, expected.reportedSaveFolder) {
+        var row by remember { mutableStateOf<LocalTransferStatus?>(null) }
+        LaunchedEffect(expected.started, expected.metadataPending, expected.localIdentityUnresolved) {
+            row = withContext(Dispatchers.IO) {
+                if (current()) engine.definitionRecoveryTarget(expected) else null
+            }
+        }
+        val original = row
+        if (original != null && current()) {
+            LocalDefinitionBindingPanel(original, ::current) { review ->
+                if (current() && review.engine === engine && review.original === original) {
+                    LocalDetailsRuns.run(original.infoHash) {
+                        val outcome = if (current() && engine.definitionRecoveryTarget(expected) != null)
+                            engine.bindStoppedDefinition(review) else LocalDefinitionBinding.Outcome.BLOCKED
+                        if (outcome == LocalDefinitionBinding.Outcome.VERIFIED)
+                            "${outcome.message} Open the verified hybrid in Transfers for further actions."
+                        else outcome.message
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, authorized: () -> Boolean = { true },
+                                         onConfirm: (LocalDefinitionBinding) -> Unit) {
+    val engine = LocalEngineHolder.current() ?: return
+    val access by rememberUpdatedState(authorized)
+    fun current() = access() && engine === LocalEngineHolder.current()
     key(engine, row.infoHash, row.nativeReviewToken, row.savePath) {
         val app = LocalContext.current.applicationContext
         val resolver = app.contentResolver
@@ -71,7 +116,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         }
         var documents by remember { mutableStateOf(emptyList<Uri>()) }
         fun checkDocuments(uris: List<Uri>, useCopies: Boolean) {
-            if (reading || choosing || uris.isEmpty()) return
+            if (!current() || reading || choosing || uris.isEmpty()) return
             problem = ""
             payload = useCopies
             reading = true
@@ -100,7 +145,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (!choosing) return@rememberLauncherForActivityResult
             choosing = false
-            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            if (!current() || uris.isEmpty()) return@rememberLauncherForActivityResult
             if (payload) {
                 val combined = addLayerDocuments(documents, uris)
                 if (combined == null) problem = "Choose up to 32 distinct documents. Your previous selection is unchanged."
@@ -113,7 +158,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
             Text("Full identity unavailable. Check a matching public .torrent for this stopped transfer.")
             if (problem.isNotEmpty()) Text(problem)
             fun choose(checkPayload: Boolean) {
-                if (choosing || reading) return
+                if (!current() || choosing || reading) return
                 payload = checkPayload
                 choosing = true
                 problem = ""
@@ -154,15 +199,15 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                 OutlinedButton(onClick = { peerLookup?.cancel() }, modifier = touch) { Text("Cancel peer check") }
             } else {
                 fun lookup(tracker: BindingTracker?) {
-                    if (!choosing && !reading && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    if (current() && !choosing && !reading && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                         payload = true
                         reading = true
                         problem = ""
                         peerLookup = scope.launch {
                             try {
                                 val checked = withContext(Dispatchers.IO) {
-                                    if (tracker != null) engine.reviewStoppedTrackerBinding(row, app.cacheDir, tracker) { isActive }
-                                    else engine.reviewStoppedPeerBinding(row, app.cacheDir) { isActive }
+                                    if (tracker != null) engine.reviewStoppedTrackerBinding(row, app.cacheDir, tracker) { isActive && current() }
+                                    else engine.reviewStoppedPeerBinding(row, app.cacheDir) { isActive && current() }
                                 }
                                 review = checked
                                 if (checked == null) problem = "Peers did not provide a complete definition for this stopped transfer."
@@ -205,7 +250,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                 "that can travel with an exported definition. This keeps the current trackers and files unchanged and leaves the transfer stopped.")
             OutlinedButton(modifier = touch, onClick = {
                 review = null
-                onConfirm(checked)
+                if (current()) onConfirm(checked)
             }) { Text("Save verified definition") }
             OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Cancel") }
         }
