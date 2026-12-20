@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.storage.sha256
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -15,14 +16,18 @@ internal object DurableDownloadNotices {
     enum class State(val label: String) {
         WAITING("Waiting"), PAUSED("Paused by you"), CLAIMED("Posting uncertain · will not repeat"), POSTED("Notification submitted"),
         BLOCKED("Notification blocked"), CONDITIONS("Conditions unmet"), CHANGED("Selection changed"),
-        FINISHED("Completed without a download error")
+        FINISHED("Completed without a download error"), OUTSIDE("Collection membership missing or unconfirmed")
     }
     data class Entry(val id: UUID, val target: String, val selection: String,
-                     val rule: LocalCompletionWatches.Rule, val state: State, val at: Long)
+                     val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
+                     val collection: String? = null) {
+        init { require(collection == null || CollectionMembershipRules.cleanName(collection) == collection) }
+        override fun toString() = "Durable notice ($state)"
+    }
 
     val revision = MutableStateFlow(0L)
     private const val LIMIT = 32
-    private const val FORMAT = 2
+    private const val FORMAT = 3
     private val digest = Regex("[0-9a-f]{64}")
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "download-notices.bin"))
     private fun target(key: LocalCompletionWatches.Key, id: UUID) =
@@ -32,15 +37,20 @@ internal object DurableDownloadNotices {
         val storage = file(context)
         if (!storage.baseFile.exists() && !File(storage.baseFile.path + ".bak").exists()) emptyList()
         else DataInputStream(storage.openRead()).use { input ->
-            val format = input.readInt().also { require(it == 1 || it == FORMAT) }
+            val format = input.readInt().also { require(it in 1..FORMAT) }
             val count = input.readInt().also { require(it in 0..LIMIT) }
             List(count) {
                 val id = UUID(input.readLong(), input.readLong())
                 val target = input.readUTF().also { require(digest.matches(it)) }
                 val selection = input.readUTF().also { require(digest.matches(it)) }
                 val rule = requireNotNull(PortableCompletionTemplate.decode(input.readUTF()))
-                require(format == FORMAT || !rule.offerHandoff)
-                Entry(id, target, selection, rule, State.valueOf(input.readUTF()), input.readLong())
+                require(format >= 2 || !rule.offerHandoff)
+                Entry(id, target, selection, rule, State.valueOf(input.readUTF()), input.readLong(),
+                    if (format < 3) null else when (input.readUnsignedByte()) {
+                        0 -> null
+                        1 -> input.readUTF()
+                        else -> error("Unknown collection field")
+                    })
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
         }
     } catch (_: Exception) { null }
@@ -61,6 +71,8 @@ internal object DurableDownloadNotices {
                     out.writeUTF(PortableCompletionTemplate.encode(item.rule))
                     out.writeUTF(item.state.name)
                     out.writeLong(item.at)
+                    out.writeBoolean(item.collection != null)
+                    item.collection?.let(out::writeUTF)
                 }
                 out.flush()
                 stream.fd.sync()
@@ -74,8 +86,17 @@ internal object DurableDownloadNotices {
         } catch (_: Exception) { false }
     }
 
+    private fun member(context: Context, status: LocalTransferStatus, required: String?): Boolean {
+        if (required == null) return true
+        if (CollectionMembershipRules.cleanName(required) != required || !LocalCompletionNotices.activityVisible(context)) return false
+        val identity = localTransferKey(status)?.storedIdentity() ?: return false
+        return try {
+            required in TransferCollectionStore(context).readForEdit(TransferCollectionStore.LOCAL_ENGINE_SCOPE, identity)
+        } catch (_: RuntimeException) { false }
+    }
+
     @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
-                             observation: LocalCompletionObservation, current: () -> Boolean): Boolean {
+                             observation: LocalCompletionObservation, collection: String? = null, current: () -> Boolean): Boolean {
         val rows = read(context) ?: return false
         val status = observation.status
         val key = LocalCompletionWatches.key(status)
@@ -84,10 +105,10 @@ internal object DurableDownloadNotices {
             !LocalCompletionWatches.canWatch(status) || observation.selectedFiles.isEmpty() ||
             !template.accepts(selected) || template !in LocalCompletionTemplates.read(context).orEmpty() ||
             rows.any { it.state in setOf(State.WAITING, State.PAUSED) && it.target == target(key, it.id) && it.rule.onError == template.rule.onError } ||
-            !current()) return false
+            !current() || !member(context, status, collection) || !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
-            State.WAITING, System.currentTimeMillis()))
+            State.WAITING, System.currentTimeMillis(), collection))
     }
 
     @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
@@ -117,7 +138,7 @@ internal object DurableDownloadNotices {
     /** Never infer missed events. Resumption explicitly requires an in-progress observation. */
     @Synchronized fun resume(context: Context, expected: Entry, observed: LocalCompletionObservation,
                             current: () -> Boolean): Boolean =
-        matches(expected, observed) && current() && transition(context, expected, State.WAITING) != null
+        matches(expected, observed) && current() && member(context, observed.status, expected.collection) && current() && transition(context, expected, State.WAITING) != null
 
     @Synchronized fun remove(context: Context, expected: Entry): Boolean {
         val rows = read(context) ?: return false
@@ -158,12 +179,17 @@ internal object DurableDownloadNotices {
             val next = when {
                 selection.fingerprint(entry.id) != entry.selection -> State.CHANGED
                 error && !failed -> State.FINISHED
+                !member(context, status, entry.collection) -> State.OUTSIDE
                 !entry.rule.permits(status.wantedBytes) { DeviceTransferConditions.read(context) } -> State.CONDITIONS
                 else -> State.CLAIMED
             }
             if (!current()) return
             val claimed = transition(context, entry, next) ?: continue
             if (next == State.CLAIMED) {
+                if (!member(context, status, claimed.collection)) {
+                    transition(context, claimed, State.OUTSIDE)
+                    continue
+                }
                 val posted = current() && post(1, error)
                 val settled = transition(context, claimed, if (posted) State.POSTED else State.BLOCKED)
                 // Only a freshly settled completion can create a live offer. Never rebuild it from POSTED.
