@@ -42,7 +42,7 @@ internal class LateRoute(
         return runCatching {
             // No passkeys, web seeds, client state, private flag, hybrid or unreviewed extensions.
             val bytes = TorrentMetainfoReader.infoOnlyCopy(exported.bytes).bytes
-            val plan = if (folder) TorrentMetainfoReader.routingFolder(bytes)
+            val plan = if (folder) TorrentMetainfoReader.routingFolder(bytes, allowSubfolder = true)
                 else TorrentMetainfoReader.browserDefinition(bytes)
             val paths = if (folder) {
                 require(source.totalBytes == plan.sizeBytes)
