@@ -367,9 +367,13 @@ internal fun DiscoverScreen(
     val seenStore = seen
     val canFilterMatches = activeQuery == null || allRows.any { row -> row.listings.any { it.watchMatch } }
     val watchOnly = matchesOnly && canFilterMatches
-    val shownRows = remember(allRows, filter, watchOnly, hideSeen, seenRevision, seenStore, sort, sourceFilter) {
-        DiscoveryResults.filterRows(allRows, filter, now, sort) { listing ->
-            (watchOnly && !listing.watchMatch) || !sourceFilter.accepts(listing.entry) || (hideSeen && seenStore?.isSeen(listing.reviewKey) == true)
+    val providers = if (activeQuery == null) subs.filter { it.kind == FeedSubscription.Kind.FEED } else selectedIndexers
+    var providerId by remember(activeQuery, providers) { mutableStateOf<String?>(null) }
+    var latestOnly by remember(activeQuery) { mutableStateOf(false) }
+    val (shownRows, filteredOut) = remember(allRows, filter, now, watchOnly, hideSeen, seenRevision, seenStore,
+        sort, sourceFilter, providerId, latestOnly) {
+        DiscoveryResults.filterRows(allRows, filter, now, sort, providerId, latestOnly, watchOnly, sourceFilter) {
+            hideSeen && seenStore?.isSeen(it.reviewKey) == true
         }
     }
 
@@ -724,6 +728,11 @@ internal fun DiscoverScreen(
                             label = { Text(option.label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
+                DiscoveryProviderOptions(providers, providerId) { providerId = it }
+                if (latestOnly || allRows.any { row -> row.listings.any { it.earlier } }) {
+                    FilterChip(selected = latestOnly, onClick = { latestOnly = !latestOnly },
+                        label = { Text("Hide earlier results after a failed refresh") }, modifier = Modifier.heightIn(min = 48.dp))
+                }
                 DiscoverySourceOptions(sourceFilter) { sourceFilter = it }
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
                     label = { Text("Filter results") }, singleLine = true,
@@ -765,19 +774,12 @@ internal fun DiscoverScreen(
                     else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
                 }, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.count"))
-                val filteredOut = remember(allRows, filter, now, sourceFilter) {
-                    if (filter.isEmpty && sourceFilter == DiscoverySourceFilter.ALL) emptyList() else allRows.flatMap { row ->
-                        row.listings.mapNotNull { listing ->
-                            if (!sourceFilter.accepts(listing.entry)) listing to "outside ${sourceFilter.label}"
-                            else filter.explain(listing.entry, now, listing.host)?.let { listing to it }
-                        }
-                    }
-                }
                 if (filteredOut.isNotEmpty()) {
                     OutlinedButton(onClick = { showHidden = !showHidden },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.why_hidden")
                             .semantics { stateDescription = if (showHidden) "Expanded" else "Collapsed" }) {
-                        Text(if (showHidden) "Hide the reasons" else "Why ${filteredOut.size} " + (if (filteredOut.size == 1) "is" else "are") + " hidden by the filter")
+                        Text(if (showHidden) "Hide the reasons" else if (filteredOut.size == 1) "Why 1 listing is hidden"
+                            else "Why ${filteredOut.size} listings are hidden")
                     }
                     if (showHidden) filteredOut.take(MAX_EXPLAINED).forEach { (listing, reason) ->
                         Text("${listing.entry.title} · ${listing.label} — hidden: $reason", style = MaterialTheme.typography.bodySmall,
@@ -1394,6 +1396,29 @@ private fun sizeText(bytes: Long): String {
     var v = bytes.toDouble(); var i = 0
     while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
     return if (i == 0) "$bytes B" else String.format(java.util.Locale.ROOT, "%.1f %s", v, units[i])
+}
+
+@Composable
+private fun DiscoveryProviderOptions(providers: List<FeedSubscription>, selected: String?, choose: (String?) -> Unit) {
+    if (providers.size < 2) return
+    var expanded by remember(providers) { mutableStateOf(false) }
+    val active = providers.indexOfFirst { it.id == selected }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = { expanded = !expanded }, modifier = button.semantics {
+        stateDescription = if (expanded) "Expanded" else "Collapsed"
+    }) {
+        Text(if (active < 0) "Filter by feed or indexer" else "Showing ${active + 1} · ${providers[active].label}")
+    }
+    if (!expanded) return
+    Text("Only changes this list. Searches and background checks keep their selected sources.")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = selected == null, onClick = { choose(null); expanded = false },
+            label = { Text("All subscriptions") }, modifier = button)
+        providers.forEachIndexed { index, provider ->
+            FilterChip(selected = selected == provider.id, onClick = { choose(provider.id); expanded = false },
+                label = { Text("${index + 1} · ${provider.label} · ${provider.host}") }, modifier = button)
+        }
+    }
 }
 
 @Composable

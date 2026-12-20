@@ -719,7 +719,7 @@ class DiscoveryFeedTest {
             second.id to FeedRefreshState.Updated(null, listOf(entry(hashA, 90), entry(hashB, 50)), 2, false)),
             DiscoverSort.SEEDERS)
         assertEquals(listOf(hashB, hashA), rows.map { it.entry.infoHash })
-        val retained = DiscoveryResults.filterRows(rows, DiscoveryFilter.parse("provider:two.example"), 3, DiscoverSort.SEEDERS) { false }
+        val (retained, _) = DiscoveryResults.filterRows(rows, DiscoveryFilter.parse("provider:two.example"), 3, DiscoverSort.SEEDERS) { false }
         assertEquals(listOf(hashA, hashB), retained.map { it.entry.infoHash })
         assertEquals(listOf(90, 50), retained.map { it.entry.seeders })
         assertTrue(retained.all { it.listings.single().host == "two.example" })

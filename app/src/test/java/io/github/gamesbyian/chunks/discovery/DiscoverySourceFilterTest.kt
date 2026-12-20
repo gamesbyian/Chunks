@@ -22,6 +22,23 @@ class DiscoverySourceFilterTest {
         assertEquals(listOf("UNAVAILABLE"), kinds(item.copy(insecureLinkOnly = true)))
     }
 
+    @Test fun exactIndexerKeepsItsOwnFactsAndExplainsEarlierListings() {
+        fun sub(id: String) = FeedSubscription(id, "Index", "https://example.org/$id/api", 0, FeedSubscription.Kind.TORZNAB)
+        fun update(title: String) = FeedRefreshState.Updated(null,
+            listOf(item.copy(title = title, magnet = "magnet:?$v1", infoHash = hash)), 0, false)
+        val rows = DiscoveryResults.rows(listOf(sub("one"), sub("two")),
+            mapOf("one" to update("First"), "two" to FeedRefreshState.Failed("Offline", update("Second"))))
+        assertEquals(2, rows.single().listings.size)
+        fun results(latest: Boolean, query: String = "") = DiscoveryResults.filterRows(rows, DiscoveryFilter.parse(query),
+            0, DiscoverSort.TITLE, providerId = "two", latestOnly = latest) { false }
+        val (shown, hidden) = results(false)
+        assertEquals("Second", shown.single().listings.single().entry.title)
+        assertEquals("First", hidden.single().first.entry.title)
+        assertTrue(results(false, "First").first.isEmpty())
+        assertTrue(results(true).first.isEmpty())
+        assertTrue(results(true).second.any { it.second.contains("failed refresh") })
+    }
+
     @Test fun unknownSizeIsLastInBothDirectionsAndTitleIgnoresCase() {
         fun row(title: String, size: Long?): DiscoverRow {
             val entry = item.copy(title = title, sizeBytes = size)
