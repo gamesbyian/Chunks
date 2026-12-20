@@ -6,8 +6,6 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
-import io.github.gamesbyian.chunks.discovery.FeedParse
-import io.github.gamesbyian.chunks.discovery.FeedParser
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
@@ -34,19 +32,10 @@ internal class HostedAtom(
 
     /** Compare only individually readable listings. A parsed match never authorizes link sharing. */
     internal fun changes(expected: ByteArray, actual: ByteArray): Check {
-        fun facts(bytes: ByteArray): Map<String, Pair<String, Long?>>? {
-            val xml = try { bytes.decodeToString(throwOnInvalidSequence = true) }
-                catch (_: java.nio.charset.CharacterCodingException) { return null }
-            if (!xml.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">") ||
-                "<!" in xml || '\u0000' in xml) return null
-            val feed = FeedParser.parse(bytes) as? FeedParse.Parsed ?: return null
-            if (feed.truncated || feed.entries.isEmpty()) return null
-            val entries = feed.entries.associate {
-                val topic = it.magnetIdentity ?: return null
-                topic to (it.title to it.publishedAtMillis)
-            }
-            return entries.takeIf { it.size == feed.entries.size }
-        }
+        fun facts(bytes: ByteArray) = try {
+            PublicShareManifest.atomEntries(bytes.decodeToString(throwOnInvalidSequence = true))
+                .associate { it.shareId to Triple(it.title, it.description, it.reviewedAt) }
+        } catch (_: Exception) { null }
         val local = facts(expected) ?: return Check.Different
         val remote = facts(actual) ?: return Check.Different
         return Check.Changes((local.keys - remote.keys).size, (remote.keys - local.keys).size,

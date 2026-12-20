@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -130,10 +129,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                     singleLine = true, label = { Text("Monit $kind name") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { username = it.take(128); password = ""; report = null }, enabled = !busy,
                     singleLine = true, label = { Text("$provider username") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it.take(512); report = null }, enabled = !busy,
-                    singleLine = true, label = { Text("$provider password") }, modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                SecurePasswordInput(password, { password = it.take(512); report = null }, enabled = !busy, label = "$provider password", modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = {
                     if (!busy && active() && ready && route.current()) {
                         val secret = password

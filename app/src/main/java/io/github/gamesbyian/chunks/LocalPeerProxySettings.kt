@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -372,9 +371,8 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.port"))
         OutlinedTextField(user, { user = it }, label = { Text("Username (optional)") }, singleLine = true, enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.user"))
-        OutlinedTextField(password, { password = it }, label = { Text("Password (optional)") }, singleLine = true,
-            enabled = !busy, visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        SecurePasswordInput(password, { password = it }, label = "Password (optional)",
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.password"))
         OutlinedButton(onClick = {
             draft()?.let { proxy -> run(changesSaved = false) { LocalPeerProxySettings.Result.Applied(port.test(proxy)) } }

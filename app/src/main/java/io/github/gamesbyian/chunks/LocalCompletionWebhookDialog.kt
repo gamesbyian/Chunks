@@ -19,7 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,10 +57,8 @@ internal fun CompletionWebhookDialog(
                     label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(signingKey, { if (it.length <= 128) { signingKey = it; reviewed = null; status = null } },
-                    label = { Text("Signing key (optional)") }, singleLine = true, enabled = enabled,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                SecurePasswordInput(signingKey, { if (it.length <= 128) { signingKey = it; reviewed = null; status = null } },
+                    label = "Signing key (optional)", enabled = enabled,
                     modifier = Modifier.fillMaxWidth())
                 Text("With a key, Chunks signs the exact JSON using HMAC-SHA256. The key stays in this review.")
                 Text(CompletionWebhook.preview(receipt))
@@ -141,10 +138,8 @@ internal fun CompletionRuleWebhookFields(
         label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled && !checking,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(signingKey, { if (it.length <= 128) { signingKey = it; changed() } },
-        label = { Text("Signing key (optional)") }, singleLine = true, enabled = enabled && !checking,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+    SecurePasswordInput(signingKey, { if (it.length <= 128) { signingKey = it; changed() } },
+        label = "Signing key (optional)", enabled = enabled && !checking,
         modifier = Modifier.fillMaxWidth())
     val review = reviewed
     if (review != null) Text("Reviewed: ${review.label} at ${review.uri.toASCIIString()}. " +

@@ -78,6 +78,55 @@ class InstalledSftpDeliveryTest {
         assertTrue(delivery.readBack(password, id, bytes) { true })
         assertTrue(delivery.progress(password, id, bytes, emptyArray()) { true }.published)
         assertThrows(IOException::class.java) { delivery.progress(password, id, altered, emptyArray()) { true } }
+        checkTunnel(pin, password, id, bytes, true)
+        checkTunnel(pin, password, id, bytes, false)
+    }
+
+    private fun checkTunnel(pin: String, password: String, id: String, bytes: ByteArray, allow: Boolean) {
+        val group = WebTraffic.SFTP
+        WebTraffic.initialize(InstrumentationRegistry.getInstrumentation().targetContext)
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { proxy ->
+            proxy.soTimeout = 15000
+            val config = "127.0.0.1:${proxy.localPort}\nssh.example=93.184.216.34"
+            val previous = group.raw()
+            assertTrue(group.save(previous, config))
+            val lease = group.lease()
+            val place = sftpDestination("sftp://ssh.example:42224/delivery", "fixture", pin, lease)
+            val request = java.util.concurrent.CompletableFuture<String>()
+            kotlin.concurrent.thread(isDaemon = true) {
+                proxy.accept().use { socket ->
+                    socket.soTimeout = 15000
+                    val input = socket.getInputStream()
+                    val header = StringBuilder()
+                    while (!header.endsWith("\r\n\r\n") && header.length < 4096) {
+                        val byte = input.read()
+                        if (byte < 0) break
+                        header.append(byte.toChar())
+                    }
+                    request.complete(header.toString())
+                    val output = socket.getOutputStream()
+                    if (!allow) output.write("HTTP/1.1 407 Denied\r\n\r\n".toByteArray())
+                    else java.net.Socket("127.0.0.1", 42224).use { upstream ->
+                        upstream.soTimeout = 15000
+                        output.write("HTTP/1.1 200 OK\r\n\r\n".toByteArray())
+                        kotlin.concurrent.thread(isDaemon = true) {
+                            try { input.copyTo(upstream.getOutputStream()) } catch (_: IOException) {}
+                        }
+                        try { upstream.getInputStream().copyTo(output) } catch (_: IOException) {}
+                    }
+                }
+            }
+            try {
+                fun read() = place.readBack(password, id, bytes) { lease.current() }
+                if (allow) assertTrue(read()) else assertThrows(IOException::class.java) { read() }
+                assertEquals("CONNECT 93.184.216.34:42224 HTTP/1.1\r\nHost: 93.184.216.34:42224\r\n\r\n",
+                    request.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                assertTrue(group.save(config, previous))
+            }
+            assertFalse(lease.current())
+            assertThrows(IOException::class.java) { place.readBack(password, id, bytes) { true } }
+        }
     }
 
     private companion object {
@@ -145,6 +194,26 @@ class InstalledSftpDeliveryTest {
                 assertEquals(before, journal.verified(source.scope, place).single())
                 assertArrayEquals(originals.getValue(source.name), folder.resolve(source.name).readBytes())
             }
+            val member = members.first()
+            val confirmed = pending.first()
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { false })
+            assertNull(WebDavRetrieval.copy(context, member, destination, pending.last()) { true })
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed.copy(digest = "0".repeat(64))) { true })
+            assertEquals(5, verbs.size)
+            val downloaded = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
+            try {
+                assertFalse(downloaded.recovered)
+                assertArrayEquals(originals.getValue(member.name),
+                    requireNotNull(context.contentResolver.openInputStream(downloaded.uri)).use { it.readBytes() })
+                val later = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
+                assertTrue(later.recovered)
+                assertEquals(downloaded.uri, later.uri)
+                assertEquals(listOf("PROPFIND", "PUT", "PUT", "GET", "GET", "GET"), verbs)
+            } finally {
+                assertEquals(1, context.contentResolver.delete(downloaded.uri, null, null))
+            }
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
+            assertEquals(6, verbs.size)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()

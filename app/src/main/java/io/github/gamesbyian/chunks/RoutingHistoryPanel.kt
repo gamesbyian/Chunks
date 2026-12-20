@@ -1,0 +1,72 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import java.util.Date
+import kotlinx.coroutines.*
+
+@Composable
+internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTarget, source: ClientOperations,
+                                 hash: String, reverse: Boolean, enabled: Boolean, current: () -> Boolean) {
+    val revision by RoutingHistory.revision.collectAsState()
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var record by remember { mutableStateOf<RoutingHistory.Entry?>(null) }
+    LaunchedEffect(history, revision) {
+        val result = withContext(Dispatchers.IO) { history.read() }
+        record = result.getOrNull()
+        failed = result.isFailure
+    }
+    if (failed) Text("Could not verify both job records. No command was repeated.")
+    val entry = record ?: return
+    val direction = if (reverse) "from" else "to"
+    val action = when (entry.match) {
+        RoutingHistory.Match.SUGGESTED -> "Accepted suggestion"
+        RoutingHistory.Match.OVERRIDE -> "Chose another client"
+        RoutingHistory.Match.MANUAL -> "Manual choice"
+    }
+    val result = when (entry.copy) {
+        RoutingHistory.Copy.REQUESTED -> "Request recorded, result unknown"
+        RoutingHistory.Copy.VERIFIED -> "Job copy confirmed"
+        RoutingHistory.Copy.REFUSED -> "Copy refused"
+        RoutingHistory.Copy.UNCONFIRMED -> "Copy unconfirmed"
+    }
+    Text("Last copy $direction ${other.label} · ${Date(entry.at)}\n$action · $result")
+    if (entry.seen != RoutingHistory.Seen.UNCHECKED) {
+        val state = when (entry.seen) {
+            RoutingHistory.Seen.BOTH -> "Both clients reported this job"
+            RoutingHistory.Seen.SOURCE_ONLY -> "Only the original client reported this job"
+            RoutingHistory.Seen.TARGET_ONLY -> "Only the destination reported this job"
+            else -> "Neither client reported this job"
+        }
+        Text("$state · ${Date(entry.checkedAt)}. Separate reads cannot prove a move or where files are stored.")
+    }
+    OutlinedButton(enabled = enabled && !running, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (!running && current()) {
+            running = true
+            scope.launch {
+                try {
+                    val otherClient = other.createOperations().client
+                    val from = if (reverse) otherClient else source.client
+                    val to = if (reverse) source.client else otherClient
+                    val state = RoutingHistory.inspect(hash, current, { from.torrent(hash) }, { to.torrent(hash) })
+                    failed = state == null || !current() || !withContext(Dispatchers.IO) {
+                        current() && history.update(entry, seen = state)
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    failed = true
+                } finally {
+                    running = false
+                }
+            }
+        }
+    }) { Text("Check both clients without retrying") }
+}

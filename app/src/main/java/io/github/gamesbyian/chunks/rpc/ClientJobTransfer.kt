@@ -24,7 +24,7 @@ internal class ClientJobTransfer(
     private val target: ClientOperations,
     private val targetClient: TorrentClient,
     sourceClientId: String,
-    targetClientId: String
+    private val targetClientId: String
 ) {
     init {
         require(source.client === sourceClient && target.client === targetClient) {
@@ -52,6 +52,7 @@ internal class ClientJobTransfer(
         hash: String,
         targetDirectory: String?,
         startOnTarget: Boolean,
+        late: LateRoute? = null,
         stillAuthorized: () -> Boolean = { true }
     ): CopyResult = attemptLock.withLock {
         // A newer attempt supersedes any earlier authority, even if refused or uncertain.
@@ -78,13 +79,22 @@ internal class ClientJobTransfer(
                 "This job cannot be re-created faithfully (private or no metainfo)")
         if (recreate.infoHash != exact)
             return@withLock CopyResult.Refused(exact, "Source exported a different identity")
-        val outcome = target.add(ClientAddRequest(recreate, targetDirectory, startOnTarget),
+        val approved = if (late == null) recreate else {
+            if (startOnTarget || targetDirectory != late.directory || !stillAuthorized() || !late.current())
+                return@withLock CopyResult.Refused(exact, changed)
+            late.prepare(present, recreate, targetClientId, target.session(refresh = true))
+                ?: return@withLock CopyResult.Refused(exact, "No eligible stopped public job matched the approved rule")
+        }
+        val outcome = target.add(ClientAddRequest(approved, targetDirectory, startOnTarget),
             beforeAdd = {
                 val owner = present.localRegistration
                 when {
                     !stillAuthorized() -> changed
-                    owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
-                    !stillAuthorized() -> changed
+                    late != null && (!late.current() ||
+                        (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
+                            ?.stoppedRouteOwner(exact, late.registration) != true) -> changed
+                    late == null && owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
+                    !stillAuthorized() || late?.current?.invoke() == false -> changed
                     else -> null
                 }
             })

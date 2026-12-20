@@ -68,7 +68,7 @@ internal class PublicShareManifest private constructor(
         private fun parseItems(text: String): List<Preview>? {
             if (text.length !in 1..MAX_INPUT) return null
             return try {
-                if (text.startsWith("<?xml")) return atomPreviews(text)
+                if (text.startsWith("<?xml")) return atomEntries(text).map { Preview(it.title, it.description, it.magnet) }
                 val root = ExactRpcJson.objectBody(text)
                 check(root.opt("version") == 1L)
                 decodeCollection(root).ifEmpty { return null }.map {
@@ -79,7 +79,8 @@ internal class PublicShareManifest private constructor(
         }
 
         /** Reconstruct the complete Chunks export before accepting any topic. No generic feed links. */
-        private fun atomPreviews(text: String): List<Preview> {
+        internal fun atomEntries(text: String): List<PublicShareManifest> {
+            require(text.length in 1..MAX_INPUT)
             require("<!" !in text && '\u0000' !in text)
             val parser = android.util.Xml.newPullParser()
             parser.setInput(text.reader())
@@ -102,7 +103,7 @@ internal class PublicShareManifest private constructor(
             }
             // Includes the feed membership ID, exact magnet parameters, order and visibility metadata.
             require(collectionBytes(items, PublicShareExportFormat.ATOM).decodeToString() == text)
-            return items.map { Preview(it.title, it.description, it.magnet) }
+            return items
         }
 
         const val MAX_TITLE = 256

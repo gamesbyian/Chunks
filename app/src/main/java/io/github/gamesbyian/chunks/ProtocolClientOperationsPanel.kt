@@ -51,6 +51,7 @@ import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
+import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -131,6 +132,7 @@ internal fun ProtocolClientOperationsPanel(
     /** Smart Routing's advisory Move suggestion (target id to "why"); never acts by itself. */
     suggestedTarget: Pair<String, String>? = null,
     routingMetadataPending: Boolean? = null,
+    routingRegistration: io.github.gamesbyian.chunks.rpc.LocalJobRegistration? = null,
     /**
      * The same advisory rule evaluation with the job's own file paths, read once
      * (read-only) when Copy/Move is opened; replaces the name-only [suggestedTarget].
@@ -550,36 +552,49 @@ internal fun ProtocolClientOperationsPanel(
             }
         }
         if (showMove) {
-            Text("Copies only the torrent job. The other client downloads its files itself; " +
-                "nothing on $clientLabel is changed unless you then remove it here.",
-                style = MaterialTheme.typography.bodySmall)
-            routingSuggestion?.let { (id, why) ->
-                moveTargets.firstOrNull { it.id == id }?.let { target ->
-                    Text("Smart Routing suggests ${target.label} ($why). Nothing moves until you copy and finish.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION))
-                }
-            }
             val copyHash = runCatching { ClientHashes.requireHash(hash) }.getOrNull()
-            if (copyHash == null) {
-                Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
-            }
-            moveTargets.sortedByDescending { it.id == routingSuggestion?.first }.forEach { target ->
+            JobCopySummary(clientLabel, moveTargets, routingSuggestion, copyHash)
+            JobCopyTargets(moveTargets, routingSuggestion?.first) { target ->
                 val targetKey = copyHash?.let { ProtocolOperationReceiptOwner.Key(target.id, it) }
                 val targetReceipt = targetKey?.let(receiptOwner::receipt)
-                OutlinedButton(onClick = {
-                    val key = targetKey ?: return@OutlinedButton
-                    val ownerCurrent = captureCopyOwner(target)
-                    if (busy || latched || !ownerCurrent()) return@OutlinedButton
+                val history = remember(sourceAliasScope, target.aliasScope, copyHash) {
+                    if (sourceAliasScope == null || target.aliasScope == null || copyHash == null) null
+                    else RoutingHistory(context.noBackupFilesDir, sourceAliasScope, target.aliasScope, copyHash)
+                }
+                if (history != null && current && target.aliasScope != null && sourceAliasScope != null && copyHash != null) {
+                    key(history, operations, target.connectionWitness) {
+                        val incoming = remember { RoutingHistory(context.noBackupFilesDir,
+                            target.aliasScope, sourceAliasScope, copyHash) }
+                        RoutingHistoryPanel(history, target, operations, copyHash, false, !busy, captureCopyOwner(target))
+                        RoutingHistoryPanel(incoming, target, operations, copyHash, true, !busy, captureCopyOwner(target))
+                    }
+                }
+                val dispatchCopy: (LateRoute?) -> Unit = send@{ late ->
+                    val key = targetKey ?: return@send
+                    val connected = captureCopyOwner(target)
+                    val ownerCurrent = { connected() && (late == null || late.current()) }
+                    if (!enabled || busy || latched || !ownerCurrent()) return@send
                     val generation = RemoteCredentialLock.capture().toString()
                     val ticket = receiptOwner.begin(key, generation, ProtocolOperationKind.COPY_TARGET)
-                        ?: return@OutlinedButton
+                        ?: return@send
                     inFlightReceipt.set(ticket)
                     busy = true
                     copied = null
                     notice = "Copying job to ${target.label}…"
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
+                            val routeRecord = if (history == null) null else withContext(Dispatchers.IO) {
+                                if (!ownerCurrent()) null else history.begin(when (late?.target ?: routingSuggestion?.first) {
+                                    null -> RoutingHistory.Match.MANUAL
+                                    target.id -> RoutingHistory.Match.SUGGESTED
+                                    else -> RoutingHistory.Match.OVERRIDE
+                                })
+                            }
+                            if (late != null && routeRecord == null) {
+                                notice = "Automatic copy needs a durable receipt. Nothing sent."
+                                return@launch
+                            }
+                            if (!ownerCurrent()) return@launch
                             val transfer = try {
                                 val dst = target.createOperations()
                                 ClientJobTransfer(operations, operations.client, dst, dst.client,
@@ -598,7 +613,7 @@ internal fun ProtocolClientOperationsPanel(
                                             throw ClientRefusedException("The selected connection changed")
                                     }
                                 ) {
-                                    transfer.copy(hash, targetDirectory = null, startOnTarget = observedStarted == true,
+                                    transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && observedStarted == true, late = late,
                                         stillAuthorized = ownerCurrent)
                                 }
                             } catch (cancel: CancellationException) {
@@ -632,6 +647,16 @@ internal fun ProtocolClientOperationsPanel(
                                 }
                                 else -> notice = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
                             }
+                            if (history != null) {
+                                val recorded = routeRecord != null && withContext(Dispatchers.IO) {
+                                    history.update(routeRecord, copy = when (result) {
+                                        is ClientJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
+                                        is ClientJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
+                                        is ClientJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
+                                    })
+                                }
+                                if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
+                            }
                             if (ownerCurrent()) onChanged()
                         } finally {
                             receiptOwner.cancel(ticket)
@@ -639,7 +664,15 @@ internal fun ProtocolClientOperationsPanel(
                             busy = false
                         }
                     }
-                }, enabled = enabled && targetKey != null && targetReceipt?.blocksWrites != true,
+                }
+                if (operations.client is LocalTorrentClient && routingRegistration != null && history != null && copyHash != null) {
+                    key(operations, routingRegistration, target.id, target.connectionWitness) {
+                        LateRouteControl(copyHash, target, routingRegistration, routingMetadataPending,
+                            enabled && targetReceipt?.blocksWrites != true && copied == null,
+                            captureCopyOwner(target), dispatchCopy)
+                    }
+                }
+                OutlinedButton(onClick = { dispatchCopy(null) }, enabled = enabled && targetKey != null && targetReceipt?.blocksWrites != true,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.PROTOCOL_MOVE + "." + target.id)) {
                     Text("Copy job to ${target.label}")
@@ -685,8 +718,7 @@ internal fun ProtocolClientOperationsPanel(
                 run("Stop payload", ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
             }) { Text("Stop payload") }
         }
-        val shown = files
-        if (!moveOnly && shown != null) {
+        ProtocolFileReview(if (moveOnly) null else files) { shown ->
             val levels = session?.filePriorities.orEmpty()
             val bandsOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
             if (bandsOnly) BiglyPriorityNotice(ClientFilePriority.SKIP in levels)
@@ -1159,4 +1191,37 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
             }
         }
     }
+}
+
+/** Reordering the suggestion must retain each account's own draft, history and connection. */
+@Composable
+private fun JobCopyTargets(targets: List<ProtocolMoveTarget>, suggested: String?,
+                           actions: @Composable (ProtocolMoveTarget) -> Unit) {
+    targets.sortedByDescending { it.id == suggested }.forEach { target ->
+        key(target.id, target.connectionWitness) { actions(target) }
+    }
+}
+
+@Composable
+private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTarget>,
+    routingSuggestion: Pair<String, String>?, copyHash: String?) {
+    Text("Copies only the torrent job. The other client downloads its files itself; " +
+        "nothing on $clientLabel is changed unless you then remove it here.",
+        style = MaterialTheme.typography.bodySmall)
+    routingSuggestion?.let { (id, why) ->
+        moveTargets.firstOrNull { it.id == id }?.let { target ->
+            Text("Smart Routing suggests ${target.label} ($why). Nothing moves until you copy and finish.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION))
+        }
+    }
+    if (copyHash == null) {
+        Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Keep the file editor in its own composition group, outside the job and payload command panel. */
+@Composable
+private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (List<ClientFile>) -> Unit) {
+    if (files != null) editor(files)
 }

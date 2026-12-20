@@ -39,15 +39,21 @@ internal fun SecurePasswordInput(
      * Optional keyboard Go action (for example Connect, a read-only check).
      * Null keeps the keyboard's ordinary Done key.
      */
-    onGo: (() -> Unit)? = null
+    onGo: (() -> Unit)? = null,
+    isError: Boolean = false
 ) {
-    var visible by remember { mutableStateOf(false) }
+    var visible by remember(label, enabled) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+        visible = false
+    }
+    val description = if (label == "Password") "password" else label
     val inputFocus = remember { FocusRequester() }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         singleLine = true,
+        isError = isError,
         enabled = enabled,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -65,7 +71,7 @@ internal fun SecurePasswordInput(
                 enabled = enabled,
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics {
-                        contentDescription = if (visible) "Hide password" else "Show password"
+                        contentDescription = if (visible) "Hide $description" else "Show $description"
                         stateDescription = if (visible) "Password visible" else "Password hidden"
                     }
             ) {

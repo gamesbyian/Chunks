@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -138,6 +137,55 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         }
     }
 
+    val grantForeground = TransferPrivacyRuntime.lifecycleRevision
+    val grantVisibility = TransferPrivacyRuntime.visibilityRevision
+    var requested by remember(review, history, page, grantForeground, grantVisibility) { mutableStateOf<LocalWebDavReceiptJournal.Pending?>(null) }
+    val shownRequest = requested
+    if (shownRequest != null) {
+        AlertDialog(onDismissRequest = { requested = null }, title = { Text("Retrieve from WebDAV?") },
+            text = { Text("Read up to ${shownRequest.size} bytes from ${shownRequest.name}. Verify SHA-256 " +
+                "${shownRequest.digest} before creating a new WebDAV-….bin file in Downloads/Chunks Exports. " +
+                "Other apps may see it. A previous attempt for this receipt is checked only. No seeding files change.") },
+            confirmButton = {
+                OutlinedButton(onClick = retrieve@{
+                    val selected = review ?: return@retrieve
+                    val reviewedHistory = history ?: return@retrieve
+                    val displayedPage = page
+                    val foreground = grantForeground
+                    val visibility = grantVisibility
+                    val fence = LocalMutationFence.revision.snapshot()
+                    fun valid() = startCurrent() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+                        visibility == TransferPrivacyRuntime.visibilityRevision && LocalMutationFence.revision.isCurrent(fence) &&
+                        engine() === selected.first.engine && review === selected && history === reviewedHistory &&
+                        page == displayedPage && shownRequest in reviewedHistory.drop(displayedPage * 5).take(5)
+                    if (busy || requested !== shownRequest || !valid()) return@retrieve
+                    requested = null
+                    busy = true
+                    status = "Verifying the saved copy…"
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                val job = currentCoroutineContext()
+                                WebDavRetrieval.copy(context, selected.first, selected.second, shownRequest) {
+                                    job.isActive && valid()
+                                }
+                            }
+                            status = when {
+                                !valid() -> "Review changed. Check Downloads for an unconfirmed copy."
+                                result == null -> "Could not verify this copy. Check Downloads and the delivery receipt."
+                                result.recovered -> "Verified existing Downloads copy · ${result.name}"
+                                else -> "Created verified Downloads copy · ${result.name}"
+                            }
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            status = "Retrieval unconfirmed. Check Downloads before continuing."
+                        } finally { busy = false }
+                    }
+                }) { Text("Verify and retrieve once") }
+            }, dismissButton = { OutlinedButton({ requested = null }) { Text("Cancel") } })
+    }
+
     AlertDialog(onDismissRequest = close, title = { Text("Deliver a completed file") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val available = choices
@@ -163,9 +211,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { username = it.take(128); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("WebDAV username") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it.take(512); status = null }, enabled = !busy, singleLine = true,
-                    label = { Text("WebDAV password") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                SecurePasswordInput(password, { password = it.take(512); status = null }, enabled = !busy,
+                    label = "WebDAV password",
                     modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = {
                     if (busy || !startCurrent()) return@OutlinedButton
@@ -266,6 +313,12 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                     displayed.forEach { record ->
                         Text(record.name)
+                        OutlinedButton(onClick = {
+                            if (!busy && startCurrent() && review?.first === source && history === records &&
+                                records.drop(page * 5).take(5) == displayed) requested = record
+                        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Retrieve ${record.name} to Downloads…")
+                        }
                         Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { run(source, false, listOf(record)) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }

@@ -17,9 +17,15 @@ public final class SftpDelivery {
     private final String host, root, pin, user;
     private final int port;
     private final int expectedOwner;
+    public record Tunnel(java.net.InetAddress address, javax.net.SocketFactory sockets) {}
+    public interface Route {
+        Tunnel select(String host, int port, BooleanSupplier current) throws IOException;
+    }
+    private final Route route;
 
     private SftpDelivery(SftpDelivery destination, int uid) {
         if (uid <= 0) throw new IllegalArgumentException("Invalid directory owner");
+        route = destination.route;
         host = destination.host;
         root = destination.root;
         pin = destination.pin;
@@ -34,6 +40,11 @@ public final class SftpDelivery {
     public static final int MAX_ATTEMPTS = 8;
 
     public SftpDelivery(String address, String user, String pin) {
+        this(address, user, pin, (host, port, current) -> null);
+    }
+
+    public SftpDelivery(String address, String user, String pin, Route route) {
+        this.route = route;
         URI uri = URI.create(address);
         String path = uri.getRawPath();
         if (!"sftp".equals(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null ||
@@ -264,7 +275,11 @@ public final class SftpDelivery {
             ssh.setConnectTimeout(12000);
             ssh.setTimeout(15000);
             ssh.addHostKeyVerifier(pin);
-            ssh.connect(host, port);
+            Tunnel tunnel = route.select(host, port, current);
+            if (tunnel != null) ssh.setSocketFactory(tunnel.sockets());
+            check(current.getAsBoolean());
+            // SSHJ's InetAddress overload does reverse DNS. Supply numeric text inside the tunnel.
+            ssh.connect(tunnel == null ? host : tunnel.address().getHostAddress(), port);
             check(current.getAsBoolean() && ssh.getTransport().getServerVersion().startsWith("OpenSSH_"));
             login.authenticate(ssh, user);
             check(current.getAsBoolean());

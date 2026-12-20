@@ -598,11 +598,11 @@ internal fun LocalTransferCard(
                 onFocusEpisodes = onFocusEpisodes,
                 finishInOrder = if (fileMismatch) null else finishInOrder
             )
-            if (filesShown && !fileMismatch && files != null) LocalFilesOnDiskCheck(transfer.infoHash, transfer.savePath, files)
             if (filesShown && !fileMismatch && files != null) {
                 val namingCopy = if (stale || busy || transfer.nativeReviewToken.isBlank()) null else DetailCopyOwner(
                     Triple(transfer.infoHash, transfer.nativeReviewToken, files)
                 ) { !stale && !busy && filesShown }
+                LocalFilesOnDiskCheck(transfer.infoHash, transfer.savePath, files, namingCopy)
                 io.github.gamesbyian.chunks.media.ui.PlexNameCheck(
                     transfer.infoHash, remember(files) { files.map { it.path } }, copyOwner = namingCopy
                 )

@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -153,10 +152,8 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
                     label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                OutlinedTextField(key, { if (it.length <= 128) { key = it; outcome = null } },
-                    label = { Text("$name API key") }, singleLine = true, enabled = job == null,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                SecurePasswordInput(key, { if (it.length <= 128) { key = it; outcome = null } },
+                    label = "$name API key", enabled = job == null)
                 OutlinedTextField(path, { if (it.length <= 4096) { path = it; outcome = null } },
                     label = { Text("Completed folder as $name sees it") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
@@ -266,10 +263,8 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; result = null } },
                     label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                OutlinedTextField(key, { if (it.length <= 128) { key = it; result = null } },
-                    label = { Text("$name API key") }, singleLine = true, enabled = job == null,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                SecurePasswordInput(key, { if (it.length <= 128) { key = it; result = null } },
+                    label = "$name API key", enabled = job == null)
                 OutlinedButton(onClick = { request(library = true) }, modifier = Modifier.heightIn(min = 48.dp),
                     enabled = job == null && address.isNotBlank() && key.isNotBlank()) { Text("Read configured library folders") }
                 val checked = result

@@ -63,6 +63,25 @@ class LocalFilesOnDiskCheckTest {
         rule.onNodeWithText("file-0.bin", substring = true).assertIsDisplayed()
     }
 
+    @Test fun replacingARegistrationAtTheSamePathRetiresTheReportAndCopyControl() {
+        val root = temp.newFolder("same")
+        val hash = "a".repeat(40)
+        var token by androidx.compose.runtime.mutableStateOf("one")
+        rule.setContent {
+            val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(
+                io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null), token, root.path)
+            val file = LocalTransferFile(0, "gone.bin", 31, 4, true, registration = owner)
+            ChunksTheme { LocalFilesOnDiskCheck(hash, root.path, listOf(file), DetailCopyOwner(owner) { true }) }
+        }
+        rule.onNodeWithText("Check files on disk (read-only)").performClick()
+        val label = "Copy disk check and displayed files"
+        rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+        token = "two"
+        rule.waitForIdle()
+        rule.onNodeWithText(label).assertDoesNotExist()
+        rule.onNodeWithText("gone.bin", substring = true).assertDoesNotExist()
+    }
+
     @Test fun changingTheSaveFolderClearsTheOldResult() {
         val first = temp.newFolder("first")
         val second = temp.newFolder("second")
