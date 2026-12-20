@@ -76,7 +76,8 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var finalSeen by remember(selected) { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
-    fun current() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    val route = remember { WebTraffic.SFTP.lease() }
+    fun current() = route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
@@ -103,7 +104,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 OutlinedTextField(user, { user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
                 OutlinedTextField(pin, { pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
                 OutlinedButton(enabled = !busy, onClick = {
-                    val place = runCatching { SftpDelivery(address, user, pin) }.getOrNull()
+                    val place = runCatching { sftpDestination(address, user, pin, route) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
                     else {
                         busy = true
@@ -275,3 +276,12 @@ private fun SftpHistory(rows: List<LocalWebDavReceiptJournal.Pending>,
     if (end < rows.size) OutlinedButton(onClick = { start = end }) { Text("More copies") }
     OutlinedButton(onClick = back) { Text("Back to delivery") }
 }
+
+internal fun sftpDestination(address: String, user: String, pin: String, lease: WebTraffic.Lease) =
+    SftpDelivery(address, user, pin) { host, port, current ->
+        val proxy = lease.route() ?: return@SftpDelivery null
+        val ip = proxy.resolve(host).single()
+        SftpDelivery.Tunnel(ip, PinnedTorrentSocketFactory(setOf(ip), port, proxy) {
+            if (!lease.current() || !current.asBoolean) throw java.io.IOException("Route changed")
+        })
+    }

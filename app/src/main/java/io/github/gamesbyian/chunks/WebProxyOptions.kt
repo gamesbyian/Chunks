@@ -17,10 +17,10 @@ internal fun WebProxyOptions() {
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ open = !open }, button) { Text(if (open) "Hide web proxy settings" else "Web proxies…") }
     if (!open) return
-    Text("Set a separate HTTP CONNECT proxy for each group. Only HTTPS requests to listed hosts can connect. " +
+    Text("Set a separate HTTP CONNECT proxy for each group. Only listed HTTPS or SFTP hosts can connect through a configured proxy. " +
         "Use trusted IPv4 addresses. The proxy sees the destination address and may see the host name. " +
-        "TLS still checks the host. No proxy sign-in or DNS lookup. Unlisted hosts and redirects are blocked.")
-    Text("These settings do not cover peer traffic, SFTP, browser handoffs or remote client control. " +
+        "TLS or the SSH key pin still checks the host. No proxy sign-in or DNS lookup. Unlisted hosts and redirects are blocked.")
+    Text("These settings do not cover peer traffic, browser handoffs or remote client control. " +
         "Changes apply to new requests. Reopen the affected screen or restart Chunks to refresh existing connections.")
     WebTraffic.entries.forEach { traffic -> key(traffic) { WebRouteEditor(traffic) } }
 }
@@ -65,6 +65,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
         }
     }
     if (editing) {
+        val port = if (traffic == WebTraffic.SFTP) 22 else 443
         Text("First line · proxy IPv4:port. Then one host=public IPv4 per line. Do not enter URLs, passwords or tokens.")
         OutlinedTextField(draft, { draft = it.take(8193) }, enabled = !busy, minLines = 3,
             label = { Text(traffic.label) }, placeholder = { Text("127.0.0.1:8080\nfeeds.example.org=93.184.216.34") })
@@ -74,17 +75,17 @@ private fun WebRouteEditor(traffic: WebTraffic) {
             scope.launch {
                 val accepted = withContext(Dispatchers.IO) {
                     try {
-                        WebProxyRoute.parse(tested).probe()
+                        WebProxyRoute.parse(tested).probe(port)
                         true
                     } catch (_: java.io.IOException) { false }
                       catch (_: IllegalArgumentException) { false }
                       catch (_: SecurityException) { false }
                 }
-                message = if (accepted) "Proxy accepted CONNECT. No TLS or site credentials were tested."
+                message = if (accepted) "Proxy accepted CONNECT. Server identity and credentials were not tested."
                     else "Tunnel not confirmed. Check the route and proxy permissions."
                 busy = false
             }
-        }, button, enabled = !busy && draft.isNotBlank()) { Text("Test tunnel to first address on port 443") }
+        }, button, enabled = !busy && draft.isNotBlank()) { Text("Test tunnel to first address on port $port") }
         OutlinedButton({ save(draft.trim()) }, button, enabled = !busy && draft.isNotBlank()) {
             Text("Require this proxy")
         }
