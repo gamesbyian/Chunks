@@ -83,23 +83,38 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
         val count = items.length()
         val total = body.getInt("totalSize")
         if (count > 25 || body.getInt("size") != count || total < start + count || (count == 0 && total > start)) return null
+        var incomplete = false
+        val separator = if (root.startsWith('/')) '/' else '\\'
         for (i in 0 until count) {
             val item = items.getJSONObject(i)
             if (item.has("librarySectionID") && item.opt("librarySectionID")?.toString() != key.toString()) return null
-            val media = item.optJSONArray("Media") ?: continue
+            val media = item.getJSONArray("Media")
+            if (media.length() == 0) incomplete = true
             for (j in 0 until media.length()) {
                 val parts = media.getJSONObject(j).getJSONArray("Part")
+                if (parts.length() == 0) incomplete = true
                 for (k in 0 until parts.length()) {
-                    val file = parts.getJSONObject(k).opt("file") as? String ?: continue
-                    if (MediaManagerImport.normalPath(file) != file || sectionFor(listed, file) != library) continue
-                    var candidate = file
-                    repeat(32) {
-                        if (inside(candidate, root) && matches(candidate)) return Page(true, null)
-                        candidate = candidate.take(maxOf(candidate.lastIndexOf('/'), candidate.lastIndexOf('\\'), 0))
+                    val file = parts.getJSONObject(k).opt("file") as? String
+                    if (file == null || MediaManagerImport.normalPath(file) != file ||
+                        (if (separator == '/') '\\' else '/') in file) {
+                        incomplete = true
+                        continue
+                    }
+                    if (sectionFor(listed, file) != library) continue
+                    var candidate: String = file
+                    var depth = 0
+                    while (inside(candidate, root)) {
+                        if (++depth > 32) {
+                            incomplete = true
+                            break
+                        }
+                        if (matches(candidate)) return Page(true, null)
+                        candidate = candidate.substringBeforeLast(separator, "")
                     }
                 }
             }
         }
+        if (incomplete) return null
         return Page(false, (start + count).takeIf { it < total })
     }
 

@@ -436,6 +436,10 @@ class CompletionHandoffTest {
         val receipt = store.journal().single { it.hash == hash(2) }
         fun observe() = runBlocking { runner.checkLibrary(store.rules().single(), receipt, 0) { true } }
         assertEquals(PlexLibraryScan.Page(false, 1), observe())
+        plex.listedFile = "/data/tv/Show 2\\\\Other.mkv"
+        assertNull(observe())
+        plex.listedFile = "/data/tv/Show 2/" + "sub/".repeat(32) + "Episode.mkv"
+        assertNull(observe())
         plex.listedFile = "/data/tv/Show 2/Episode.mkv"
         assertEquals(PlexLibraryScan.Page(true, null), observe())
         plex.extra = listOf("/data/tv/Show 2")
