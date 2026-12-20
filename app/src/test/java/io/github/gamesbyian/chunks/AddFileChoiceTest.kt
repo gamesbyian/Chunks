@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft
+import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities.Level
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import org.junit.Assert.assertNull
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,6 +36,70 @@ import org.robolectric.annotation.GraphicsMode
 class AddFileChoiceTest {
     @get:Rule val rule = createComposeRule()
     private val files = listOf(DeclaredAddFile(0, "Pack/e01.mkv", 700_000_000), DeclaredAddFile(1, "Pack/extras/sample.mkv", 20_000_000))
+
+    @Test fun bep52PayloadOrderUsesTargetIndicesAcrossPaddingGaps() {
+        for (hybrid in listOf(false, true)) {
+            val request = TorrentMetainfoBuilder.Request("Pack", listOf("a", "b").map { name ->
+                TorrentMetainfoBuilder.Entry(listOf(name), 1L) { byteArrayOf(42).inputStream() }
+            }, pieceLength = 16384, hybrid = hybrid)
+            val bytes = TorrentMetainfoBuilder.buildForShare(request, v2Only = !hybrid).torrent
+            val layout = TorrentMetainfoReader.inspectV2(bytes)
+            val hash = requireNotNull(layout.identity.v2)
+            val row = SnapshotManifestV1.Bep52Inventory(layout.identity, layout.name, hasDefinition = true,
+                filePriorities = listOf(Level.SKIP, Level.HIGH))
+            val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(SnapshotManifestV1.Manifest(
+                "chunks-android", "2026-11-23T00:00:00Z", SnapshotManifestV1.Source.LOCAL, emptyList(), listOf(row)),
+                mapOf(hash to bytes)))
+            val review = SnapshotAddDraft.Definition.prepare(archive, hash, row, false).reviewed
+            val suggestion = requireNotNull(review.snapshotChoices)
+            val files = listOf(DeclaredAddFile(0, "Pack/a", 1), DeclaredAddFile(2, "Pack/b", 1))
+            val high = listOf(ClientFilePriority.HIGH)
+            val choice = requireNotNull(suggestion.match(files, high))
+            assertEquals(setOf(0), choice.skipped)
+            assertEquals(mapOf(2 to ClientFilePriority.HIGH), choice.priorities)
+            assertNull(suggestion.match(listOf(files.first(), files.last().copy(path = "Other/b")), high))
+        }
+    }
+
+    @Test fun archivedChoicesAreOptionalExactAndEditableBeforeAdd() {
+        val bytes = ("d4:infod5:filesl" +
+            "d6:lengthi2e4:pathl1:aee" +
+            "d4:attr1:p6:lengthi1e4:pathl3:padee" +
+            "d6:lengthi2e4:pathl1:bee" +
+            "e4:name4:root12:piece lengthi16384e6:pieces20:01234567890123456789ee").toByteArray()
+        val preview = TorrentMetainfoReader.preview(bytes)
+        val hash = preview.infoHashV1
+        val item = SnapshotManifestV1.Item(hash, "root", SnapshotManifestV1.Recovery.METAINFO,
+            settings = SnapshotManifestV1.Settings(filePriorities = listOf(Level.LOW, Level.SKIP)))
+        val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-11-23T00:00:00Z",
+            SnapshotManifestV1.Source.LOCAL, listOf(item))
+        val archive = SnapshotManifestV1.decode(SnapshotManifestV1.encode(manifest, mapOf(hash to bytes)))
+        val review = SnapshotAddDraft.Definition.prepare(archive, hash, null, false).reviewed
+        assertNull(review.proposedFiles)
+        val suggestion = requireNotNull(review.snapshotChoices)
+        val layout = requireNotNull(AddFileChoices.declared(preview))
+        val supported = listOf(ClientFilePriority.LOW, ClientFilePriority.HIGH)
+        assertNull(suggestion.match(layout, listOf(ClientFilePriority.HIGH)))
+        assertNull(suggestion.match(layout.reversed(), supported))
+        assertNull(suggestion.match(listOf(layout.first(), layout.last().copy(index = 1)), supported))
+        assertNull(suggestion.match(listOf(layout.first(), layout.last().copy(sizeBytes = 3)), supported))
+        var skipped by mutableStateOf(emptySet<Int>())
+        var levels by mutableStateOf(mapOf(2 to ClientFilePriority.HIGH))
+        rule.setContent { ChunksTheme {
+            AddFileChoice(layout, skipped, expanded = true, enabled = true, onExpanded = {},
+                priorityLevels = supported, priorities = levels, snapshotChoices = suggestion,
+                onPriorityChange = { i, level -> levels = if (level == null) levels - i else levels + (i to level) },
+                onSkippedChange = { skipped = it; levels = levels - it })
+        } }
+        assertTrue(skipped.isEmpty())
+        rule.onNodeWithText("Use saved file choices").performClick()
+        rule.onNodeWithText("File choices match snapshot").assertIsNotEnabled()
+        assertEquals(setOf(2), skipped)
+        assertEquals(mapOf(0 to ClientFilePriority.LOW), levels)
+        rule.onNodeWithText("b").performClick()
+        assertTrue(skipped.isEmpty())
+        assertEquals(mapOf(0 to ClientFilePriority.LOW), levels)
+    }
 
     @Test fun everyFileStartsSelectedAndUntickingOnlyMarksItSkipped() {
         var skipped by mutableStateOf(emptySet<Int>())

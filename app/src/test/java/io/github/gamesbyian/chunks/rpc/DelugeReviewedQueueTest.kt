@@ -41,6 +41,7 @@ class DelugeReviewedQueueTest {
         val writes = mutableListOf<Pair<String, String>>()
         var logins = 0
         var seedingWrites = 0
+        var download = -1.0
 
         override suspend fun exchange(request: DelugeReadOnlyRpc.Request): DelugeReadOnlyRpc.Response {
             val rpc = JSONObject(request.body.toString(Charsets.UTF_8))
@@ -62,7 +63,7 @@ class DelugeReviewedQueueTest {
                 "web.get_hosts" -> result("[[\"$daemon\",\"127.0.0.1\",58946,\"fixture\"]" +
                     (if (multipleHosts) ",[\"second-daemon\",\"127.0.0.1\",58947,\"fixture 2\"]" else "") + "]")
                 "web.get_host_status" -> result("""["$daemon","Connected","2.2.0"]""")
-                "daemon.get_method_list" -> result("""["core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom",
+                "daemon.get_method_list" -> result("""["core.set_torrent_options","core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom",
                     "core.get_config_values","core.set_config","core.resume_torrents","core.pause_torrents","core.remove_torrent"]""")
                 "core.set_config" -> if (args.getJSONObject(0).has("dont_count_slow_torrents")) {
                     val change = args.getJSONObject(0)
@@ -120,6 +121,18 @@ class DelugeReviewedQueueTest {
                     assertTrue("is_finished" in args.getJSONArray(1).toString())
                     result((rows + seeds.map { (hash, row) -> JSONObject.quote(hash) + ":" + row }).joinToString(",", "{", "}"))
                 }
+                "core.get_torrent_status" -> {
+                    assertEquals(second, args.getString(0))
+                    result("""{"hash":"$second","time_added":123,"save_path":"/data","state":"Paused",
+                        "total_size":1,"max_download_speed":$download,"max_upload_speed":-1}""")
+                }
+                "core.set_torrent_options" -> {
+                    assertEquals("""["$second"]""", args.getJSONArray(0).toString())
+                    assertEquals(1, args.getJSONObject(1).length())
+                    download = args.getJSONObject(1).getDouble("max_download_speed")
+                    writes += method to download.toString()
+                    result("true")
+                }
                 "core.get_magnet_uri" -> {
                     val hash = args.getString(0)
                     val v2 = if (hybrid && hash == second) "&xt=urn:btmh:1220dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" else ""
@@ -141,6 +154,31 @@ class DelugeReviewedQueueTest {
                 }
                 else -> error("Unexpected Deluge method $method")
             }
+        }
+    }
+
+    @Test fun stoppedLimitsRequireDedicatedSessionExactTopicAndFreshValues() = runBlocking {
+        val wire = Wire()
+        val client = client(wire)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            suspend fun apply(before: StoppedTransferRates, target: Long) =
+                client.changeStoppedRate(before, "download", target)
+            val firstReview = client.stoppedRates(second)
+            assertTrue(apply(firstReview, 24576) is ClientOperationOutcome.Verified)
+            assertTrue(apply(firstReview, 0) is ClientOperationOutcome.Refused)
+            val stale = client.stoppedRates(second)
+            wire.download = 25.0
+            assertTrue(apply(stale, 0) is ClientOperationOutcome.Refused)
+            val topic = client.stoppedRates(second)
+            wire.hybrid = true
+            assertTrue(apply(topic, 0) is ClientOperationOutcome.Refused)
+            wire.hybrid = false
+            val host = client.stoppedRates(second)
+            wire.multipleHosts = true
+            assertTrue(apply(host, 0) is ClientOperationOutcome.Refused)
+            wire.multipleHosts = false
+            assertTrue(apply(client.stoppedRates(second), 0) is ClientOperationOutcome.Verified)
+            assertEquals(listOf("24.0", "-1.0"), wire.writes.map { it.second })
         }
     }
 

@@ -43,7 +43,7 @@ import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 
-/** Source and optionally a Chunks display name. No account, location, original-document permission or command. */
+/** Source with optional display name and unselected file suggestions. No account, location, original-document permission or command. */
 internal sealed interface SnapshotAddDraft {
     val alias: String?
     class Definition private constructor(val reviewed: PendingLocalAdd, override val alias: String?) : SnapshotAddDraft {
@@ -56,7 +56,8 @@ internal sealed interface SnapshotAddDraft {
                         source.manifest.items.single { it.infoHashV1 == hash }.settings?.displayAlias
                     SnapshotManifestV1.validateAlias(requireNotNull(name))
                 }
-                return Definition(PendingLocalAdd(preview, bytes), alias)
+                val choices = SnapshotAddChoices.from(source, hash, row, bytes)
+                return Definition(PendingLocalAdd(preview, bytes, snapshotChoices = choices), alias)
             }
         }
     }
@@ -269,7 +270,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             if (manual > 0 || items.any { it.recovery == SnapshotManifestV1.Recovery.METAINFO }) {
                 Text("Review in Add opens one original definition on this device. It may contain private tracker passkeys. " +
                     "Choose a client, folder and Start option there. Adding to a remote client sends it the definition. " +
-                    "File choices and paths stay in the snapshot. A saved Chunks name is optional.")
+                    "You can review compatible saved file choices in Files to download. Paths stay in the snapshot. A saved Chunks name is optional.")
             }
             if (items.any { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
                 Text("Review magnet in Add opens one link on this device. Trackers can contain private keys. " +
@@ -330,6 +331,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     ) { Text("Review magnet in Add") }
                 }
                 if (item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
+                    item.settings?.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
                     SnapshotAddButton(!busy && !savingTorrent) { reviewDefinition(checked, item.infoHashV1) }
                     OutlinedButton(
                         onClick = { shareDefinition(checked, item.infoHashV1) },

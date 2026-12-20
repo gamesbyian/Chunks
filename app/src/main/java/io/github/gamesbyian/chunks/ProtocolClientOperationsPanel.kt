@@ -1081,6 +1081,7 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     hash: String, clientLabel: String, sourceClientId: String, sourceGeneration: String, isOwnerCurrent: () -> Boolean,
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
+    StoppedTransferRatesPanel(client, version, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
     if (client is QBittorrentClient && version in setOf("v5.1.0", "v5.3.1")) {
         V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
     }

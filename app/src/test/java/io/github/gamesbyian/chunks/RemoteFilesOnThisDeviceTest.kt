@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -101,6 +102,58 @@ class RemoteFilesOnThisDeviceTest {
         rule.onAllNodesWithTag("$tag.status").fetchSemanticsNodes().any { node ->
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.any { t -> text in t.text } == true
         }
+    }
+
+    @Test fun mappedMediaRequiresFullProofAndExplicitFreshReadBeforeInspectingTracks() {
+        val bytes = javaClass.classLoader!!.getResource("media-fixtures/embedded/tracks.mkv")!!.readBytes()
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("tracks.mkv"), bytes.size.toLong()) { bytes.inputStream() },
+                TorrentMetainfoBuilder.Entry(listOf("other.txt"), 1L) { byteArrayOf(1).inputStream() }),
+            pieceLength = 16 * 1024))
+        val client = Client(ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes,
+            0, 0, "/downloads/tv"), fx.torrent)
+        val folder = temp.newFolder("share")
+        val file = File(folder, "tv/Show/tracks.mkv")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(bytes)
+        File(folder, "tv/Show/other.txt").writeBytes(byteArrayOf(1))
+        val tree = FileMappedTree(folder)
+        val store = RemotePathRuleStore(context)
+        assertTrue(store.add("studio", RemotePathRule("/downloads", picked.toString(),
+            RemotePathRule.Proof(fx.infoHashV1, 1, 2, 1000L))))
+        val owner = DetailCopyOwner("studio") { true }
+        rule.setContent {
+            ChunksTheme {
+                RemoteFilesOnThisDevice(fx.infoHashV1, "Studio", "studio", true, client,
+                    treeFactory = { _, _ -> tree }, copyOwner = owner)
+            }
+        }
+        fun waitFor(text: String) = rule.waitUntil(15000) {
+            rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun click(text: String) { waitFor(text); rule.onNodeWithText(text).performClick() }
+        val review = "Review media · Show/tracks.mkv"
+        click("Check every v1 piece")
+        click(review)
+        assertEquals(2, tree.opened.size)
+        click("Read and compare file")
+        click("Inspect media")
+        waitFor("Show 5 tracks")
+        assertEquals(3, tree.opened.size)
+        assertEquals("tracks.mkv", tree.opened.last())
+        click("Close")
+        file.writeBytes(ByteArray(bytes.size))
+        click(review)
+        click("Read and compare file")
+        waitFor("Could not confirm this file. Check every piece again before inspecting it.")
+        rule.onNodeWithText("Inspect media").assertDoesNotExist()
+        assertEquals(4, tree.opened.size)
+        click("Close")
+        click(review)
+        assertTrue(store.remove("studio", "/downloads"))
+        click("Read and compare file")
+        waitFor("Could not confirm this file. Check every piece again before inspecting it.")
+        assertEquals(4, tree.opened.size)
     }
 
     @Test fun laterPagesAndSearchOpenOnlyTheOriginalProviderNode() {

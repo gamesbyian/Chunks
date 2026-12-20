@@ -127,6 +127,10 @@ internal class DelugeClient(
         routed { core.setLocation(hash, directory, moveData) }
     override suspend fun reannounce(hash: String) = routed { core.reannounce(hash) }
     override suspend fun recheck(hash: String) = routed { core.recheck(hash) }
+    suspend fun stoppedRates(hash: String) = routed { core.stoppedRates(hash) }
+    suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
+        routed { core.changeStoppedRate(before, field, target) }
+
     override suspend fun uploadCapStepBytes() = routed { core.uploadCapStepBytes() }
     override suspend fun uploadCapBytesPerSecond(hash: String) = routed { core.uploadCapBytesPerSecond(hash) }
     override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) =
@@ -382,6 +386,43 @@ internal class DelugeClientCore(
         else -> ClientFilePriority.NORMAL
     }
 
+    suspend fun stoppedRates(hash: String): StoppedTransferRates {
+        val exact = ClientHashes.requireHash(hash)
+        requireDedicatedQueueHost()
+        require("core.set_torrent_options" in daemonMethods.orEmpty())
+        val generation = admissionGeneration
+        suspend fun read(): StoppedTransferRates {
+            val fields = listOf("hash", "state", "total_size", "time_added", "save_path",
+                "max_download_speed", "max_upload_speed")
+            val row = readFileRow(exact, fields, searchBounded = true)
+            require(row.opt("hash") == exact && row.opt("state") == "Paused")
+            val values = listOf("download", "upload").associateWith { direction ->
+                val raw = row.opt("max_${direction}_speed")
+                val rate = requireNotNull(delugeBandwidthLimit(raw))
+                require(rate.bytesPerSecond > 0 || (raw as Number).toDouble() == -1.0)
+                rate.bytesPerSecond
+            }
+            return StoppedTransferRates(generation, exact, requireNotNull(row.exactFileInteger("time_added")),
+                row.opt("save_path") as String, requireNotNull(row.exactFileInteger("total_size")), values)
+        }
+        val before = read()
+        val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as String
+        require(ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet) && read() == before)
+        requireDedicatedQueueHost()
+        require(admissionGeneration === generation)
+        return before
+    }
+
+    suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
+        before.change(field, target, { stoppedRates(before.hash) }) { dispatch ->
+            val rate = if (target == 0L) -1.0 else (target / 1024).toDouble()
+            call("core.set_torrent_options", JSONArray().put(JSONArray().put(before.hash))
+                .put(JSONObject().put("max_${field}_speed", rate)), mutating = true, reauthenticate = false) {
+                require(admissionGeneration === before.generation)
+                dispatch()
+            }
+        }
+
     // Deluge's per-torrent max_upload_speed is KiB/s (a float; -1 = unlimited),
     // set with core.set_torrent_options. 1024-byte steps are stored exactly.
     override suspend fun uploadCapStepBytes(): Long? {
@@ -544,7 +585,7 @@ internal class DelugeClientCore(
             NetworkField.PEX -> "utpex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
-            NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
+            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_upload_slots_global"
@@ -981,6 +1022,8 @@ internal class DelugeClientCore(
                     !fullInventory && params.optJSONArray(1)?.let {
                         it.length() == 1 && it.opt(0) == "max_upload_speed"
                     } == true
+                val jobRates = method == "core.get_torrent_status" &&
+                    params.optJSONArray(1)?.let { it.opt(5) == "max_download_speed" && it.opt(6) == "max_upload_speed" } == true
                 val globalRates = !mutating && method == "core.get_config_values" &&
                     params.length() == 1 && params.optJSONArray(0)?.let { fields ->
                         fields.length() == DELUGE_GLOBAL_RATE_KEYS.size &&
@@ -991,7 +1034,7 @@ internal class DelugeClientCore(
                     // needs strict parsing before it can authorize an auth retry.
                     if (fullInventory && !searchBounded) JSONObject(response.body).let {
                         if (it.isNull("error")) it else ExactRpcJson.objectBody(response.body)
-                    } else ExactRpcJson.objectBody(response.body, preserveDecimals = capObservation || globalRates)
+                    } else ExactRpcJson.objectBody(response.body, preserveDecimals = capObservation || globalRates || jobRates)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

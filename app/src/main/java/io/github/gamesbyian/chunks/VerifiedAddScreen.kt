@@ -867,6 +867,9 @@ internal fun VerifiedAddScreen(
             val reviewedFiles = declaredFiles
             if (!alreadyAttempted && capabilities.fileChoices && useFile && reviewedFiles != null) {
                 AddFileChoice(reviewedFiles, skippedFiles, fileChoiceOpen,
+                    snapshotChoices = draft.associatedLocalReview?.snapshotChoices?.let {
+                        draft.selectedLocalReview()?.snapshotChoices
+                    },
                     enabled = !submitting,
                     onExpanded = { open ->
                         if (draft.skippedFilesHash != reviewedHash) {

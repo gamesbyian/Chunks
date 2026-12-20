@@ -141,12 +141,12 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                         if (found != null) id = input
                         choices = found?.first.orEmpty()
                         pair = found?.let { (expected ?: it.first.first()) to it.second }
-                        message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
+                        message = if (found == null) "Check both IDs and sizes. Stop the destination and any incomplete source, then refresh Transfers." else ""
                     }
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    if (current()) message = "Could not confirm both stopped registrations and source files."
+                    if (current()) message = "Could not confirm both registrations and source files."
                 } finally { work = null }
             }
             work?.start()
@@ -176,7 +176,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (work == null) MetadataSourceSearch(observation, engine, choose = {
                 reviewPair(it.key.storedIdentity(), it)
             }, current = ::current)
-            Text("Use another stopped Local transfer as the source. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Choose a stopped source or enter the full hash of a complete single-file Local seed. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
@@ -238,6 +238,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     reviewPair(id, selectedHint)
                 }) { Text("Review both jobs") }
             pair?.let { (source, target) ->
+                if (source.seeding) Text("This source is seeding. Chunks will flush and verify its file without stopping it.")
                 Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
                 Text("Destination · ${target.name}\n${target.key.storedIdentity()}\n${target.place}")
                 source.member?.let { selected ->

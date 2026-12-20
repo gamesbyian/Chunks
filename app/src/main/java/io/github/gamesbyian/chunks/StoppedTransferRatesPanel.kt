@@ -1,0 +1,120 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, hash: String, label: String,
+    profileId: String, generation: String, ownerCurrent: () -> Boolean,
+    run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
+) {
+    val format = when {
+        client is TransmissionClient && version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ->
+            PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        client is DelugeClient && version == DELUGE_REVIEWED_QUEUE_VERSION ->
+            PortableNativeSettings.Client.DELUGE_TRANSFER
+        else -> return
+    }
+    val credentials = RemoteCredentialLock.capture()
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    key(client, hash, profileId, generation, credentials, policy, lifecycle) {
+        val scope = rememberCoroutineScope()
+        val latest by rememberUpdatedState(ownerCurrent)
+        fun current() = latest() && RemoteCredentialLock.current(credentials) &&
+            policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+        var review by remember { mutableStateOf<StoppedTransferRates?>(null) }
+        var reading by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        val shown = review
+        if (shown == null) {
+            OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                if (reading || !current()) return@OutlinedButton
+                reading = true
+                failed = false
+                scope.launch {
+                    try {
+                        val result = withContext(RemoteWriteOwnerFence(::current)) {
+                            when (client) {
+                                is TransmissionClient -> client.stoppedRates(hash)
+                                is DelugeClient -> client.stoppedRates(hash)
+                                else -> error("Unavailable client")
+                            }
+                        }
+                        if (current()) review = result
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        if (current()) failed = true
+                    } finally { reading = false }
+                }
+            }) { Text(if (reading) "Checking transfer limits…" else "Review stopped transfer limits") }
+            if (failed) Text("Couldn’t verify both limits. Check that this v1 transfer is stopped on $label." +
+                if (client is DelugeClient) " Deluge needs a dedicated Web UI and whole KiB/s rates." else "")
+        } else {
+            StoppedRateForm(shown, format, label, { current() && review === shown }, { review = null }) { field, target ->
+                if (current() && review === shown) {
+                    review = null
+                    run("Transfer limit · ${field.replace('-', ' ')}", ProtocolOperationKind.TRANSFER_LIMIT) {
+                        when (client) {
+                            is TransmissionClient -> client.changeStoppedRate(shown, field, target)
+                            is DelugeClient -> client.changeStoppedRate(shown, field, target)
+                            else -> ClientOperationOutcome.Refused(hash, "Client changed")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNativeSettings.Client, label: String,
+    current: () -> Boolean, close: () -> Unit, submit: (String, Long) -> Unit
+) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    val unit = if (shown.step == 1000L) "kB/s" else "KiB/s"
+    fun display(value: Long) = "${value / shown.step} $unit"
+    var draft by remember(shown) { mutableStateOf<NativeSettingsDraft?>(null) }
+    Text("Limits for this transfer on $label. An active Smart Seeding rule may reapply its upload limit.")
+    shown.honorsSession?.let { Text(if (it) "Session limits also apply." else "This job ignores session limits.") }
+    val saved = draft
+    if (saved != null) {
+        val value = if (saved.value == 0L && !saved.key.startsWith("stored-")) "Unlimited" else display(saved.value)
+        OutlinedButton(modifier = touch, onClick = {
+            if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
+        }) { Text("Apply saved ${saved.key.replace('-', ' ')} · $value") }
+        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved limit") }
+        return
+    }
+    PortableNativeSettingsControls(format, shown, shown.values, "Copy or compare transfer limits",
+        reviewable = { field, target -> shown.proposed(field, target) != null }, onReview = { draft = it }, current = current)
+    for (field in listOf("download", "upload")) {
+        val rate = shown.values.getValue(field)
+        val stored = shown.values["stored-$field"]
+        val value = if (rate > 0) display(rate) else if (stored != null) "Off · stored ${display(stored)}" else "Unlimited"
+        Text("Current $field limit · $value")
+        var input by remember(shown, field) { mutableStateOf("") }
+        val target = input.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE / shown.step }?.times(shown.step)
+        OutlinedTextField(input, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) input = it },
+            label = { Text("New $field limit ($unit)") }, singleLine = true)
+        OutlinedButton(enabled = target != null && target != rate, modifier = touch, onClick = {
+            if (current() && target != null) submit(field, target)
+        }) { Text(if (target == null) "Set $field limit" else "Set $field limit to ${display(target)}") }
+        if (rate > 0) OutlinedButton(modifier = touch, onClick = { if (current()) submit(field, 0L) }) {
+            Text("Turn off this transfer’s $field limit")
+        }
+    }
+    OutlinedButton(modifier = touch, onClick = close) { Text("Close transfer limits") }
+}
