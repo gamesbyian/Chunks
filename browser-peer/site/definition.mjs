@@ -99,10 +99,16 @@ async function matchingPiece(plan, file, start, end, active) {
   requireValid(active())
   if (file.size < end) return null
   const piece = new Uint8Array(await file.slice(start, end).arrayBuffer())
-  requireValid(piece.length === end - start && active())
+  return checkPiece(plan, start / plan.chunk, piece, active)
+}
+
+export async function checkPiece(plan, index, piece, active) {
+  const start = index * plan.chunk
+  requireValid(Number.isSafeInteger(index) && index >= 0 && start < plan.length &&
+    piece.length === Math.min(plan.chunk, plan.length - start) && active())
   const digest = await sha1(piece)
   requireValid(active())
-  const offset = 20 * (start / plan.chunk)
+  const offset = 20 * index
   return digest.every((b, j) => b === plan.pieces[offset + j]) ? piece : null
 }
 

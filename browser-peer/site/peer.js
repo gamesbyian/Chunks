@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { MissingPieces, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { MissingPieces, checkPiece, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -17,7 +17,7 @@ function stop(message) {
   old?.cancelCheck?.()
   clearInterval(old?.timer)
   if (old?.client && !old.client.destroyed) old.client.destroy()
-  ui.disconnect.hidden = ui.saveDefinition.hidden = true
+  ui.pause.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = true
   ui.saveDefinition.removeAttribute('href')
   if (old?.definitionLink) URL.revokeObjectURL(old.definitionLink)
   if (old?.repairLink) URL.revokeObjectURL(old.repairLink)
@@ -162,6 +162,8 @@ ui.otherDigest.oninput = () => {
     : 'Different file SHA-256 values. Check both files before using them.'
 }
 
+const byteCount = (count, kind) => count + ' ' + kind + (count === 1 ? ' byte' : ' bytes')
+
 function showReview(s) {
   if (s.digest) showDigest(s.digest)
   const { name, length, hash } = s.plan
@@ -169,14 +171,14 @@ function showReview(s) {
   ui.details.textContent = [
     s.data ? 'Seed verified source' : 'Receive and share pieces',
     length + ' bytes',
-    ...(s.partial ? ['Reuse and share ' + s.partial.reused + ' verified bytes. Request ' +
-      (length - s.partial.reused) + ' missing bytes.'] : []),
+    ...(s.partial ? ['Reuse and share ' + byteCount(s.partial.reused, 'verified') + '. Request ' +
+      byteCount(length - s.partial.reused, 'missing') + '.'] : []),
     'V1 · ' + hash,
     'Signaling · ' + s.tracker,
     ...(s.expected ? ['Required file SHA-256 · ' + s.expected] : []),
   ].join('\n')
   ui.summary.hidden = ui.start.hidden = false
-  report('Checked locally. No peer or tracker contacted.')
+  if (!s.expires) report('Checked locally. No peer or tracker contacted.')
 }
 
 function offerQr(s, code) {
@@ -442,10 +444,63 @@ ui.disconnect.onclick = () => {
   }
 }
 
+// Snapshot only pieces marked complete by the peer. Close before rehashing them.
+// Do not keep the old client, extend its deadline, or automatically reconnect.
+ui.pause.onclick = async () => {
+  const s = session
+  if (!s?.receiving || s.pausing || document.hidden || ui.pause.hidden) return
+  const { torrent, store } = s.receiving
+  if (torrent.done || s.client.destroyed) return
+  s.pausing = true
+  ui.pause.hidden = true
+  report('Closing connections and checking pieces…')
+  try {
+    const reads = []
+    for (let index = 0; index < s.plan.pieces.length / 20; index++) {
+      if (!torrent.bitfield.get(index)) continue
+      reads.push(new Promise((resolve, reject) => {
+        store.get(index, (error, data) => error ? reject(error) : resolve([index, data]))
+      }))
+    }
+    const captured = await Promise.all(reads)
+    if (s !== session) return
+    await new Promise((resolve, reject) => s.client.destroy(error => error ? reject(error) : resolve()))
+    if (s !== session) return
+    const pieces = new Map()
+    let reused = 0
+    for (const [index, data] of captured) {
+      const checked = await checkPiece(s.plan, index, data, () => s === session && !document.hidden)
+      if (!checked) throw new Error()
+      pieces.set(index, checked)
+      reused += checked.length
+    }
+    if (s !== session) return
+    if (reused >= s.plan.length) return stop('Transfer finished during disconnection. Check again before saving.')
+    const next = { tracker: s.tracker, plan: s.plan, expected: s.expected, expires: s.expires,
+      partial: reused ? { pieces, reused } : null }
+    clearInterval(s.timer)
+    session = next
+    next.timer = setTimeout(() => {
+      if (session === next) stop('Session expired.')
+    }, Math.max(0, next.expires - performance.now()))
+    showReview(next)
+    report('Disconnected. ' + byteCount(reused, 'verified') + ' kept in memory. Connect again to resume. ' +
+      'Leaving this page or reaching the original 15-minute limit clears progress.')
+  } catch {
+    if (s === session) stop('Could not confirm disconnection and piece retention. Close this tab.')
+  }
+}
+
 ui.start.onclick = async () => {
   const s = session
-  if (!s?.tracker || s.started || document.hidden || ui.summary.hidden) return
-  s.started = Date.now()
+  if (!s?.tracker || s.started !== undefined || document.hidden || ui.summary.hidden) return
+  s.started = performance.now()
+  s.expires ??= s.started + 900000
+  if (s.started >= s.expires) return stop('Session expired.')
+  clearTimeout(s.timer)
+  s.timer = setTimeout(() => {
+    if (session === s) stop('Session expired.')
+  }, s.expires - s.started)
   ui.start.hidden = true
   const fail = () => {
     if (session === s)
@@ -488,21 +543,22 @@ ui.start.onclick = async () => {
     })
     function update() {
       if (session !== s) return
-      if (Date.now() - s.started >= 900000) return stop('Session expired.')
-      if (!s.data && s.link) return
+      if (performance.now() >= s.expires) return stop('Session expired.')
+      if (s.pausing || (!s.data && s.link)) return
       const progress = s.data
         ? torrent.uploaded + ' bytes uploaded. Receipt unknown.'
         : Math.floor(100 * torrent.progress) + '% received'
       report(
         (torrent.numPeers
           ? 'WebRTC peers · ' + torrent.numPeers
-          : Date.now() - s.started < 30000
+          : performance.now() - s.started < 30000
             ? 'Waiting for a peer'
             : 'No connected peer. Compare hashes and WSS addresses. Direct WebRTC may be unavailable on this network.') +
           '\n' +
           progress,
       )
     }
+    clearTimeout(s.timer)
     s.timer = setInterval(update, 1000)
     update()
     torrent.on('wire', (wire) => {
@@ -515,11 +571,17 @@ ui.start.onclick = async () => {
         torrent.files.length !== 1 ||
         (s.data && torrent.downloaded !== length) ||
         (s.partial && [...s.partial.pieces.keys()].some(index => !torrent.bitfield.get(index)))
-      )
-        fail()
+      ) return fail()
+      if (!s.data && session === s && !torrent.done) {
+        s.receiving = { torrent, store }
+        ui.pause.hidden = false
+      }
     })
     if (!s.data)
       torrent.once('done', async () => {
+        if (session !== s || s.pausing) return
+        s.receiving = null
+        ui.pause.hidden = true
         try {
           const data = new Uint8Array(await torrent.files[0].arrayBuffer())
           s.digest = await verify(s.plan, data)
@@ -537,7 +599,7 @@ ui.start.onclick = async () => {
           ui.saveDefinition.href = s.definitionLink
           ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
           report('Verified ' + length + ' bytes. ' +
-            (s.partial ? 'Reused ' + s.partial.reused + ' local bytes. ' : '') +
+            (s.partial ? 'Reused ' + byteCount(s.partial.reused, 'local') + '. ' : '') +
             (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Still sharing until stopped.')
         } catch {
           fail()
