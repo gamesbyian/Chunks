@@ -44,4 +44,20 @@ class DeliveryChecksumsTest {
             assertNull(deliveryManifest(listOf(row, bad)))
         }
     }
+
+    @Test fun pastedManifestJoinsExactNamesAndRejectsPartialOrAmbiguousInput() {
+        val rows = listOf(row, row.copy(name = "other.bin"), row.copy(name = "absent"))
+        val same = "${row.digest.uppercase()} *example.bin"
+        val different = "${"b".repeat(64)}  other.bin"
+        val nested = "${row.digest}  folder/absent"
+        fun report(text: String) = compareSavedChecksums(rows, text)
+        assertEquals(listOf("Names outside this page · 1", "Matches saved checksum · example.bin",
+            "Differs from saved checksum · other.bin", "No supplied checksum · absent"),
+            report("\uFEFF$different\r\n$nested\r\n$same\r\n"))
+        for (bad in listOf(same, "bad", "${row.digest}  ../other.bin", " ".repeat(4096))) {
+            assertFalse(report("$same\n$bad").single().contains("Matches"))
+        }
+        assertEquals(3, report(row.digest).count { it.startsWith("Matches") })
+        assertEquals(3, report(requireNotNull(deliveryManifest(rows))).count { it.startsWith("Matches") })
+    }
 }
