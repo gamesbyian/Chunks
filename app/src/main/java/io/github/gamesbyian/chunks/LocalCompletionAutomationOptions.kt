@@ -434,6 +434,16 @@ private fun DurableNoticeList(context: android.content.Context) {
         val id = entry.id.toString().take(8)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription())
+        if (waiting) OutlinedButton({
+            scope.launch {
+                issue = !withContext(Dispatchers.IO) {
+                    LocalCompletionNotices.activityVisible(context) && DurableDownloadNotices.pause(context, entry)
+                }
+            }
+        }, Modifier.heightIn(min = 48.dp)) { Text("Pause notice $id") }
+        if (entry.state == DurableDownloadNotices.State.PAUSED) {
+            Text("To resume, open this running download and find saved rules for the same selected files. Missed events stay skipped.")
+        }
         OutlinedButton({
             scope.launch {
                 issue = !withContext(Dispatchers.IO) {
@@ -441,7 +451,7 @@ private fun DurableNoticeList(context: android.content.Context) {
                 }
             }
         }, Modifier.heightIn(min = 48.dp)) {
-            Text(if (waiting) "Cancel notice $id" else "Clear result $id")
+            Text(if (waiting || entry.state == DurableDownloadNotices.State.PAUSED) "Cancel notice $id" else "Clear result $id")
         }
     }
 }
