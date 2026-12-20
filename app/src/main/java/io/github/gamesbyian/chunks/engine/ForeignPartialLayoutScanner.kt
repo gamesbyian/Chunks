@@ -23,6 +23,7 @@ internal object ForeignPartialLayoutScanner {
         /** BitTorrent (Windows, µTorrent-derived) "Append .!bt to incomplete files". */
         BITTORRENT(".!bt", true),
         BITCOMET(".bc!", true),
+        CUSTOM("", true),
         /**
          * aria2 control file: unsupported auxiliary state, never trusted or removed.
          * aria2 writes BitTorrent payload at the exact declared paths (usually
@@ -60,6 +61,13 @@ internal object ForeignPartialLayoutScanner {
         data class Unknown(val problem: String) : Result
     }
 
+    // One explicit marker for this review only. Never accept generic file extensions,
+    // paths, resume files or client control formats as an additional payload suffix.
+    private val marker = Regex("""[.](?:![A-Za-z0-9_-]{1,16}|[A-Za-z0-9_-]{1,16}!|(?:[A-Za-z0-9_-]{1,16}[.])?(?:incomplete|partial|downloading|unfinished))""",
+        RegexOption.IGNORE_CASE)
+    fun validSuffix(value: String) = value.length in 3..32 && value.all { it.code in 33..126 } &&
+        marker.matches(value) && Kind.entries.none { it.suffix.equals(value, ignoreCase = true) }
+
     const val MAX_DECLARED_PATHS = 20_000
     const val MAX_CANDIDATES = 500
 
@@ -70,7 +78,8 @@ internal object ForeignPartialLayoutScanner {
      * wherever aria2 actually puts them (see [Kind.ARIA2_CONTROL]), including beside exact
      * files. Unsafe layouts yield [Result.Unknown].
      */
-    fun scan(root: File, relativePaths: List<String>): Result {
+    fun scan(root: File, relativePaths: List<String>, suffix: String? = null): Result {
+        if (suffix != null && !validSuffix(suffix)) return Result.Unknown("Unsupported partial file suffix")
         if (relativePaths.isEmpty() || relativePaths.size > MAX_DECLARED_PATHS)
             return Result.Unknown("Payload path count is unsupported")
         val base: Path = try {
@@ -122,9 +131,12 @@ internal object ForeignPartialLayoutScanner {
                     }
                 }
                 if (Files.exists(exact, LinkOption.NOFOLLOW_LINKS)) continue
-                for (kind in Kind.values()) {
+                for (kind in Kind.entries) {
                     if (kind == Kind.ARIA2_CONTROL) continue
-                    val sibling = dir.resolve(segments.last() + kind.suffix)
+                    val ending = if (kind == Kind.CUSTOM) suffix ?: continue else kind.suffix
+                    val leaf = segments.last() + ending
+                    if (kind.importable && leaf.endsWith(Kind.BITCOMET_PIECE_PART.suffix, ignoreCase = true)) continue
+                    val sibling = dir.resolve(leaf)
                     if (!Files.exists(sibling, LinkOption.NOFOLLOW_LINKS)) continue
                     // Symlinks, directories and special files are ignored, never followed.
                     if (!Files.isRegularFile(sibling, LinkOption.NOFOLLOW_LINKS)) continue
@@ -134,7 +146,7 @@ internal object ForeignPartialLayoutScanner {
                     if (kind.importable) importableByDeclared.merge(relative, 1, Int::plus)
                     if (found.size >= MAX_CANDIDATES) { truncated = true; continue }
                     val stamp = if (kind.importable) ForeignPartialRebind.capture(sibling) else null
-                    found += Candidate(relative, relative + kind.suffix, kind,
+                    found += Candidate(relative, relative + ending, kind,
                         stamp?.file?.backing?.size ?: Files.size(sibling),
                         sharedOrUnknownLinks = kind.importable && stamp == null, reviewed = stamp)
                 }

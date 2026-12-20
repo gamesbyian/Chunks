@@ -299,6 +299,21 @@ class QBittorrentReadOnlyRpcTest {
             val version = ok("v5.3.1")
             val export = QBittorrentReadOnlyRpc.Response(200, "", raw = definition)
             val listed = QBittorrentReportedIdentity(key, id, 42L, "/downloads")
+            fun legacy(pieces: Boolean = false, state: String = "pausedDL", last: String = "v4.6.3"): QBittorrentClient {
+                val paused = ok(info.replace("stoppedUP", state))
+                val first = listOf(loginOk(), paused, ok(props), ok("v4.6.3"), export, ok(files))
+                val middle = if (pieces) listOf(ok("[0,0,0]")) else emptyList()
+                val after = listOf(paused, ok(props), ok(last), export, ok(files))
+                return QBittorrentClient(RemoteCredentials(root, "alice", "disposable"),
+                    Scripted(*(first + middle + after).toTypedArray()))
+            }
+            assertEquals(id, legacy(true).readPieceMap(key, "v4.6.3", listed)?.definition)
+            assertNull(legacy(true).readPieceMap(key, "v4.6.3"))
+            assertNull(legacy(true, "pausedUP").readPieceMap(key, "v4.6.3", listed))
+            assertNull(legacy(true, last = "v5.1.0").readPieceMap(key, "v4.6.3", listed))
+            assertEquals(2, legacy().reportedSearchFiles(listed, "v4.6.3")?.size)
+            assertArrayEquals(TorrentMetainfoReader.trackerlessV2Copy(definition, id),
+                legacy().trackerlessShareCopy(listed, "v4.6.3"))
             // 5.1.0 requires the full catalog registration. A bare locator remains v1-only.
             fun earlier(lastVersion: String = "v5.1.0", pieces: Boolean = false): QBittorrentClient {
                 val first = listOf(loginOk(), ok(info), ok(props), ok("v5.1.0"), export, ok(files))
@@ -375,6 +390,38 @@ class QBittorrentReadOnlyRpcTest {
             assertNull(read(files.replace("\"priority\":1", "\"priority\":7")))
             assertNull(read(files, info.replace("32154", "49152")))
             assertNull(read(files, info.replace("49152", "32154")))
+        }
+    }
+
+    @Test fun pureV2PadIsNeverCountedAsPayloadOrAcceptedWithoutAnExactRoster(): Unit = runBlocking {
+        val name = "one.bin"
+        val request = TorrentMetainfoBuilder.Request(name, listOf(
+            TorrentMetainfoBuilder.Entry(listOf(name), 1024) { ByteArray(1024) { 3 }.inputStream() }
+        ), pieceLength = 16384, hybrid = false)
+        val original = TorrentMetainfoBuilder.buildForShare(request, v2Only = true).torrent
+        val identity = TorrentMetainfoReader.inspectV2(original).identity
+        val digest = requireNotNull(identity.v2)
+        val hash = digest.take(40)
+        val listed = QBittorrentReportedIdentity(hash, identity, 42, "/data")
+        val fields = """"infohash_v1":"","infohash_v2":"$digest","total_size":16384,"save_path":"/data","download_path":""""".trim()
+        val props = """{$fields,"pieces_num":1,"piece_size":16384}"""
+        val bytes = QBittorrentReadOnlyRpc.Response(200, "", raw = original)
+        val files = """[{"index":0,"name":"one.bin","size":1024,"piece_range":[0,0],"priority":1}]"""
+        for (version in listOf("v4.6.3", "v5.1.0", "v5.3.1")) {
+            val state = if (version == "v4.6.3") "pausedDL" else "stoppedDL"
+            val row = """[{"hash":"$hash",$fields,"added_on":42,"state":"$state","size":1024,"content_path":"/data/one.bin"}]"""
+            fun client(map: Boolean, final: String = files, after: String = row): QBittorrentClient {
+                val first = listOf(loginOk(), ok(row), ok(props), ok(version), bytes, ok(files))
+                val middle = if (map) listOf(ok("[0]")) else emptyList()
+                val second = listOf(ok(after), ok(props), ok(version), bytes, ok(final))
+                return QBittorrentClient(RemoteCredentials(root, "alice", "disposable"),
+                    Scripted(*(first + middle + second).toTypedArray()))
+            }
+            assertEquals(1024L, client(false).reportedSearchFiles(listed, version)?.single()?.sizeBytes)
+            assertEquals(identity, client(true).readPieceMap(hash, version, listed)?.definition)
+            assertNull(client(true, files.replace("1024", "16384")).readPieceMap(hash, version, listed))
+            assertNull(client(false, after = row.replace("1024", "16384")).reportedSearchFiles(listed, version))
+            assertNull(client(false, files.replace("one.bin", "renamed.bin")).trackerlessShareCopy(listed, version))
         }
     }
 
