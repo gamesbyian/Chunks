@@ -89,9 +89,11 @@ internal object LocalMemberRecovery {
             if (fields.size != 4 || fields[0] != "M1" || fields[1] != owner) return@mapNotNull null
             val donors = fields[2].split('/').map { TorrentIdentity.decode(it) ?: return@mapNotNull null }
             val gain = fields[3].toLongOrNull()?.takeIf { it in 1..file.sizeBytes } ?: return@mapNotNull null
+            if (donors.size !in 1..LocalStoppedSwarmReview.MAX_BYTE_CHECKS ||
+                donors.distinct().size != donors.size || row.key.identity in donors) return@mapNotNull null
             val path = File(current.savePath, file.path)
             val pin = LocalPinnedReadIdentity.from(Os.lstat(path.path))
-            if (lines.getOrNull(1) != "ATTACH " + stamp(owner, path.canonicalPath, file.index, pin)) return@mapNotNull null
+            if (lines.getOrNull(1) != "ATTACH " + stamp(lines.first(), path.canonicalPath, file.index, pin)) return@mapNotNull null
             if (lines.size != 3 || lines.last() != "VERIFIED") "Recovery of ${file.path} was interrupted. No recovery credit confirmed."
             else "${file.path} · $gain recovered bytes from " + donors.joinToString { it.encode() }
         }.takeIf { engine.registrationCurrent(current) } ?: emptyList()
@@ -122,7 +124,8 @@ internal object LocalMemberRecovery {
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
                 val owner = job.key.identity.encode()
                 val donors = review.donors.map { it.sample.job.key.identity.encode() }.distinct().joinToString("/")
-                journal.append("M1 $owner $donors ${review.evidence.compatible}")
+                val header = "M1 $owner $donors ${review.evidence.compatible}"
+                journal.append(header)
                 synchronized(engine) {
                     if (cancelled() || !plan.originalsCurrent() || engine.files(hash) != plan.roster ||
                         !engine.availableMemberCopy(File(job.place), plan.relative)) return stopped()
@@ -149,7 +152,7 @@ internal object LocalMemberRecovery {
                 val identity = LocalBackingIdentity(pin.dev, pin.inode, pin.size)
                 if (cancelled()) return stopped()
                 switching()
-                journal.append("ATTACH " + stamp(owner, plan.copy.canonicalPath, index, pin))
+                journal.append("ATTACH " + stamp(header, plan.copy.canonicalPath, index, pin))
                 sent = true
                 val result = engine.relinkFiles(hash, job.token, job.place, mapOf(index to plan.relative),
                     mapOf(index to identity), reviewCurrent = {

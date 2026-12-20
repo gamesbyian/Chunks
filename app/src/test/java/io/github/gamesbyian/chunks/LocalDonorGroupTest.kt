@@ -850,82 +850,14 @@ class LocalDonorGroupTest {
     @Test fun stoppedHybridRecoversOneMemberWithoutChangingOriginalOrSiblings() = memberRecovery(true)
     @Test fun stoppedV1RecoversOneMemberWithoutChangingOriginalOrSiblings() = memberRecovery(false)
 
+    @Test fun stoppedPureV2RecoversOneMemberAndSeedsAfterColdReopen() {
+        DesktopLibtorrent.ensureLoaded()
+        StoppedMemberFixture.run(temp, 2)
+    }
+
     private fun memberRecovery(hybrid: Boolean) {
         DesktopLibtorrent.ensureLoaded()
-        val root = temp.newFolder("destination").canonicalFile
-        val source = temp.newFolder("source").canonicalFile
-        val folder = File(root, "set").apply { check(mkdir()) }
-        val bytes = kotlin.random.Random(43).nextBytes(49152)
-        val other = kotlin.random.Random(44).nextBytes(32768)
-        val original = File(folder, "part.bin").apply { writeBytes(bytes) }
-        val sibling = File(folder, "other.bin").apply { writeBytes(other) }
-        val donor = File(source, "seed.bin").apply { writeBytes(bytes) }
-        fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
-            .apply { if (!hybrid) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
-        val seed = definition(donor)
-        val target = definition(folder)
-        val owner = TorrentMetainfoReader.reviewForAdd(target).identity
-        val gap = bytes.copyOf().apply { fill(0, 16384, 32768) }
-        original.writeBytes(gap)
-        val partial = bytes.copyOf().apply { fill(0, 0, 16384); fill(0, 32768) }
-        donor.writeBytes(partial)
-        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"),
-            fileRenameRoots = { listOf(root) })
-        val logs = temp.newFolder("logs").canonicalFile
-        var mapped = ""
-        LocalTorrentEngine(config).use { engine ->
-            engine.start()
-            fun register(meta: ByteArray, place: File): LocalTransferStatus {
-                val add = if (hybrid) engine.addStoppedChecked(meta, place, TorrentMetainfoReader.inspectV2(meta).identity)
-                    else engine.addStoppedChecked(meta, place)
-                val initial = (add as LocalAddResult.AddedStopped).status
-                val row = requireNotNull(engine.recheckRegistration(initial).status)
-                assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(row).outcome)
-                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(row.infoHash).outcome)
-                return requireNotNull(engine.recheckRegistration(requireNotNull(engine.status(row.infoHash))).status)
-            }
-            val from = register(seed, source)
-            val to = register(target, root)
-            val row = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, to)
-            val member = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, row) { true }).single()
-            val job = requireNotNull(LocalStoppedSwarmReview.job(from))
-            fun checkFile() = requireNotNull(LocalMemberRecovery.check(engine, row, member, listOf(job)) { true })
-            val stale = checkFile()
-            assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { true }.recovered)
-            assertFalse(stale.folder.exists())
-            val held = File(folder, "held.bin")
-            assertTrue(sibling.renameTo(held))
-            sibling.writeBytes(other)
-            assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { false }.recovered)
-            assertFalse(stale.folder.exists())
-            val occupied = checkFile()
-            assertTrue(occupied.folder.mkdir())
-            occupied.copy.writeText("untouched")
-            assertEquals(0L, LocalMemberRecovery.run(engine, occupied, logs) { false }.recovered)
-            assertEquals("untouched", occupied.copy.readText())
-            val plan = checkFile()
-            val result = LocalMemberRecovery.run(engine, plan, logs) { false }
-            assertEquals(result.message, 16384L, result.recovered)
-            assertEquals(0L, LocalMemberRecovery.run(engine, plan, logs) { false }.recovered)
-            mapped = plan.relative
-            assertArrayEquals(bytes, plan.copy.readBytes())
-            assertArrayEquals(other, held.readBytes())
-            assertTrue(engine.list().all { it.stopped })
-        }
-        LocalTorrentEngine(config).use { cold ->
-            cold.start()
-            val row = requireNotNull(cold.status(owner.legacyLocator()))
-            assertTrue(row.stopped)
-            assertEquals(owner, cold.readVerifiedInfohashes(row.infoHash)?.identity)
-            assertEquals(setOf(mapped, "set/other.bin"), cold.files(row.infoHash)?.map { it.path }?.toSet())
-            assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
-            val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(row.infoHash)))
-            assertTrue(LocalMemberRecovery.history(logs, cold, observation).single().contains("16384 recovered bytes"))
-            assertArrayEquals(bytes, File(root, mapped).readBytes())
-            assertArrayEquals(other, sibling.readBytes())
-            assertArrayEquals(gap, original.readBytes())
-            assertArrayEquals(partial, donor.readBytes())
-        }
+        StoppedMemberFixture.run(temp, if (hybrid) 3 else 1)
     }
 
     @Test fun smallMemberOfLargeSourceCanReconstructWithoutReadingItsSibling() {

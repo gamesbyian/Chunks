@@ -1,0 +1,122 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.*
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.File
+import org.junit.Assert.*
+import org.libtorrent4j.TorrentBuilder
+
+internal object StoppedMemberFixture {
+    fun run(temp: org.junit.rules.TemporaryFolder, family: Int) {
+        val bep52 = family != 1
+        val root = temp.newFolder("destination").canonicalFile
+        val source = temp.newFolder("source").canonicalFile
+        val folder = File(root, "set").apply { check(mkdir()) }
+        val bytes = kotlin.random.Random(43).nextBytes(49152)
+        val other = kotlin.random.Random(44).nextBytes(32768)
+        val original = File(folder, "part.bin").apply { writeBytes(bytes) }
+        val sibling = File(folder, "other.bin").apply { writeBytes(other) }
+        val donor = File(source, "seed.bin").apply { writeBytes(bytes) }
+        fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
+            .apply { if (family == 1) flags(TorrentBuilder.V1_ONLY)
+                if (family == 2) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+        val seed = definition(donor)
+        val target = definition(folder)
+        val owner = TorrentMetainfoReader.reviewLocalFile(target).identity
+        val gap = bytes.copyOf().apply { fill(0, 16384, 32768) }
+        original.writeBytes(gap)
+        val partial = bytes.copyOf().apply { fill(0, 0, 16384); fill(0, 32768) }
+        donor.writeBytes(partial)
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"),
+            fileRenameRoots = { listOf(root) })
+        val logs = temp.newFolder("logs").canonicalFile
+        var mapped = ""
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fun register(meta: ByteArray, place: File): LocalTransferStatus {
+                val add = if (bep52) engine.addStoppedChecked(meta, place, TorrentMetainfoReader.inspectV2(meta).identity)
+                    else engine.addStoppedChecked(meta, place)
+                val initial = (add as LocalAddResult.AddedStopped).status
+                val row = requireNotNull(engine.recheckRegistration(initial).status)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(row).outcome)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(row.infoHash).outcome)
+                return requireNotNull(engine.recheckRegistration(requireNotNull(engine.status(row.infoHash))).status)
+            }
+            val from = register(seed, source)
+            val to = register(target, root)
+            val row = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, to)
+            val member = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, row) { true }).single()
+            val job = requireNotNull(LocalStoppedSwarmReview.job(from))
+            val verified = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, row, member,
+                verify = listOf(job)) { true }).single()
+            assertEquals(16384, verified.additional)
+            assertEquals(verified.coverage.missing, verified.coverage.matched)
+            fun checkFile() = requireNotNull(LocalMemberRecovery.check(engine, row, member, listOf(job)) { true })
+            val stale = checkFile()
+            assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { true }.recovered)
+            assertFalse(stale.folder.exists())
+            val held = File(folder, "held.bin")
+            assertTrue(sibling.renameTo(held))
+            sibling.writeBytes(other)
+            assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { false }.recovered)
+            assertFalse(stale.folder.exists())
+            val occupied = checkFile()
+            assertTrue(occupied.folder.mkdir())
+            occupied.copy.writeText("untouched")
+            assertEquals(0L, LocalMemberRecovery.run(engine, occupied, logs) { false }.recovered)
+            assertEquals("untouched", occupied.copy.readText())
+            val plan = checkFile()
+            val result = LocalMemberRecovery.run(engine, plan, logs) { false }
+            assertEquals(result.message, 16384L, result.recovered)
+            assertEquals(0L, LocalMemberRecovery.run(engine, plan, logs) { false }.recovered)
+            mapped = plan.relative
+            assertArrayEquals(bytes, plan.copy.readBytes())
+            assertArrayEquals(other, held.readBytes())
+            assertTrue(engine.list().all { it.stopped })
+        }
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            val row = requireNotNull(cold.status(owner.legacyLocator()))
+            assertTrue(row.stopped)
+            assertEquals(owner, cold.readVerifiedInfohashes(row.infoHash)?.identity)
+            assertEquals(setOf(mapped, "set/other.bin"), cold.files(row.infoHash)?.map { it.path }?.toSet())
+            assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
+            val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(row.infoHash)))
+            assertTrue(LocalMemberRecovery.history(logs, cold, observation).single().contains("16384 recovered bytes"))
+            assertArrayEquals(bytes, File(root, mapped).readBytes())
+            assertArrayEquals(other, sibling.readBytes())
+            assertArrayEquals(gap, original.readBytes())
+            assertArrayEquals(partial, donor.readBytes())
+            val id = mapped.substringBefore('/').removePrefix("merged-")
+            val log = File(logs, "member-recovery-receipts/$id.log")
+            val history = log.readText()
+            log.writeText(history.removeSuffix("VERIFIED\n"))
+            assertTrue(LocalMemberRecovery.history(logs, cold, observation).single().contains("interrupted"))
+            log.writeText(history.replace(" 16384\n", " 16383\n"))
+            assertTrue(LocalMemberRecovery.history(logs, cold, observation).isEmpty())
+            assertEquals(0L, cold.status(row.infoHash)?.payloadDownloadedBytes)
+            assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(row.infoHash).outcome)
+            val receive = temp.newFolder("receive")
+            LocalTorrentEngine(config.copy(stateDirectory = temp.newFolder("peer-state"))).use { peer ->
+                peer.start()
+                val endpoints = listOf(java.net.InetSocketAddress("127.0.0.1", cold.listenPort()))
+                val result = if (bep52) peer.addStoppedChecked(target, receive, owner, endpoints)
+                    else peer.addStopped(target, receive, endpoints)
+                assertTrue(result is LocalAddResult.AddedStopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, peer.resume(row.infoHash).outcome)
+                val end = System.nanoTime() + 30_000_000_000L
+                while (peer.status(row.infoHash)?.progressPpm != 1_000_000 ||
+                    (cold.status(row.infoHash)?.payloadUploadedBytes ?: 0) < bytes.size + other.size) {
+                    check(System.nanoTime() < end) { "Waiting for independently received mapped files" }
+                    Thread.sleep(80)
+                }
+                assertTrue(peer.flushCompletedForLibraryRead(row.infoHash))
+                assertArrayEquals(bytes, File(receive, "set/part.bin").readBytes())
+                assertArrayEquals(other, File(receive, "set/other.bin").readBytes())
+            }
+            assertArrayEquals(gap, original.readBytes())
+        }
+    }
+}
