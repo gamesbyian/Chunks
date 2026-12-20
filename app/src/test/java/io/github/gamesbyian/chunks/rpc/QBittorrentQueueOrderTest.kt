@@ -41,7 +41,7 @@ class QBittorrentQueueOrderTest {
                     assertEquals("limit=513", request.url.query)
                     QBittorrentReadOnlyRpc.Response(200, remaining.next())
                 }
-                "app/setPreferences", "torrents/start", "torrents/stop", "torrents/setForceStart", "torrents/delete",
+                "torrents/pause", "torrents/resume", "app/setPreferences", "torrents/start", "torrents/stop", "torrents/setForceStart", "torrents/delete",
                 "torrents/topPrio", "torrents/bottomPrio", "torrents/increasePrio", "torrents/decreasePrio" -> {
                     assertEquals("POST", request.method)
                     writes += requireNotNull(request.body).toString(Charsets.UTF_8)
@@ -237,25 +237,29 @@ class QBittorrentQueueOrderTest {
         val d = "d".repeat(40)
         fun mixed(seedB: Any = seed(b, "stoppedUP"), moved: Boolean = false) =
             "[${row(a, if (moved) 2 else 1)},$seedB,${row(c, if (moved) 1 else 2)},${seed(d, "stoppedUP")}]"
-        val changed = mixed(seed(b, "stoppedUP").put("added_on", 1711111112))
-        val wire = Wire(mixed(), changed, mixed(), mixed(moved = true))
-        val client = client(wire)
-        val review = client.queueRoster()
-        assertEquals(2, review.size)
-        assertEquals(2, review.excludedSeeds)
-        assertTrue(review.outsideDownloadOrder(b))
-        assertNull(review.move(d, QueueOrderMove.FRONT))
-        withContext(ClientOperationWriteBoundary {}) {
-            assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
-            assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
-        }
-        assertEquals(listOf("hashes=$c"), wire.writes)
-        for (invalid in listOf(seed(b), seed(a, "stoppedUP"), seed(b, "stoppedUP").put("amount_left", 1),
-            seed(b, "stoppedUP").put("progress", 0.9), seed(b, "stoppedUP").put("infohash_v2", "f".repeat(64)))) {
-            try {
-                this@QBittorrentQueueOrderTest.client(Wire(mixed(invalid))).queueRoster()
-                fail("An ambiguous or active seed cannot be excluded")
-            } catch (_: IOException) { }
+        for (legacy in listOf(false, true)) {
+            fun native(rows: String) = if (legacy) rows.replace("stopped", "paused") else rows
+            val version = if (legacy) "v4.6.3" else "v5.3.1"
+            val changed = mixed(seed(b, "stoppedUP").put("added_on", 1711111112))
+            val wire = Wire(native(mixed()), native(changed), native(mixed()), native(mixed(moved = true)), version = version)
+            val client = client(wire)
+            val review = client.queueRoster()
+            assertEquals(2, review.size)
+            assertEquals(2, review.excludedSeeds)
+            assertTrue(review.outsideDownloadOrder(b))
+            assertNull(review.move(d, QueueOrderMove.FRONT))
+            withContext(ClientOperationWriteBoundary {}) {
+                assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+                assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
+            }
+            assertEquals(listOf("hashes=$c"), wire.writes)
+            for (invalid in listOf(seed(b), seed(a, "stoppedUP"), seed(b, "stoppedUP").put("amount_left", 1),
+                seed(b, "stoppedUP").put("progress", 0.9), seed(b, "stoppedUP").put("infohash_v2", "f".repeat(64)))) {
+                try {
+                    this@QBittorrentQueueOrderTest.client(Wire(native(mixed(invalid)), version = version)).queueRoster()
+                    fail("An ambiguous or active seed cannot be excluded")
+                } catch (_: IOException) { }
+            }
         }
     }
 
@@ -303,6 +307,52 @@ class QBittorrentQueueOrderTest {
 
     private fun full(first: String = "stalledDL", second: String = "downloading", last: String = "stoppedDL") =
         "[${row(a, 1, first)},${row(b, 2, second)},${row(c, 3, last)}]"
+
+    @Test fun legacyAdmissionStopsOnlyAndResumesWithTheReviewedProtocol(): Unit = runBlocking {
+        val initial = full(last = "pausedDL")
+        val paused = full(first = "pausedDL", last = "pausedDL")
+        val final = full(first = "pausedDL", last = "stalledDL")
+        val wire = Wire(initial, initial, initial, paused, paused, paused, final, final, version = "v4.6.3")
+        val client = client(wire)
+        val plan = requireNotNull(client.reviewAdmission(c))
+        val mode = RemoteAdmission.Mode.MAKE_ROOM
+        assertTrue(plan.canWait && plan.canForce && plan.stopOnly)
+        withContext(ClientOperationWriteBoundary {}) {
+            assertTrue(client.applyAdmissionStep(plan, mode, setOf(a), emptySet(), setOf(a))
+                is ClientOperationOutcome.Refused)
+            assertTrue(wire.writes.isEmpty())
+            assertTrue(client.applyAdmissionStep(plan, mode, setOf(a), emptySet()) is ClientOperationOutcome.Verified)
+            assertTrue(client.applyAdmissionStep(plan, mode, setOf(a), setOf(a)) is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("torrents/pause", "torrents/resume"), wire.calls.filter { it.endsWith("pause") || it.endsWith("resume") })
+        assertEquals(listOf("hashes=$a", "hashes=$c"), wire.writes)
+        for ((version, rows) in listOf("v4.6.3" to full(), "v5.3.1" to initial)) {
+            val wrong = Wire(rows, version = version)
+            assertTrue(runCatching { client(wrong).reviewAdmission(c) }.isFailure)
+            assertTrue(wrong.writes.isEmpty())
+        }
+    }
+
+    @Test fun legacySeedForceRequiresTheSameVersionAndNeverAllowsRemoval(): Unit = runBlocking {
+        val initial = "[${seed(a)},${row(b, 1, "downloading")},${seed(c, "pausedUP")}]"
+        val forced = initial.replace("pausedUP", "forcedUP").let {
+            org.json.JSONArray(it).apply { getJSONObject(2).put("force_start", true) }.toString()
+        }
+        val wire = Wire(initial, initial, initial, initial, forced, forced, version = "v4.6.3")
+        val client = client(wire)
+        val plan = requireNotNull(client.reviewAdmission(c))
+        assertTrue(plan.canForce && plan.stopOnly && !plan.canWait)
+        withContext(ClientOperationWriteBoundary {}) {
+            wire.version = "v5.3.1"
+            assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.FORCE, emptySet(), emptySet())
+                is ClientOperationOutcome.Refused)
+            assertTrue(wire.writes.isEmpty())
+            wire.version = "v4.6.3"
+            assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.FORCE, emptySet(), emptySet())
+                is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("hashes=$c&value=true"), wire.writes)
+    }
 
     @Test fun version510WaitsButCannotRemoveOrCrossVersions(): Unit = runBlocking {
         val queued = full(last = "queuedDL")
