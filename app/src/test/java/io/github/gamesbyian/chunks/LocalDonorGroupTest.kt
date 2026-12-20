@@ -182,7 +182,27 @@ class LocalDonorGroupTest {
             val first = setup(engine, "first", 1, 0, 32768)
             val second = setup(engine, "second", 2, 32768, 49152)
             val target = setup(engine, "target", 3, 49152, 65536)
-            originals[recover(engine, first, target, partial, 32768)] = partial
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(target).outcome)
+            fun live() = requireNotNull(engine.status(target.infoHash))
+            val running = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, live())
+            val donor = requireNotNull(LocalStoppedSwarmReview.job(first))
+            val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                verify = listOf(donor)) { true }).single()
+            assertEquals(32768, match.bytes)
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor) { false })
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
+                running.copy(localRegistration = "stale"), donor) { true })
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
+                running.copy(reportedSaveFolder = first.savePath), donor) { true })
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(
+                running, donor.copy(token = "stale")) { true })
+            assertFalse(live().stopped)
+            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(running, donor) { true })
+            assertTrue(live().stopped)
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor) { true })
+            assertTrue(engine.list().all { it.stopped })
+            originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
+            originals[recover(engine, first, live(), partial, 32768)] = partial
             requireNotNull(target.verifiedV2Identity) to requireNotNull(second.verifiedV2Identity)
         }
         val completed = LocalTorrentEngine(config).use { engine ->

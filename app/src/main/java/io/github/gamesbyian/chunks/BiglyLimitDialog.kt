@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -> Unit) {
     val rpc = remember(account) { BiglyBtRpc(account.credentials) }
+    val comparisonReport = rememberSettingsComparison(rpc, "BiglyBT")
     val scope = rememberCoroutineScope()
     val ticket = remember(rpc) { RemoteCredentialLock.capture() }
     val privacy = remember(rpc) { TransferPrivacyPolicyStore.revision }
@@ -75,6 +76,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                     var portableDraft by remember(before) { mutableStateOf<NativeSettingsDraft?>(null) }
                     PortableNativeSettingsControls(PortableNativeSettings.Client.BIGLYBT, before,
                         PortableNativeSettings.capture(before),
+                        comparison = comparisonReport,
                         reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
                         onReview = { portableDraft = it }) { current() && !busy && limits === before }
                     BiglyLimitForm(before, portableDraft) { field, count ->
@@ -126,8 +128,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? =
     if (field == null) {
         if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {
             QueueBlockers(remember(before) { before.queue.rows.map { it.blockers() } })
-            Text("Editing requires a fully stopped, identified queue and positive limits with downloads within the total.")
-            return
+            Text("All edits require a stopped, identified queue. Slot changes also require positive limits with downloads within the total.")
         }
         before.reported.filter { !before.available(it).isEmpty() }.forEach {
             OutlinedButton(onClick = { selected = it; text = before[it].toString() },

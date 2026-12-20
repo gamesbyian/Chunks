@@ -34,8 +34,12 @@ internal object PortableQueueSettings {
 
     fun review(queue: NativeQueue, key: String, value: Long): Pair<QueueField, QueueTarget>? {
         val field = QueueField.entries.singleOrNull { it.name.lowercase() == key } ?: return null
-        if (field == QueueField.QUEUEING || !ClientQueueEditor.present(queue, field)) return null
-        val target = if (value == -1L) QueueTarget.Unlimited else QueueTarget.Slots(value)
+        if (!ClientQueueEditor.present(queue, field)) return null
+        val target = when {
+            field == QueueField.QUEUEING -> if (value in 0L..1L) QueueTarget.Switch(value == 1L) else return null
+            value == -1L -> QueueTarget.Unlimited
+            else -> QueueTarget.Slots(value)
+        }
         if (ClientQueueEditor.representable(queue, field, target) != null ||
             ClientQueueEditor.satisfies(queue, field, target)) return null
         return field to target

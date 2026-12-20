@@ -44,6 +44,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
     var editing by remember(editor) { mutableStateOf<Pair<ScheduleField, ScheduleTarget?>?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
+    val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
     var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
@@ -90,6 +91,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
                 PortableScheduleSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableScheduleSettings.capture(client, current),
                         transferLabel = "Transfer speed schedule",
+                        comparison = comparisonReport,
                         reviewable = { key, value -> PortableScheduleSettings.review(client, current, key, value) != null },
                         onReview = { saved ->
                             result = null

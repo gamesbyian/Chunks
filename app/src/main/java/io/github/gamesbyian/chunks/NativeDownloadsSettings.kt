@@ -40,6 +40,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
     var editing by remember(editor) { mutableStateOf<DownloadReview?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
+    val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     LaunchedEffect(editor, refresh) {
         loading = true
@@ -85,6 +86,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                 PortableDownloadSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableDownloadSettings.capture(client, current),
                         transferLabel = "Transfer download defaults",
+                        comparison = comparisonReport,
                         reviewable = { key, value -> PortableDownloadSettings.review(client, current, key, value) != null },
                         onReview = { saved -> PortableDownloadSettings.review(client, current, saved.key, saved.value)?.let(::choose) },
                         current = ::available)

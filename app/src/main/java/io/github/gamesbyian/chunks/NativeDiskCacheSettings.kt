@@ -50,6 +50,7 @@ internal fun NativeDiskCacheSettings(
     var editing by remember(editor) { mutableStateOf<Pair<DiskCacheField, DiskCacheTarget?>?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
+    val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
     // The authority this reading was taken under; Apply needs both to be current.
@@ -99,6 +100,7 @@ internal fun NativeDiskCacheSettings(
                 PortableDiskSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableDiskSettings.capture(client, current),
                         transferLabel = "Transfer disk and cache settings",
+                        comparison = comparisonReport,
                         reviewable = { key, value -> PortableDiskSettings.review(client, current, key, value) != null },
                         onReview = { saved ->
                             result = null
