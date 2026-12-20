@@ -28,6 +28,8 @@ import io.github.gamesbyian.chunks.model.MetainfoShareCopy
 import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.model.localReachabilityLines
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,6 +141,12 @@ internal fun MetainfoReviewSection(
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var request by remember(infoHash) { mutableIntStateOf(0) }
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycleRevision = TransferPrivacyRuntime.lifecycleRevision
+    val credential = RemoteCredentialLock.capture()
+    var owner by remember(infoHash) { mutableStateOf<Any?>(null) }
+    var approved by remember(infoHash) { mutableStateOf<(() -> Boolean)?>(null) }
     var observedRequest by remember(infoHash) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
@@ -165,7 +173,15 @@ internal fun MetainfoReviewSection(
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = enabled && !reading && !sharing,
+        OutlinedButton(onClick = {
+            owner = copyOwner?.generation
+            approved = {
+                copyOwner != null && copyOwner.current() && visibility == TransferPrivacyRuntime.visibilityRevision &&
+                    policy == TransferPrivacyPolicyStore.revision && lifecycleRevision == TransferPrivacyRuntime.lifecycleRevision &&
+                    RemoteCredentialLock.current(credential)
+            }
+            request++
+        }, enabled = enabled && !reading && !sharing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(reviewTag)) {
             Text(if (review == null) "Review .torrent definition" else "Review .torrent definition again")
         }
@@ -215,11 +231,12 @@ internal fun MetainfoReviewSection(
             }
             val reviewed = (review as MetainfoReview.Reviewed).preview
             val exact = review as MetainfoReview.Reviewed
-            if (enabled && requested == observedRequest && exact.disclosure != null) {
-                androidx.compose.runtime.key(exact, copyOwner?.generation) {
+            if (enabled && requested == observedRequest && exact.disclosure != null && copyOwner != null &&
+                owner == copyOwner.generation && approved?.invoke() == true) {
+                androidx.compose.runtime.key(exact, copyOwner.generation) {
                     SensitiveDefinitionShare(exact, shareTag, read, shareCopy, magnetAction,
-                        current = { review === exact && request == requested && copyOwner?.current?.invoke() != false },
-                        busy = sharing, setBusy = { sharing = it }, report = { shareLines = listOf(it) })
+                        current = { review === exact && request == requested && copyOwner.current() && approved?.invoke() == true },
+                        busy = { sharing }, setBusy = { sharing = it }, report = { shareLines = listOf(it) })
                 }
             } else if (enabled && reviewed.trackerCount > 0 && exact.disclosure == null) {
                 Text("The addresses could not all be reviewed. Only tracker-free sharing is available.")
@@ -312,7 +329,7 @@ private fun SensitiveDefinitionShare(
     exact: MetainfoReview.Reviewed, tag: String, read: suspend () -> ByteArray?,
     shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)?,
     magnetAction: (android.content.Context, String, Boolean) -> Unit,
-    current: () -> Boolean, busy: Boolean, setBusy: (Boolean) -> Unit, report: (String) -> Unit
+    current: () -> Boolean, busy: () -> Boolean, setBusy: (Boolean) -> Unit, report: (String) -> Unit
 ) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -334,7 +351,7 @@ private fun SensitiveDefinitionShare(
     val seen = epoch
     fun valid() = epoch == seen && active() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
     fun send(action: AddressExport) {
-        if (!valid() || !confirmFull || busy) return
+        if (!valid() || !confirmFull || busy()) return
         confirmFull = false
         setBusy(true)
         scope.launch {
@@ -344,7 +361,8 @@ private fun SensitiveDefinitionShare(
                     report("The definition or access changed. Review it again. Nothing was shared.")
                 } else if (action == AddressExport.FILE) {
                     val filename = "chunks-${exact.preview.infoHashV1.lowercase()}.torrent"
-                    if (shareCopy == null) offerMetainfoShareCopy(context, filename, bytes, ::valid)
+                    if (shareCopy == null) io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
+                        context, filename, bytes, "application/x-bittorrent", ".torrent file", ::valid)
                     else shareCopy(context, filename, bytes)
                     report("Prepared a read-only copy of the full .torrent with the reviewed addresses.")
                 } else {
@@ -365,7 +383,7 @@ private fun SensitiveDefinitionShare(
         }
     }
     val button = Modifier.heightIn(min = 48.dp)
-    if (!confirmFull) OutlinedButton(onClick = { if (valid()) confirmFull = true }, enabled = !busy,
+    if (!confirmFull) OutlinedButton(onClick = { if (valid()) confirmFull = true }, enabled = !busy(),
         modifier = button.testTag("$tag.full")) {
         Text(if (exact.preview.trackerCount > 0) "Share with trackers…" else "Share with web seeds…")
     } else {
@@ -374,13 +392,13 @@ private fun SensitiveDefinitionShare(
             "Anyone with a passkey or signed URL can use your access. The full file can include comments and other private fields. " +
             "Magnet links flatten tracker tiers. Other apps and synced devices may read your clipboard.",
             color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton({ send(AddressExport.FILE) }, button.testTag("$tag.full_confirm"), enabled = !busy) {
+        OutlinedButton({ send(AddressExport.FILE) }, button.testTag("$tag.full_confirm"), enabled = !busy()) {
             Text("Share full .torrent with addresses")
         }
-        OutlinedButton({ send(AddressExport.SHARE) }, button.testTag("$tag.address_magnet"), enabled = !busy) {
+        OutlinedButton({ send(AddressExport.SHARE) }, button.testTag("$tag.address_magnet"), enabled = !busy()) {
             Text("Share magnet with addresses")
         }
-        OutlinedButton({ send(AddressExport.COPY) }, button.testTag("$tag.address_copy"), enabled = !busy) {
+        OutlinedButton({ send(AddressExport.COPY) }, button.testTag("$tag.address_copy"), enabled = !busy()) {
             Text("Copy magnet with addresses")
         }
         OutlinedButton({ confirmFull = false }, button) { Text("Cancel") }
