@@ -119,6 +119,6 @@ internal fun IndexerChanges(changes: List<IndexerChange>) {
     Text(item.label)
     Text(item.changes.joinToString("\n"))
     Text("This compares responses only. Saved searches and sign-ins are unchanged.")
-    if (page > 0) TextButton({ page-- }) { Text("Previous indexer change") }
-    if (page < changes.lastIndex) TextButton({ page++ }) { Text("Next indexer change") }
+    if (page > 0) TextButton({ page = (page - 1).coerceAtLeast(0) }) { Text("Previous indexer change") }
+    if (page < changes.lastIndex) TextButton({ page = (page + 1).coerceAtMost(changes.lastIndex) }) { Text("Next indexer change") }
 }
