@@ -46,6 +46,18 @@ internal object LocalStoppedSwarmReview {
 
     const val MAX_BYTE_CHECKS = 4
 
+    /** One registration may contribute several independently pinned, piece-aligned files. */
+    fun distinctFiles(jobs: Collection<Job>): Boolean {
+        // Running seeds are eligible only via an explicit search for one exact registration.
+        val owners = jobs.groupBy { it.key }
+        if (owners.size > 1 && jobs.any { it.seeding }) return false
+        return owners.values.all { group ->
+            val owner = group.first().copy(member = null)
+            group.size == 1 || group.all { it.member != null && it.copy(member = null) == owner } &&
+                group.distinctBy { it.member?.index }.size == group.size
+        }
+    }
+
     /** A Stop proposal holds no payload or copy authority. A new native sample must still
      * contain every earlier verified piece and leave some checked donor work outstanding. */
     class StopEvidence(
@@ -258,7 +270,7 @@ internal object LocalStoppedSwarmReview {
         }
         if (verify != null) {
             if (!metadataOnly || sourceHash != null || verify.size !in 1..MAX_BYTE_CHECKS ||
-                verify.distinct().size != verify.size || verify.any {
+                !distinctFiles(verify) || verify.any {
                     it.key == key || it.readSize !in 1L..StoppedPieceComparison.LIMIT.toLong()
                 }) return null
             val samples = verify.map {
@@ -707,8 +719,7 @@ internal object LocalStoppedSwarmReview {
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
         if (target.complete || target.member != null || sources.size !in 1..MAX_BYTE_CHECKS ||
-            sources.distinctBy { it.key }.size != sources.size || sources.any { it.key == target.key } ||
-            sources.size > 1 && sources.any { it.seeding } ||
+            !distinctFiles(sources) || sources.any { it.key == target.key } ||
             sources.sumOf { it.readSize } > StoppedPieceComparison.LIMIT || cancelled()) return null
         return try {
             val samples = sources.map { source ->
