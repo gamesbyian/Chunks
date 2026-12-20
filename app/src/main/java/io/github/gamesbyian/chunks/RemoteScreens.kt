@@ -171,6 +171,7 @@ internal fun ConnectionScreen(
     onEndpoint: (String) -> Unit, onUsername: (String) -> Unit,
     onPassword: (String) -> Unit, onConnect: (automatic: Boolean) -> Unit,
     loginRequested: Boolean = false,
+    onDismissAddLogin: () -> Unit = {},
     connectedSessionName: String? = null,
     connectedProfileId: String? = null,
     connectedSessionVerified: Boolean = true,
@@ -262,13 +263,15 @@ internal fun ConnectionScreen(
         managedProfileId = null
         showNewConnectionForm = true
     }
-    androidx.activity.compose.BackHandler(!rosterVisible) {
+    fun returnToRoster() {
+        if (loginRequested) onDismissAddLogin()
         managedProfileId = null
         showNewConnectionForm = false
         pendingForget = null
     }
+    androidx.activity.compose.BackHandler(!rosterVisible) { returnToRoster() }
     LaunchedEffect(connectedSessionName, readOnlyConnectedProfileId) {
-        if (connectedSessionName != null || readOnlyConnectedProfileId != null) {
+        if (!loginRequested && (connectedSessionName != null || readOnlyConnectedProfileId != null)) {
             showNewConnectionForm = false
         }
     }
@@ -348,9 +351,7 @@ internal fun ConnectionScreen(
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (rosterVisible) "Connections" else if (showNewConnectionForm) "Connect client" else "Manage client",
                     style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (!rosterVisible) OutlinedButton(onClick = {
-                    managedProfileId = null; showNewConnectionForm = false; pendingForget = null
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connections") }
+                if (!rosterVisible) OutlinedButton(onClick = ::returnToRoster, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connections") }
             }
         }
         if (rosterVisible) {

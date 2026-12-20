@@ -39,6 +39,8 @@ internal class LocalAddAttemptOwner : ViewModel() {
     var remoteHandoff by mutableStateOf<PreparedRemoteTorrent?>(null)
         private set
     val remoteSessions = RemoteAddSessions()
+    // Only the return to this draft survives rotation. No login job or password.
+    val savedAddReconnect = SavedAddProfileReconnect()
     /** The server-job magnet waiting for the Local Add review (RAM only; A2611-02). */
     val handoff = AddHandoffState()
     /** The last verified Add and the exact session it belongs to (RAM only). */
