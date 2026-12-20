@@ -145,7 +145,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 DeliverySelection(listOf(review.source), !busy) {
                     current() && !busy && selected === review && checking === record && engine() === review.source.engine
                 }
-                if (record != null) Text("Check the saved file without changes, or copy its bytes to shared Downloads. An interrupted download can resume from a private cache while available. Chunks verifies the result against the original receipt. Neither action writes to SFTP.")
+                if (record != null) Text("Check the saved file without changes, or copy its bytes to shared Downloads or a separate WebDAV folder. An interrupted download can resume from a private cache while available. Chunks verifies the result against the original receipt. These actions do not write to SFTP.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
                 if (record == null && review.prior != null) {
                     val count = review.attempts.orEmpty().size
@@ -229,6 +229,14 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                     }
                 }
                 val ready = !busy && password.length in 1..512
+                if (record != null) {
+                    CopyToDav(review.source, "$user · $address\n$pin", record,
+                        "Copy or resume SFTP file to WebDAV…", !busy, {
+                            current() && selected === review && checking === record && engine() === review.source.engine
+                        }, canOpen = ready, takePassword = { password.also { password = "" } }) { app, target, credential, active ->
+                        SftpRetrieval.relay(app, review, record, credential, target, current = active)
+                    }
+                }
                 if (record != null) OutlinedButton(enabled = ready, onClick = { submit(false, retrieve = true) }) {
                     Text("Copy or resume SFTP file to Downloads")
                 }

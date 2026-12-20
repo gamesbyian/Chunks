@@ -30,8 +30,41 @@ internal object SftpRetrieval {
             stage.delete()
             return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), 0, true)
         }
-        val payload = LocalWebDavDelivery.read(source, ::active) ?: return null
-        if (payload.sha256 != record.digest || payload.captured.size.toLong() != record.size || !authorized()) return null
+        val (bytes, resumedAt) = receive(review, record, password, owner, stage, progress, ::active) ?: return null
+        if (!authorized()) return null
+        val result = OwnedMediaStoreDocumentPublication.publishVerified(context, "SFTP.bin",
+            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
+            exactOperationId = id, cancelled = { !active() })
+        stage.delete()
+        return Copy(result.publishedName, result.uri, resumedAt, false)
+    }
+
+    @Synchronized
+    fun relay(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending,
+              password: String, to: io.github.gamesbyian.chunks.storage.WebDavDelivery.ReviewedPlace,
+              progress: (Long) -> Unit = {}, current: () -> Boolean): LocalWebDavDelivery.Outcome {
+        val source = review.source
+        val journal = LocalWebDavReceiptJournal(context)
+        val refused = LocalWebDavDelivery.Outcome.Refused("Check the SFTP receipt and destination history before continuing.")
+        fun active() = current() && LocalWebDavDelivery.matches(source) && current()
+        fun authorized() = active() && record in LocalSftpDelivery.history(context, review) && active()
+        if (!authorized() || journal.findPending(source.scope, to.place.scope) != null ||
+            journal.verified(source.scope, to.place.scope).isNotEmpty()) return refused
+        val owner = LocalSftpDelivery.owner(record) ?: return refused
+        val id = sha256("sftp-dav-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}:${to.place.scope}"
+            .encodeToByteArray())
+        val stage = File(context.cacheDir, "sftp-$id.part")
+        val (bytes, _) = receive(review, record, password, owner, stage, progress, ::active) ?: return refused
+        if (!authorized()) return refused
+        stage.delete()
+        return LocalWebDavDelivery.publishVerifiedRelay(journal, source, to, bytes, record.digest, ::authorized)
+    }
+
+    private fun receive(review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending, password: String,
+                        owner: Int, stage: File, progress: (Long) -> Unit, active: () -> Boolean): Pair<ByteArray, Long>? {
+        val source = review.source
+        val payload = LocalWebDavDelivery.read(source, active) ?: return null
+        if (payload.sha256 != record.digest || payload.captured.size.toLong() != record.size || !active()) return null
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
         val bytes = ByteArray(payload.captured.size)
         val resumedAt = RandomAccessFile(stage, "rw").use { cache ->
@@ -39,23 +72,19 @@ internal object SftpRetrieval {
             if (prefix !in 0..record.size) return null
             cache.readFully(bytes, 0, prefix.toInt())
             for (index in 0 until prefix.toInt()) if (bytes[index] != payload.captured[index]) return null
-            review.destination.forOwner(owner).retrieve(password, record.id, payload.captured, prefix.toInt(), ::active) {
+            review.destination.forOwner(owner).retrieve(password, record.id, payload.captured, prefix.toInt(), active) {
                 offset, data, length ->
                 check(cache.filePointer == offset.toLong() && active())
                 cache.write(data, 0, length)
                 cache.fd.sync()
                 progress(cache.filePointer)
             }
-            if (cache.length() != record.size || !authorized()) return null
+            if (cache.length() != record.size || !active()) return null
             cache.seek(0)
             cache.readFully(bytes)
             prefix
         }
-        if (sha256(bytes) != record.digest || !authorized()) return null
-        val result = OwnedMediaStoreDocumentPublication.publishVerified(context, "SFTP.bin",
-            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
-            exactOperationId = id, cancelled = { !active() })
-        stage.delete()
-        return Copy(result.publishedName, result.uri, resumedAt, false)
+        if (sha256(bytes) != record.digest || !active()) return null
+        return bytes to resumedAt
     }
 }
