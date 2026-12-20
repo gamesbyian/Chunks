@@ -45,6 +45,31 @@ class QBittorrentSnapshotTest {
         assertThrows(IllegalArgumentException::class.java) { SnapshotManifestV1.encode(aliased, emptyMap()) }
     }
 
+    @Test fun selectedDefinitionsReachUniversalAddWithoutReadingTheirSameNameNeighbors() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("one", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("x.bin"), 4) { "data".byteInputStream() }))).torrent
+        val hash = TorrentMetainfoReader.preview(bytes).infoHashV1
+        val selected = mapOf(hash to "one")
+        val other = "e".repeat(40)
+        val fresh = SnapshotInventoryCaptureV1.qBittorrent(listOf(row(other, "one"), row(hash, "one")), Instant.EPOCH)
+        val restricted = requireNotNull(SnapshotInventoryCaptureV1.selectedQBittorrent(fresh, selected))
+        val reads = mutableListOf<String>()
+        val result = SnapshotRemoteMetainfoCaptureV1.collect(restricted, readOriginal = { reads.add(it); bytes })
+        assertEquals(listOf(hash), reads)
+        val verified = SnapshotManifestV1.decode(result.archive)
+        assertEquals(setOf(hash), verified.metainfoByHash.keys)
+        assertEquals(listOf(hash), verified.manifest.items.map { it.infoHashV1 })
+        val draft = SnapshotAddDraft.Definition.prepare(verified, hash, null, false)
+        assertArrayEquals(bytes, draft.reviewed.bytes)
+        assertNull(draft.reviewed.originalDocument)
+        assertNull(SnapshotInventoryCaptureV1.selectedQBittorrent(fresh, emptyMap()))
+        assertNull(SnapshotInventoryCaptureV1.selectedQBittorrent(fresh, mapOf(hash to "renamed")))
+        assertNull(SnapshotInventoryCaptureV1.selectedQBittorrent(fresh, selected + ("f".repeat(40) to "gone")))
+        val collision = fresh.copy(omitted = listOf(SnapshotInventoryCaptureV1.Omitted(hash,
+            SnapshotInventoryCaptureV1.OmissionReason.UNSUPPORTED_IDENTITY)))
+        assertNull(SnapshotInventoryCaptureV1.selectedQBittorrent(collision, selected))
+    }
+
     @Test fun originalsAreKeptOnlyWhenTheirV1HashAndNameMatch() = runBlocking {
         val good = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("one", listOf(
             TorrentMetainfoBuilder.Entry(listOf("x.bin"), 4) { "data".byteInputStream() }))).torrent

@@ -63,6 +63,16 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories = false
     )
 
+    /** Restrict before reading any originals. Never silently widen a stale or empty selection. */
+    fun selectedQBittorrent(fresh: Capture, selected: Map<String, String>): Capture? {
+        if (fresh.manifest.source != SnapshotManifestV1.Source.QBITTORRENT || selected.isEmpty() ||
+            fresh.manifest.bep52.isNotEmpty()) return null
+        val items = fresh.manifest.items.filter { selected[it.infoHashV1] == it.originalName }
+        if (items.size != selected.size || items.map { it.infoHashV1 }.toSet() != selected.keys ||
+            fresh.omitted.any { it.identity.lowercase(Locale.ROOT) in selected }) return null
+        return fresh.copy(manifest = fresh.manifest.copy(items = items))
+    }
+
     /** Local status metadata alone also does not prove raw metainfo recoverability. */
     fun local(
         transfers: List<LocalTransferStatus>,
