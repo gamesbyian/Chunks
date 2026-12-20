@@ -55,6 +55,36 @@ class CombinedCompactLabelTest {
         assertEquals(exact[c], shown[c])
     }
 
+    @Test fun identicalAccountsAndCollidingReferencesStayDistinctInBothPresentations() {
+        val one = EnvironmentId("a".repeat(64))
+        val two = EnvironmentId("a".repeat(10) + "b".repeat(54))
+        val third = EnvironmentId("c".repeat(64))
+        val local = EnvironmentSnapshots.LOCAL
+        val raw = linkedMapOf(one to "Transmission · Studio", two to "Transmission · studio",
+            third to "Account aaaaa aaaaa · Transmission · Studio", local to LOCAL_ENVIRONMENT_LABEL)
+        val exact = distinctAccountLabels(raw)
+        assertEquals(raw.keys.toList(), exact.keys.toList())
+        assertEquals(exact, distinctAccountLabels(raw.entries.reversed().associate { it.toPair() }))
+        assertEquals(raw[third], exact[third])
+        assertTrue(exact.getValue(one).contains("aaaaa aaaaa"))
+        val compact = compactEnvironmentLabels(exact, mapOf(one to "Studio", two to " studio ",
+            third to "Local", local to LOCAL_ENVIRONMENT_LABEL))
+        assertEquals(exact, compact)
+        assertEquals(4, compact.map { (id, label) -> environmentToggleName(id, label).lowercase() }.distinct().size)
+    }
+
+    @Test fun serverPrefixAndLocalChipDoNotHideDifferentClients() {
+        val local = EnvironmentSnapshots.LOCAL
+        val raw = linkedMapOf(local to LOCAL_ENVIRONMENT_LABEL, a to "Remote · Local", b to "Remote · Studio",
+            c to "Transmission · Studio")
+        val exact = distinctAccountLabels(raw)
+        val compact = compactEnvironmentLabels(exact, mapOf(local to LOCAL_ENVIRONMENT_LABEL,
+            a to "Remote · Local", b to "Remote · Studio", c to "studio"))
+        assertEquals(4, compact.map { (id, label) -> environmentToggleName(id, label).lowercase() }.distinct().size)
+        assertEquals("Local", environmentToggleName(local, compact.getValue(local)))
+        assertTrue(compact.getValue(a).contains("Account"))
+    }
+
     @Test fun missingOrBlankCompactNameFallsBackToExact() {
         val exact = mapOf(a to "Remote · x · h/RPC2", b to "Remote · y · h/RPC2")
         val shown = compactEnvironmentLabels(exact, mapOf(a to "  "))
