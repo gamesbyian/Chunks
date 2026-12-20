@@ -1,0 +1,68 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.SftpDelivery
+import io.github.gamesbyian.chunks.storage.sha256
+import java.util.UUID
+import org.json.JSONObject
+
+/** Separate namespace and one foreground writer. Only an acknowledged EXCL open permits resume. */
+internal object LocalSftpDelivery {
+    private const val CREATED = "\"sftp-exclusive-create\""
+
+    class Review(
+        val source: LocalWebDavDelivery.Source,
+        val destination: SftpDelivery,
+        val prior: LocalWebDavReceiptJournal.Pending?,
+        val id: String
+    ) {
+        val name = "copy-$id.bin"
+    }
+
+    private fun journal(context: Context) =
+        LocalWebDavReceiptJournal(context.noBackupFilesDir.toPath().resolve("sftp-delivery-receipts"))
+
+    private fun scope(destination: SftpDelivery) = sha256(destination.identity().toByteArray())
+
+    fun review(context: Context, source: LocalWebDavDelivery.Source, destination: SftpDelivery): Review {
+        val prior = journal(context).findPending(source.scope, scope(destination))
+        return Review(source, destination, prior, prior?.id ?: UUID.randomUUID().toString().replace("-", ""))
+    }
+
+    @Synchronized
+    fun send(context: Context, review: Review, password: String, current: () -> Boolean): Boolean {
+        val source = review.source
+        val destination = review.destination
+        val place = scope(destination)
+        val receipts = journal(context)
+        val prior = review.prior
+        if (!current() || receipts.findPending(source.scope, place) != prior) return false
+        val payload = LocalWebDavDelivery.read(source, current) ?: return false
+        if (prior != null && (prior.name != review.name || prior.size != source.size ||
+                prior.digest != payload.sha256 || prior.etag != CREATED)) return false
+
+        var handle: ExclusiveFsyncJournal? = null
+        val receipt = object : SftpDelivery.Receipt {
+            override fun beforeCreate() {
+                check(prior == null && current())
+                val intent = LocalWebDavReceiptJournal.Intent(source.scope, place, review.name, source.size, payload.sha256)
+                handle = checkNotNull(receipts.tryBegin(review.id, intent))
+            }
+
+            override fun created() {
+                checkNotNull(handle).append(JSONObject().put("etag", CREATED).toString())
+            }
+        }
+        try {
+            val verified = destination.deliver(password, review.id, payload.captured, prior != null,
+                { current() && LocalWebDavDelivery.matches(source) && current() }, receipt)
+            if (!verified || !current()) return false
+            if (prior != null) return receipts.confirm(prior)
+            checkNotNull(handle).append(LocalWebDavReceiptJournal.CONFIRMED)
+            return true
+        } finally {
+            handle?.close()
+        }
+    }
+}

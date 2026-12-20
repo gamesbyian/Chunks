@@ -20,6 +20,23 @@ class DeliveryChecksumsTest {
         assertEquals(State.WRONG_FILE, LocalChecksumComparison.compare(Algorithm.SHA256, row.digest, first, "other.bin"))
     }
 
+    @Test fun selectedDocumentRequiresExactLengthCompleteReadAndCurrentGrant() {
+        val data = ByteArray(65539) { it.toByte() }
+        val digest = io.github.gamesbyian.chunks.storage.sha256(data)
+        fun read(size: Long) = deliveryDocumentDigest(data.inputStream(), size) { true }
+        assertEquals(digest, read(data.size.toLong()))
+        assertNull(read(data.size - 1L))
+        assertNull(read(data.size + 1L))
+        assertNull(read(0))
+        var calls = 0
+        assertNull(deliveryDocumentDigest(data.inputStream(), data.size.toLong()) { ++calls == 1 })
+        val report = LocalWebDavDelivery.comparisonLine(row.copy(digest = digest),
+            io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback.DENIED, row.digest, digest)
+        assertTrue(report.contains("document matches"))
+        assertTrue(report.contains("Local bytes differ"))
+        assertTrue(report.contains("refused access"))
+    }
+
     @Test fun refusesMixedScopesDuplicateNamesAndInjectedRows() {
         val other = row.copy(name = "another")
         for (bad in listOf(row, other.copy(source = "different"), other.copy(place = "different"),

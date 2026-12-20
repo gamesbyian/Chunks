@@ -115,13 +115,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset automatic intake") }
             } else if (journal.isNotEmpty()) {
                 Text("Recent automatic adds", style = MaterialTheme.typography.titleSmall)
-                val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-                journal.take(10).forEach { record ->
-                    val feed = feeds.firstOrNull { it.id == record.feedId }?.label ?: "Removed feed"
-                    Text("${record.state.description} · $feed · ${record.hash.take(12)}… · " +
-                        format.format(Date(record.atMillis)) + if (record.started) " · Start requested" else "",
-                        style = MaterialTheme.typography.bodySmall)
-                }
+                IntakeReceipts(journal, feeds, current.clients) { refresh++ }
                 OutlinedButton(onClick = { save({ FeedAutoIntake.Store(context).clear(includeUnconfirmed = false) }, "Could not clear records.") },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear finished records") }
                 if (journal.any { it.state.open }) OutlinedButton(onClick = { forgetUnconfirmed = true },
@@ -220,4 +214,32 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<FeedSubscription>,
+                           clients: List<Pair<String, String>>, refresh: () -> Unit) {
+    val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    var openOnly by remember(records) { mutableStateOf(false) }
+    var page by remember(records, openOnly) { mutableIntStateOf(0) }
+    val selected = if (openOnly) records.filter { it.state.open } else records
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh saved records") }
+    if (records.any { it.state.open }) {
+        OutlinedButton(onClick = { openOnly = !openOnly }, modifier = button) {
+            Text(if (openOnly) "Show all records" else "Show only unconfirmed submissions")
+        }
+    }
+    Text("Records ${page * 10 + 1}–${minOf(selected.size, (page + 1) * 10)} of ${selected.size}")
+    selected.drop(page * 10).take(10).forEach { record ->
+        val feed = feeds.singleOrNull { it.id == record.feedId }?.label ?: "Removed feed"
+        val client = clients.singleOrNull { it.first == record.profileId }?.second ?: "Client unavailable"
+        Text("${record.state.description} · $feed · $client · ${record.hash} · " +
+            format.format(Date(record.atMillis)) + if (record.started) " · Start requested" else " · Requested stopped",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (page > 0) OutlinedButton(onClick = { if (page > 0) page-- }, modifier = button) { Text("Previous records") }
+    if ((page + 1) * 10 < selected.size) OutlinedButton(onClick = {
+        if ((page + 1) * 10 < selected.size) page++
+    }, modifier = button) { Text("More records") }
 }

@@ -38,14 +38,14 @@ internal object LocalStoppedReconstruction {
     // Preserve existing v1 receipt keys. A hybrid must never inherit its v1-only history.
     private fun TorrentIdentity.receiptKey() = if (v2 == null) requireNotNull(v1) else encode()
 
-    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, receipt: LocalStoppedMergeReceipt,
-                                checkpoint: Boolean = false): Boolean {
+    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, receipt: LocalStoppedMergeReceipt, token: String,
+                                checkpoint: Boolean = false, cancelled: () -> Boolean = { false }): Boolean {
         val owner = receipt.target
         val bitmap = receipt.bitmap
         val hash = owner.legacyLocator()
         val inventory = engine.readVerifiedFileInventory(hash, 1) ?: return false
         val row = inventory.status
-        if (!row.stopped || row.savePath != folder.path || row.error != null ||
+        if (row.nativeReviewToken != token || !row.stopped || row.savePath != folder.path || row.error != null ||
             row.automaticallyManaged || row.waitingForSlot) return false
         val file = inventory.files.singleOrNull() ?: return false
         val identity = engine.readVerifiedInfohashes(hash)?.identity ?: return false
@@ -54,18 +54,22 @@ internal object LocalStoppedReconstruction {
             engine.comparisonMetainfo(hash) ?: return false, identity) ?: return false
         if (file.path != plan.name || !file.wanted || file.priority <= 0 || file.sizeBytes != plan.size.toLong() ||
             plan.size != receipt.size || file.doneBytes != row.doneBytes ||
-            row.doneBytes != (receipt.size - receipt.remaining).toLong() || !engine.independentStoppedBacking(row)) return false
-        val pieces = if (bitmap == null) List(plan.count) { true } else {
+            row.doneBytes < (receipt.size - receipt.remaining).toLong() || !engine.independentStoppedBacking(row)) return false
+        val recorded = if (bitmap == null) List(plan.count) { true } else {
             if (bitmap.length != plan.count || bitmap.any { it != '0' && it != '1' }) return false
             bitmap.map { it == '1' }
         }
-        fun matchesNative() = engine.registrationStillStopped(row) &&
+        val pieces = engine.swarmSearchPieces(owner, row.nativeReviewToken, row.savePath) ?: return false
+        if (plan.missingBytes(recorded) != receipt.remaining ||
+            plan.missingBytes(pieces)?.toLong() != file.sizeBytes - row.doneBytes) return false
+        fun matchesNative() = !cancelled() && engine.registrationStillStopped(row) &&
             pieces.indices.all { engine.hasVerifiedPiece(hash, it) == pieces[it] }
-        if (plan.missingBytes(pieces) != receipt.remaining || !matchesNative()) return false
+        if (!matchesNative()) return false
         val backing = File(folder, file.path)
         val physical = LocalPinnedReadIdentity.from(Os.lstat(backing.absolutePath))
-        val bytes = LocalPinnedPayloadRead.captureForReview(folder, backing, physical, { false }) {}
-        return digest(bytes) == receipt.digest && plan.verifiedMap(bytes, pieces) { false } &&
+        val bytes = LocalPinnedPayloadRead.captureForReview(folder, backing, physical, cancelled) {}
+        val staged = plan.stagedImage(bytes, recorded, pieces, cancelled) ?: return false
+        return digest(staged) == receipt.digest &&
             matchesNative() && (!checkpoint || engine.checkpointStoppedReconstruction(row, pieces)) &&
             engine.independentStoppedBacking(row) && engine.readVerifiedInfohashes(hash)?.identity == owner
     }
@@ -96,11 +100,13 @@ internal object LocalStoppedReconstruction {
         val (log, lines, record) = unresolved.singleOrNull() ?: return false
         val id = log.nameWithoutExtension
         val expected = destination(root, id)
+        val live = engine.swarmSearchPieces(owner, token, place) ?: return false
         fun current() = !cancelled() && token.isNotBlank() && place == expected.path &&
+            engine.swarmSearchPieces(owner, token, place) == live &&
             engine.status(owner.legacyLocator())?.let { it.nativeReviewToken == token && it.savePath == place } == true &&
             ExclusiveFsyncJournal.readCompleteLines(log.toPath()) == lines
-        if (!current() || !confirmedOnDisk(expected, engine, record, checkpoint = true) ||
-            !current() || !confirmedOnDisk(expected, engine, record) || !current()) return false
+        if (!current() || !confirmedOnDisk(expected, engine, record, token, checkpoint = true, cancelled = cancelled) ||
+            !current() || !confirmedOnDisk(expected, engine, record, token, cancelled = cancelled) || !current()) return false
         val proofs = File(root, "stopped-merge-checkpoints")
         if (proofs.mkdir()) sync(root)
         if (proofs.canonicalFile != proofs || !proofs.isDirectory || !current()) return false
@@ -136,7 +142,7 @@ internal object LocalStoppedReconstruction {
                 return@mapNotNull null
             }
             if (receipt.target != owner) return@mapNotNull null
-            val remainder = if (receipt.remaining > 0) " ${receipt.remaining} bytes remained missing." else ""
+            val remainder = if (receipt.remaining > 0) " ${receipt.remaining} bytes were missing at staging." else ""
             val expected = destination(root, log.nameWithoutExtension)
             val stage = when (receipt.stage) {
                 LocalStoppedMergeReceipt.Stage.VERIFIED -> "Previously verified ${receipt.gained} recovered bytes. " +
@@ -144,7 +150,7 @@ internal object LocalStoppedReconstruction {
                 LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Both originals were kept."
                 LocalStoppedMergeReceipt.Stage.SWITCH -> if (confirmed(root, log.nameWithoutExtension, requireNotNull(lines)))
                     "Interrupted switch. A later stopped checkpoint was verified.$remainder"
-                else if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt))
+                else if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token))
                     "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
                 else "Folder switch unconfirmed. Recheck the current destination before starting."
                 LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."

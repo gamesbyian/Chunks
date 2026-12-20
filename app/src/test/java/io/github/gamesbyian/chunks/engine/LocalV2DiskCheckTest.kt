@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.definitionRecoveryTarget
+import io.github.gamesbyian.chunks.AnnotationType
+import io.github.gamesbyian.chunks.TransferAnnotation
 import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.belongsToStoppedTransfer
@@ -579,6 +581,26 @@ class LocalV2DiskCheckTest {
         assertNull(reopened.earlierNote(owner))
         assertTrue(!notes.copyEarlierNote(fresh, owner) { true })
         assertNull(notes.reviewedShareBytes(scope, id.encode(), "Updated"))
+
+        val old = listOf(TransferAnnotation("Episode", AnnotationType.INTEGER, "12"))
+        val updated = old + TransferAnnotation("Viewed", AnnotationType.FLAG, "false")
+        notes.saveAnnotations("remote", key, emptyList(), old)
+        assertNull(notes.earlierAnnotations(owner))
+        notes.saveAnnotations(scope, key, emptyList(), old)
+        val choice = requireNotNull(notes.earlierAnnotations(owner))
+        assertTrue(!notes.copyEarlierAnnotations(choice, owner.copy(nativeRegistration = "stale")) { true })
+        assertTrue(!notes.copyEarlierAnnotations(choice, owner) { false })
+        notes.saveAnnotations(scope, key, old, updated)
+        assertTrue(!notes.copyEarlierAnnotations(choice, owner) { true })
+        val latest = requireNotNull(notes.earlierAnnotations(owner))
+        assertTrue(notes.copyEarlierAnnotations(latest, local.readVerifiedInfohashes(key)) { true })
+        assertTrue(!notes.copyEarlierAnnotations(latest, owner) { true })
+        val cold = io.github.gamesbyian.chunks.TransferNotesStore(app)
+        assertEquals(updated, cold.readAnnotations(scope, id.encode()).values)
+        assertEquals(updated, cold.readAnnotations(scope, key).values)
+        assertEquals(old, cold.readAnnotations("remote", key).values)
+        assertNull(cold.reviewedAnnotations(scope, id.encode(), updated))
+        assertEquals("Updated", cold.read(scope, id.encode()).text)
     }
 
     @Test fun pureV2MediaReviewReadsVerifiedTracksAndRefusesStaleOrIncompleteFiles() {

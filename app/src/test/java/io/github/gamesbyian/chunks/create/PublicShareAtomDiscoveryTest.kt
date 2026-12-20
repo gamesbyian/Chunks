@@ -62,10 +62,15 @@ class PublicShareAtomDiscoveryTest {
         payload = bytes
         val checksum = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
+        val revision = requireNotNull(PublicShareManifest.previews(bytes.decodeToString()))
+        assertTrue(revision.accepts(checksum.uppercase()))
+        assertFalse(revision.accepts(checksum.take(63)))
+        assertFalse(revision.accepts(checksum + "0"))
         address = "https://feeds.example/public/chunks-$checksum.atom"
         assertEquals(magnet, reader.receive(address) { active }?.single()?.magnet)
         payload = bytes.decodeToString().replace("Example", "Revised").encodeToByteArray()
         assertEquals(magnet, PublicShareManifest.previews(payload.decodeToString())?.single()?.magnet)
+        assertFalse(requireNotNull(PublicShareManifest.previews(payload.decodeToString())).accepts(checksum))
         assertNull(reader.receive(address) { active })
         assertEquals(HostedAtom.Check.Unconfirmed, reader.inspect(address, payload) { active })
         payload = bytes
@@ -92,6 +97,8 @@ class PublicShareAtomDiscoveryTest {
         for (format in PublicShareExportFormat.entries) {
             val content = PublicShareManifest.collectionBytes(reviews, format)
             val received = requireNotNull(readPublicCollection(content.inputStream()) { true })
+            assertTrue(received.accepts(""))
+            assertTrue(received.accepts(io.github.gamesbyian.chunks.storage.sha256(content)))
             assertEquals(reviews.map { it.magnet }, received.map { it.magnet })
             assertEquals(reviews.map { it.description }, received.map { it.description })
             var active = true

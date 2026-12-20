@@ -29,7 +29,7 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var matched by remember { mutableStateOf<Pair<String, Check>?>(null) }
+    var matched by remember { mutableStateOf<Triple<String, Check, String?>?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val input = address
     val candidate = if (snapshotName == null) input else publicSnapshotAddress(input, snapshotName)
@@ -51,22 +51,23 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                         authorized() && address == input
-                    val bytes = expected() ?: return@withContext Check.Unconfirmed
-                    HostedAtom().inspect(target, bytes, ::active)
+                    val bytes = expected() ?: return@withContext Triple(target, Check.Unconfirmed, null)
+                    val check = HostedAtom().inspect(target, bytes, ::active)
+                    Triple(target, check, if (check == Check.Exact) io.github.gamesbyian.chunks.storage.sha256(bytes) else null)
                 }
                 if (address == input && authorized() && lifecycle.currentState == Lifecycle.State.RESUMED)
-                    matched = target to result
+                    matched = result
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (address == input) matched = target to Check.Unconfirmed
+                if (address == input) matched = Triple(target, Check.Unconfirmed, null)
             } finally { checking = false }
         }
     }, enabled = enabled && !checking && !candidate.isNullOrBlank(), modifier = button) {
         Text(if (checking) "Checking hosted feed…" else "Check hosted Atom feed")
     }
     matched?.takeIf { it.first == candidate }?.let { outcome ->
-        val (verified, check) = outcome
+        val (verified, check, digest) = outcome
         val message = when (check) {
             Check.Exact -> "The public file matched this selection at last check. Seeding is unverified."
             Check.Unconfirmed -> "Could not confirm the public file. Check the URL and access before retrying."
@@ -76,13 +77,17 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                 "${check.revised} have a different title or date. Descriptions or formatting can also differ."
         }
         Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (check == Check.Exact) {
+        if (check == Check.Exact && digest != null) {
             val stillChecked: () -> Boolean = {
                 authorized() && matched === outcome && address == input
             }
             val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
                 Text("Copy checked feed URL")
+            }
+            Text("Collection SHA-256 · $digest")
+            OutlinedButton(onClick = { clipboard.copy(digest) }, enabled = enabled, modifier = button) {
+                Text("Copy collection SHA-256")
             }
             if (enabled) CheckedLinkQr(verified, "feed", stillChecked)
         }
