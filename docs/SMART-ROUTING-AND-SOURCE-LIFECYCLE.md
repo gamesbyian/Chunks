@@ -74,7 +74,15 @@ Options › Smart Routing has a **Try a name** field: the first line is a torren
 
 ### Metadata-late Move suggestion in Details (2026-11-18)
 
-Once a job's real name is known (never while `metadataPending`), Details evaluates the saved rules (`SmartRoutingAddSuggestion.moveSuggestion`). If a confident rule points at a **different** connected client among the job-only Move targets, the Copy/Move panel shows "Smart Routing suggests <client> (<kind> rule)" and lists that target first. A rule pointing at the job's current client means stay (no suggestion). It is advisory: no Copy, Move or retirement happens without the person's two explicit taps, and the policy store is only read. When the person opens Copy/Move, the panel reads the job's own file list once (read-only, never before that tap) and re-evaluates the same rules with those paths, so extensions decide an ambiguous name and mixed content asks instead of guessing; if the list cannot be read, the name-only suggestion stays. Automatic Move remains unimplemented.
+Once a job's real name is known (never while `metadataPending`), Details evaluates the saved rules (`SmartRoutingAddSuggestion.moveSuggestion`). If a confident rule points at a **different** connected client among the job-only Move targets, the Copy/Move panel shows "Smart Routing suggests <client> (<kind> rule)" and lists that target first. A rule pointing at the job's current client means stay (no suggestion). It is advisory: no Copy, Move or retirement happens without the person's two explicit taps, and the policy store is only read. When the person opens Copy/Move, the panel reads the job's own file list once (read-only, never before that tap) and re-evaluates the same rules with those paths, so extensions decide an ambiguous name and mixed content asks instead of guessing; if the list cannot be read, the name-only suggestion stays. A separate opt-in is available while a Local magnet is still waiting for metadata.
+
+### Allow one stopped job copy after metadata
+
+In Details, open **Copy or move job to another client…** while the magnet is pending. Select an eligible destination and saved category rule, then **Review automatic job copy after metadata…**. Confirm the exact account and directory. Keep this review open. The grant expires after two minutes. You can cancel it while waiting. **Leave existing jobs where they are** disables this route.
+
+The selected rule must match first at 90% confidence or higher and meet its own minimum. Only stopped, public v1 definitions up to 64 MiB qualify. The folder option requires all 2–32 files to be wanted and match the category. The destination receives an info-only definition and can check existing data. The Local job remains in place. Retirement requires separate approval.
+
+If the outcome is unclear, use **Check both clients without retrying**. The two observations are taken separately. They cannot establish where payload bytes are stored. Review the prior attempt before any manual action.
 
 ### Delivery dependencies
 
