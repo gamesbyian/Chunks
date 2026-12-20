@@ -126,8 +126,13 @@ internal class LocalFeedTarget(
                                         listOf(reviewed.preview.name)) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation) ||
                                     !media.prepareForAdd(key, false) || LocalEngineHolder.current() !== engine ||
                                     beforeAdd() != null) LocalAddResult.Refused("Local intake stopped")
-                                else {
-                                    if (document != null) {
+                                else synchronized(engine) {
+                                    // The native Add methods and Stop All inventory take this same monitor.
+                                    // A queued write must recheck authority after waiting for it.
+                                    if (minimized && (engine.list().none { !it.stopped } || !eligible() ||
+                                            LocalEngineHolder.current() !== engine)) {
+                                        LocalAddResult.Refused("Local intake stopped")
+                                    } else if (document != null) {
                                         val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
                                         boundary.enter()
                                         engine.addStoppedChecked(frozen, root).also(returned::set)

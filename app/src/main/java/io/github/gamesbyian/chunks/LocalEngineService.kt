@@ -371,11 +371,17 @@ class LocalEngineService : Service() {
             }
         } catch (_: Exception) {}
         val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting)
+        // Earlier policy actions may have paused the last running job. Never renew from
+        // their input inventory or from the time a delayed main-thread callback arrives.
+        val deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
+        val stillActive = poll is LocalServicePoll.Active && !stopping && try {
+            liveEngine?.list()?.any { !it.stopped } == true
+        } catch (_: Exception) { false }
         handler.post {
             if (stopping || generation != requests.generation || liveEngine !== LocalEngineHolder.current()) return@post
-            if (poll is LocalServicePoll.Active && liveEngine != null) {
+            if (stillActive && liveEngine != null && android.os.SystemClock.elapsedRealtime() < deadline) {
                 val lease = activeLease?.takeIf { it.current() } ?: ActiveLease(liveEngine)
-                lease.deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
+                lease.deadline = deadline
                 activeLease = lease
             } else activeLease = null
             when (poll) {
