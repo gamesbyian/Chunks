@@ -193,7 +193,8 @@ internal object RemotePathMapper {
      * Reads only; nothing on the remote client or in the folder is changed.
      */
     suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?,
-                      directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS, allPieces: Boolean = false): MappingCheck {
+                      directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS, allPieces: Boolean = false,
+                      selected: MappingCheck.Found? = null, current: () -> Boolean = { true }): MappingCheck {
         val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
         if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
             torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
@@ -250,12 +251,29 @@ internal object RemotePathMapper {
 
         // Then read the chosen pieces across file boundaries; padding files are zeros.
         val count = digests.size / 20
-        if (allPieces) {
-            val matches = try { verifyAll(tree, layout, nodes, preview.pieceLength, digests) }
-                catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
-                catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
+        if (allPieces || selected != null) {
+            var first = 0
+            var after = count
+            if (selected != null) {
+                // Include every byte of the boundary pieces even when they start or finish in siblings.
+                if (allPieces || found.singleOrNull { it.path == selected.path } != selected ||
+                    (selected.node.size ?: 0) <= 0) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+                val index = layout.indexOfFirst { !it.padding && it.path == selected.path }
+                val startByte = layout.take(index).sumOf { it.sizeBytes }
+                first = (startByte / preview.pieceLength).toInt()
+                after = ((startByte + layout[index].sizeBytes - 1) / preview.pieceLength).toInt() + 1
+            }
+            val from = first * preview.pieceLength
+            val end = if (after == count) preview.sizeBytes else after * preview.pieceLength
+            if (end - from !in 1..MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
+            val matches = try {
+                verifySpan(tree, layout, nodes, preview.pieceLength, digests.copyOfRange(first * 20, after * 20),
+                    from, end, selected, current)
+            } catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
+              catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
             operation.ensureActive()
-            return if (matches != null) MappingCheck.Verified(count, matches) else refuse(MappingCheck.Reason.HASH_DIFFERS)
+            if (!current()) return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
+            return if (matches != null) MappingCheck.Verified(after - first, matches) else refuse(MappingCheck.Reason.HASH_DIFFERS)
         }
         val middles = ArrayList<Int>()
         var start0 = 0L
@@ -284,10 +302,11 @@ internal object RemotePathMapper {
         return MappingCheck.Verified(chosen.size, found)
     }
 
-    // One sequential read per document, including on providers that cannot seek.
-    private suspend fun verifyAll(
+    // One sequential read per overlapping document. Only a leading boundary may require seeking.
+    private suspend fun verifySpan(
         tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
-        nodes: List<MappedTree.Node?>, pieceLength: Long, digests: ByteArray
+        nodes: List<MappedTree.Node?>, pieceLength: Long, digests: ByteArray,
+        from: Long, end: Long, selected: MappingCheck.Found?, current: () -> Boolean
     ): List<MappingCheck.Found>? {
         val checked = ArrayList<MappingCheck.Found>()
         val member = MessageDigest.getInstance("SHA-256")
@@ -304,26 +323,34 @@ internal object RemotePathMapper {
             remaining = pieceLength
             return true
         }
+        var position = 0L
         for ((index, file) in layout.withIndex()) {
             operation.ensureActive()
-            var left = file.sizeBytes
-
-            val stream = if (file.padding || left == 0L) null else tree.open(requireNotNull(nodes[index]), 0, left)
+            val start = position
+            position += file.sizeBytes
+            if (selected != null && (position <= from || start >= end)) continue
+            if (!current()) throw IOException("Review expired")
+            val readStart = maxOf(start, from)
+            var left = minOf(position, end) - readStart
+            val capture = !file.padding && (selected == null || file.path == selected.path)
+            if (capture && left != file.sizeBytes) throw IOException("Incomplete member")
+            val stream = if (file.padding || left == 0L) null else tree.open(requireNotNull(nodes[index]), readStart - start, left)
             stream.use { input ->
                 if (input == null) buffer.fill(0)
                 while (left > 0) {
                     operation.ensureActive()
+                    if (!current()) throw IOException("Review expired")
                     val requested = minOf(remaining, left, buffer.size.toLong()).toInt()
                     val count = input?.read(buffer, 0, requested) ?: requested
                     if (count !in 1..requested) throw IOException("Short or stalled document")
                     sha.update(buffer, 0, count)
-                    if (!file.padding) member.update(buffer, 0, count)
+                    if (capture) member.update(buffer, 0, count)
                     remaining -= count
                     left -= count
                     if (remaining == 0L && !finishPiece()) return null
                 }
             }
-            if (!file.padding) {
+            if (capture) {
                 val digest = member.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
                 checked += MappingCheck.Found(file.path, requireNotNull(nodes[index]), digest)
             }
