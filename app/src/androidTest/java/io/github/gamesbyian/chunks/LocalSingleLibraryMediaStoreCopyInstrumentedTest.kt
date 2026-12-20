@@ -337,6 +337,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         val marker = "plex" + java.lang.Long.toHexString(System.nanoTime())
         val stem = "$marker.Show.1x05.720p.HDTV"
         val names = listOf("$stem.mkv", "$stem.srt")
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
         withCompletedBatch(marker, names) { engine, status, _, payload ->
             val before = ownRows(marker, includePending = true)
             val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(

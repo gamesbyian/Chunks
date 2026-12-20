@@ -57,12 +57,15 @@ internal object LocalMultiLibraryMediaStoreCopy {
     }
 
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
-    fun plexNames(paths: List<String>): Map<String, String>? {
+    fun plexNames(parent: String, paths: List<String>): Map<String, String>? {
         if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
         val videos = paths.filter { it.substringAfterLast('.') in setOf("mp4", "mkv") }
         if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
         val proposed = videos.associate { path ->
             val target = LocalSingleLibraryMediaStoreCopy.plexTarget(path.substringAfterLast('/')) ?: return null
+            val full = io.github.gamesbyian.chunks.media.PlexNameAnalyzer.analyze("$parent/$path")
+            if (full.reasons.any { it.code.startsWith("season-folder-") } ||
+                full.proposed != "$parent/${target.first}") return null
             path.substringBeforeLast('.') to target.first.substringBeforeLast('.')
         }
         if (proposed.values.distinctBy { it.lowercase() }.size != videos.size) return null
@@ -113,7 +116,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
     ): Result {
         val exclusions = skipped.toSet()
         val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
-        val targets = if (reviewed.plex) plexNames(source.files.map { it.outputPath })
+        val targets = if (reviewed.plex) plexNames(source.sourceRoot.name, source.files.map { it.outputPath })
             ?: return blocked("Choose matching videos and sidecars with unique suggested names.") else null
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {

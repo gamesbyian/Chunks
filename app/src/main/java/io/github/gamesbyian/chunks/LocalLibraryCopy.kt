@@ -323,7 +323,7 @@ private fun BatchDownloadsDialog(
     val shownSkipped = skipped
     val count = review.source.files.size - shownSkipped.size
     val proposed = remember(review, shownSkipped) {
-        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.files.map { it.outputPath }.filterNot { it in shownSkipped })
+        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.sourceRoot.name, review.source.files.map { it.outputPath }.filterNot { it in shownSkipped })
     }
     var plex by remember(review, shownSkipped) { mutableStateOf(false) }
     val shownPlex = plex
