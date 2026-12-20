@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.LocalTransferConditions
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+
 import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.retainDispatches
@@ -85,9 +88,12 @@ internal object FeedAutoIntake {
         val intervalHours: Int = 1,
         /** A separate permission. Old links and a magnet Start grant never imply this. */
         val localFileStart: Boolean = false,
-        val window: CompletionHours? = null
+        val window: CompletionHours? = null,
+        val conditions: LocalTransferConditions = LocalTransferConditions()
     ) {
-        init { require(intervalHours in intervals) }
+        init {
+            require(intervalHours in intervals && conditions.activityWindow == null)
+        }
         fun inWindow(now: Long) = window?.includes(java.time.Instant.ofEpochMilli(now)
             .atOffset(java.time.ZoneOffset.UTC).toLocalTime()) != false
 
@@ -301,6 +307,12 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .apply { r.window?.let { put("utcHours", it.toString()) } }
+            .apply {
+                val c = r.conditions
+                if (c.enabled) put("device", JSONObject().put("wifi", c.requireWifi)
+                    .put("unmetered", c.requireUnmetered).put("charging", c.requireCharging)
+                    .put("battery", c.minimumBatteryPercent ?: 0))
+            }
             .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
@@ -309,7 +321,11 @@ internal object FeedAutoIntake {
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
                 baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true, o.opt("localBackground") == true,
                 if (o.has("intervalHours")) o.get("intervalHours") as Int else 1, o.opt("localFileStart") == true,
-                if (o.has("utcHours")) requireNotNull(CompletionHours.parse(o.get("utcHours") as String)) else null)
+                if (o.has("utcHours")) requireNotNull(CompletionHours.parse(o.get("utcHours") as String)) else null,
+                if (o.has("device")) o.getJSONObject("device").let { d ->
+                    LocalTransferConditions(d.get("wifi") as Boolean, d.get("unmetered") as Boolean,
+                        d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
+                } else LocalTransferConditions())
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -347,6 +363,7 @@ internal object FeedAutoIntake {
         private val fetch: (FeedSubscription, DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch,
         private val clock: () -> Long = System::currentTimeMillis,
         private val sourceGuard: (FeedSubscription) -> (() -> Boolean) = { { true } },
+        private val device: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
         /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
         private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = { link, proceed ->
             fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
@@ -392,7 +409,8 @@ internal object FeedAutoIntake {
                 it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
                     (!background || it.localBackground)
             }
-            val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) } }
+            fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device()).isEmpty()
+            val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) && ready(rule) } }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty() || !store.readable()) return 0
             val ops = operations()
@@ -432,7 +450,7 @@ internal object FeedAutoIntake {
                     continue
                 }
                 val guard = sourceGuard(sub)
-                fun authorized() = guard() && active() && rule.inWindow(clock())
+                fun authorized() = guard() && active() && ready(rule) && rule.inWindow(clock())
                 if (!authorized()) continue
                 val selected = followUp.filter { it.feedId == rule.feedId }
                 if (selected.isNotEmpty()) {
@@ -580,6 +598,7 @@ internal object FeedAutoIntake {
         val signIns = io.github.gamesbyian.chunks.DownloadSignInStore(context)
         return Runner(Store(context), gate, { sources.list() }, { DiscoverySavedFilterStore(context).list() },
             { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) },
+            device = { DeviceTransferConditions.read(context) },
             sourceGuard = { sub ->
                 val ticket = sources.ticket(sub)
                 val valid: () -> Boolean = { ticket?.current == true }
