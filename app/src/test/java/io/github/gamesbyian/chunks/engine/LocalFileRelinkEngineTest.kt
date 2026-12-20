@@ -223,6 +223,45 @@ class LocalFileRelinkEngineTest {
         println("CHUNKS_FILE_RELINK: hash=$hash index=$index verified_ppm=${result.status!!.progressPpm} restart=seeding peer=complete")
     }
 
+    @Test fun shareModeAndPendingReattachmentCannotSupersedeEachOthersSavedChoices() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val row = requireNotNull(device.status(hash))
+        val original = device.files(hash)!!.map { it.priority }
+        fun attach() = device.relinkFiles(hash, row.nativeReviewToken, row.savePath, mapOf(index to renamed),
+            checked(f, index))
+        assertEquals(LocalShareModeOutcome.ENTERED, device.enterShareMode(row))
+        assertTrue(attach() is LocalFileRelink.Refused)
+        assertEquals(row.nativeReviewToken, device.status(hash)?.nativeReviewToken)
+        assertEquals(LocalShareModeOutcome.EXITED, device.exitShareMode(row))
+        assertEquals(original, device.files(hash)!!.map { it.priority })
+        File(f.place, renamed).writeBytes(ByteArray(f.episode.size))
+        val pending = attach() as LocalFileRelink.Relinked
+        assertFalse(pending.verified)
+        val stopped = requireNotNull(device.status(hash))
+        assertEquals(LocalShareModeOutcome.CHANGED, device.enterShareMode(stopped))
+        val file = device.files(hash)!!.single { it.index == index }
+        assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, file, false))
+        assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, index, false))
+        assertEquals(LocalFileBatchOutcome.STALE_REVIEW, device.setFilePriority(hash, file, 1))
+        assertEquals(original, device.files(hash)!!.map { it.priority })
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        File(f.place, renamed).writeBytes(f.episode)
+        assertEquals(LocalCommandOutcome.VERIFIED, device.recheckRegistration(stopped).outcome)
+        val confirmed = requireNotNull(device.status(hash))
+        assertEquals(LocalShareModeOutcome.ENTERED, device.enterShareMode(confirmed))
+        assertEquals(LocalShareModeOutcome.EXITED, device.exitShareMode(confirmed))
+        assertEquals(original, device.files(hash)!!.map { it.priority })
+        swapForEqualBytes(f)
+        assertEquals(LocalShareModeOutcome.CHANGED, device.enterShareMode(confirmed))
+        assertEquals(LocalCommandOutcome.REFUSED, device.setFileWanted(hash, index, false))
+        assertArrayEquals(f.episode, File(f.place, renamed).readBytes())
+        assertArrayEquals(ByteArray(f.episode.size) { 0x5A }, File(f.place, declared).readBytes())
+    }
+
     @Test fun wrongBytesStayUnverifiedAndStartStaysRefusedAcrossRestart() {
         val f = fixture()
         val state = temp.newFolder("state")

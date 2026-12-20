@@ -3718,6 +3718,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val current = snapshot(key, handle) ?: return LocalFileRelink.Refused("The transfer changed since review")
             if (current.nativeReviewToken != reviewToken || current.savePath != savePath)
                 return LocalFileRelink.Refused("The transfer changed since review")
+            if (shareModeHeld(key, handle))
+                return LocalFileRelink.Refused("Finish leaving Share mode before changing the file layout")
             val state = handle.status(TorrentHandle.QUERY_NAME)
             val flags = state.flags()
             if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !state.hasMetadata() ||
@@ -5718,7 +5720,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Skipping never deletes bytes already written.
      */
     /** Reject unsupported native path targets before priority-driven writes. */
+    /** File-priority changes can move bytes into or out of the part file, including on Skip. */
+    private fun layoutPriorityHold(key: String, handle: TorrentHandle): String? {
+        if (key in indeterminateLayouts || key in promotingMaps) return INDETERMINATE_LAYOUT
+        if (key in unresolvedBacking) return UNRESOLVED_BACKING
+        if (renameJournal?.present(key) == true) return UNRESOLVED_RENAME
+        val record = effectiveMaps[key] ?: return null
+        if (!record.verified || record.prior != null) return UNCHECKED_REATTACHMENT
+        val safe = runCatching {
+            val root = File(handle.savePath()).toPath()
+            record.identities.all { (index, id) ->
+                val path = record.map.getValue(index)
+                val parent = LocalExclusiveRename.exactFolder(root, path.substringBeforeLast('/', "")) ?: return@all false
+                val pin = LocalExclusiveRename.observe(parent.resolve(path.substringAfterLast('/')))
+                pin?.links == 1 && pin.identity.backing == id
+            }
+        }.getOrDefault(false)
+        return if (safe) null else UNRESOLVED_BACKING
+    }
+
     private fun checkedPriorityMutationProblem(key: String, handle: TorrentHandle): String? {
+        layoutPriorityHold(key, handle)?.let { return it }
         if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
         if (checkedPayloadReservations.isRebinding(key)) return "The transfer has an unconfirmed folder change"
         if (!checkedPayloadReservations.hasReservation(key) ||
@@ -5813,7 +5835,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
                 if (!reviewed.metadataKnown || reviewed.identityUnresolved || reviewed.automaticallyManaged ||
                     checkedPayloadReservations.isRebinding(key)) return LocalShareModeOutcome.CHANGED
-                if (shareModeHeld(key, handle)) return LocalShareModeOutcome.CHANGED
+                if (shareModeHeld(key, handle) || layoutPriorityHold(key, handle) != null) return LocalShareModeOutcome.CHANGED
                 owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
                 if (owner.native.place != reviewed.savePath) return LocalShareModeOutcome.CHANGED
                 val priorities = handle.filePriorities().map { it.swig().toInt() }
@@ -5946,7 +5968,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val files = handle.torrentFile()?.files() ?: return LocalCommandOutcome.NOT_FOUND
             require(index in 0 until files.numFiles() && !files.padFileAt(index)) { "No such file" }
             if (checkedPayloadReservations.isRebinding(key) || shareModeHeld(key, handle) ||
-                (wanted && checkedPriorityMutationProblem(key, handle) != null))
+                (if (wanted) checkedPriorityMutationProblem(key, handle) else layoutPriorityHold(key, handle)) != null)
                 return LocalCommandOutcome.REFUSED
             handle.filePriority(index, if (wanted) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE)
         }
@@ -5996,7 +6018,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 checkedPayloadReservations.isRebinding(key)) return stale
             if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
             if (shareModeHeld(key, handle)) return stale
-            if (changes.values.any { it != 0 } && checkedPriorityMutationProblem(key, handle) != null) return stale
+            val hold = if (changes.values.any { it != 0 }) checkedPriorityMutationProblem(key, handle)
+                else layoutPriorityHold(key, handle)
+            if (hold != null) return stale
             desired = current.values.copyOf()
             for ((index, value) in changes) desired[index] = when (value) {
                 0 -> Priority.IGNORE
@@ -6759,7 +6783,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             selected = plan.indicesToChange
             if (selected.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
             if (checkedPayloadReservations.isRebinding(key) || shareModeHeld(key, handle) ||
-                (wanted && checkedPriorityMutationProblem(key, handle) != null))
+                (if (wanted) checkedPriorityMutationProblem(key, handle) else layoutPriorityHold(key, handle)) != null)
                 return LocalFileBatchOutcome.STALE_REVIEW
             dispatched = handle
             val priority = if (wanted) org.libtorrent4j.Priority.DEFAULT
