@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.selection.SelectionContainer
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,9 +28,25 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun AriaPeerActivity(
     registration: Aria2Rpc.RegistrationRead, torrent: Aria2Rpc.Torrent, ownerCurrent: () -> Boolean
 ) {
-    key(registration, torrent) {
+    ConnectedPeerActivity(registration, torrent, ownerCurrent) { registration.peers(torrent).summary() }
+}
+
+@Composable
+internal fun BiglyPeerActivity(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, ownerCurrent: () -> Boolean) {
+    ConnectedPeerActivity(reports, job, ownerCurrent) {
+        val peers = reports.peers(job)
+        "BiglyBT at ${DateFormat.getDateTimeInstance().format(Date())} · ${peers.connected} connected peers. " +
+            "These counts cover this client only.\nIncoming: ${peers.incoming} · Outgoing: ${peers.connected - peers.incoming}\n" +
+            "Sending to you: ${peers.sending} · Receiving from you: ${peers.receiving} · µTP: ${peers.utp}"
+    }
+}
+
+@Composable
+private fun ConnectedPeerActivity(registration: Any, torrent: Any, ownerCurrent: () -> Boolean, load: suspend () -> String) {
+    val owner = RemoteAddPlaceCopyOwner(registration to torrent, ownerCurrent)
+    key(owner.generation) {
         val scope = rememberCoroutineScope()
-        val current by rememberUpdatedState(ownerCurrent)
+        val current by rememberUpdatedState(owner.current)
         var reading by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf<String?>(null) }
         OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
@@ -39,8 +55,8 @@ internal fun AriaPeerActivity(
                 report = null
                 scope.launch {
                     try {
-                        val peers = withTimeoutOrNull(39_000) { registration.peers(torrent) }
-                        if (current()) report = peers?.summary() ?: "Peer check timed out. Refresh this transfer."
+                        val peers = withTimeoutOrNull(39_000) { load() }
+                        if (current()) report = peers ?: "Peer check timed out. Refresh this transfer."
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -52,7 +68,13 @@ internal fun AriaPeerActivity(
             }
         }) { Text(if (reading) "Checking peers…" else "Check connected peers") }
         report?.let {
-            SelectionContainer { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            val clipboard = rememberInformationClipboard(owner.generation to it, sensitive = true) {
+                current() && report == it && !reading
+            }
+            SelectableInformation(clipboard) { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            OutlinedButton(onClick = { clipboard.copy(it) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Copy peer activity")
+            }
         }
     }
 }

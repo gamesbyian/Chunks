@@ -66,6 +66,8 @@ internal class BiglyBtRpc(
         override fun toString() = "BiglyBT job (redacted)"
     }
 
+    data class PeerActivity(val connected: Int, val incoming: Int, val sending: Int, val receiving: Int, val utp: Int)
+
     data class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean,
         val priority: ClientFilePriority? = null) {
         override fun toString() = "BiglyBT file (redacted)"
@@ -417,6 +419,29 @@ internal class BiglyBtRpc(
             require(row.catalogIdentity != null && snapshot.jobs.any { it === row })
             return row
         }
+        suspend fun peers(row: Job): PeerActivity = withContext(Dispatchers.IO) {
+            val session = authenticate()
+            fun active(job: Job?) = job?.lifecycleState in setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)
+            require(active(exact(row)) && active(confirm(session, row)))
+            val response = selectedRow(session, row, 39L,
+                SELECTED_FIELDS + listOf("peers", "peersConnected", "seeders", "leechers"))
+            val peers = requireNotNull(response.optJSONArray("peers"))
+            require(peers.length() <= 4096 && connectedPeers(response) != null &&
+                response.exactFileInteger("peersConnected") == peers.length().toLong())
+            val totals = IntArray(PEER_FLAGS.size)
+            for (i in 0 until peers.length()) {
+                val peer = peers.getJSONObject(i)
+                require(peer.length() == PEER_FLAGS.size)
+                PEER_FLAGS.forEachIndexed { index, flag ->
+                    val value = peer.opt(flag)
+                    require(value is Boolean)
+                    if (value) totals[index]++
+                }
+            }
+            require(active(confirm(session, row)))
+            PeerActivity(peers.length(), totals[0], totals[1], totals[2], totals[3])
+        }
+
         suspend fun files(row: Job) = inspectFiles(exact(row))
         suspend fun pieces(row: Job) = inspectPieces(exact(row))
         private suspend fun confirm(session: Session, reviewed: Job, allowRemoval: Boolean = false,
@@ -756,6 +781,7 @@ internal class BiglyBtRpc(
         JSONObject().put("method", method).put("tag", tag)
             .put("arguments", JSONObject().put("fields", JSONArray(fields)).apply {
                 id?.let { put("ids", JSONArray().put(it)) }
+                if ("peers" in fields) put("peer-fields", JSONArray(PEER_FLAGS))
             }).toString().toByteArray(Charsets.UTF_8)
 
     private fun JSONObject.text(field: String, max: Int) =
@@ -805,6 +831,8 @@ internal class BiglyBtRpc(
         val SESSION_FIELDS = listOf("biglybt-version", "version", "rpc-version", "az-rpc-version")
         val INVENTORY_FIELDS = listOf("id", "hashString", "name", "downloadDir", "status", "metadataPercentComplete",
             "totalSize", "sizeWhenDone", "leftUntilDone", "rateDownload", "rateUpload", "queuePosition")
+        // XMWebUI 1.3.3 TorrentGetMethods.torrentGet_peers: omit address, port and peer client.
+        private val PEER_FLAGS = listOf("isIncoming", "isDownloadingFrom", "isUploadingTo", "isUTP")
         val SELECTED_FIELDS = listOf("id", "hashString", "name", "downloadDir", "metadataPercentComplete", "totalSize")
         private val priorityFields = mapOf(
             ClientFilePriority.LOW to "priority-low", ClientFilePriority.NORMAL to "priority-normal",
