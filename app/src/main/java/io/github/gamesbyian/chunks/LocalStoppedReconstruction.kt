@@ -214,8 +214,11 @@ internal object LocalStoppedReconstruction {
                 LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."
             }
             val location = if (before.savePath == expected.path) "Current destination." else "Not the current destination."
-            val donor = listOfNotNull(receipt.source.v1?.let { "v1 $it" }, receipt.source.v2?.let { "v2 $it" })
-            "$stage $location ${expected.path}\nReviewed source · ${donor.joinToString(" · ")}"
+            val donors = receipt.sources.joinToString("\n") { source ->
+                val topics = listOfNotNull(source.v1?.let { "v1 $it" }, source.v2?.let { "v2 $it" })
+                "Reviewed source · ${topics.joinToString(" · ")}"
+            }
+            "$stage $location ${expected.path}\n$donors"
         }
         require(engine.registrationCurrent(before))
         if (unreadable == 0 && unresolved == 1 && logs.size < 256 && engine.registrationStillStopped(before))
@@ -252,9 +255,15 @@ internal object LocalStoppedReconstruction {
                 return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
                 val pins = "${digest(bytes)}:${originalScope(review.b)}:${review.targetDigest}"
-                val details = "${source.key.identity.encode()} $receipt ${review.evidence.compatible} ${bytes.size} $pins"
+                val sources = review.donors.joinToString("/") { it.sample.job.key.identity.encode() }
+                val details = "$sources $receipt ${review.evidence.compatible} ${bytes.size} $pins"
                 val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
-                journal.append(if (review.completeTarget) "V1 $details" else "R2 $details $bitmap ${review.remaining}")
+                journal.append(when {
+                    review.donors.size > 1 && !review.completeTarget -> "G2 $details $bitmap ${review.remaining}"
+                    review.donors.size > 1 -> "G1 $details"
+                    review.completeTarget -> "V1 $details"
+                    else -> "R2 $details $bitmap ${review.remaining}"
+                })
                 if (cancelled()) return blocked(REFUSED)
                 Files.createDirectory(folder.toPath())
                 created = true
@@ -306,7 +315,10 @@ internal object LocalStoppedReconstruction {
                     row.payloadDownloadedBytes == right.payloadDownloadedBytes && row.payloadUploadedBytes == right.payloadUploadedBytes)
                 check(engine.checkpointStoppedReconstruction(row, review.expected) && identical { false } &&
                     review.originalsIntact() && engine.registrationStillStopped(moved) &&
-                    source.matches(requireNotNull(engine.status(source.key.identity.legacyLocator()))))
+                    review.donors.all { donor ->
+                        val job = donor.sample.job
+                        job.matches(requireNotNull(engine.status(job.key.identity.legacyLocator())))
+                    })
                 journal.append("VERIFIED")
                 val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing. Refresh Transfers and compare another stopped source to recover more pieces."
                 Result(review.evidence.compatible.toLong(),
