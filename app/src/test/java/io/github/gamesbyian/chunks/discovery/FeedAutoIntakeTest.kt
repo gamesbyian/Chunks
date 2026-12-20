@@ -336,6 +336,26 @@ class FeedAutoIntakeTest {
         assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
+    @Test fun individualLimitSurvivesReopeningAndDefersWithoutRepeating() {
+        val saved = store.rules().getValue(feed.id)
+        assertEquals(3, saved.perCheck)
+        assertThrows(IllegalArgumentException::class.java) { saved.copy(perCheck = 0) }
+        assertThrows(IllegalArgumentException::class.java) { saved.copy(perCheck = 4) }
+        assertTrue(store.setRule(saved.copy(perCheck = 1), feed.id))
+        val client = Client()
+        assertEquals(0, tick(client))
+        entries = (11..13).map { entry(it) }
+        repeat(3) {
+            store = FeedAutoIntake.Store(context)
+            assertEquals(1, store.rules().getValue(feed.id).perCheck)
+            later()
+            assertEquals(1, tick(client))
+        }
+        later()
+        assertEquals(0, tick(client))
+        assertEquals((11..13).map(::hash), client.adds.map { it.source.infoHash })
+    }
+
     @Test fun startNeedsBothConsentsAndTheCapLeavesTheRestForLater() {
         gate.setAutoStart(true)
         val client = Client()

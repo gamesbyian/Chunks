@@ -141,6 +141,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                     if (rule.conditions.enabled) Text("Requires on this phone · " +
                         rule.conditions.unmet(DeviceTransferConditions(null, null, null, null)).joinToString())
                     rule.window?.let { Text("Intake window · $it UTC") }
+                    Text("Up to ${rule.perCheck} Add attempts per check")
                     Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
                 }
                 if (rule?.localDownloads == true && current.showLocal && rule.localFiles)
@@ -222,6 +223,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     val range = CompletionHours.parse(window)
     val validHours = window.isEmpty() || range != null
     var conditions by remember(feed) { mutableStateOf(existing?.conditions ?: LocalTransferConditions()) }
+    var limit by remember(feed) { mutableStateOf(existing?.perCheck ?: FeedAutoIntake.MAX_PER_CHECK) }
     var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }
     var folders by remember(feed) { mutableStateOf(existing?.localFolders == true) }
     var closed by remember(feed) { mutableStateOf(existing?.localClosed == true) }
@@ -280,6 +282,17 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                         else "Local .torrent files stay stopped.")
                 }
                 IntakeConditions(conditions) { conditions = it }
+                Text("Maximum new Add attempts from this feed per check")
+                for (count in 1..FeedAutoIntake.MAX_PER_CHECK) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(limit == count, role = Role.RadioButton) {
+                        limit = count
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(limit == count, onClick = null)
+                        Text(if (count == 1) "1 attempt" else "$count attempts")
+                    }
+                }
+                Text("Other matches wait for a later check if still listed. All feeds share a limit of three Add attempts per client. " +
+                    "This feed’s .torrent downloads have the same separate limit as its Add attempts.")
                 IntakeInterval(hours) { hours = it }
                 OutlinedTextField(window, { window = it.take(12) }, singleLine = true, isError = !validHours,
                     label = { Text("Daily intake hours in UTC (optional)") })
@@ -299,7 +312,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,
                     localClosed = closed && background && chosenClient == "local",
-                    intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
+                    perCheck = limit, intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
