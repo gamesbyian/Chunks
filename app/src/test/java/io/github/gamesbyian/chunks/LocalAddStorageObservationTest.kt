@@ -10,6 +10,23 @@ import org.junit.rules.TemporaryFolder
 class LocalAddStorageObservationTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun combinedAllocationIsIndependentOfFolderCapAndPhysicalFreeSpace() {
+        val root = temp.newFolder()
+        val child = File(root, "pending")
+        val sample = LocalAddStorageObservation.read(root, child, 600, { 2000L }, { 3000L }) {
+            assertEquals(root, it)
+            io.github.gamesbyian.chunks.model.LocalAddStoragePreflight.VolumeProjection(1000, 500)
+        }
+        assertEquals(false, sample.projectedCapExceeded)
+        assertEquals(false, sample.additionalBytesExceedFree)
+        val volume = requireNotNull(sample.volumeLimit)
+        assertEquals(true, volume.wouldExceed(sample.torrentBytes))
+        assertEquals(false, volume.wouldExceed(500))
+        assertEquals(true, volume.wouldExceed(Long.MAX_VALUE))
+        assertNull(volume.copy(allocated = null).wouldExceed(100))
+        assertFalse(child.exists())
+    }
+
     @Test fun missingRootBorrowsOnlyVolumeNotParentContentsOrCap() {
         val parent = temp.newFolder("parent")
         File(parent, "foreign.bin").writeBytes(ByteArray(901))
