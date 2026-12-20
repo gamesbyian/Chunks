@@ -91,14 +91,18 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
     shown.honorsSession?.let { Text(if (it) "Session limits also apply." else "This job ignores session limits.") }
     val saved = draft
     if (saved != null) {
-        val value = if (saved.value == 0L && !saved.key.startsWith("stored-")) "Unlimited" else display(saved.value)
+        val value = when {
+            saved.key in shown.counts -> if (saved.value == -1L) "Unlimited" else saved.value.toString()
+            saved.value == 0L && !saved.key.startsWith("stored-") -> "Unlimited"
+            else -> display(saved.value)
+        }
         OutlinedButton(modifier = touch, onClick = {
             if (current() && draft === saved && shown.proposed(saved.key, saved.value) != null) submit(saved.key, saved.value)
         }) { Text("Apply saved ${saved.key.replace('-', ' ')} · $value") }
         OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved limit") }
         return
     }
-    PortableNativeSettingsControls(format, shown, shown.values, "Copy or compare transfer limits",
+    PortableNativeSettingsControls(format, shown, shown.values + shown.counts, "Copy or compare transfer limits",
         reviewable = { field, target -> shown.proposed(field, target) != null }, onReview = { draft = it }, current = current)
     for (field in listOf("download", "upload")) {
         val rate = shown.values.getValue(field)
@@ -116,5 +120,27 @@ internal fun StoppedRateForm(shown: StoppedTransferRates, format: PortableNative
             Text("Turn off this transfer’s $field limit")
         }
     }
+    for ((field, count) in shown.counts) {
+        TransferCountControl(shown, field, count) { target ->
+            if (current() && shown.proposed(field, target) != null) submit(field, target)
+        }
+    }
     OutlinedButton(modifier = touch, onClick = close) { Text("Close transfer limits") }
+}
+
+@Composable
+private fun TransferCountControl(shown: StoppedTransferRates, field: String, count: Long, submit: (Long) -> Unit) {
+    val label = if (field == "peers") "peer limit" else "upload slot limit"
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("Current $label · " + if (count == -1L) "Unlimited" else count.toString())
+    var input by remember(shown, field) { mutableStateOf("") }
+    val target = input.toLongOrNull()?.takeIf { shown.proposed(field, it) != null }
+    OutlinedTextField(input, { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) input = it },
+        label = { Text("New $label (1–65,535)") }, singleLine = true)
+    OutlinedButton(enabled = target != null, modifier = touch, onClick = { target?.let(submit) }) {
+        Text(if (target == null) "Set $label" else "Set $label to $target")
+    }
+    if (shown.allowsUnlimitedCount && count != -1L) {
+        OutlinedButton(modifier = touch, onClick = { submit(-1L) }) { Text("Turn off this transfer’s $label") }
+    }
 }

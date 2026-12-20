@@ -91,6 +91,19 @@ class PortableNativeSettingsTest {
         assertEquals(SeedingLimitTarget.Minutes(60), PortableSeedingLimits.review(limits, "seeding-minutes", 60)?.second)
     }
 
+    @Test fun stoppedTransferCountsUseNativeUnitsAndClientSpecificUnlimited() {
+        val tr = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        val deluge = PortableNativeSettings.Client.DELUGE_TRANSFER
+        val values = mapOf("peers" to 17L, "upload-slots" to -1L, "download" to 24576L)
+        val report = PortableNativeSettings.export(deluge, values)
+        assertEquals(values, PortableNativeSettings.parse(deluge, report))
+        assertNull(PortableNativeSettings.parse(tr, report))
+        val text = PortableNativeSettings.export(tr, mapOf("peers" to 17L))
+        assertEquals(17L, PortableNativeSettings.parse(tr, text)?.get("peers"))
+        for (invalid in listOf("-1", "0", "65536")) assertNull(PortableNativeSettings.parse(tr, text.replace("=17", "=$invalid")))
+        assertNull(PortableNativeSettings.parse(tr, text.replace("peers", "upload-slots")))
+    }
+
     @Test fun qbittorrentTransferRatesPreserveExactBytesAndCannotSetDaemonLimits() {
         val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
         val values = mapOf("download" to 12345L, "upload" to 0L)
