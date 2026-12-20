@@ -258,6 +258,7 @@ private fun NetworkEditReview(
             }
             if (field == NetworkField.ATTEMPTS_PER_SECOND)
                 Text("Choose 1 to 100 outgoing peer connection attempts per second. Higher rates can strain a router.")
+            if (field.globalCeiling) Text("Choose 0 to 65535 slots. " + GLOBAL_SLOTS)
             if (field.slotMinimum) {
                 val maximum = if (field == NetworkField.MIN_UPLOAD_SLOTS) reviewed.uploadSlotsPerTorrent
                     else reviewed.downloadSlotsPerTorrent
@@ -293,6 +294,11 @@ private fun NetworkEditReview(
             Text("Set the ${networkFieldName(field)} on $label to $value? rTorrent uses it when loading complete jobs " +
                 "and may apply it at download completion. Existing seeds can keep their current limits. " +
                 "Restarting the client may reset this setting.")
+        else if (field.globalCeiling) {
+            val (up, down) = requireNotNull(reviewed.slotRatesKiB)
+            Text("Set ${networkFieldName(field)} on $label to $value? " + GLOBAL_SLOTS +
+                " rTorrent reapplies both rates ($up KiB/s up, $down KiB/s down). Avoid simultaneous rate edits. Restart can reset this.")
+        }
         else if (reviewed.transferDefaults && chosen is NetworkTarget.Count)
             Text("Set ${networkFieldName(field)} on $label to $value? " + DEFAULT_LIMITS + restartNote?.let { " $it" }.orEmpty())
         else Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
@@ -305,6 +311,7 @@ private fun NetworkEditReview(
     }
 }
 
+private const val GLOBAL_SLOTS = "The ceiling applies across live jobs. Zero clears this ceiling. Bandwidth rules can still limit slots."
 private const val DEFAULT_LIMITS = "rTorrent uses these defaults when loading transfers. Existing jobs can keep their own limits."
 
 internal const val NETWORK_PRESET_TAG = "chunks.native_network.preset"
@@ -386,6 +393,7 @@ internal fun networkLines(network: NativeNetwork): List<String> = buildList {
         } + " (read-only here)")
     }
     if (network.transferDefaults) add(DEFAULT_LIMITS)
+    if (network.slotRatesKiB != null) add(GLOBAL_SLOTS)
     network.seedPeerMinimum?.let {
         add("Seed peer minimum · " + if (network.seedInheritsMinimum) "Normal minimum ($it)" else it.toString())
     }
@@ -406,6 +414,8 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PEERS_GLOBAL -> "Peer connections, all transfers"
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
     NetworkField.ATTEMPTS_PER_SECOND -> "Outgoing peer connection attempts per second"
+    NetworkField.GLOBAL_UPLOAD_CEILING -> "Global upload slot ceiling"
+    NetworkField.GLOBAL_DOWNLOAD_CEILING -> "Global download slot ceiling"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
     NetworkField.NORMAL_MINIMUM -> "Minimum peers per transfer"
@@ -426,6 +436,8 @@ internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PEERS_GLOBAL -> "overall peer limit"
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
     NetworkField.ATTEMPTS_PER_SECOND -> "outgoing peer connection attempts per second"
+    NetworkField.GLOBAL_UPLOAD_CEILING -> "global upload slot ceiling"
+    NetworkField.GLOBAL_DOWNLOAD_CEILING -> "global download slot ceiling"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
     NetworkField.NORMAL_MINIMUM -> "minimum peers per transfer"

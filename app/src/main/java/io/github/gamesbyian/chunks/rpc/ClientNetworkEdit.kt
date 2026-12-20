@@ -29,7 +29,11 @@ internal data class NativeNetwork(
     val seedInheritsMinimum: Boolean = false,
     val minimumUploadSlots: Limit? = null,
     val minimumDownloadSlots: Limit? = null,
-    val attemptsPerSecond: Limit? = null
+    val attemptsPerSecond: Limit? = null,
+    val globalUploadCeiling: Limit? = null,
+    val globalDownloadCeiling: Limit? = null,
+    /** rTorrent re-applies both bandwidth limits when changing either global slot ceiling. */
+    val slotRatesKiB: Pair<Long, Long>? = null
 ) {
     /** A limit that is not limited is unlimited; [count] keeps the native value. */
     data class Limit(val limited: Boolean, val count: Long)
@@ -38,7 +42,9 @@ internal data class NativeNetwork(
 
 internal enum class NetworkField { DHT, PEX, LSD, PORT_FORWARDING, PEERS_GLOBAL, PEERS_PER_TORRENT,
     UPLOAD_SLOTS_GLOBAL, UPLOAD_SLOTS_PER_TORRENT, DOWNLOAD_SLOTS_PER_TORRENT, SEED_PEERS, NORMAL_MINIMUM, SEED_MINIMUM,
-    MIN_UPLOAD_SLOTS, MIN_DOWNLOAD_SLOTS, ATTEMPTS_PER_SECOND;
+    MIN_UPLOAD_SLOTS, MIN_DOWNLOAD_SLOTS, ATTEMPTS_PER_SECOND, GLOBAL_UPLOAD_CEILING, GLOBAL_DOWNLOAD_CEILING;
+
+    val globalCeiling get() = this == GLOBAL_UPLOAD_CEILING || this == GLOBAL_DOWNLOAD_CEILING
 
     val slotMinimum get() = this == MIN_UPLOAD_SLOTS || this == MIN_DOWNLOAD_SLOTS
 
@@ -86,6 +92,8 @@ internal class ClientNetworkEditor(
 
         fun limitOf(network: NativeNetwork, field: NetworkField): NativeNetwork.Limit? = when (field) {
             NetworkField.ATTEMPTS_PER_SECOND -> network.attemptsPerSecond
+            NetworkField.GLOBAL_UPLOAD_CEILING -> network.globalUploadCeiling
+            NetworkField.GLOBAL_DOWNLOAD_CEILING -> network.globalDownloadCeiling
             NetworkField.MIN_UPLOAD_SLOTS -> network.minimumUploadSlots
             NetworkField.MIN_DOWNLOAD_SLOTS -> network.minimumDownloadSlots
             NetworkField.NORMAL_MINIMUM -> network.normalMinimum
@@ -98,8 +106,8 @@ internal class ClientNetworkEditor(
         }
 
         fun countUnit(field: NetworkField) = when (field) {
-            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "upload slots"
-            NetworkField.MIN_DOWNLOAD_SLOTS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "download slots"
+            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.MIN_UPLOAD_SLOTS, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "upload slots"
+            NetworkField.GLOBAL_DOWNLOAD_CEILING, NetworkField.MIN_DOWNLOAD_SLOTS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "download slots"
             NetworkField.ATTEMPTS_PER_SECOND -> "attempts/s"
             else -> "peers"
         }
@@ -125,6 +133,10 @@ internal class ClientNetworkEditor(
 
         fun representable(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): String? {
             if (!present(reviewed, field)) return "This client has no such network setting"
+            if (field.globalCeiling)
+                return if (reviewed.transferDefaults && reviewed.slotRatesKiB != null &&
+                    target is NetworkTarget.Count && target.count in 0..MAX_PEERS) null
+                    else "Choose 0 to $MAX_PEERS slots after checking both bandwidth limits"
             if (field == NetworkField.ATTEMPTS_PER_SECOND)
                 return if (target is NetworkTarget.Count && target.count in 1L..100L) null
                     else "Choose 1 to 100 outgoing attempts per second"
@@ -186,7 +198,7 @@ internal class ClientNetworkEditor(
         }
 
         fun unchangedExcept(reviewed: NativeNetwork, observed: NativeNetwork, field: NetworkField): Boolean =
-            observed.transferDefaults == reviewed.transferDefaults &&
+            observed.transferDefaults == reviewed.transferDefaults && observed.slotRatesKiB == reviewed.slotRatesKiB &&
                 (field == NetworkField.SEED_MINIMUM ||
                     observed.seedInheritsMinimum == reviewed.seedInheritsMinimum &&
                     observed.seedPeerMinimum == (if (field == NetworkField.NORMAL_MINIMUM && reviewed.seedInheritsMinimum)

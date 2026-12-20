@@ -51,6 +51,9 @@ class RTorrentRemoteFixtureTest {
         </struct></value></fault></methodResponse>"""
 
     @Test fun uploadSlotDefaultRequiresFreshPositiveReadAndOneAuthenticatedWrite() = runBlocking {
+        val upCap = java.util.concurrent.atomic.AtomicLong(0)
+        val downCap = java.util.concurrent.atomic.AtomicLong(0)
+        val rate = java.util.concurrent.atomic.AtomicLong(27648)
         val uploadFloor = java.util.concurrent.atomic.AtomicLong(0)
         val downloadFloor = java.util.concurrent.atomic.AtomicLong(0)
         val slots = java.util.concurrent.atomic.AtomicLong(50)
@@ -65,6 +68,16 @@ class RTorrentRemoteFixtureTest {
             when {
                 auth == null -> Reply(401, "Credentials required")
                 "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
+                "<methodName>throttle.max_uploads.global.set</methodName>" in request ||
+                    "<methodName>throttle.max_downloads.global.set</methodName>" in request -> {
+                    val ceiling = if ("throttle.max_uploads.global.set" in request) upCap else downCap
+                    ceiling.set(when {
+                        "<i8>7</i8>" in request -> 7L
+                        "<i8>0</i8>" in request -> 0L
+                        else -> error("Unexpected slot ceiling")
+                    })
+                    Reply(200, result("<int>0</int>"))
+                }
                 "<methodName>throttle.min_uploads.set</methodName>" in request ||
                     "<methodName>throttle.min_downloads.set</methodName>" in request -> {
                     val floor = if ("throttle.min_uploads.set" in request) uploadFloor else downloadFloor
@@ -107,7 +120,9 @@ class RTorrentRemoteFixtureTest {
                     val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
                         "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>",
                         "<int>${seed.get()}</int>", "<int>${seedMinimum.get()}</int>", "<int>${minimum.get()}</int>",
-                        "<int>${uploadFloor.get()}</int>", "<int>${downloadFloor.get()}</int>").joinToString("") {
+                        "<int>${uploadFloor.get()}</int>", "<int>${downloadFloor.get()}</int>",
+                        "<int>${upCap.get()}</int>", "<int>${downCap.get()}</int>",
+                        "<int>${rate.get()}</int>", "<int>0</int>").joinToString("") {
                         "<value><array><data><value>$it</value></data></array></value>"
                     }
                     Reply(200, result("<array><data>$rows</data></array>"))
@@ -147,6 +162,18 @@ class RTorrentRemoteFixtureTest {
                 assertTrue(editor.apply(updated, floor, NetworkTarget.Count(0)) is SettingEditOutcome.Verified)
                 assertEquals(live, client.nativeNetwork())
             }
+            for (ceiling in listOf(NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING)) {
+                assertTrue(editor.apply(live, ceiling, NetworkTarget.Unlimited) is SettingEditOutcome.Refused)
+                rate.incrementAndGet()
+                assertNull(requireNotNull(client.nativeNetwork()).slotRatesKiB)
+                assertTrue(editor.apply(live, ceiling, NetworkTarget.Count(7)) is SettingEditOutcome.ChangedSinceReview)
+                rate.decrementAndGet()
+                assertTrue(editor.apply(live, ceiling, NetworkTarget.Count(7)) is SettingEditOutcome.Verified)
+                val updated = requireNotNull(client.nativeNetwork())
+                assertTrue(editor.apply(updated, ceiling, NetworkTarget.Count(0)) is SettingEditOutcome.Verified)
+                assertEquals(live, client.nativeNetwork())
+            }
+            assertEquals(4, fixture.methods.count { ".global.set</methodName>" in it })
             uploadFloor.set(-1)
             val invalid = requireNotNull(client.nativeNetwork())
             assertNull(invalid.minimumUploadSlots)

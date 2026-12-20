@@ -612,6 +612,7 @@ internal class DelugeClientCore(
             NetworkField.PEX -> "utpex"
             NetworkField.LSD -> "lsd"
             NetworkField.PORT_FORWARDING -> "upnp"
+            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING,
             NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
             NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
