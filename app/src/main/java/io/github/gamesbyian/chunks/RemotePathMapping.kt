@@ -102,7 +102,7 @@ internal sealed interface MappingCheck {
     data class Refused(val reason: Reason, val detail: String? = null) : MappingCheck
 
     /** One file of the transfer, where it was found on this device. */
-    data class Found(val path: String, val node: MappedTree.Node)
+    data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null)
 
     enum class Reason {
         BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
@@ -246,7 +246,7 @@ internal object RemotePathMapper {
                 catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
                 catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
             operation.ensureActive()
-            return if (matches) MappingCheck.Verified(count, found) else refuse(MappingCheck.Reason.HASH_DIFFERS)
+            return if (matches != null) MappingCheck.Verified(count, matches) else refuse(MappingCheck.Reason.HASH_DIFFERS)
         }
         val middles = ArrayList<Int>()
         var start0 = 0L
@@ -279,7 +279,9 @@ internal object RemotePathMapper {
     private suspend fun verifyAll(
         tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
         nodes: List<MappedTree.Node?>, pieceLength: Long, digests: ByteArray
-    ): Boolean {
+    ): List<MappingCheck.Found>? {
+        val checked = ArrayList<MappingCheck.Found>()
+        val member = MessageDigest.getInstance("SHA-256")
         val operation = currentCoroutineContext()
         val buffer = ByteArray(64 * 1024)
         val sha = MessageDigest.getInstance("SHA-1")
@@ -296,8 +298,8 @@ internal object RemotePathMapper {
         for ((index, file) in layout.withIndex()) {
             operation.ensureActive()
             var left = file.sizeBytes
-            if (left == 0L) continue
-            val stream = if (file.padding) null else tree.open(requireNotNull(nodes[index]), 0, left)
+
+            val stream = if (file.padding || left == 0L) null else tree.open(requireNotNull(nodes[index]), 0, left)
             stream.use { input ->
                 if (input == null) buffer.fill(0)
                 while (left > 0) {
@@ -306,13 +308,18 @@ internal object RemotePathMapper {
                     val count = input?.read(buffer, 0, requested) ?: requested
                     if (count !in 1..requested) throw IOException("Short or stalled document")
                     sha.update(buffer, 0, count)
+                    if (!file.padding) member.update(buffer, 0, count)
                     remaining -= count
                     left -= count
-                    if (remaining == 0L && !finishPiece()) return false
+                    if (remaining == 0L && !finishPiece()) return null
                 }
             }
+            if (!file.padding) {
+                val digest = member.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                checked += MappingCheck.Found(file.path, requireNotNull(nodes[index]), digest)
+            }
         }
-        return (remaining == pieceLength || finishPiece()) && offset == digests.size
+        return checked.takeIf { (remaining == pieceLength || finishPiece()) && offset == digests.size }
     }
 
     private class StreamBudget {
