@@ -131,6 +131,32 @@ class LocalFileRenameEngineTest {
         assertFalse(File(archive, declared).exists())
     }
 
+    @Test fun aReplacementCannotBeAdoptedByRenamingItOrItsSibling() {
+        val f = fixture()
+        val device = engine(temp.newFolder("state"))
+        val hash = seededAndStopped(device, f)
+        val index = episodeIndex(device, hash)
+        fun change(at: Int, name: String): LocalFileRelink {
+            val row = requireNotNull(device.status(hash))
+            return device.renameFile(hash, row.nativeReviewToken, row.savePath, at, name)
+        }
+        assertTrue((change(index, plexName) as LocalFileRelink.Relinked).verified)
+        val sibling = requireNotNull(device.files(hash)).single { it.path == "Show/notes.txt" }.index
+        val file = File(f.place, renamed)
+        val held = File(f.place, "held")
+        Files.move(file.toPath(), held.toPath())
+        file.writeBytes(f.episode)
+        val before = snapshot(f.place)
+        assertTrue(change(index, "another.mkv") is LocalFileRelink.Refused)
+        assertTrue(change(sibling, "readme.txt") is LocalFileRelink.Refused)
+        assertEquals(before, snapshot(f.place))
+        assertTrue(file.delete())
+        Files.move(held.toPath(), file.toPath())
+        assertTrue((change(sibling, "readme.txt") as LocalFileRelink.Relinked).verified)
+        assertArrayEquals(f.notes, File(f.place, "Show/readme.txt").readBytes())
+        assertArrayEquals(f.episode, file.readBytes())
+    }
+
     @Test fun returningTheLastMappedFileToItsDeclaredNameKeepsProofAfterRestart() {
         val f = fixture()
         val state = temp.newFolder("state")
