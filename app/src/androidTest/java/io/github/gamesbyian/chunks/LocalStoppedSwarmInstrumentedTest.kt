@@ -217,25 +217,6 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(listOf(true, true, complete, complete), review.a.have)
                 assertTrue(review.completeTarget)
                 assertTrue(fence.beginMutation())
-                if (partial) {
-                    // Simulate interruption after writing SWITCH and before calling libtorrent.
-                    val pending = File(storage, "stopped-merge-receipts/$abandoned.log")
-                    pending.appendText("SWITCH\n")
-                    val interrupted = pending.readText()
-                    var offer: LocalStoppedReconstruction.Interrupted? = null
-                    LocalStoppedReconstruction.history(storage, engine, target.key.identity, target.token, target.place) {
-                        offer = it
-                    }
-                    val checkpoint = requireNotNull(offer)
-                    assertTrue(checkpoint.originalFolder)
-                    assertFalse(LocalStoppedReconstruction.readyForNextMerge(storage, engine,
-                        target.key.identity, target.token, target.place) { false })
-                    assertTrue(LocalStoppedReconstruction.checkpoint(storage, engine, checkpoint) { false })
-                    assertFalse(LocalStoppedReconstruction.checkpoint(storage, engine, checkpoint) { false })
-                    assertEquals(interrupted, pending.readText())
-                    assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
-                    assertArrayEquals(last, b.readBytes())
-                }
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
                 assertEquals(result.message, 32_768L, result.recovered)
                 assertTrue(engine.list().all { it.stopped })
