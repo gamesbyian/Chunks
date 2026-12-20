@@ -94,7 +94,7 @@ internal object PortableNativeSettings {
         )
         Client.ARIA2 -> Aria2Limit.entries.associate { it.key to Field(it.label, it::acceptsReading, it::display) }
         Client.ARIA2_TRANSFER -> Aria2TransferLimit.entries.associate { field ->
-            field.key to Field(field.label, { it in 0..field.maximum }, field::display)
+            field.key to Field(field.label, { it in field.range }, field::display)
         }
         Client.BIGLYBT -> BiglyLimit.entries.associate { field ->
             field.key to Field(field.label,
@@ -152,7 +152,7 @@ internal object PortableNativeSettings {
 
     fun reviewable(limits: Aria2TransferLimits, key: String, value: Long): Boolean {
         val field = limits.available.singleOrNull { it.key == key } ?: return false
-        return value in 0..field.maximum && value != limits[field]
+        return value in field.range && value != limits[field]
     }
 
     fun reviewable(limits: BiglyBtLimits, key: String, value: Long): Boolean {

@@ -322,7 +322,7 @@ internal class Aria2Rpc(
                     when {
                         !reviewed.belongsTo(row, limitsBinding) -> "Refresh this aria2 registration"
                         field !in reviewed.available -> "This transfer did not report that setting"
-                        target !in 0..field.maximum -> "Choose a supported whole number"
+                        target !in field.range -> "Choose a supported transfer setting"
                         else -> null
                     }
 
@@ -334,7 +334,7 @@ internal class Aria2Rpc(
 
                 override suspend fun write(reviewed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) {
                     RemoteWriteOwnerFence.check()
-                    val option = JSONObject().put(field.key, target.toString())
+                    val option = JSONObject().put(field.key, field.wire(target))
                     if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
                         throw ClientWriteUncertainException("Unconfirmed aria2 transfer limit")
                 }
