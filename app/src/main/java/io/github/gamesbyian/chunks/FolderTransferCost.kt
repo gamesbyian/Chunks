@@ -53,3 +53,42 @@ internal fun FolderNetworkReview(cost: FolderTransferCost? = null) {
         OutlinedButton({ refresh++ }) { Text("Recheck network and battery") }
     }
 }
+
+/** One approval. A failed or unknown required observation cannot become true again for this run. */
+internal data class FolderRequirements(val unmetered: Boolean = false, val charging: Boolean = false) {
+    fun guard(context: android.content.Context) = FolderGuard(this, { DeviceTransferConditions.read(context) },
+        android.os.SystemClock::elapsedRealtime)
+}
+
+internal class FolderGuard(private val policy: FolderRequirements, private val sample: () -> DeviceTransferConditions,
+                           private val now: () -> Long) {
+    @Volatile var stopped = false
+        private set
+    private var sampledAt: Long? = null
+
+    /** Called on the copy lane at existing cancellation checks. No timer or automatic resumption. */
+    @Synchronized fun permits(): Boolean {
+        if (stopped) return false
+        if (!policy.unmetered && !policy.charging) return true
+        val time = now()
+        val last = sampledAt
+        if (last != null && time - last in 0L..1999L) return true
+        val phone = sample()
+        sampledAt = time
+        stopped = (policy.unmetered && phone.unmetered != true) || (policy.charging && phone.charging != true)
+        return !stopped
+    }
+
+    fun explanation() = if (stopped) " A required phone condition was missing or unknown. Check receipts before trying again." else ""
+}
+
+@Composable
+internal fun FolderConditions(policy: FolderRequirements, busy: Boolean, update: (FolderRequirements) -> Unit) {
+    androidx.compose.material3.FilterChip(policy.unmetered, { if (!busy) update(policy.copy(unmetered = !policy.unmetered)) },
+        { Text("Require unmetered network") }, enabled = !busy)
+    androidx.compose.material3.FilterChip(policy.charging, { if (!busy) update(policy.copy(charging = !policy.charging)) },
+        { Text("Require charging") }, enabled = !busy)
+    if (policy.unmetered || policy.charging)
+        Text("For this batch only. Check when copying starts and at the next transfer check after two seconds. " +
+            "Missing or unknown conditions stop the batch. Traffic may continue between checks and submitted writes may finish.")
+}

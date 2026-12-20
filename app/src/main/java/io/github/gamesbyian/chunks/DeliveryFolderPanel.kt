@@ -110,8 +110,10 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         }
     }
 
+    var requirements by remember(shown, foreground, destination) { mutableStateOf(FolderRequirements()) }
     fun retrieve(rows: List<DeliveryFolderCheck.Plan>) {
         if (busy || !active() || rows !== plan || !selectionEnabled || rows.any { it.receipt == null }) return
+        val guard = requirements.guard(context)
         syncing = true
         busy = true
         stopping = false
@@ -123,7 +125,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     DeliveryFolderSync(context, shown, destination).retrieve(rows,
-                        { job.isActive && !stopping && plan === rows && enabledNow && active() },
+                        { job.isActive && !stopping && plan === rows && enabledNow && active() && guard.permits() && active() },
                         { checking = it }) { path, copy ->
                         copies.add("$path → ${copy.name}" + if (copy.recovered) " · already verified" else "")
                     }
@@ -138,6 +140,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                         copies.joinToString("\n") + if (copies.size == rows.size) "" else
                             "\nStopped. Find receipts again and review the same files to continue."
                 }
+                if (active()) syncStatus += guard.explanation()
                 plan = null
                 selected = emptySet()
                 checking = null
@@ -150,6 +153,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
 
     fun sync(rows: List<DeliveryFolderCheck.Plan>, approved: Set<String>) {
         if (busy || !active() || rows !== plan || approved.isEmpty() || approved != selected) return
+        val guard = requirements.guard(context)
         syncing = true
         busy = true
         stopping = false
@@ -163,7 +167,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     DeliveryFolderSync(context, shown, destination).copy(rows, approved,
-                        { job.isActive && !stopping && active() }, { checking = it }) { id, result ->
+                        { job.isActive && !stopping && active() && guard.permits() && active() }, { checking = it }) { id, result ->
                         when (result) {
                             is LocalWebDavDelivery.Outcome.Verified -> verified++
                             is LocalWebDavDelivery.Outcome.Held -> detail = "Check ${result.name} before continuing."
@@ -183,6 +187,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                     syncStatus = "$verified of ${approved.size} new copies verified. " +
                         if (verified == approved.size) "Local files kept." else detail
                 }
+                if (active()) syncStatus += guard.explanation()
                 plan = null
                 selected = emptySet()
                 checking = null
@@ -263,6 +268,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             if (uploads.isNotEmpty()) {
                 Text("Sync to ${destination.place.collection.toASCIIString()} · ${destination.place.principal}")
                 FolderNetworkReview(FolderTransferCost.from(uploads.map { it.size to false }, false))
+                FolderConditions(requirements, busy) { requirements = it }
                 Text(uploads.joinToString("\n") { "${it.memberPath} → ${it.destinationPattern(false)}" })
                 Text("Upload and read back up to ${uploads.sumOf { it.size }} bytes each way. " +
                     "Keep Local files and existing copies. Stop at the first unverified copy. " +
@@ -284,6 +290,8 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 Text("Copy all ${eligible.size} saved WebDAV files shown above to shared Downloads as separate .bin files. " +
                     "Other apps may read these copies. Up to ${eligible.sumOf { it.size }} bytes. " +
                     "Recheck Local files and resume interrupted reads from private cache. Check previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
+                FolderNetworkReview()
+                FolderConditions(requirements, busy) { requirements = it }
                 OutlinedButton({ retrieve(rows) }, button) {
                     Text("Copy or resume ${eligible.size} files to Downloads")
                 }

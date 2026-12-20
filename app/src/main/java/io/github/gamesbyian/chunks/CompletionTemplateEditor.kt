@@ -17,7 +17,7 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, saved: List<Template>, enabled: Boolean,
                                      cancel: () -> Unit, test: ((Rule) -> Unit)?, save: (Rule) -> Unit,
                                      active: Rule? = null, selection: LocalCompletionTemplates.Selection? = null,
-                                     durable: Boolean = false, fileCount: Int? = null) {
+                                     durable: Boolean = false, fileCount: Int? = null, renamed: Boolean = false) {
     val base = active ?: original?.rule ?: imported ?: Rule.DEFAULT
     var charging by remember { mutableStateOf(base.requireCharging) }
     var wifi by remember { mutableStateOf(base.requireWifi) }
@@ -76,7 +76,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
         if (test != null) OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
         if (conditions) CompletionScenario(rule, enabled)
         when {
-            active != null && active.copy(name = Rule.SUGGESTED_NAME) == rule -> Text("No changes yet.")
+            active != null && !renamed && active.copy(name = Rule.SUGGESTED_NAME) == rule -> Text("No changes yet.")
             active != null -> {
                 CompareCompletionDraft(active, rule, selection?.bytes)
                 OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {

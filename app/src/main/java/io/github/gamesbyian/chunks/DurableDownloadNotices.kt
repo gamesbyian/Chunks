@@ -18,10 +18,39 @@ internal object DurableDownloadNotices {
         BLOCKED("Notification blocked"), CONDITIONS("Conditions unmet"), CHANGED("Selection changed"),
         FINISHED("Completed without a download error"), OUTSIDE("Collection membership missing or unconfirmed")
     }
+    enum class Event(val label: String) {
+        COMPLETE("Selected files verified complete"), FILES("File threshold verified"),
+        FAILURE("Local engine error observed")
+    }
+    /** A historical observation, never a ticket to post. No raw registration, path, hash or title. */
+    data class Trigger(val event: Event, val registration: String, val armedAt: Long,
+                       val observedAt: Long, val selected: Int, val verified: Int) {
+        init {
+            require(registration.matches(Regex("[0-9a-f]{64}")) && selected > 0)
+            require(when (event) {
+                Event.FILES -> verified in 1..selected
+                else -> verified == 0
+            })
+        }
+        fun summary() = "Local · ${event.label} · ${java.time.Instant.ofEpochMilli(observedAt)}\n" +
+            "Active rule revision · ${java.time.Instant.ofEpochMilli(armedAt)}\n" +
+            "Observed selection · $selected files" + (if (event == Event.FILES) " · $verified nonempty files verified" else "") +
+            "\nRegistration reference for this rule · ${registration.take(16)}"
+    }
     data class Entry(val id: UUID, val target: String, val selection: String,
                      val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
                      val collection: String? = null, val ratioPercent: Int? = null, val uploadedMiB: Int? = null,
-                     val fileCount: Int? = null) {
+                     val fileCount: Int? = null, val trigger: Trigger? = null,
+                     val nickname: String? = null) {
+        val displayName get() = nickname ?: suggestion(rule.onError, fileCount)
+        init { require(nickname == null || validLabel(nickname)) }
+        init {
+            if (trigger != null) {
+                require(state != State.WAITING && state != State.PAUSED)
+                require(trigger.event != Event.FAILURE || rule.onError)
+                require((trigger.event == Event.FILES) == (fileCount != null))
+            }
+        }
         init { require(fileCount == null || (fileCount in 1..10000 && !rule.onError && !rule.offerHandoff &&
             ratioPercent == null && uploadedMiB == null)) }
         init { require(uploadedMiB == null || (!rule.onError && uploadedMiB > 0)) }
@@ -40,7 +69,16 @@ internal object DurableDownloadNotices {
 
     val revision = MutableStateFlow(0L)
     private const val LIMIT = 32
-    private const val FORMAT = 6
+    private const val FORMAT = 8
+    fun suggestion(error: Boolean, count: Int?) = when {
+        error -> "Local download error"
+        count != null -> "Local file milestone"
+        else -> "Local completion"
+    }
+    fun validLabel(value: String) = LocalCompletionWatches.Rule.validName(value) &&
+        value.trim() == value && value.none { Character.getType(it) in setOf(
+            Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+            Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt()) }
     private val digest = Regex("[0-9a-f]{64}")
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "download-notices.bin"))
     private fun target(key: LocalCompletionWatches.Key, id: UUID) =
@@ -65,7 +103,13 @@ internal object DurableDownloadNotices {
                         else -> error("Unknown collection field")
                     }, if (format < 4) null else input.readInt().takeUnless { it == 0 },
                     if (format < 5) null else input.readInt().takeUnless { it == 0 },
-                    if (format < 6) null else input.readInt().takeUnless { it == 0 })
+                    if (format < 6) null else input.readInt().takeUnless { it == 0 },
+                    if (format < 7) null else when (input.readUnsignedByte()) {
+                        0 -> null
+                        1 -> Trigger(Event.valueOf(input.readUTF()), input.readUTF(), input.readLong(),
+                            input.readLong(), input.readInt(), input.readInt())
+                        else -> error("Unknown observation")
+                    }, if (format < 8) null else input.readUTF().ifEmpty { null })
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
         }
     } catch (_: Exception) { null }
@@ -76,7 +120,9 @@ internal object DurableDownloadNotices {
             val stream = storage.startWrite()
             try {
                 val out = DataOutputStream(stream)
-                out.writeInt(FORMAT)
+                val named = rows.any { it.nickname != null }
+                val evidence = named || rows.any { it.trigger != null }
+                out.writeInt(if (named) FORMAT else if (evidence) 7 else 6)
                 out.writeInt(rows.size)
                 for (item in rows) {
                     out.writeLong(item.id.mostSignificantBits)
@@ -91,6 +137,18 @@ internal object DurableDownloadNotices {
                     out.writeInt(item.ratioPercent ?: 0)
                     out.writeInt(item.uploadedMiB ?: 0)
                     out.writeInt(item.fileCount ?: 0)
+                    if (evidence) {
+                        out.writeBoolean(item.trigger != null)
+                        item.trigger?.let {
+                            out.writeUTF(it.event.name)
+                            out.writeUTF(it.registration)
+                            out.writeLong(it.armedAt)
+                            out.writeLong(it.observedAt)
+                            out.writeInt(it.selected)
+                            out.writeInt(it.verified)
+                        }
+                    }
+                    if (named) out.writeUTF(item.nickname.orEmpty())
                 }
                 out.flush()
                 stream.fd.sync()
@@ -122,7 +180,9 @@ internal object DurableDownloadNotices {
 
     @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
                              observation: LocalCompletionObservation, collection: String? = null, ratioPercent: Int? = null,
-                             uploadedMiB: Int? = null, fileCount: Int? = null, current: () -> Boolean): Boolean {
+                             uploadedMiB: Int? = null, fileCount: Int? = null, nickname: String? = null,
+                             current: () -> Boolean): Boolean {
+        if (nickname != null && !validLabel(nickname)) return false
         val rows = read(context) ?: return false
         val status = observation.status
         val key = LocalCompletionWatches.key(status)
@@ -139,18 +199,19 @@ internal object DurableDownloadNotices {
             !current() || !member(context, status, collection) || !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
-            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount))
+            State.WAITING, System.currentTimeMillis(), collection, ratioPercent, uploadedMiB, fileCount, nickname = nickname))
     }
 
     @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
-                             current: () -> Boolean): Boolean {
+                             nickname: String? = expected.nickname, current: () -> Boolean): Boolean {
+        if (nickname != null && !validLabel(nickname)) return false
         if (expected.state !in setOf(State.WAITING, State.PAUSED) || expected.rule.onError != rule.onError ||
-            (expected.fileCount != null && rule.offerHandoff) || expected.rule == rule || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
+            (expected.fileCount != null && rule.offerHandoff) || (expected.rule == rule && nickname == expected.nickname) || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
         val rows = read(context)?.toMutableList() ?: return false
         val index = rows.indexOf(expected)
         if (index < 0 || !current()) return false
         // Invalidate in-flight observation even if a later edit restores the original conditions.
-        rows[index] = expected.copy(rule = rule, at = maxOf(expected.at + 1, System.currentTimeMillis()))
+        rows[index] = expected.copy(rule = rule, nickname = nickname, at = maxOf(expected.at + 1, System.currentTimeMillis()))
         return save(context, rows)
     }
 
@@ -176,12 +237,13 @@ internal object DurableDownloadNotices {
         return expected in rows && save(context, rows - expected)
     }
 
-    @Synchronized private fun transition(context: Context, expected: Entry, next: State): Entry? {
+    @Synchronized private fun transition(context: Context, expected: Entry, next: State,
+                                         trigger: Trigger? = expected.trigger): Entry? {
         val rows = read(context)?.toMutableList() ?: return null
         val index = rows.indexOf(expected)
         if (index < 0) return null
         // Keep each revision distinct even on a coarse clock or after a wall-clock rollback.
-        val changed = expected.copy(state = next, at = maxOf(expected.at + 1, System.currentTimeMillis()))
+        val changed = expected.copy(state = next, trigger = trigger, at = maxOf(expected.at + 1, System.currentTimeMillis()))
         rows[index] = changed
         return changed.takeIf { save(context, rows) }
     }
@@ -224,7 +286,15 @@ internal object DurableDownloadNotices {
                 else -> State.CLAIMED
             }
             if (!current()) return
-            val claimed = transition(context, entry, next) ?: continue
+            val event = when {
+                failed -> Event.FAILURE
+                goal != null -> Event.FILES
+                else -> Event.COMPLETE
+            }
+            val trigger = Trigger(event, sha256("${entry.id}:${key.generation}".toByteArray()), entry.at,
+                System.currentTimeMillis(), observed.selectedFiles.size,
+                if (goal != null) requireNotNull(observed.verifiedNonempty) else 0)
+            val claimed = transition(context, entry, next, trigger) ?: continue
             if (next == State.CLAIMED) {
                 if (!member(context, status, claimed.collection)) {
                     transition(context, claimed, State.OUTSIDE)

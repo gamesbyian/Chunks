@@ -73,6 +73,12 @@ internal data class ManualMilestone(
     }
 }
 
+/** A private prompt at one exact milestone. Never interpreted as an operation or a result. */
+internal data class TaskDecision(val step: UUID, val prompt: String, val at: Long, val status: ManualProgress) {
+    init { require(TransferOutcome.validGoal(prompt) && at >= 0) }
+    override fun toString() = "Private milestone prompt"
+}
+
 internal data class MultiJobTask(
     val title: String, val next: String, val jobs: List<TaskJob>,
     val id: UUID = UUID.randomUUID(), val marked: Boolean = false,
@@ -80,7 +86,7 @@ internal data class MultiJobTask(
     val createdAt: Long? = System.currentTimeMillis(), val updatedAt: Long? = createdAt,
     val milestones: List<ManualMilestone> = emptyList(),
     val priorOwners: Map<EnvironmentId, String> = emptyMap(),
-    val paused: Boolean = false
+    val paused: Boolean = false, val decision: TaskDecision? = null
 ) {
     init {
         require(TransferOutcome.validGoal(title) && TransferOutcome.validGoal(next))
@@ -88,6 +94,7 @@ internal data class MultiJobTask(
         require((priorOwners.keys + jobs.map { it.key.environment }).size <= 500)
         require(milestones.size <= 32 && milestones.distinctBy { it.id }.size == milestones.size)
         require(milestones.all { step -> jobs.any { it.key == step.job } })
+        require(decision == null || milestones.any { it.id == decision.step })
         require(!marked || ready)
         require(checkpoint == null || checkpoint.job in jobs.indices)
         require((createdAt == null || createdAt >= 0) && (updatedAt == null || updatedAt >= 0))
@@ -119,6 +126,7 @@ internal data class MultiJobTask(
         }
         return copy(jobs = jobs - job, marked = false, checkpoint = position,
             priorOwners = priorOwners + (job.key.environment to job.owner),
+            decision = decision.takeUnless { decisionStep?.job == job.key },
             milestones = milestones.filterNot { it.job == job.key })
     }
 
@@ -130,6 +138,14 @@ internal data class MultiJobTask(
         ordered.add(index, job)
         val point = checkpoint?.let { it.copy(job = ordered.indexOf(jobs[it.job])) }
         return copy(jobs = ordered, checkpoint = point)
+    }
+
+    val decisionStep get() = decision?.let { point -> milestones.single { it.id == point.step } }
+    val decisionIndex get() = decisionStep?.let { step -> jobs.indexOfFirst { it.key == step.job } }
+
+    fun bookmark(step: ManualMilestone, prompt: String, time: Long): MultiJobTask {
+        require(!paused && !archived && step in milestones)
+        return copy(decision = TaskDecision(step.id, prompt, time, step.progress))
     }
 
     fun remainingIndices(): List<Int> {
@@ -165,7 +181,7 @@ internal data class MultiJobTask(
 
     fun revise(expected: ManualMilestone, title: String, required: Boolean): MultiJobTask {
         require(!paused && !archived && expected in milestones)
-        require(title == expected.title || expected.changes.isEmpty())
+        require(title == expected.title || (expected.changes.isEmpty() && decision?.step != expected.id))
         val updated = expected.copy(title = title, required = required)
         require(updated != expected)
         return copy(marked = false, milestones = milestones.map { if (it == expected) updated else it })
@@ -173,7 +189,7 @@ internal data class MultiJobTask(
 
     fun forget(expected: ManualMilestone): MultiJobTask {
         require(!paused && !archived && expected in milestones)
-        return copy(marked = false, milestones = milestones - expected)
+        return copy(marked = false, milestones = milestones - expected, decision = decision?.takeUnless { it.step == expected.id })
     }
 
     fun toggle(expected: ManualMilestone, time: Long): MultiJobTask =
@@ -228,7 +244,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            val version = input.readInt().also { require(it in 1..7) }
+            val version = input.readInt().also { require(it in 1..8) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -261,7 +277,13 @@ internal class MultiJobStore(root: File) {
                         }
                     }
                     MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated, steps, prior,
-                        paused = version >= 7 && input.readUnsignedByte().also { require(it in 0..1) } == 1)
+                        paused = version >= 7 && input.readUnsignedByte().also { require(it in 0..1) } == 1,
+                        decision = if (version < 8) null else when (input.readUnsignedByte()) {
+                            0 -> null
+                            1 -> TaskDecision(UUID.fromString(input.readUTF()), input.readUTF(),
+                                input.readLong(), ManualProgress.valueOf(input.readUTF()))
+                            else -> error("Invalid decision flag")
+                        })
                 }
             }.also { tasks ->
                 require(input.read() == -1 && tasks.distinctBy { it.id }.size == tasks.size)
@@ -281,13 +303,14 @@ internal class MultiJobStore(root: File) {
         }
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            val pausable = after.any { it.paused }
+            val decisions = after.any { it.decision != null }
+            val pausable = decisions || after.any { it.paused }
             val extended = pausable || after.any { task -> task.milestones.any { step ->
                 step.changes.any { it.first != ManualProgress.OPEN && it.first != ManualProgress.DONE }
             } }
             val retained = extended || after.any { it.priorOwners.isNotEmpty() }
             val requirements = retained || after.any { task -> task.jobs.any { it.requireData } }
-            output.writeInt(if (pausable) 7 else if (extended) 6 else if (retained) 5 else if (requirements) 4 else 3)
+            output.writeInt(if (decisions) 8 else if (pausable) 7 else if (extended) 6 else if (retained) 5 else if (requirements) 4 else 3)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -334,6 +357,15 @@ internal class MultiJobStore(root: File) {
                     }
                 }
                 if (pausable) output.writeBoolean(task.paused)
+                if (decisions) {
+                    output.writeBoolean(task.decision != null)
+                    task.decision?.let {
+                        output.writeUTF(it.step.toString())
+                        output.writeUTF(it.prompt)
+                        output.writeLong(it.at)
+                        output.writeUTF(it.status.name)
+                    }
+                }
             }
         }
         val bytes = buffer.toByteArray()

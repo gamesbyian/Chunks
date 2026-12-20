@@ -161,7 +161,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 }) { Text(if (from == null && dav == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && rows != null) {
                 SftpFolderApproval(rows, "$user · $address\n$pin", busy, dav, destination = { sftpDestination(it, user, pin, route) },
-                    approve = { secret, download, sibling ->
+                    approve = { secret, download, sibling, requirements ->
+                    val guard = requirements.guard(context)
                     if (!busy && !finished && current() && rows === batch) {
                         busy = true
                         status = "Checking folder…"
@@ -170,7 +171,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                 val count = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
                                     fun active() = job.isActive && current() && batch === rows &&
-                                        engine() === rows.first().review.source.engine
+                                        engine() === rows.first().review.source.engine && guard.permits() && current()
                                     var verified = 0
                                     fun report(count: Int) {
                                         if (active()) status = "Verified $count of ${rows.size} files"
@@ -186,7 +187,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                 throw cancel
                             } catch (_: Exception) {
                                 status = "Folder sync interrupted. Review individual receipts before continuing."
-                            } finally { finished = true; busy = false }
+                            } finally { status += guard.explanation(); finished = true; busy = false }
                         }
                     }
                 }, back = { if (!busy) { batch = null; if (dav != null) choices = null } }, current = {
@@ -418,14 +419,16 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
 @Composable
 private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
                                dav: List<LocalSftpDelivery.FromDav>?, destination: (String) -> SftpDelivery,
-                               approve: (String, Boolean, List<LocalSftpDelivery.Member>?) -> Unit, back: () -> Unit, current: () -> Boolean) {
+                               approve: (String, Boolean, List<LocalSftpDelivery.Member>?, FolderRequirements) -> Unit, back: () -> Unit, current: () -> Boolean) {
     var secret by remember(rows) { mutableStateOf("") }
     var dedicated by remember(rows) { mutableStateOf(false) }
     var sibling by remember(rows) { mutableStateOf(false) }
     Text(target)
+    var requirements by remember(rows) { mutableStateOf(FolderRequirements()) }
+    FolderConditions(requirements, busy) { requirements = it }
     if (sibling) {
         SiblingApproval(rows, busy, destination, current, { sibling = false }) { password, targets ->
-            approve(password, false, targets)
+            approve(password, false, targets, requirements)
         }
         return
     }
@@ -444,13 +447,13 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
             Modifier.padding(12.dp))
     }
     OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false, null)
+        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false, null, requirements)
     }) { Text("Sync these files once") }
     if (dav == null && rows.all { it.verified != null }) {
         Text("Or copy all listed files from SFTP to shared Downloads as separate SFTP.bin files with unique names. " +
             "Other apps may see them. Already published copies are verified in place. Interrupted reads can resume while the private cache remains.")
         OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null)
+            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null, requirements)
         }) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
         OutlinedButton(enabled = !busy, onClick = {
             secret = ""
@@ -462,7 +465,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
         CopyToDav(files.first().first, target, files.first().second,
             "Copy or resume ${rows.size} SFTP files to WebDAV…", !busy, { dedicated && current() },
             canOpen = dedicated && secret.length in 1..512,
-            takePassword = { secret.also { secret = "" } }, batch = files) { context, to, password, active ->
+            takePassword = { secret.also { secret = "" } }, initialRequirements = requirements, batch = files) { context, to, password, active ->
             SftpRetrieval.relayFolder(context, rows, password, to, active)
         }
     }
