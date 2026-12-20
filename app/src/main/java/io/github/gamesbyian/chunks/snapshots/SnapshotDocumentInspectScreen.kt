@@ -46,6 +46,9 @@ import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 
+private val SnapshotManifestV1.Item.canMatchSeparateDocument: Boolean
+    get() = recovery == SnapshotManifestV1.Recovery.INVENTORY || recovery == SnapshotManifestV1.Recovery.MAGNET
+
 /** Source with optional display name and unselected file suggestions. No account, location, original-document permission or command. */
 internal sealed interface SnapshotAddDraft {
     val alias: String?
@@ -60,7 +63,7 @@ internal sealed interface SnapshotAddDraft {
                 val frozen = bytes.copyOf()
                 val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
                 if (item != null) {
-                    require(item.recovery == SnapshotManifestV1.Recovery.INVENTORY &&
+                    require(item.canMatchSeparateDocument &&
                         source.manifest.items.singleOrNull { it.infoHashV1 == item.infoHashV1 } === item &&
                         preview.name == item.originalName && preview.v2InfoHash == null &&
                         preview.infoHashV1 == item.infoHashV1)
@@ -300,10 +303,10 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 Text("Review magnet in Add opens one link on this device. Trackers can contain private keys. " +
                     "Adding it can contact trackers and peers to discover metadata. Choose the client and folder, " +
                     "then confirm separately. Saved paths and file choices stay in the backup.")
-            if (manual < checked.manifest.bep52.size || items.any { it.recovery == SnapshotManifestV1.Recovery.INVENTORY })
-                Text("Have a separate .torrent? Choose it beside its inventory record to review in Add. " +
+            if (manual < checked.manifest.bep52.size || items.any { it.canMatchSeparateDocument })
+                Text("Have a separate .torrent? Choose it beside an inventory or magnet record to review in Add. " +
                     "The name and full hashes must match. Use a trusted file. Trackers and private keys in it " +
-                    "are outside the info hash. Choose a client and folder and confirm separately.")
+                    "are outside the info hash. The separate file replaces the whole link, including trackers. Choose a client and folder and confirm separately.")
             saveNotice?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
@@ -343,7 +346,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             result.items.forEach { item ->
                 Text(item.originalName + "\n" + item.infoHashV1 + " · " +
                     item.recovery.wire, style = MaterialTheme.typography.bodySmall)
-                if (item.recovery == SnapshotManifestV1.Recovery.INVENTORY) key(checked, item, search, pageIndex, recoveryFilter) {
+                if (item.canMatchSeparateDocument) key(checked, item, search, pageIndex, recoveryFilter) {
                     MatchInventoryDocument(!busy && !savingTorrent, { inspected === checked }, onReview) {
                         SnapshotAddDraft.Definition.matchInventory(checked, it, item = item)
                     }

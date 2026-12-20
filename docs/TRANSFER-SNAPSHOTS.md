@@ -21,13 +21,13 @@ settings and directory hints for these sources. The record supports
 inspection only. It conveys no account binding or restore authority. Older
 readers may reject these source kinds.
 
-## Matching an inventory entry to a separate torrent
+## Matching an inventory or magnet entry to a separate torrent
 
 In Inspect backup, choose **Choose matching .torrent for Add** beside the
 record. Supply a trusted file up to 2 MiB. Chunks checks the exact name and
 all recorded topics offline. A v1 entry cannot stand in for a hybrid. The
 inventory cannot verify outer fields such as tracker addresses or passkeys.
-The separate document alone supplies the draft. The backup stays unchanged.
+The separate document alone supplies the draft. It replaces the entire magnet, including all tracker addresses. The backup stays unchanged.
 Choose the client and folder and review the start choice before confirming.
 
 ## Transmission and Deluge magnet snapshots
