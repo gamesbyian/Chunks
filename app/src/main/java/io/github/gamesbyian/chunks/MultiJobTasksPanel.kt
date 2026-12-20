@@ -170,10 +170,19 @@ private fun TaskReadout(
     Text("Changing a data requirement reopens the goal. A saved receipt counts even if the job later changes.")
     val remaining = remember(task) { task.remainingIndices() }
     var outstanding by remember { mutableStateOf(false) }
-    var page by remember { mutableIntStateOf((task.checkpoint?.job ?: 0) / 10) }
+    var page by remember { mutableIntStateOf((task.decisionIndex ?: task.checkpoint?.job ?: 0) / 10) }
     val indices = if (outstanding) remaining else task.jobs.indices.toList()
     val last = (indices.size - 1).coerceAtLeast(0) / 10
     val shown = page.coerceAtMost(last)
+    task.decision?.let { point ->
+        val step = requireNotNull(task.decisionStep)
+        val index = requireNotNull(task.decisionIndex)
+        Text("Saved decision · job ${index + 1} · ${step.title}")
+        Text(point.prompt)
+        Text("Saved ${Date(point.at)} · ${point.status.label}. Now · ${step.progress.label}. No action queued.")
+        TextButton({ outstanding = false; page = index / 10 }) { Text("Show job ${index + 1} and its milestones") }
+        TextButton({ replace(task.copy(decision = null)) }, enabled = enabled) { Text("Clear saved decision only") }
+    }
     FilterChip(outstanding, { outstanding = !outstanding; page = 0 },
         { Text("Only jobs with unfinished requirements (${remaining.size})") })
     if (indices.isEmpty()) Text("All requirements met. Marking the goal done is still your choice.")
@@ -209,7 +218,7 @@ private fun TaskReadout(
                 }
                 if (unlinking) {
                     Text("${labels[job.key.environment].orEmpty()} · ${job.key.storedIdentity()}")
-                    Text("Forget job ${index + 1} and its saved receipt, milestones, history and position in this task? " +
+                    Text("Forget job ${index + 1} and its saved receipt, milestones, decision, history and position in this task? " +
                         "The transfer, files, task text and other jobs stay unchanged. The goal will reopen. This account must still be unlocked to see the task.")
                     OutlinedButton({ replace(task.unlink(job)) }, enabled = enabled) { Text("Unlink only from this task") }
                 }
@@ -268,7 +277,8 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
             TextButton({ replace(task.toggle(step, System.currentTimeMillis())) }, enabled = enabled) {
                 Text(if (step.done) "Reopen milestone" else "Mark milestone done myself")
             }
-            MilestoneEditor(task, step, enabled, replace)
+            DecisionEditor(task, step, enabled, replace)
+            key(task.decision?.step == step.id) { MilestoneEditor(task, step, enabled, replace) }
             var history by remember { mutableStateOf(false) }
             TextButton({ history = !history }) { Text(if (history) "Hide history" else "Milestone history") }
             if (history) {
@@ -350,7 +360,8 @@ private fun MilestoneEditor(task: MultiJobTask, step: ManualMilestone, enabled: 
     if (!editing) return
     var title by remember(step) { mutableStateOf(step.title) }
     var required by remember(step) { mutableStateOf(step.required) }
-    if (step.changes.isEmpty()) TaskField("Milestone", title) { title = it }
+    if (task.decision?.step == step.id) Text("Clear the saved decision before renaming this milestone.")
+    else if (step.changes.isEmpty()) TaskField("Milestone", title) { title = it }
     else Text("The name stays with its history. For a different step, add a new milestone.")
     if (step.progress == ManualProgress.NA) Text("Choose a different status before making this step required.")
     else FilterChip(required, { required = !required }, { Text("Required for this goal") })
@@ -361,7 +372,31 @@ private fun MilestoneEditor(task: MultiJobTask, step: ManualMilestone, enabled: 
     var forgetting by remember(step) { mutableStateOf(false) }
     TextButton({ forgetting = !forgetting }) { Text(if (forgetting) "Keep milestone" else "Forget milestone…") }
     if (forgetting) {
-        Text("Forget “${step.title}” and its history permanently? The goal will reopen. Jobs, data receipts and files stay unchanged.")
+        Text("Forget “${step.title}” and any saved decision and history permanently? The goal will reopen. Jobs, data receipts and files stay unchanged.")
         OutlinedButton({ replace(task.forget(step)) }, enabled = enabled) { Text("Forget this milestone and its history") }
+    }
+}
+
+@Composable
+private fun DecisionEditor(task: MultiJobTask, step: ManualMilestone, enabled: Boolean,
+                           replace: (MultiJobTask?) -> Unit) {
+    val previous = task.decision
+    val here = previous?.step == step.id
+    var editing by remember(previous, step) { mutableStateOf(false) }
+    TextButton({ editing = !editing }, enabled = enabled) {
+        Text(when {
+            editing -> "Cancel decision draft"
+            here -> "Edit saved decision…"
+            else -> "Save a decision for later…"
+        })
+    }
+    if (!editing) return
+    var prompt by remember(previous, step) { mutableStateOf(if (here) previous?.prompt.orEmpty() else "") }
+    Text("Private reminder only. Leave out credentials. Saving this will not run an action or change milestone status.")
+    if (previous != null && !here) Text("This replaces the decision for “${task.decisionStep?.title}” in this task.")
+    TaskField("What do you need to decide?", prompt) { prompt = it }
+    OutlinedButton({ replace(task.bookmark(step, prompt, System.currentTimeMillis())) },
+        enabled = enabled && TransferOutcome.validGoal(prompt) && (!here || prompt != previous?.prompt)) {
+        Text(if (previous == null) "Save decision" else "Replace saved decision")
     }
 }
