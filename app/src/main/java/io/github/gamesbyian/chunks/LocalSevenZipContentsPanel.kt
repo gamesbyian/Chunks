@@ -50,6 +50,10 @@ internal fun LocalSevenZipContentsPanel(
         OutlinedButton(onClick = { if (owner.current()) open = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
     } else {
+        if (allToSave != null || memberToSave != null) {
+            val bytes = memberToSave?.size ?: allToSave.orEmpty().sumOf { it.size }
+            ArchiveSpaceReview(candidate.files.sumOf { it.sizeBytes }, bytes, bytes)
+        }
         if (allToSave != null) {
             Text("Save all ${allToSave.size} verified files (${allToSave.sumOf { it.size }} bytes) as new files in " +
                 "Downloads / Chunks Exports, one at a time? Each is decoded and checked again before it is saved. " +
