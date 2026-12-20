@@ -18,7 +18,7 @@ internal object WebDavRetrieval {
         fun authorized() = current() && source.size == record.size && LocalWebDavDelivery.matches(source) &&
             record in journal.verified(source.scope, place.place.scope) && current()
         if (!authorized()) return null
-        val id = sha256("retrieve-v1:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray()).take(32)
+        val id = RetrievalCheckpoint.davId(record)
         val stage = File(context.cacheDir, "dav-$id.part")
         val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
         if (prior != null) {

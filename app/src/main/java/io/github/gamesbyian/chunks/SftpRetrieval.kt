@@ -34,8 +34,7 @@ internal object SftpRetrieval {
         fun authorized() = active() && record in LocalSftpDelivery.history(context, review) && active()
         if (!authorized()) return null
         val owner = LocalSftpDelivery.owner(record) ?: return null
-        val id = sha256("sftp-get-v1:${record.place}:${record.source}:${record.id}:$owner:${record.digest}"
-            .encodeToByteArray()).take(32)
+        val id = RetrievalCheckpoint.sftpId(record, owner)
         val stage = File(context.cacheDir, "sftp-$id.part")
         val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
         if (prior != null) {
