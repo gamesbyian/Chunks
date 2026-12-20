@@ -434,6 +434,9 @@ private fun DurableNoticeList(context: android.content.Context) {
         val id = entry.id.toString().take(8)
         Text("$id · ${entry.state.label} · ${DateFormat.getDateTimeInstance().format(Date(entry.at))}\n" +
             entry.rule.templateDescription())
+        if (entry.rule.offerHandoff && entry.state == DurableDownloadNotices.State.POSTED) {
+            Text("Check History for a delivery review. It expires on restart or when history is cleared. Clearing this result leaves History unchanged.")
+        }
         if (waiting) OutlinedButton({
             scope.launch {
                 issue = !withContext(Dispatchers.IO) {

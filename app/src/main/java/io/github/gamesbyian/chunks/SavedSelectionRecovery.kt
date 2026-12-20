@@ -124,10 +124,12 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
         if (!completed) OutlinedButton({ recover(row) }, button, enabled = enabled && !busy) {
             Text("Review matching rule ${index + 1}")
         }
-        if (!completed && !row.rule.offerHandoff) {
+        if (!completed) {
             Text("Save an independent one-time notice for this torrent, folder and file selection. " +
                 "It waits across restarts and re-adds until the Local service observes the event. " +
                 "Changing the template will not change this notice. Cancel it in Automation.")
+            if (row.rule.offerHandoff) Text("After a successful notice, Automation history offers a one-time app or webhook review. " +
+                "Choose a recipient and confirm before sending. No recipient or credential is saved. Restarting clears the offer.")
             OutlinedButton({ recover(row, durable = true) }, button, enabled = enabled && !busy) {
                 Text("Enable notice ${index + 1} across restarts")
             }
