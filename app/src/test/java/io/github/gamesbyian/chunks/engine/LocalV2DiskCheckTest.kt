@@ -578,8 +578,8 @@ class LocalV2DiskCheckTest {
             return LocalStoppedSwarmReview.layerSources(receiver, null, identity.v2 ?: requireNotNull(identity.v1)) { true }
                 .also { assertEquals(2, it.size) }
         }
-        val left = donor("prefix", true)
-        val right = donor("suffix", false)
+        val left = donor("prefix", true).sortedBy { it.file.path }
+        val right = donor("suffix", false).sortedBy { it.file.path }
         val all = left + right.reversed()
         val saved = all.map { it.backing.readBytes() }
         fun repair(files: List<LocalStoppedSwarmReview.Sample>) =
