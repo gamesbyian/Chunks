@@ -8,7 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** Foreground-only. Never turn paging or category options into saved query text. */
+/** Never turn paging or category options into saved query text. */
 internal data class IndexerPage(val page: Int, val category: Int?) {
     val valid get() = page in 1..100 && (category == null || category in 1..99999)
     val description get() = "Requested page $page · 50 per indexer" + (category?.let { " · Category $it" } ?: "")
@@ -31,7 +31,7 @@ internal fun IndexerPageControls(words: String, sources: List<FeedSubscription>,
     if (!expanded) return
     var page by remember(words, sources) { mutableStateOf("1") }
     var category by remember(words, sources) { mutableStateOf("") }
-    Text("Send a page request and optional Torznab category to the selected indexers. Each may limit or ignore these options. Saved searches and background checks use only the words.")
+    Text("Send a page request and optional Torznab category to the selected indexers. Each may limit or ignore these options. This does not change scheduled checks.")
     OutlinedTextField(page, { page = it }, label = { Text("Page (1–100)") }, singleLine = true,
         isError = page.toIntOrNull() !in 1..100)
     OutlinedTextField(category, { category = it }, label = { Text("Category number, optional") }, singleLine = true,
@@ -43,5 +43,29 @@ internal fun IndexerPageControls(words: String, sources: List<FeedSubscription>,
         Text("Select only indexers without existing URL parameters for a page request.")
     OutlinedButton({ if (available) run(requested) }, enabled = enabled && available, modifier = button) {
         Text(if (requested.valid) "Search page ${requested.page}" else "Search page")
+    }
+}
+
+/** A plain ID retains the original request. Only an explicit schedule review adds a category. */
+internal data class ScheduledIndexerSearch(val wordsId: String, val category: Int?) {
+    init {
+        require(wordsId.length == 64 && wordsId.all { it in '0'..'9' || it in 'a'..'f' })
+        require(category == null || category in 1..99999)
+    }
+    val id get() = wordsId + (category?.let { ":$it" } ?: "")
+    val page get() = category?.let { IndexerPage(1, it) }
+
+    fun request(sub: FeedSubscription, words: String): String? {
+        if (DiscoveryWatchPolicy.filterIdentity(words) != wordsId) return null
+        return if (category == null) sub.searchUrl(words) else IndexerPage(1, category).request(sub, words)
+    }
+
+    companion object {
+        fun parse(id: String): ScheduledIndexerSearch? {
+            val wordsId = id.substringBefore(':')
+            val category = if (id == wordsId) null else id.substringAfter(':').toIntOrNull() ?: return null
+            return try { ScheduledIndexerSearch(wordsId, category).takeIf { it.id == id } }
+            catch (_: IllegalArgumentException) { null }
+        }
     }
 }

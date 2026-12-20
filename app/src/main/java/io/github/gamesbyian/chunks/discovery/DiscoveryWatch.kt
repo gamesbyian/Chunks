@@ -327,7 +327,7 @@ internal class DiscoveryWatchStore(context: Context) {
 
     /** The saved query text stays in the sealed search list. Switching queries discards this source's baseline. */
     fun setSearchWatch(id: String, queryId: String?, current: () -> Boolean): Boolean = synchronized(settingsLock) {
-        if (!validSelection(setOf(id)) || (queryId != null && !validQueryId(queryId)) || !current()) return false
+        if (!validSelection(setOf(id)) || (queryId != null && ScheduledIndexerSearch.parse(queryId) == null) || !current()) return false
         val previous = settings().searches
         if (previous[id] == queryId && prefs !in unconfirmedSearches) return true
         val updated = if (queryId == null) previous - id else previous + (id to queryId)
@@ -337,7 +337,7 @@ internal class DiscoveryWatchStore(context: Context) {
 
     fun retireSearch(queryId: String, removeSavedQuery: () -> Boolean): Boolean = synchronized(settingsLock) {
         val previous = settings().searches
-        val removed = previous.filterValues { it == queryId }.keys
+        val removed = previous.filterValues { ScheduledIndexerSearch.parse(it)?.wordsId == queryId }.keys
         val retired = removed.isEmpty() || replaceSearches(previous - removed, removed)
         // Review uses the same lock, so it cannot reschedule the query between its two removals.
         removeSavedQuery() && retired
@@ -383,18 +383,18 @@ internal class DiscoveryWatchStore(context: Context) {
         val json = JSONObject(raw)
         require(json.length() <= DiscoveryWatchPolicy.MAX_SEARCH_WATCHES)
         return json.keys().asSequence().associateWith { json.get(it) as String }.also {
-            require(validSelection(it.keys) && it.values.all(::validQueryId))
+            require(validSelection(it.keys) && it.values.all { key -> ScheduledIndexerSearch.parse(key) != null })
         }
     }
 
     fun foregroundMatches(sub: FeedSubscription, query: String?, result: FeedFetch.Fetched,
-                          filters: () -> List<String>, isSeen: (String) -> Boolean): Set<Int> {
+                          filters: () -> List<String>, category: Int? = null, isSeen: (String) -> Boolean): Set<Int> {
         val (ticket, config) = beginWatch()
         if (!config.enabled) return emptySet()
         when (sub.kind) {
             FeedSubscription.Kind.FEED -> if (!config.watches(sub.id) || query != null) return emptySet()
             FeedSubscription.Kind.TORZNAB -> if (query == null ||
-                config.searches[sub.id] != DiscoveryWatchPolicy.filterIdentity(query)) return emptySet()
+                config.searches[sub.id] != ScheduledIndexerSearch(DiscoveryWatchPolicy.filterIdentity(query), category).id) return emptySet()
         }
         val pending = states()[sub.id]?.pending?.takeIf { it.isNotEmpty() } ?: return emptySet()
         val matches = DiscoveryWatchPolicy.restoreMatches(sub, result, pending, filters(), config.alertFilters[sub.id], isSeen)
@@ -523,7 +523,7 @@ internal object DiscoveryWatch {
             it.id in settings.searches && it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null &&
                 (subscriptions != null || sourceStore.confirmedIndexer(it))
         }
-            .mapNotNull { sub -> settings.searches[sub.id]?.let(queries::get)?.let { sub.id to it } }.toMap()
+            .mapNotNull { sub -> settings.searches[sub.id]?.let(ScheduledIndexerSearch::parse)?.wordsId?.let(queries::get)?.let { sub.id to it } }.toMap()
         val feeds = roster.filter { (it.kind == FeedSubscription.Kind.FEED && settings.watches(it.id)) || it.id in watchedQueries }
         val sourceTickets = if (subscriptions == null) {
             feeds.associate { it.id to (sourceStore.ticket(it) ?: return 0) }
@@ -544,7 +544,7 @@ internal object DiscoveryWatch {
                 val query = watchedQueries[sub.id]
                 if (query == null) f.refresh(sub.url, ticket, sub, ::active)
                 else {
-                    val url = sub.searchUrl(query)
+                    val url = ScheduledIndexerSearch.parse(settings.searches.getValue(sub.id))?.request(sub, query)
                     if (url == null) FeedFetch.Stopped
                     else f.refresh(url, ticket, sub) { active() && query in savedSearches() && active() }
                 }
