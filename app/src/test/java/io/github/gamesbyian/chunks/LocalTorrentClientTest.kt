@@ -343,15 +343,33 @@ class LocalTorrentClientTest {
         }
     }
 
-    @Test fun lateRouteUsesOnlyApprovedStoppedDefinitionAndNeverReplays() = runBlocking {
+    @Test fun lateRouteUsesOnlyApprovedStoppedDefinitionAndNeverReplays() = lateCopy(false)
+    @Test fun lateFolderRouteRequiresItsOwnGrantAndEveryWantedMember() = lateCopy(true)
+
+    private fun lateCopy(folder: Boolean) = runBlocking {
         val source = device(name = "late-source")
         val target = device(name = "late-target")
         val seeder = device(name = "late-seed")
         val payload = ByteArray(1024) { it.toByte() }
         val piece = java.security.MessageDigest.getInstance("SHA-1").digest(payload)
-        val bytes = "d4:infod6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:".toByteArray() +
-            piece + "ee".toByteArray()
-        File(seeder.place, "song.mp3").writeBytes(payload)
+        val bytes = if (folder) {
+            val root = File(seeder.place, "songs").apply { mkdir() }
+            File(root, "song.mp3").writeBytes(payload.copyOfRange(0, 512))
+            File(root, "next.mp3").writeBytes(payload.copyOfRange(512, 1024))
+            fun definition(second: String) = ("d4:infod5:filesld6:lengthi512e4:pathl8:song.mp3ee" +
+                "d6:lengthi512e4:pathl8:${second}eee4:name5:songs12:piece lengthi16384e6:pieces20:").toByteArray() +
+                piece + "ee".toByteArray()
+            for (unsafe in listOf("SONG.mp3", "CONx.mp.", "nul .mp3")) {
+                assertTrue(runCatching {
+                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.routingFolder(definition(unsafe))
+                }.isFailure)
+            }
+            definition("next.mp3")
+        } else {
+            File(seeder.place, "song.mp3").writeBytes(payload)
+            "d4:infod6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:".toByteArray() +
+                piece + "ee".toByteArray()
+        }
         val seed = seeder.engine.addStopped(bytes, seeder.place) as LocalAddResult.AddedStopped
         val hash = seed.status.infoHash
         seeder.engine.resume(hash)
@@ -364,13 +382,13 @@ class LocalTorrentClientTest {
         val policy = SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true, rules = listOf(rule)))
         fun grant(ok: Boolean = true, selected: SmartRoutingPreview.Rule = rule, token: String = owner.token) =
             LateRoute(hash, owner.copy(token = token), "other", target.place.path,
-                policy.copy(policy = policy.policy.copy(rules = listOf(selected))), prepareLookup = { true }) { ok }
+                policy.copy(policy = policy.policy.copy(rules = listOf(selected))), folder = folder, prepareLookup = { true }) { ok }
         val exact = rule.copy(conditions = listOf(RoutingCondition.Extension("mp3"),
             RoutingCondition.MinimumBytes(1024), RoutingCondition.MaximumBytes(1024), RoutingCondition.NameContains("song")))
         val earlier = rule.copy(id = "other-rule", priority = 1, kind = SmartRoutingPreview.Kind.TV)
         fun ordered(first: SmartRoutingPreview.Rule) = policy.copy(policy = policy.policy.copy(rules = listOf(exact, first)))
         fun choose(first: SmartRoutingPreview.Rule, persist: Boolean = true) = LateRoute(hash, owner, "other", target.place.path,
-            ordered(first), exact.id, prepareLookup = { persist }) { true }
+            ordered(first), exact.id, folder = folder, prepareLookup = { persist }) { true }
         val incomplete = ordered(earlier.copy(conditions = listOf(RoutingCondition.TrackerHost("example.org"))))
         assertTrue(LateRoute.eligible(incomplete, "other").isEmpty())
         val once = choose(earlier)
@@ -389,6 +407,9 @@ class LocalTorrentClientTest {
                 recorded++
                 true
             })
+        val wrongLayout = LateRoute(hash, owner, "other", target.place.path, policy,
+            folder = !folder, prepareLookup = { true }) { true }
+        assertTrue(copy(wrongLayout) is ClientJobTransfer.CopyResult.Refused)
         for (result in listOf(copy(grant(false)), copy(grant(), true), copy(grant(token = "replaced")),
                 copy(grant(selected = rule.copy(conditions = listOf(RoutingCondition.MinimumBytes(1025))))),
                 copy(choose(earlier.copy(kind = rule.kind))),
@@ -409,6 +430,16 @@ class LocalTorrentClientTest {
         assertEquals(ClientRunState.STOPPED, target.client.torrent(hash)?.runState)
         val exported = target.client.transferSource(hash) as ClientAddSource.TorrentFile
         assertEquals(0, exported.preview.trackerCount)
+        if (folder) {
+            assertEquals(listOf("songs/song.mp3", "songs/next.mp3"), exported.preview.files.map { it.path })
+            assertEquals(0L, target.engine.status(hash)?.payloadDownloadedBytes)
+            val layout = exported.preview.files
+            assertTrue(source.client.stoppedRouteOwner(hash, owner, layout))
+            assertFalse(source.client.stoppedRouteOwner(hash, owner, layout.reversed()))
+            source.engine.setFileWanted(hash, 1, false)
+            waitFor { source.engine.readFilePriorities(hash, 32)?.last()?.wanted == false }
+            assertFalse(source.client.stoppedRouteOwner(hash, owner, layout))
+        }
         assertTrue(copy(once) is ClientJobTransfer.CopyResult.Refused)
         assertEquals(owner, source.client.torrent(hash)?.localRegistration)
     }

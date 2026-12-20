@@ -90,6 +90,7 @@ internal class ClientJobTransfer(
                 return@withLock CopyResult.Refused(exact, "The routing decision could not be recorded or changed")
             match.source
         }
+        val layout = if (late?.folder == true) (approved as ClientAddSource.TorrentFile).preview.files else null
         val outcome = target.add(ClientAddRequest(approved, targetDirectory, startOnTarget),
             beforeAdd = {
                 val owner = present.localRegistration
@@ -97,10 +98,10 @@ internal class ClientJobTransfer(
                     !stillAuthorized() -> changed
                     late != null && (!late.current() ||
                         (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
-                            ?.stoppedRouteOwner(exact, late.registration) != true) -> changed
+                            ?.stoppedRouteOwner(exact, late.registration, layout) != true) -> changed
                     late != null && !late.prepareLookup() -> "Could not preserve the automatic lookup exclusion"
                     late != null && (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
-                        ?.stoppedRouteOwner(exact, late.registration) != true -> changed
+                        ?.stoppedRouteOwner(exact, late.registration, layout) != true -> changed
                     late == null && owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
                     !stillAuthorized() || late?.current?.invoke() == false -> changed
                     else -> null

@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class LateRoute(
     val hash: String, val registration: LocalJobRegistration, val target: String, val directory: String,
     val policy: SmartRoutingPolicyStore.Read.Ready, ruleId: String? = null,
+    val folder: Boolean = false,
     val prepareLookup: suspend () -> Boolean, val current: () -> Boolean
 ) {
     private val claimed = AtomicBoolean()
@@ -41,11 +42,20 @@ internal class LateRoute(
         return runCatching {
             // No passkeys, web seeds, client state, private flag, hybrid or unreviewed extensions.
             val bytes = TorrentMetainfoReader.infoOnlyCopy(exported.bytes).bytes
-            val plan = TorrentMetainfoReader.browserDefinition(bytes)
+            val plan = if (folder) TorrentMetainfoReader.routingFolder(bytes)
+                else TorrentMetainfoReader.browserDefinition(bytes)
+            val paths = if (folder) {
+                require(source.totalBytes == plan.sizeBytes)
+                plan.files.map { file ->
+                    val member = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(plan.name, listOf(file.path)))
+                    require(member.kind == rule.kind && member.confidence >= maxOf(90, rule.minimumConfidence))
+                    file.path
+                }
+            } else listOf(plan.name)
             require(plan.infoHashV1 == hash && plan.name.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,179}")))
             val candidate = SmartRoutingAddSuggestion.candidateFor(target, target, session, false, false)
             val suggestion = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, plan.name, false, "local",
-                listOf(candidate), listOf(plan.name), plan.sizeBytes)
+                listOf(candidate), paths, plan.sizeBytes)
             require(suggestion?.ruleId == rule.id && suggestion.environmentId == target && suggestion.confidence >= 90)
             fun digest(value: String) = io.github.gamesbyian.chunks.storage.sha256("$hash:$value".encodeToByteArray())
             val evidence = Evidence(policy.revision, requireNotNull(rule.kind), suggestion.confidence,
