@@ -184,7 +184,7 @@ internal object RemotePathMapper {
      * Reads only; nothing on the remote client or in the folder is changed.
      */
     suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?,
-                      directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS): MappingCheck {
+                      directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS, allPieces: Boolean = false): MappingCheck {
         val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
         if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
             torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
@@ -196,6 +196,7 @@ internal object RemotePathMapper {
             catch (_: IllegalStateException) { return refuse(MappingCheck.Reason.METAINFO_MISMATCH) }
         if (!preview.infoHashV1.equals(torrent.hash, ignoreCase = true) || preview.sizeBytes != torrent.totalBytes)
             return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+        if (allPieces && preview.sizeBytes !in 1..MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
         val digests = TorrentMetainfoReader.v1PieceHashes(bytes)
         val layout = preview.files.ifEmpty { listOf(io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
 
@@ -240,6 +241,13 @@ internal object RemotePathMapper {
 
         // Then read the chosen pieces across file boundaries; padding files are zeros.
         val count = digests.size / 20
+        if (allPieces) {
+            val matches = try { verifyAll(tree, layout, nodes, preview.pieceLength, digests) }
+                catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
+                catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
+            operation.ensureActive()
+            return if (matches) MappingCheck.Verified(count, found) else refuse(MappingCheck.Reason.HASH_DIFFERS)
+        }
         val middles = ArrayList<Int>()
         var start0 = 0L
         for (file in layout) {
@@ -265,6 +273,46 @@ internal object RemotePathMapper {
         }
         operation.ensureActive()
         return MappingCheck.Verified(chosen.size, found)
+    }
+
+    // One sequential read per document, including on providers that cannot seek.
+    private suspend fun verifyAll(
+        tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
+        nodes: List<MappedTree.Node?>, pieceLength: Long, digests: ByteArray
+    ): Boolean {
+        val operation = currentCoroutineContext()
+        val buffer = ByteArray(64 * 1024)
+        val sha = MessageDigest.getInstance("SHA-1")
+        var remaining = pieceLength
+        var offset = 0
+        fun finishPiece(): Boolean {
+            val hash = sha.digest()
+            if (offset + hash.size > digests.size || !hash.contentEquals(digests.copyOfRange(offset, offset + hash.size)))
+                return false
+            offset += hash.size
+            remaining = pieceLength
+            return true
+        }
+        for ((index, file) in layout.withIndex()) {
+            operation.ensureActive()
+            var left = file.sizeBytes
+            if (left == 0L) continue
+            val stream = if (file.padding) null else tree.open(requireNotNull(nodes[index]), 0, left)
+            stream.use { input ->
+                if (input == null) buffer.fill(0)
+                while (left > 0) {
+                    operation.ensureActive()
+                    val requested = minOf(remaining, left, buffer.size.toLong()).toInt()
+                    val count = input?.read(buffer, 0, requested) ?: requested
+                    if (count !in 1..requested) throw IOException("Short or stalled document")
+                    sha.update(buffer, 0, count)
+                    remaining -= count
+                    left -= count
+                    if (remaining == 0L && !finishPiece()) return false
+                }
+            }
+        }
+        return (remaining == pieceLength || finishPiece()) && offset == digests.size
     }
 
     private class StreamBudget {
