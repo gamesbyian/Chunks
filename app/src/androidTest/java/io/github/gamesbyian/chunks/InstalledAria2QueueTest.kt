@@ -112,7 +112,11 @@ class InstalledAria2QueueTest {
         press("Close aria2 queue")
         assertEquals(before, profiles.list().map { it.id })
 
-        // Finish the eight independent RPC edits before opening live Details.
+        // Leave the form on the selected backend while the native checks run.
+        // No credentials are entered and no profile exists until the explicit Connect below.
+        rule.openConnectionFormIfNeeded()
+        LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
+        // Finish independent RPC edits before opening live Details.
         // Its normal adaptive inventory read retires the previous registration
         // and its sensitive reports. Do not disable refresh or hold an old row.
         stage("inventory")
@@ -199,8 +203,7 @@ class InstalledAria2QueueTest {
         assertEquals(before, profiles.list().map { it.id })
 
         // The review above must remain ephemeral. Only explicit Connect saves this fixture.
-        rule.openConnectionFormIfNeeded()
-        LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
+        stage("connect")
         LazyComposeActions.replaceText(rule, hasText("aria2 JSON-RPC URL"), "http://127.0.0.1:19097")
         LazyComposeActions.replaceText(rule, hasText("Password"), credential)
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT))

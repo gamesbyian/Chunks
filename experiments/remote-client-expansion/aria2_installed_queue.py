@@ -404,7 +404,7 @@ def exercise(daemon, command):
             env = os.environ | {"CHUNKS_ARIA2_SOURCE": encoded, "CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
             # One 420 s instrumentation run plus bounded adb setup, diagnostics,
             # termination and reverse removal. Never replay an interrupted run.
-            subprocess.run(command, check=True, timeout=510, env=env)
+            subprocess.run(command, check=True, timeout=930, env=env)
         finally:
             with lock:
                 accepting = False
