@@ -627,6 +627,7 @@ internal class DelugeClientCore(
             QueueField.TOTAL -> DELUGE_QUEUE_KEYS[2]
             QueueField.EXEMPT_SLOW -> DELUGE_SLOW
             QueueField.QUEUEING -> throw ClientRefusedException("Deluge has no queueing switch")
+            QueueField.STALLED_MINUTES -> throw ClientRefusedException("Transmission setting only")
             QueueField.CHECKING -> throw ClientRefusedException("Deluge has no checking limit")
         }
         val value: Any = if (field == QueueField.EXEMPT_SLOW) {
@@ -637,7 +638,7 @@ internal class DelugeClientCore(
             QueueTarget.Unlimited -> -1L
             is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid Deluge active limit")
-            is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
