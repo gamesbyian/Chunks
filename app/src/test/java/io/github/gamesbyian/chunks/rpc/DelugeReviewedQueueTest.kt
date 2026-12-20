@@ -25,6 +25,7 @@ class DelugeReviewedQueueTest {
         var version = "2.2.0"
         var seeds = emptyMap<String, JSONObject>()
         var admission = false
+        val states = mutableListOf("Downloading", "Seeding", "Paused")
         var limit = 1
         var exempt = false
         var expireRead = false
@@ -87,6 +88,18 @@ class DelugeReviewedQueueTest {
                 "core.get_config_values" -> if (args.getJSONArray(0).opt(0) == "stop_seed_at_ratio")
                     result("""{"stop_seed_at_ratio":false,"stop_seed_ratio":2,"remove_seed_at_ratio":false}""")
                 else result("""{"max_active_downloading":$limit,"max_active_seeding":1,"max_active_limit":2,"dont_count_slow_torrents":$exempt}""")
+                "core.pause_torrents", "core.resume_torrents" -> {
+                    val ids = args.getJSONArray(0)
+                    assertEquals(1, ids.length())
+                    val key = ids.getString(0)
+                    writes += method to key
+                    states[order.indexOf(key)] = when {
+                        method == "core.pause_torrents" -> "Paused"
+                        states.first() == "Downloading" -> "Queued"
+                        else -> "Downloading"
+                    }
+                    result("null")
+                }
                 "core.remove_torrent" -> {
                     assertEquals(false, args.get(1))
                     writes += method to args.getString(0)
@@ -98,7 +111,7 @@ class DelugeReviewedQueueTest {
                         val added = if (++activityReads > 1 && changeDuringReview) 1501 else 1500
                         return result(order.mapIndexed { index, key ->
                             val seed = index == 1
-                            val state = listOf("Downloading", "Seeding", "Paused")[index]
+                            val state = states[index]
                             """"$key":{"name":"Fixture $index","state":"$state","time_added":$added,
                                 "queue":${listOf(0, -1, 1)[index]},"is_finished":$seed,"is_seed":$seed,
                                 "is_auto_managed":true,"stop_at_ratio":false,"remove_at_ratio":false,
@@ -176,11 +189,11 @@ class DelugeReviewedQueueTest {
         }
     }
 
-    @Test fun olderDedicatedHostOffersStoppedSettingsWithoutAdmission() = runBlocking {
+    @Test fun olderDedicatedHostOffersStoppedSettingsWithoutRegistrationRemoval() = runBlocking {
         val wire = Wire().apply { version = "2.1.2.dev0" }
         val client = client(wire)
         wire.admission = true
-        assertTrue(runCatching { client.reviewAdmission(third) }.isFailure)
+        assertTrue(requireNotNull(client.reviewAdmission(third)).stopOnly)
         wire.admission = false
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
             for ((field, value) in listOf("download" to 24576L, "peers" to 17L, "upload-slots" to 17L,
@@ -338,6 +351,32 @@ class DelugeReviewedQueueTest {
             assertEquals(if (downloadLimit == 1) null else second, plan.suggestStop(emptySet(), setOf(first))?.hash)
             assertEquals(if (downloadLimit == 1) first else null, plan.suggestStop(setOf(second), emptySet())?.hash)
             assertTrue(wire.writes.isEmpty())
+        }
+    }
+
+    @Test fun earlierBuildCanWaitOrPauseAndResumeButCannotRemoveOrSwitchVersion() = runBlocking {
+        for (mode in listOf(RemoteAdmission.Mode.WAIT, RemoteAdmission.Mode.MAKE_ROOM)) {
+            val wire = Wire().apply { admission = true; version = "2.1.2.dev0" }
+            val account = client(wire)
+            val plan = requireNotNull(account.reviewAdmission(third))
+            assertTrue(plan.canWait && !plan.canForce && plan.stopOnly)
+            withContext(ClientOperationWriteBoundary {}) {
+                assertTrue(account.applyAdmissionStep(plan, RemoteAdmission.Mode.MAKE_ROOM, setOf(first),
+                    emptySet(), setOf(first)) is ClientOperationOutcome.Refused)
+                wire.version = "2.2.0"
+                assertTrue(account.applyAdmissionStep(plan, RemoteAdmission.Mode.WAIT, emptySet(), emptySet())
+                    is ClientOperationOutcome.Refused)
+                assertTrue(wire.writes.isEmpty())
+                wire.version = "2.1.2.dev0"
+                val stops = if (mode == RemoteAdmission.Mode.WAIT) emptySet() else setOf(first)
+                if (stops.isNotEmpty()) {
+                    assertTrue(account.applyAdmissionStep(plan, mode, stops, emptySet()) is ClientOperationOutcome.Verified)
+                    assertEquals(listOf("core.pause_torrents" to first), wire.writes)
+                }
+                assertTrue(account.applyAdmissionStep(plan, mode, stops, stops) is ClientOperationOutcome.Verified)
+                assertEquals("core.resume_torrents" to third, wire.writes.last())
+                assertEquals(stops.size + 1, wire.writes.size)
+            }
         }
     }
 
