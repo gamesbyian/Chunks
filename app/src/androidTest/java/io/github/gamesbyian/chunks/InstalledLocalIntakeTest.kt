@@ -44,6 +44,7 @@ class InstalledLocalIntakeTest {
         try {
             val controller = UniversalAddAttemptController { owner }
             var feedReads = 0
+            var lease: LocalEngineService.Companion.ActiveLease? = null
             suspend fun tick(active: Boolean = true, minimized: Boolean = false): Int {
                 val target = LocalFeedTarget(app, controller, ChunksMedia.get(app).controller, minimized)
                 now += FeedAutoIntake.INTERVAL_MS + 1
@@ -55,7 +56,7 @@ class InstalledLocalIntakeTest {
                             trackerBytes else bytes
                         TorrentLinkResult.Fetched(source, TorrentMetainfoReader.reviewLocalFile(source), "fixture")
                     })
-                return runner.tickLocal({ active }, target, minimized)
+                return runner.tickLocal({ active && (!minimized || lease?.current() == true) }, target, minimized)
             }
             assertEquals(0, tick(minimized = true))
             assertEquals(0, feedReads)
@@ -69,6 +70,12 @@ class InstalledLocalIntakeTest {
             assertEquals(listOf(hash), engine.completeIdentityInventory())
             val row = requireNotNull(engine.status(hash))
             assertFalse(row.metadataKnown)
+            withTimeout(20000) {
+                while (LocalEngineService.activeLease?.current() != true) delay(100)
+            }
+            lease = requireNotNull(LocalEngineService.activeLease)
+            assertEquals(0, tick(minimized = true))
+            assertEquals(2, feedReads)
             assertEquals(LocalDownloadPlaces.PUBLIC_FOLDER_NAME, java.io.File(row.savePath).name)
             val receipt = store.journal().single { it.hash == hash }
             assertFalse(receipt.started)
@@ -97,6 +104,7 @@ class InstalledLocalIntakeTest {
             items = items + link("valid")
             assertEquals(0, tick(active = false, minimized = true))
             assertNull(engine.status(fileHash))
+            assertTrue(lease?.current() == true)
             tick(minimized = true)
             val added = requireNotNull(engine.status(fileHash))
             assertTrue(added.metadataKnown)
@@ -108,6 +116,10 @@ class InstalledLocalIntakeTest {
             assertTrue(store.setRule(rule, feed.id))
             assertEquals(0, tick(minimized = true))
             assertEquals(before, feedReads)
+            engine.pause(hash)
+            withTimeout(20000) {
+                while (lease?.current() == true) delay(100)
+            }
         } finally {
             owner.cancel()
         }
