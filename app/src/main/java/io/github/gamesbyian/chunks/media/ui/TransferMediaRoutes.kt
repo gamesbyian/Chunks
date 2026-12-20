@@ -162,6 +162,7 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         banners = banners, bannersLoading = bannersLoading,
         onChooseBanner = { controller.chooseBanner(key, it) },
         onRemoveBanner = { controller.removeBanner(key) },
+        onDetailFocus = controller::setDetailFocus,
         onSquareCrop = { controller.setSquareCrop(key, it) },
         appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(rev, state.assignment) { controller.appliedUndoCount(key) } },
         onUndoApplied = { controller.undoApplied(key) },

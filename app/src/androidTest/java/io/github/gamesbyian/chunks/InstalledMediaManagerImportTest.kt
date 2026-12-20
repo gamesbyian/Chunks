@@ -6,6 +6,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import io.github.gamesbyian.chunks.media.MediaManagerImport
+import io.github.gamesbyian.chunks.media.MediaManagerKind
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import kotlinx.coroutines.runBlocking
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -110,15 +117,76 @@ class InstalledMediaManagerImportTest {
             // The same folder is never sent twice; the read-only check reads the same command.
             set("$manager API key", fixtureKey)
             press("Send one import request")
-            awaitContaining("was already sent from this device")
+            awaitContaining("was already recorded on this device")
             set("$manager API key", fixtureKey)
             press("Check the earlier request")
             awaitContaining("Chunks did not check which files $manager imported.")
             assertEquals(1, posts.size)
             assertTrue(reads.any { it.startsWith("/api/v3/command/") })
             press("Close")
+            val kind = MediaManagerKind.entries.single { it.title == manager }
+            runBlocking { verifyAutomaticScan(kind, fixtureKey) }
+            assertEquals(2, posts.size)
         } finally {
             DebugTorrentLinkTransportOverride.fixture = null
+        }
+    }
+
+    // Synthetic client inventory. The rule, sealed credential, journal and native manager are real.
+    private class FixtureClient(override val kind: io.github.gamesbyian.chunks.rpc.TorrentClientKind =
+        io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT) : TorrentClient {
+        val listed = linkedMapOf<String, ClientTorrent>()
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = listed.values.toList()
+        override suspend fun torrent(hash: String) = listed[hash]
+        val fileLists = mutableMapOf<String, List<io.github.gamesbyian.chunks.rpc.ClientFile>>()
+        override suspend fun files(hash: String) = fileLists[hash] ?: error("unused")
+        override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    private suspend fun verifyAutomaticScan(kind: MediaManagerKind, key: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = CompletionHandoff.Store(context)
+        val client = FixtureClient()
+        val hash = "a".repeat(40)
+        val target = "/chunks-library/complete/Chunks Automatic Fixture"
+        val automatic = CompletionHandoff.Rule(CompletionHandoff.newId(), "fixture", "binding", kind,
+            "https://192.0.2.1", "/incoming", "/chunks-library/complete")
+        check(store.rules().isEmpty() && store.add(automatic, key))
+        fun importer() = MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(context), polls = 1)
+        suspend fun tick() = CompletionHandoff.Runner(CompletionHandoff.Store(context), { importer() })
+            .tick("fixture", "binding", { true }) { client }
+        try {
+            check(tick() == 0)
+            client.listed[hash] = ClientTorrent(hash, "Chunks Automatic Fixture", ClientRunState.SEEDING,
+                100, 100, 0, 0, "/incoming")
+            check(tick() == 1)
+            val saved = store.rules().single()
+            val receipt = store.journal().single()
+            val id = requireNotNull(receipt.commandId)
+            check(receipt.ruleId == saved.id && receipt.hash == hash)
+            var state = receipt.state
+            for (attempt in 1..30) {
+                if (state != CompletionHandoff.State.ACCEPTED) break
+                kotlinx.coroutines.delay(500)
+                state = requireNotNull(CompletionHandoff.runner(context).recheck(saved, receipt) { true })
+            }
+            val result = importer().observedScan(automatic.address, key, id, { it == target }) { true }
+            check(importer().observedScan(automatic.address, key, id, { it == "$target/other" }) { true } == null)
+            check(state == when (result) {
+                MediaManagerImport.CommandState.COMPLETED -> CompletionHandoff.State.COMPLETED
+                MediaManagerImport.CommandState.FAILED -> CompletionHandoff.State.FAILED
+                else -> error("No final automatic command observation")
+            })
+            check(CompletionHandoff.Store(context).journal().single().state == state)
+            check(tick() == 0)
+        } finally {
+            check(store.remove(automatic.id))
         }
     }
 }

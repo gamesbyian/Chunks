@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -172,8 +173,8 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
         if (showArtwork && state.mayShowRealArt && bannerUrl != null && state.banner == null) onRequestBanner()
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    // Only a banner the user chose for this transfer; aspect preserved, never cropped.
-    state.banner?.takeIf { showArtwork && state.mayShowRealArt && bannerUrl != null }?.let { MediaDetailBanner(it) }
+    // The entire chosen banner is visible unless this transfer has a saved focus.
+    state.banner?.takeIf { showArtwork && state.mayShowRealArt && bannerUrl != null }?.let { MediaDetailBanner(it, state.assignment?.bannerFocus) }
     // Narrow screen with large text: art above the words, so the title is not squeezed beside it.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     val stacked = maxWidth < 360.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
@@ -184,8 +185,11 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
             ?.takeIf { showArtwork && state.mayShowRealArt }
         if (artwork != null) {
             val image = remember(artwork) { artwork.asImageBitmap() }
-            val bounds = artworkBounds(artwork.width, artwork.height, 96f, 144f)
-            Image(image, contentDescription = null, contentScale = ContentScale.Fit,
+            val focus = state.assignment?.posterFocus?.takeIf { state.userArtwork == null &&
+                state.poster === artwork && state.loadedPosterUrl != null && state.loadedPosterUrl == state.assignment?.userPosterUrl }
+            val bounds = if (focus == null) artworkBounds(artwork.width, artwork.height, 96f, 144f) else 96f to 144f
+            Image(image, contentDescription = null, contentScale = if (focus == null) ContentScale.Fit else ContentScale.Crop,
+                alignment = detailAlignment(artwork, 2f / 3f, focus),
                 modifier = Modifier.size(bounds.first.dp, bounds.second.dp).clearAndSetSemantics {})
         } else TransferMediaArtwork(state, 96.dp, showArtwork = showArtwork)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -345,11 +349,13 @@ private fun MediaMatchFacts(m: MediaCandidate) {
 }
 
 @Composable
-private fun MediaDetailBanner(banner: android.graphics.Bitmap) {
+private fun MediaDetailBanner(banner: android.graphics.Bitmap, focus: Int?) {
     val image = remember(banner) { banner.asImageBitmap() }
-    Image(image, contentDescription = null, contentScale = ContentScale.Fit,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)
-            .aspectRatio(banner.width.toFloat() / banner.height, matchHeightConstraintsFirst = false)
+    Image(image, contentDescription = null, contentScale = if (focus == null) ContentScale.Fit else ContentScale.Crop,
+        alignment = detailAlignment(banner, 3f, focus),
+        modifier = Modifier.widthIn(max = if (focus != null) 540.dp else androidx.compose.ui.unit.Dp.Infinity)
+            .fillMaxWidth().heightIn(max = 180.dp)
+            .aspectRatio(if (focus != null) 3f else banner.width.toFloat() / banner.height, matchHeightConstraintsFirst = false)
             .clip(RoundedCornerShape(12.dp)).testTag("media-detail-banner").clearAndSetSemantics {})
 }
 
@@ -422,6 +428,7 @@ fun MediaIdentifyPanel(
     onUndo: (() -> Unit)? = null,
     /** List tile fit (null) or square fill at a TileFocus position; null hides the choice. */
     onSquareCrop: ((Int?) -> Unit)? = null,
+    onDetailFocus: ((io.github.gamesbyian.chunks.media.TransferMediaAssignment, io.github.gamesbyian.chunks.media.ArtworkRole, Int?) -> Unit)? = null,
     /** Transfers the latest Apply to related can still restore, and the action; 0 hides it. */
     appliedUndoCount: Int = 0,
     onUndoApplied: (() -> Unit)? = null
@@ -541,6 +548,20 @@ fun MediaIdentifyPanel(
 
         BannerChooser(state, onLoadBanners, banners, bannersLoading, onChooseBanner, onRemoveBanner)
 
+        if (onDetailFocus != null && settings.showArtwork && state.mayShowRealArt && state.displayKind != MediaKind.ADULT) {
+            state.assignment?.let { a ->
+                if (a.userBannerUrl != null) state.banner?.let { bitmap ->
+                    DetailFocusChooser("banner", bitmap, 3f, a.bannerFocus) {
+                        onDetailFocus(a, io.github.gamesbyian.chunks.media.ArtworkRole.BANNER, it)
+                    }
+                }
+                if (a.userPosterUrl != null && state.loadedPosterUrl == a.userPosterUrl && state.userArtwork == null) state.poster?.let { bitmap ->
+                    DetailFocusChooser("poster", bitmap, 2f / 3f, a.posterFocus) {
+                        onDetailFocus(a, io.github.gamesbyian.chunks.media.ArtworkRole.POSTER, it)
+                    }
+                }
+            }
+        }
         val tileArt = state.artwork
         if (onSquareCrop != null && tileArt != null && state.mayShowRealArt && state.assignment != null &&
             state.displayKind != MediaKind.ADULT) SquareCropChooser(state, tileArt.width > tileArt.height, onSquareCrop)
@@ -1028,5 +1049,34 @@ private fun SettingSwitch(title: String, detail: String, checked: Boolean, enabl
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+private fun detailAlignment(bitmap: android.graphics.Bitmap, ratio: Float, focus: Int?): Alignment {
+    val bias = (focus?.let(TileFocus::percent) ?: 50) / 50f - 1f
+    return if (bitmap.width > bitmap.height * ratio) BiasAbsoluteAlignment(bias, 0f) else BiasAbsoluteAlignment(0f, bias)
+}
+
+@Composable
+private fun DetailFocusChooser(label: String, bitmap: android.graphics.Bitmap, ratio: Float, current: Int?,
+                               choose: (Int?) -> Unit) {
+    val wide = bitmap.width > bitmap.height * ratio
+    var percent by remember(bitmap, current) { mutableStateOf(current?.let(TileFocus::percent) ?: 50) }
+    val focus = TileFocus.encode(percent)
+    val axis = if (wide) "Left to right" else "Top to bottom"
+    Text("Detail $label preview · $axis · $percent%", color = ChunksColors.Text)
+    if (ratio == 3f) MediaDetailBanner(bitmap, focus)
+    else Image(remember(bitmap) { bitmap.asImageBitmap() }, contentDescription = null,
+        contentScale = ContentScale.Crop, alignment = detailAlignment(bitmap, ratio, focus),
+        modifier = Modifier.size(96.dp, 144.dp))
+    androidx.compose.material3.Slider(value = percent.toFloat(), onValueChange = { percent = it.roundToInt() },
+        valueRange = 0f..100f, steps = 99, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+            contentDescription = "Detail $label position, $axis"
+        })
+    OutlinedButton({ choose(focus) }, enabled = current != focus, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Use $label position for this transfer")
+    }
+    if (current != null) TextButton({ choose(null) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Show whole $label")
     }
 }

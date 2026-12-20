@@ -157,6 +157,7 @@ if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$
         'engine.LocalVerifiedRegistrationInstrumentedTest#hybridMagnetMetadataGainsTheVerifiedFullIdentityWithoutARestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#stoppedHybridBindsMultipleCopiesAcrossColdOpen'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#interruptedPendingDefinitionRetainsOriginalRequestUntilCommitted'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
         'engine.LocalVerifiedRegistrationInstrumentedTest#oversizedVerifiedSnapshotIsSavedWithoutLeafHashesAndRestoresBoundWithoutRecheck'
@@ -205,7 +206,9 @@ fi
 if [[ "$scope" == cross-seed-copy ]]; then
     cases=('LocalDetailsOperationsInstrumentedTest#independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback'
            'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd'
-           'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures')
+           'LocalDetailsOperationsInstrumentedTest#hybridCopyChecksReorderedRootsAndBothPieceSignatures'
+           'LocalDetailsOperationsInstrumentedTest#mappedPureV2MemberCopiesOnlyItsConfirmedBacking'
+           'LocalDetailsOperationsInstrumentedTest#mappedHybridMemberCopiesOnlyItsConfirmedBacking')
 fi
 if [[ "$scope" == sftp-delivery ]]; then
     cases=('InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial'

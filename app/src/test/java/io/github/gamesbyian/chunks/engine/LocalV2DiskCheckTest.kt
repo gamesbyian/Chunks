@@ -29,6 +29,7 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,6 +56,127 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun missingTierRepairRequiresFullV2IdentityAndSurvivesColdWithoutStarting() {
+        for (pure in listOf(true, false)) {
+            val state = temp.newFolder("missing-$pure")
+            val root = temp.newFolder("files-$pure")
+            val file = File(root, "sample.bin").apply { writeBytes(ByteArray(32769) { it.toByte() }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val id = reader.inspectV2(bytes).identity
+            val stripped = reader.trackerlessV2Copy(bytes, id)
+            val key = id.legacyLocator()
+            val a = "http://127.0.0.1:1/announce/private-passkey"
+            val b = "https://127.0.0.1:2/announce?token=another-passkey"
+            val original = "d13:announce-listll${a.length}:${a}el${b.length}:${b}ee".toByteArray() +
+                stripped.copyOfRange(1, stripped.size)
+            assertEquals(id, reader.reviewLocalFile(original).identity)
+            val local = engine(state)
+            val row = (local.addStoppedChecked(stripped, root, id) as LocalAddResult.AddedStopped).status
+            val other = id.copy(v2 = requireNotNull(id.v2).dropLast(1) + if (id.v2!!.last() == '1') "2" else "1")
+            for (changed in listOf(row.copy(nativeReviewToken = "expired"), row.copy(savePath = state.path),
+                row.copy(verifiedV2Identity = other), row.copy(verifiedV2Identity = null))) {
+                assertEquals(LocalTrackerRepairOutcome.REFUSED, local.repairMissingTrackers(changed, original))
+            }
+            assertEquals(LocalTrackerRepairOutcome.REFUSED, local.repairMissingTrackers(row, original) { false })
+            assertTrue(requireNotNull(local.trackerEntries(key)).isEmpty())
+            assertEquals(LocalTrackerRepairOutcome.VERIFIED, local.repairMissingTrackers(row, original))
+            assertEquals(LocalTrackerRepairOutcome.REFUSED, local.repairMissingTrackers(row, original))
+            fun verify(device: LocalTorrentEngine) {
+                val restored = requireNotNull(device.exactStatus(id))
+                assertTrue(restored.stopped)
+                assertEquals(0L, restored.payloadDownloadedBytes)
+                val trackers = requireNotNull(device.trackerEntries(key))
+                assertEquals(listOf(0, 1), trackers.map { it.tier })
+                assertEquals(listOf("http", "https"), trackers.map { it.scheme })
+                assertFalse(trackers.toString().contains("passkey"))
+                assertArrayEquals(ByteArray(32769) { it.toByte() }, file.readBytes())
+            }
+            verify(local)
+            local.close()
+            engines.remove(local)
+            val cold = engine(state)
+            verify(cold)
+            cold.close()
+            engines.remove(cold)
+        }
+    }
+
+    @Test fun offlineSavedMagnetBindsV1AndHybridWithOriginalSelectionAndOrder() {
+        for (mode in 0..3) {
+            val state = temp.newFolder("pending-$mode")
+            val place = temp.newFolder("target-$mode")
+            val set = temp.newFolder("set-$mode")
+            val canary = File(place, "keep").apply { writeText("unchanged") }
+            for (n in 0..1) File(set, "$n.bin").writeBytes(ByteArray(32769) { (it+n).toByte() })
+            val bytes = TorrentBuilder().path(set).pieceSize(16384).apply {
+                if (mode == 0) flags(TorrentBuilder.V1_ONLY)
+            }.addTracker("http://127.0.0.1:9/never-import").generate().entry().bencode()
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val id = reader.reviewLocalFile(bytes).identity
+            val index = org.libtorrent4j.TorrentInfo.bdecode(bytes).files().let { files ->
+                (0 until files.numFiles()).last { !files.padFileAt(it) }
+            }
+            val key = requireNotNull(id.v1)
+            val magnet = "magnet:?xt=urn:btih:$key&so=$index" + if (mode >= 2) "&xt=urn:btmh:1220${id.v2}" else ""
+            val order = "f".repeat(32)
+            val first = engine(state)
+            val initial = (first.addMagnet(magnet, place, orderId = order) as LocalAddResult.FetchingMetadata).status
+            assertNull(LocalPendingDefinition.review(first, key, initial.nativeReviewToken, place.path, bytes))
+            first.close()
+            engines.remove(first)
+            val local = engine(state)
+            val row = requireNotNull(local.status(key))
+            assertTrue(row.stopped && !row.metadataKnown)
+            fun review(input: ByteArray) = LocalPendingDefinition.review(local, key, row.nativeReviewToken, place.path, input)
+            assertNull(LocalPendingDefinition.review(local, key, initial.nativeReviewToken, place.path, bytes))
+            assertNull(review(TorrentBuilder().path(canary).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()))
+            val proposal = if (mode < 3) requireNotNull(review(bytes)) { "mode $mode" } else {
+                val partial = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
+                val files = (0..1).map { File(set, "$it.bin").readBytes() }
+                fun supply(selected: List<ByteArray>) = LocalPendingDefinition.review(local, key,
+                    row.nativeReviewToken, place.path, partial, selected)
+                assertNull(review(partial))
+                assertNull(supply(files.drop(1)))
+                assertNull(supply(files + files.first()))
+                assertNull(supply(listOf(files.first(), ByteArray(32769))))
+                requireNotNull(supply(files.reversed())).also { files.forEach { it.fill(0) } }
+            }
+            bytes.fill(0)
+            assertEquals(id, proposal.identity)
+            assertEquals(0, reader.reviewLocalFile(proposal.bytes()).trackerCount)
+            assertEquals(LocalCommandOutcome.REFUSED, local.supplyPendingDocument(proposal) { false })
+            val moved = File(place.parentFile, "held-$mode")
+            assertTrue(place.renameTo(moved))
+            assertTrue(place.mkdir())
+            assertEquals(LocalCommandOutcome.REFUSED, local.supplyPendingDocument(proposal) { true })
+            assertTrue(place.delete())
+            assertTrue(moved.renameTo(place))
+            assertEquals(LocalCommandOutcome.VERIFIED, local.supplyPendingDocument(proposal) { true })
+            assertEquals(LocalCommandOutcome.REFUSED, local.supplyPendingDocument(proposal) { true })
+            fun verify(device: LocalTorrentEngine) {
+                val current = requireNotNull(device.status(key))
+                assertTrue(current.stopped && current.metadataKnown && current.nativeReviewToken != row.nativeReviewToken)
+                assertEquals(0L, current.payloadDownloadedBytes)
+                assertEquals(order, device.confirmedOrderId(current))
+                assertEquals(id, device.readVerifiedInfohashes(key)?.identity)
+                assertEquals(listOf(index), requireNotNull(device.files(key)).filter { it.wanted }.map { it.index })
+                assertEquals("unchanged", canary.readText())
+                assertEquals(listOf("keep"), place.list()?.toList())
+            }
+            verify(local)
+            local.close()
+            engines.remove(local)
+            val cold = engine(state)
+            verify(cold)
+            cold.close()
+            engines.remove(cold)
+        }
+    }
 
     @Test fun confirmedBep52MappingUsesDeclaredPieceRootsAndCurrentPathsForAnotherReview() {
         for (pure in listOf(true, false)) {
@@ -872,6 +994,16 @@ class LocalV2DiskCheckTest {
         assertEquals(1, previous.seeds.size)
         assertEquals("second.example", previous.seeds.single().second)
         assertTrue(requireNotNull(first.exactStatus(id)).stopped)
+        fun verifyExport(device: LocalTorrentEngine, includeSeed: Boolean) {
+            val exported = requireNotNull(device.exportTorrentFile(row.infoHash))
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            assertEquals(id, reader.inspectV2(exported).identity)
+            assertArrayEquals(reader.trackerlessV2Copy(bytes, id), reader.trackerlessV2Copy(exported, id))
+            val text = String(exported, Charsets.ISO_8859_1)
+            assertEquals(includeSeed, text.contains(replacement))
+            assertTrue(!text.contains(url) && !text.contains("other.example"))
+        }
+        verifyExport(first, true)
         first.close()
         engines.remove(first)
         val second = engine(state)
@@ -880,6 +1012,7 @@ class LocalV2DiskCheckTest {
         assertEquals(null, next.verifiedWebSeeds(shown))
         val current = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, fresh)
         val restored = requireNotNull(next.verifiedWebSeeds(current))
+        verifyExport(second, true)
         assertEquals(previous.seeds, restored.seeds)
         assertEquals(LocalWebSeedEditOutcome.CHANGED, next.removeWebSeed(row.infoHash,
             requireNotNull(previous.editWitness), previous.tokens.single()))
@@ -887,6 +1020,7 @@ class LocalV2DiskCheckTest {
             requireNotNull(restored.editWitness), restored.tokens.single()))
         assertTrue(requireNotNull(next.verifiedWebSeeds(current)).seeds.isEmpty())
         assertTrue(requireNotNull(second.exactStatus(id)).stopped)
+        verifyExport(second, false)
         second.close()
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())

@@ -86,15 +86,25 @@ export async function parse(bytes) {
   }
 }
 
-// Both sources start at file offset zero. Never invent missing bytes or write to either source.
-export async function recoverPieces(plan, first, second, active) {
-  requireValid([first, second].every(file => file?.size > 0 && file.size <= plan.length))
+// All copies start at file offset zero. Never invent missing bytes or write to an input.
+export class MissingPieces extends Error {
+  constructor(count, start, end) {
+    super('Missing or damaged pieces: ' + count + '. First missing piece spans bytes ' + start + '–' + end +
+      ' (counting from zero). Choose another copy containing that whole piece.')
+  }
+}
+
+export async function recoverPieces(plan, files, active) {
+  requireValid(files.length >= 2 && files.length <= 4)
+  requireValid(files.every(file => file?.size > 0 && file.size <= plan.length))
   const data = new Uint8Array(plan.length)
-  let replaced = 0
+  const used = files.map(() => 0)
+  let missing = 0
+  let firstGap
   for (let i = 0, offset = 0; i < data.length; i += plan.chunk, offset += 20) {
     const end = Math.min(data.length, i + plan.chunk)
     let found = false
-    for (const file of [first, second]) {
+    for (const [index, file] of files.entries()) {
       requireValid(active())
       if (file.size < end) continue
       const piece = new Uint8Array(await file.slice(i, end).arrayBuffer())
@@ -102,13 +112,18 @@ export async function recoverPieces(plan, first, second, active) {
       const digest = await sha1(piece)
       if (!digest.every((b, j) => b === plan.pieces[offset + j])) continue
       data.set(piece, i)
-      if (file === second) replaced++
+      used[index]++
       found = true
       break
     }
-    requireValid(found && active())
+    requireValid(active())
+    if (!found) {
+      missing++
+      firstGap ??= [i, end - 1]
+    }
   }
-  return { data, replaced }
+  if (missing) throw new MissingPieces(missing, ...firstGap)
+  return { data, used }
 }
 
 export async function verify(plan, data) {
