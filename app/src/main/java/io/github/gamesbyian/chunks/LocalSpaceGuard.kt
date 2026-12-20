@@ -20,7 +20,7 @@ import java.io.File
 internal object LocalSpaceGuardPolicy {
     data class Settings(val enabled: Boolean = false, val floorBytes: Long = DEFAULT_FLOOR)
 
-    /** Journal states per info-hash; ATTEMPT is written before the Pause and never re-sent. */
+    /** Journal states per exact transfer identity; ATTEMPT is written before the Pause and never re-sent. */
     enum class Mark { ATTEMPT, HELD, OVERRIDE }
 
     data class Plan(val hold: List<String>, val marks: Map<String, Mark>)
@@ -52,9 +52,9 @@ internal object LocalSpaceGuardPolicy {
     ): Plan {
         val next = LinkedHashMap<String, Mark>()
         val hold = ArrayList<String>()
-        val byHash = observed.associateBy { it.infoHash }
+        val byOwner = observed.associateBy { it.pauseJournalKey() }
         marks.forEach { (hash, mark) ->
-            val t = byHash[hash] ?: return@forEach
+            val t = byOwner[hash] ?: return@forEach
             if (!incomplete(t)) return@forEach
             val free = freeBytes(t.savePath)
             next[hash] = when (mark) {
@@ -63,9 +63,9 @@ internal object LocalSpaceGuardPolicy {
             }
         }
         if (settings.enabled) observed.forEach { t ->
-            if (!holdable(t) || t.infoHash in next) return@forEach
+            if (!holdable(t) || t.pauseJournalKey() in next) return@forEach
             val free = freeBytes(t.savePath) ?: return@forEach
-            if (free < settings.floorBytes) hold += t.infoHash
+            if (free < settings.floorBytes) hold += t.pauseJournalKey()
         }
         return Plan(hold, next)
     }
@@ -136,7 +136,7 @@ internal object LocalSpaceGuard {
         store: LocalSpaceGuardJournal, current: LocalTransferStatus, free: (String) -> Long? = ::freeBytes
     ): Boolean {
         val state = store.read()
-        return state.settings.enabled && state.marks[current.infoHash] == LocalSpaceGuardPolicy.Mark.ATTEMPT &&
+        return state.settings.enabled && state.marks[current.pauseJournalKey()] == LocalSpaceGuardPolicy.Mark.ATTEMPT &&
             LocalSpaceGuardPolicy.holdable(current) &&
             free(current.savePath)?.let { it < state.settings.floorBytes } == true
     }
@@ -155,20 +155,25 @@ internal object LocalSpaceGuard {
         val plan = LocalSpaceGuardPolicy.plan(state.settings, state.marks, observed, cachedFree)
         val lowest = cache.values.filterNotNull().minOrNull()
         val marks = LinkedHashMap(plan.marks)
-        val byHash = observed.groupBy { it.infoHash }
+        // A full identity selects the journal entry. A non-unique native locator
+        // must still refuse dispatch, even if each full identity is unique.
+        val byOwner = observed.groupBy { it.pauseJournalKey() }
+        val locators = observed.groupingBy { it.infoHash }.eachCount()
         val targets = plan.hold.distinct().mapNotNull { hash ->
-            byHash[hash]?.singleOrNull()?.takeIf { it.nativeReviewToken.isNotBlank() }
+            byOwner[hash]?.singleOrNull()?.takeIf {
+                it.nativeReviewToken.isNotBlank() && locators[it.infoHash] == 1
+            }
         }
         if (targets.isEmpty()) {
             if (marks != state.marks || lowest != state.lastFreeBytes) store.writeMarks(marks.toMap(), lowest)
             return TickResult(0, lowest)
         }
-        targets.forEach { marks[it.infoHash] = LocalSpaceGuardPolicy.Mark.ATTEMPT }
+        targets.forEach { marks[it.pauseJournalKey()] = LocalSpaceGuardPolicy.Mark.ATTEMPT }
         // Record every attempt before dispatching any Pause; if that fails, send nothing.
         if (!store.writeMarks(marks.toMap(), lowest)) return TickResult(0, lowest)
         var held = 0
         targets.forEach { reviewed ->
-            val hash = reviewed.infoHash
+            val hash = reviewed.pauseJournalKey()
             val outcome = try { port.pause(reviewed) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
             when (outcome) {
                 LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalSpaceGuardPolicy.Mark.HELD; held++ }
