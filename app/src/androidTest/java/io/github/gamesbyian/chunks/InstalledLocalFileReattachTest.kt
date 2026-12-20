@@ -110,49 +110,64 @@ class InstalledLocalFileReattachTest {
                     context.contentResolver, uri(renamed), check, { port }, expected = unrelated))
                 assertArrayEquals(canary, declared.readBytes())
             }
+            val activeOwner = androidx.compose.runtime.mutableStateOf(reviewed)
             rule.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                    ChunksTheme { Column { LocalRenamedFileReview(hash, owner = reviewed, engine = { EngineLocalDetailsPort(device) }) } }
+                    androidx.compose.runtime.key(activeOwner.value) {
+                        ChunksTheme { Column {
+                            LocalRenamedFileReview(hash, owner = activeOwner.value, engine = { EngineLocalDetailsPort(device) })
+                        } }
+                    }
                 }
             }
-            rule.onNodeWithText("Check a renamed file…").performClick()
-            rule.waitUntil(20_000) { request.get() != -1 }
-            rule.runOnIdle {
-                registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri(renamed)))
+            fun pick(chosen: File) {
+                rule.onNodeWithText("Check a renamed file…").performClick()
+                rule.waitUntil(20_000) { request.get() != -1 }
+                rule.runOnIdle {
+                    registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri(chosen)))
+                }
+                rule.waitUntil(30_000) {
+                    rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
+                }
+                rule.onNodeWithText("Use this file for the transfer…").performClick()
+                readback.expectAfterDispatch(device, hash)
+                rule.onNodeWithText("Use this file").performClick()
+                // Wait for the terminal outcome (the engine's own check is bounded at 120 s) and
+                // report whatever it says, so a refusal or an unverified result is diagnosable.
+                fun outcome(): String? = rule.onAllNodesWithTag(RENAMED_FILE_MESSAGE_TAG).fetchSemanticsNodes()
+                    .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
+                    ?.takeUnless { it.startsWith("Reattaching") }
+                rule.waitUntil(150_000) { outcome() != null }
+                val terminal = requireNotNull(outcome())
+                assertTrue("reattachment outcome: $terminal", terminal.startsWith("Reattached. ") &&
+                    terminal.contains("every piece of it verified"))
+                assertEquals(listOf(chosen.name), device.files(hash)?.map { it.path })
+                assertEquals(1_000_000, device.status(hash)?.progressPpm)
+                assertTrue(device.status(hash)!!.stopped)
+                assertArrayEquals(canary, declared.readBytes())
+                assertArrayEquals(bytes, chosen.readBytes())
+                // As the screen's observation pump does after a settled change: a fresh list read
+                // releases the process-wide fence, which this bare composable has no pump for.
+                val fence = LocalMutationFence.revision
+                assertTrue(fence.blocksMutations())
+                readback.accept(device, hash)
+                assertFalse(fence.blocksMutations())
+
             }
-            rule.waitUntil(30_000) {
-                rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
-            }
-            rule.onNodeWithText("Use this file for the transfer…").performClick()
-            readback.expectAfterDispatch(device, hash)
-            rule.onNodeWithText("Use this file").performClick()
-            // Wait for the terminal outcome (the engine's own check is bounded at 120 s) and
-            // report whatever it says, so a refusal or an unverified result is diagnosable.
-            fun outcome(): String? = rule.onAllNodesWithTag(RENAMED_FILE_MESSAGE_TAG).fetchSemanticsNodes()
-                .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
-                ?.takeUnless { it.startsWith("Reattaching") }
-            rule.waitUntil(150_000) { outcome() != null }
-            val terminal = requireNotNull(outcome())
-            assertTrue("reattachment outcome: $terminal", terminal.startsWith("Reattached. ") &&
-                terminal.contains("every piece of it verified"))
-            assertEquals(listOf(renamed.name), device.files(hash)?.map { it.path })
-            assertEquals(1_000_000, device.status(hash)?.progressPpm)
-            assertTrue(device.status(hash)!!.stopped)
-            assertArrayEquals(canary, declared.readBytes())
+            pick(renamed)
+            val next = requireNotNull(device.status(hash))
+            assertTrue(next.nativeReviewToken != reviewed.token)
+            val replacement = File(place, "Pilot.mkv").apply { writeBytes(bytes) }
+            rule.runOnIdle { activeOwner.value = reviewed.copy(token = next.nativeReviewToken) }
+            pick(replacement)
             assertArrayEquals(bytes, renamed.readBytes())
-            // As the screen's observation pump does after a settled change: a fresh list read
-            // releases the process-wide fence, which this bare composable has no pump for.
-            val fence = LocalMutationFence.revision
-            assertTrue(fence.blocksMutations())
-            readback.accept(device, hash)
-            assertFalse(fence.blocksMutations())
 
             device.close()
             first = null
             val reopened = engine().also { second = it }
             assertTrue(reopened.restoreProblems.toString(), reopened.restoreProblems.isEmpty())
             if (identity != null) assertEquals(identity, reopened.exactStatus(identity)?.verifiedV2Identity)
-            assertEquals(listOf(renamed.name), reopened.files(hash)?.map { it.path })
+            assertEquals(listOf(replacement.name), reopened.files(hash)?.map { it.path })
             assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
             val end = System.currentTimeMillis() + 30_000
             while (reopened.status(hash)?.state != LocalTransferState.SEEDING) {
@@ -161,6 +176,7 @@ class InstalledLocalFileReattachTest {
             }
             assertArrayEquals(canary, declared.readBytes())
             assertArrayEquals(bytes, renamed.readBytes())
+            assertArrayEquals(bytes, replacement.readBytes())
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
