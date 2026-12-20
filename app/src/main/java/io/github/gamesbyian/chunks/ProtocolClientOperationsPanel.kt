@@ -349,6 +349,8 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
+    // Bind the displayed proposal even if a manual privacy lock arrives before recomposition.
+    val copyVisibility = TransferPrivacyRuntime.visibilityRevision
     fun captureCopyOwner(target: ProtocolMoveTarget): () -> Boolean {
         val policyEpoch = TransferPrivacyPolicyStore.revision
         val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
@@ -356,6 +358,7 @@ internal fun ProtocolClientOperationsPanel(
         return {
             scope.coroutineContext[kotlinx.coroutines.Job]?.isActive == true &&
                 currentOwner === operations && isOwnerCurrent() && target.ownerCurrent() &&
+                copyVisibility == TransferPrivacyRuntime.visibilityRevision &&
                 currentConnections[target.id] == target.connectionWitness &&
                 RemoteCredentialLock.current(credentialEpoch) &&
                 policyEpoch == TransferPrivacyPolicyStore.revision &&
