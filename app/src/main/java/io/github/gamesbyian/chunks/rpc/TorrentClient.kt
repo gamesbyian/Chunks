@@ -284,7 +284,8 @@ internal data class NativeQueue(
     /** In-process review witness, never serialized or used for remote limits. */
     val localActivity: io.github.gamesbyian.chunks.engine.LocalQueueActivity? = null,
     val exemptSlow: Boolean? = null,
-    val stalledMinutes: Long? = null
+    val stalledMinutes: Long? = null,
+    val thresholds: Map<QueueField, Long> = emptyMap()
 ) {
     data class Limit(val limited: Boolean, val slots: Long)
 }

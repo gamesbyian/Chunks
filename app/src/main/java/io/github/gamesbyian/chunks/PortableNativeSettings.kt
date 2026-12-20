@@ -121,7 +121,9 @@ internal object PortableNativeSettings {
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
             PortableQueueSettings.fields(client).associate { field ->
                 val key = field.name.lowercase()
-                key to if (field == QueueField.STALLED_MINUTES)
+                key to if (field.thresholdKey != null)
+                    Field(queueFieldName(field), { it in 0..Int.MAX_VALUE.toLong() }, { "$it ${field.thresholdUnit}" })
+                else if (field == QueueField.STALLED_MINUTES)
                     Field(queueFieldName(field), { it in 1L..Int.MAX_VALUE.toLong() }, { "$it minutes" })
                 else if (field.isSwitch)
                     Field(if (key == "queueing") "Queueing" else queueFieldName(field), { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
