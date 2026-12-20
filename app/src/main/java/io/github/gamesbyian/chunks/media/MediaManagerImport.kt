@@ -23,7 +23,7 @@ import org.json.JSONObject
  * as that manager sees it, with `importMode` Copy: the manager copies or
  * hardlinks, never moves, so the seeding bytes are never removed by this request.
  * The command is sent at most once per [Receipts] key; a lost reply is reported
- * as uncertain and resolved only by a read-only lookup, never by sending again.
+ * as uncertain. An unattributed folder match never releases the claim.
  * "Finished" means the manager ran its scan; Chunks does not claim library files.
  */
 internal class MediaManagerImport(
@@ -34,10 +34,12 @@ internal class MediaManagerImport(
     private val polls: Int = 30
 ) {
     sealed interface Outcome {
-        /** Nothing was sent. */
-        data class Refused(val reason: String) : Outcome
+        /** Nothing was sent. [item]: the manager or a check refused this folder itself, not the connection. */
+        data class Refused(val reason: String, val item: Boolean = false) : Outcome
         /** The manager accepted exactly this command; its final state is [state]. */
         data class Observed(val commandId: Long, val state: CommandState, val message: String?) : Outcome
+        /** A different request from this or another client can have exactly the same path. */
+        data class Candidate(val commandId: Long, val state: CommandState) : Outcome
         /** The command may have been received. It is never sent again automatically. */
         data object Uncertain : Outcome
         /** This exact folder already has a recorded request on this device; use [check]. */
@@ -51,7 +53,7 @@ internal class MediaManagerImport(
      *
      * With a [directory], a claim is created exclusively and synced to storage BEFORE the request
      * is sent, so process death after dispatch can never permit a second send: after a restart the
-     * folder reads as already requested, and only the read-only [check] resolves it. A command ID
+     * folder reads as already requested. Only an acknowledged ID can settle it. A command ID
      * is a second exclusively created record. Records are removed only when the request was
      * definitely not sent or a final state was read back; an unreadable record stays uncertain.
      * Without a directory (tests), receipts last for the process, as before.
@@ -66,7 +68,9 @@ internal class MediaManagerImport(
             val record = digest(key)
             if (record in sent) return false
             // An unrecorded claim must not be sent: refuse rather than risk an unguarded write.
-            if (directory != null && !createRecord(claimFile(record), key)) return false
+            // Existence under the exact digest is the fence. Never persist the address or
+            // folder in the marker. Previous versions also identify claims by filename alone.
+            if (directory != null && (idFile(record).exists() || !createRecord(claimFile(record), "1"))) return false
             sent[record] = null
             return true
         }
@@ -74,7 +78,7 @@ internal class MediaManagerImport(
             load()
             val record = digest(key)
             if (directory != null && record in sent && sent[record] == null)
-                createRecord(idFile(record), commandId.toString())
+                createRecord(idFile(record), "ack-v1:$commandId\n")
             sent[record] = commandId
         }
         @Synchronized fun lookup(key: String): Pair<Boolean, Long?> {
@@ -111,9 +115,14 @@ internal class MediaManagerImport(
             dir.mkdirs()
             dir.listFiles()?.filter { it.name.endsWith(CLAIM) }?.forEach { claim ->
                 val record = claim.name.removeSuffix(CLAIM)
-                // An unreadable or partial ID leaves the claim uncertain: resolved only by [check].
-                val id = try { java.io.File(dir, record + ID).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() }
-                    catch (_: IOException) { null }
+                // Old numeric IDs could have been inferred from an unrelated folder match.
+                // Require a complete, explicitly acknowledged ID including the end marker.
+                val id = try {
+                    val file = idFile(record)
+                    if (file.isFile && file.length() in 9L..27L)
+                        ACK.matchEntire(file.readText())?.groupValues?.get(1)?.toLongOrNull()
+                    else null
+                } catch (_: IOException) { null }
                 sent[record] = id
             }
         }
@@ -138,6 +147,7 @@ internal class MediaManagerImport(
         companion object {
             private const val CLAIM = ".claim"
             private const val ID = ".id"
+            private val ACK = Regex("ack-v1:([1-9][0-9]{0,18})\n")
             private fun digest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
@@ -149,11 +159,13 @@ internal class MediaManagerImport(
         }
     }
 
-    suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?): Outcome {
+    /** [onDispatch] runs immediately before the command leaves the device; earlier failures sent nothing. */
+    suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?,
+                        onDispatch: () -> Unit = {}): Outcome {
         val base = ProwlarrClient.normalBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return refused(MediaManagerCheckResult.Refused.KEY)
-        val path = normalPath(managerPath) ?: return Outcome.Refused(PATH)
-        val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH) }
+        val path = normalPath(managerPath) ?: return Outcome.Refused(PATH, item = true)
+        val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH, item = true) }
         val receipt = receiptKey(base, path)
         io { receipts.lookup(receipt) }.let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
         // The same authenticated identity check as the connection check, immediately before the write.
@@ -172,7 +184,13 @@ internal class MediaManagerImport(
             val (present, id) = io { receipts.lookup(receipt) }
             return if (present) Outcome.AlreadyRequested(id) else Outcome.Refused(NOT_RECORDED)
         }
-        currentCoroutineContext().ensureActive()
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            io { receipts.releaseUnsent(receipt) }
+            throw cancel
+        }
+        onDispatch()
         val reply = try {
             runInterruptible(Dispatchers.IO) { http.postJson(URI("$base/api/v3/command"), signed(key), body) }
         } catch (notSent: ServiceRequestNotSent) {
@@ -185,16 +203,16 @@ internal class MediaManagerImport(
         if (status in 300..399 || status in 400..499 && status != 408 && status != 409 && status != 429) {
             // A definite refusal before acceptance: the manager queued nothing.
             io { receipts.releaseUnsent(receipt) }
-            return refused(when (status) {
-                in 300..399 -> MediaManagerCheckResult.Refused.REDIRECT
-                401, 403 -> MediaManagerCheckResult.Refused.AUTHORIZATION
-                else -> MediaManagerCheckResult.Refused.RECEIPT
-            })
+            return when (status) {
+                in 300..399 -> refused(MediaManagerCheckResult.Refused.REDIRECT)
+                401, 403 -> refused(MediaManagerCheckResult.Refused.AUTHORIZATION)
+                else -> Outcome.Refused(MediaManagerCheckResult.Refused.RECEIPT.message(kind), item = true)
+            }
         }
         if (status != 201 && status != 200) return Outcome.Uncertain
         val accepted = command(bytes, path) ?: return Outcome.Uncertain
         io { receipts.record(receipt, accepted.first) }
-        return follow(base, key, receipt, accepted.first, accepted.second, accepted.third)
+        return follow(base, key, receipt, path, accepted.first)
     }
 
     /** Read-only: this command's current state, or the matching command after an uncertain request. */
@@ -205,6 +223,8 @@ internal class MediaManagerImport(
         val receipt = receiptKey(base, path)
         val (present, known) = io { receipts.lookup(receipt) }
         if (!present) return Outcome.Refused(NOT_REQUESTED)
+        if (MediaManagerConnectionCheck(kind, http).read(base, key) !is MediaManagerCheckResult.Checked)
+            return Outcome.Uncertain
         val id = known ?: run {
             val (status, bytes) = get(URI("$base/api/v3/command"), key) ?: return Outcome.Uncertain
             if (status != 200) return Outcome.Uncertain
@@ -217,29 +237,29 @@ internal class MediaManagerImport(
             // Zero: the manager has no such command now (it may have expired). Two: ambiguous.
             matches.singleOrNull()?.first ?: return Outcome.Uncertain
         }
-        io { receipts.record(receipt, id) }
         val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
         if (status != 200) return Outcome.Uncertain
         val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
+        // The list can contain a single older scan even if our POST never arrived.
+        // A candidate is useful for investigation but can never authorize another send.
+        if (known == null) return Outcome.Candidate(id, observed.second)
         settle(receipt, id, observed.second)
         return Outcome.Observed(id, observed.second, observed.third)
     }
 
-    private suspend fun follow(base: String, key: String, receipt: String, id: Long,
-                               first: CommandState, firstMessage: String?): Outcome {
-        var state = first
-        var message = firstMessage
-        var remaining = polls
-        while (state in ACTIVE && remaining-- > 0) {
-            delay(pollDelayMs)
-            val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: break
-            if (status != 200) break
-            val observed = command(bytes, null)?.takeIf { it.first == id } ?: break
-            state = observed.second
-            message = observed.third
+    /** Even a terminal POST response needs a separate read before it can settle a claim. */
+    private suspend fun follow(base: String, key: String, receipt: String, path: String, id: Long): Outcome {
+        repeat(polls.coerceAtLeast(1)) { index ->
+            if (index > 0) delay(pollDelayMs)
+            val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
+            if (status != 200) return Outcome.Uncertain
+            val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
+            if (observed.second !in ACTIVE || index + 1 >= polls) {
+                settle(receipt, id, observed.second)
+                return Outcome.Observed(id, observed.second, observed.third)
+            }
         }
-        settle(receipt, id, state)
-        return Outcome.Observed(id, state, message)
+        return Outcome.Uncertain
     }
 
     private suspend fun settle(receipt: String, id: Long, state: CommandState) = io {
@@ -255,13 +275,14 @@ internal class MediaManagerImport(
         runInterruptible(Dispatchers.IO) { http.get(uri, signed(key)) }
     } catch (_: IOException) { null }
 
-    /** id, state, bounded message of exactly this manager's scan command (and [path] when given). */
-    private fun command(bytes: ByteArray, path: String?): Triple<Long, CommandState, String?>? {
+    /** id, state, bounded message of exactly this manager's Copy scan for [path]. */
+    private fun command(bytes: ByteArray, path: String): Triple<Long, CommandState, String?>? {
         val row = try { ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true)) }
             catch (_: IOException) { return null }
         val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: return null
-        if (row.opt("name") != kind.scanCommand && row.optJSONObject("body")?.opt("name") != kind.scanCommand) return null
-        if (path != null && row.optJSONObject("body")?.opt("path") != path) return null
+        val body = row.optJSONObject("body") ?: return null
+        if (row.opt("name") != kind.scanCommand || body.opt("name") != kind.scanCommand ||
+            body.opt("path") != path || !(body.opt("importMode") as? String).equals("copy", ignoreCase = true)) return null
         val state = when ((row.opt("status") as? String)?.lowercase(Locale.ROOT)) {
             "queued" -> CommandState.QUEUED
             "started" -> CommandState.STARTED

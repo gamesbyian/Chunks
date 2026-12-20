@@ -26,7 +26,7 @@ class Aria2SettingsTest {
     private fun open(active: Int, draft: NativeSettingsDraft? = null) {
         val values = JSONObject().put("max-concurrent-downloads", "5")
             .put("max-overall-download-limit", "0").put("max-overall-upload-limit", "65537")
-            .put("bt-max-open-files", "100")
+            .put("bt-max-open-files", "100").put("seed-ratio", "1.0")
         val limits = Aria2GlobalLimits.from(Any(), values, Aria2WaitingQueue(active, 0, emptyList()))
         rule.setContent {
             ChunksTheme {
@@ -45,6 +45,21 @@ class Aria2SettingsTest {
         assertTrue(sent.isEmpty())
         click("Apply aria2 limit")
         assertEquals(listOf(Aria2Limit.UPLOAD to 0L), sent)
+    }
+
+    @Test fun portableSeedRatioKeepsItsHundredthsAndCommaEntryIsADecimalPoint() {
+        open(1, NativeSettingsDraft("seed-ratio", 150))
+        rule.onNodeWithText("New torrent seed ratio on Studio · 1 → 1.5").assertExists()
+        click("Apply aria2 limit")
+        assertEquals(listOf(Aria2Limit.SEED_RATIO to 150L), sent)
+        sent.clear()
+        click("Cancel")
+        click("Change New torrent seed ratio")
+        rule.onNodeWithText("New torrent seed ratio").performTextInput("2,25")
+        click("Review aria2 limit")
+        rule.onNodeWithText("New torrent seed ratio on Studio · 1 → 2.25").assertExists()
+        click("Apply aria2 limit")
+        assertEquals(listOf(Aria2Limit.SEED_RATIO to 225L), sent)
     }
 
     @Test fun portableDraftCannotOfferUnsupportedOrOutOfRangeValue() {

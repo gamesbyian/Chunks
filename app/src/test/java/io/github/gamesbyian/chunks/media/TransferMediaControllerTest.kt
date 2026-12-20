@@ -175,7 +175,8 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
         c.lookup(local)
         assertEquals("57926", flow.value.match!!.ref.externalId) // never overwritten by automatic lookup
-        assertTrue(http.requests.isEmpty())
+        // Only the chosen show's own episode details were asked for; the lookup searched nothing.
+        assertTrue(http.requests.all { it.contains("/shows/57926/") })
         c.reset(local)
         assertEquals(MediaAssignmentState.NOT_LOOKED_UP, flow.value.state)
         c.lookup(local)
@@ -198,6 +199,20 @@ class TransferMediaControllerTest {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
         val s = controller().observe(local, name).value
         assertEquals(MediaAssignmentState.AUTOMATIC, s.state)
+    }
+
+    @Test fun aCategoryTurnedOffIsNotIdentifiedAutomaticallyButStillOnRequest() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true, automaticOffFamilies = setOf("tv"))
+        val c = controller()
+        val tv = c.observe(local, name)
+        assertEquals(MediaAssignmentState.NOT_LOOKED_UP, tv.value.state)
+        assertTrue(http.requests.isEmpty())
+        assertEquals("Automatic identification switched off for this category in Options", tv.value.automaticMessage)
+        c.lookup(local)
+        assertEquals("An explicit lookup still works", MediaAssignmentState.AUTOMATIC, tv.value.state)
+        settings = settings.copy(automaticOffFamilies = emptySet())
+        c.onSettingsChanged()
+        assertEquals(MediaAssignmentState.AUTOMATIC, c.observe(server, name).value.state)
     }
 
     @Test fun enablingAutomaticLookupRescansAlreadyObservedTransfersAcrossEnvironments() {
@@ -430,6 +445,20 @@ class TransferMediaControllerTest {
         assertNull(f2.value.assignment)
     }
 
+    @Test fun squareCropIsAPersistedUndoablePresentationChoice() {
+        val c = controller(); val flow = c.observe(local, name)
+        c.setSquareCrop(local, 0)
+        assertNull("Nothing to crop without an assignment", flow.value.assignment)
+        c.importUserImage(local, png(Color.RED))
+        c.setSquareCrop(local, -1)
+        assertEquals(-1, flow.value.assignment!!.squareCrop)
+        c.setSquareCrop(local, 7) // out of range: ignored
+        assertEquals(-1, controller().observe(local, name).value.assignment!!.squareCrop)
+        c.undo(local)
+        assertNull(flow.value.assignment!!.squareCrop)
+        assertNotNull("Undoing the crop keeps the image", flow.value.userArtwork)
+    }
+
     @Test fun undoRestoresTheReplacedImportedImageAndDiscardsTheNewOne() {
         val c = controller(); val flow = c.observe(local, name)
         assertFalse(c.canUndo(local))
@@ -465,17 +494,16 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.CATEGORY_ART_BY_USER, flow.value.state)
         assertEquals(MediaKind.MOVIE, flow.value.assignment?.categoryOverride)
 
-        // A change from a related transfer since then makes the earlier Undo stale: it refuses.
+        // A change applied from a related transfer is itself undoable on this transfer.
         c.reset(local)
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val other = c.observe(server, name); c.lookup(server)
         c.choose(server, other.value.match!!)
         c.applyChoiceTo(server, listOf(local))
         assertEquals("Applied from a related transfer", flow.value.assignment?.lastMessage)
-        assertFalse(c.canUndo(local))
+        assertTrue(c.canUndo(local))
         c.undo(local)
-        assertEquals("Applied from a related transfer", flow.value.assignment?.lastMessage)
-        assertTrue(flow.value.message!!.contains("changed", ignoreCase = true))
+        assertNull(flow.value.assignment)
     }
 
     @Test fun rejectedImportsExplainWithoutChangingAssignment() {
@@ -542,6 +570,55 @@ class TransferMediaControllerTest {
         assertEquals("No poster HTTP after collection is disabled", before, http.requests.size)
     }
 
+    @Test fun refreshDetailsCompletesAnOlderChoiceFromItsOwnProviderAndKeepsTheChoice() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val flow = c.observe(local, "Babylon.5.S02E07.Soul.Mates.mkv")
+        // Chosen before credits existed: an episode match with no people.
+        val old = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 2, episode = 7, episodeTitle = "Soul Mates",
+            attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(local, old)
+        http.on("episodebynumber?season=2&number=7", body = fixture("tvmaze-episode-475-s02e07.json"))
+            .on("/episodes/43454/guestcrew", body = fixture("tvmaze-guestcrew-43454.json"))
+            .on("/shows/475/cast", body = fixture("tvmaze-cast-475.json"))
+        assertTrue(c.canRefreshDetails(local))
+        assertEquals(true, kotlinx.coroutines.runBlocking { c.refreshDetails(local) })
+        val m = flow.value.match!!
+        assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:cast:") })
+        assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:person:") })
+        assertEquals("Babylon 5", m.title); assertEquals(old.ref, m.ref)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
+        settings = settings.copy(onlineLookupConsent = false)
+        assertFalse("No consent, no refresh", c.canRefreshDetails(local))
+    }
+
+    @Test fun findMoreImagesIsOneExplicitRequestThatAddsChoicesWithoutChangingTheTile() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val flow = c.observe(local, "Babylon.5.S01E01.mkv")
+        assertFalse("Nothing to extend before a match", c.canFindMoreImages(local))
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES,
+            "Babylon 5", 1993, artwork = listOf(ArtworkCandidate("tvmaze", "https://static.tvmaze.com/uploads/images/original_untouched/0/1000.jpg", ArtworkRole.POSTER)),
+            attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(local, show)
+        val tile = flow.value.artwork
+        // Not answered (rate limited): reported as such, nothing stored, and TVmaze cools down.
+        http.on("/shows/475/images", status = 429)
+        assertEquals(null, kotlinx.coroutines.runBlocking { c.findMoreImages(local) })
+        assertFalse("A provider cooling down is not asked again", c.canFindMoreImages(local))
+        clock.now += 61_000
+        http.routes.removeIf { it.contains == "/shows/475/images" }
+        http.on("/shows/475/images", body = fixture("tvmaze-show-images-475.json"))
+        assertTrue(c.canFindMoreImages(local))
+        val before = http.requests.size
+        assertEquals(3, kotlinx.coroutines.runBlocking { c.findMoreImages(local) }) // the known poster is not repeated
+        assertEquals(1, http.requests.drop(before).count { it.contains("/images") })
+        assertEquals(4, flow.value.match!!.artwork.size)
+        assertEquals("Automatic tile image is unchanged", tile, flow.value.artwork)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
+        assertFalse("Offered once per match", c.canFindMoreImages(local))
+        assertEquals("Stored with the match", 4, controller().observe(local, "Babylon.5.S01E01.mkv").value.match!!.artwork.size)
+    }
+
     @Test fun applyChoiceToRelatedTransfersIsPreviewedExplicitAndKeepsEpisodes() {
         // External image download requires the same provider consent as ordinary enrichment.
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
@@ -550,6 +627,8 @@ class TransferMediaControllerTest {
         c.observe(k(1), "Babylon.5.S02E07.Soul.Mates.mkv"); val e8 = c.observe(k(2), "Babylon 5 - S02E08 - Gropos.mkv")
         val pack = c.observe(k(3), "Babylon.5.S03.1080p.WEB-DL"); val other = c.observe(k(4), "Babylon.Berlin.S01E01.mkv")
         val excluded = c.observe(k(5), "babylon_5_S04E01.mkv"); val decided = c.observe(k(6), "Babylon.5.S01E01.mkv")
+        val elsewhere = MediaTransferKey("remote-profile|" + "%040x".format(9))
+        val otherAccount = c.observe(elsewhere, "Babylon.5.S02E09.mkv", isAuthorized = { false }) // e.g. a locked profile
         c.useCategoryArt(k(6), MediaKind.DOCUMENT)
         val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
             "Babylon 5", 1993, season = 2, episode = 7, episodeTitle = "Soul Mates",
@@ -557,9 +636,11 @@ class TransferMediaControllerTest {
         assertTrue(c.relatedForChoice(k(1)).isNotEmpty()) // preview is available before and after choosing
         c.choose(k(1), show)
         val preview = c.relatedForChoice(k(1)).map { it.key }
-        assertEquals(listOf(k(2), k(3), k(5)).toSet(), preview.toSet()) // not Babylon Berlin, not the decided one
+        assertEquals(listOf(k(2), k(3), k(5)).toSet(), preview.toSet()) // not Babylon Berlin, the decided one or a hidden profile's
+        assertEquals("The decided one is counted, not offered", 1, c.relatedKeptCount(k(1)))
         assertTrue(http.requests.size <= 1) // only the shared artwork download, no per-episode lookups
-        c.applyChoiceTo(k(1), preview - k(5))
+        c.applyChoiceTo(k(1), preview - k(5) + elsewhere)
+        assertEquals("Another account's transfer is never changed", MediaAssignmentState.NOT_LOOKED_UP, otherAccount.value.state)
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, e8.value.state)
         assertEquals(8, e8.value.match!!.episode); assertNull(e8.value.match!!.episodeTitle)
         assertEquals(MediaKind.TV_SEASON, pack.value.match!!.kind); assertEquals(3, pack.value.match!!.season)
@@ -567,6 +648,26 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.NOT_LOOKED_UP, other.value.state)
         assertEquals(MediaKind.DOCUMENT, decided.value.displayKind)
         assertNotNull(e8.value.artwork)
+    }
+
+    @Test fun chosenSearchResultGainsThisTransfersEpisodeOnlyWithConsent() {
+        val series = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES,
+            "Babylon 5", 1993, attribution = MediaAttribution("TVmaze", "CC", null))
+        // Consent off: the choice lands exactly as picked and nothing is requested.
+        val off = controller(); val o = off.observe(local, name)
+        off.choose(local, series)
+        assertEquals(series, o.value.match); assertTrue(http.requests.none { it.contains("api.tvmaze.com") })
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val s = c.observe(server, name)
+        c.choose(server, series)
+        val m = s.value.match!!
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, s.value.state)
+        assertEquals(MediaKind.TV_EPISODE, m.kind); assertEquals(2, m.season); assertEquals(7, m.episode)
+        assertEquals("Soul Mates", m.episodeTitle)
+        assertTrue(http.requests.filter { it.contains("api.tvmaze.com") }.none { it.contains("Babylon") || it.contains("mkv") })
+        // Undo still reverts the whole choice, completed details included.
+        assertTrue(c.canUndo(server)); c.undo(server)
+        assertNull(s.value.assignment?.match)
     }
 
     @Test fun seasonPostersAndAutomaticMatchesNeverSpreadToOtherTransfers() {
@@ -604,12 +705,39 @@ class TransferMediaControllerTest {
         c.applyChoiceTo(k(1), listOf(k(2)))
         assertNull(e2.value.assignment!!.userPosterUrl) // not without the explicit option
         assertTrue(e2.value.match!!.creatorRefs.isEmpty()) // an episode's writers stay with that episode
-        c.applyChoiceTo(k(1), listOf(k(3)), includePoster = true)
+        c.applyChoiceTo(k(1), listOf(k(3)), includeImages = true)
         assertEquals(alt.url, e3.value.assignment!!.userPosterUrl)
         c.choosePoster(k(1), s1)
-        c.applyChoiceTo(k(1), listOf(k(4)), includePoster = true)
+        c.applyChoiceTo(k(1), listOf(k(4)), includeImages = true)
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, s2.value.state)
         assertNull(s2.value.assignment!!.userPosterUrl) // a season-1 poster never lands on season 2
+    }
+
+    @Test fun chosenBannerAndTileCropSpreadOnlyWhenAskedAndNeverFromAnEpisode() {
+        val c = controller()
+        val k = { n: Int -> MediaTransferKey("local|" + "%040x".format(n)) }
+        c.observe(k(1), "Blade.Runner.1982.Final.Cut.mkv"); val plain = c.observe(k(2), "Blade.Runner.1982.720p.mkv")
+        val asked = c.observe(k(3), "Blade Runner (1982) 2160p.mkv")
+        val wide = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/back.jpg", ArtworkRole.BANNER)
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
+            artwork = listOf(ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/p.jpg", ArtworkRole.POSTER), wide))
+        c.choose(k(1), film); c.chooseBanner(k(1), wide); c.setSquareCrop(k(1), -1)
+        c.applyChoiceTo(k(1), listOf(k(2)))
+        assertNull(plain.value.assignment!!.userBannerUrl); assertNull(plain.value.assignment!!.squareCrop)
+        c.applyChoiceTo(k(1), listOf(k(3)), includeImages = true)
+        assertEquals(wide.url, asked.value.assignment!!.userBannerUrl); assertEquals(-1, asked.value.assignment!!.squareCrop)
+        // Undo on the target returns it to unidentified.
+        c.undo(k(3)); assertNull(asked.value.assignment?.match)
+
+        // An episode's wide image may be its own still: it never reaches another episode.
+        val still = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/still.jpg", ArtworkRole.BANNER)
+        c.observe(k(4), "Babylon.5.S01E01.mkv"); val e2 = c.observe(k(5), "Babylon.5.S01E02.mkv")
+        val ep = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC", null), artwork = listOf(still))
+        c.choose(k(4), ep); c.chooseBanner(k(4), still)
+        c.applyChoiceTo(k(4), listOf(k(5)), includeImages = true)
+        assertNull(e2.value.assignment!!.userBannerUrl); assertTrue(e2.value.match!!.artwork.none { it.role == ArtworkRole.BANNER })
     }
 
     @Test fun manualArtOnExcludedTransferRespectsConsentButNotAutomaticExclusion() {
@@ -1025,7 +1153,7 @@ class TransferMediaControllerTest {
             assertEquals(MediaAssignmentState.AUTOMATIC, original.state)
             assertEquals("wikidata", original.match?.ref?.provider)
             assertTrue(original.match?.artwork?.isEmpty() == true)
-            fun posterRequests() = wire.requests.count { it.contains("api.themoviedb.org") }
+            fun posterRequests() = wire.requests.count { it.contains("api.themoviedb.org") && !it.contains("credits") }
             assertEquals(1, posterRequests())
             clock.now += 29 * 60_000L
             c.enrichInventory(inventory)
@@ -1267,9 +1395,25 @@ class TransferMediaControllerTest {
         assertEquals("OK Computer", flow.value.recognition.title); assertTrue(flow.value.embeddedTags!!.picture != null)
         c.lookup(local)
         assertEquals(MediaAssignmentState.AUTOMATIC, flow.value.state)
-        assertTrue(mbHttp.requests.single().contains("artist%3A%22Radiohead%22"))
+        assertTrue(mbHttp.requests.single { !it.contains("inc=genres") }.contains("artist%3A%22Radiohead%22"))
         c.importUserImage(local, flow.value.embeddedTags!!.picture!!) // "Use album art from the files"
         assertEquals(LOCAL_PROVIDER, flow.value.artworkSource!!.provider)
+    }
+
+    /** ffmpeg-generated M4V (H.264 + PNG `attached_pic`, written as an iTunes `covr` atom, title "Proof Movie"). */
+    @Test fun m4vVideoOffersItsCoverButNeverAnAlbumIdentity() {
+        val bytes = javaClass.classLoader!!.getResource("media-fixtures/embedded/attached-cover.m4v")!!.readBytes()
+        val c = controller()
+        val files = listOf(MediaFileHint("Some.Movie.2008/Some.Movie.2008.m4v", 2_000_000_000))
+        val flow = c.observe(local, "Some.Movie.2008", files)
+        val before = flow.value.recognition
+        c.inspectLocalAudio(local, files) { io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes) }
+        val tags = flow.value.embeddedTags!!
+        assertTrue(tags.video); assertFalse(tags.hasIdentity)
+        assertEquals("image/png", tags.pictureMime)
+        assertEquals("Proof Movie", tags.title)
+        assertEquals("Recognition is unchanged by a video's tags", before.title, flow.value.recognition.title)
+        assertEquals(before.kind, flow.value.recognition.kind)
     }
 
     @Test fun chosenMovieRuleRequiresKnownYearAndRejectsRemakeAndUndatedTransfer() {
@@ -1295,6 +1439,27 @@ class TransferMediaControllerTest {
             c.observe(sameTitleOtherServer, "The.Thing.2011.1080p.BluRay.mkv").value.state)
     }
 
+    @Test fun futureRuleCarriesChosenBannerAndTileCropAndPersists() {
+        val c = controller()
+        val key = MediaTransferKey("local|" + "f".repeat(40))
+        c.observe(key, "Blade.Runner.1982.Final.Cut.mkv")
+        val wide = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/back.jpg", ArtworkRole.BANNER)
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null), artwork = listOf(wide))
+        c.choose(key, film); c.chooseBanner(key, wide); c.setSquareCrop(key, 1)
+        c.saveRuleFrom(key)
+        val rule = c.rules().single()
+        assertEquals(wide.url, rule.bannerUrl); assertEquals(1, rule.squareCrop)
+        assertEquals("banner and tile crop", io.github.gamesbyian.chunks.media.ui.ruleImageNames(rule))
+        // Persists exactly, and lands on a future arrival.
+        val file = File(dir, "rules-roundtrip.json")
+        FileMediaRuleStore(file).put(rule)
+        assertEquals(rule, FileMediaRuleStore(file).all().single())
+        val next = c.observe(MediaTransferKey("local|" + "9".repeat(40)), "Blade.Runner.1982.2160p.mkv")
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, next.value.state)
+        assertEquals(wide.url, next.value.assignment!!.userBannerUrl); assertEquals(1, next.value.assignment!!.squareCrop)
+    }
+
     @Test fun contradictoryOrUnknownChosenMovieYearDoesNotSeedFutureRule() {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val c = controller()
@@ -1311,6 +1476,25 @@ class TransferMediaControllerTest {
         c.saveRuleFrom(key)
         assertTrue("An undated chosen film must not seed a title-only rule", c.rules().isEmpty())
     }
+    @Test fun applyToRelatedCanBeUndoneExceptWhereChangedSince() {
+        val c = controller()
+        val k = { n: Int -> MediaTransferKey("local|" + "%040x".format(n)) }
+        c.observe(k(1), "Babylon.5.S01E01.mkv"); val e2 = c.observe(k(2), "Babylon.5.S01E02.mkv"); val e3 = c.observe(k(3), "Babylon.5.S01E03.mkv")
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(k(1), show)
+        assertEquals(0, c.appliedUndoCount(k(1)))
+        c.applyChoiceTo(k(1), listOf(k(2), k(3)))
+        assertEquals(2, c.appliedUndoCount(k(1)))
+        c.useCategoryArt(k(3), MediaKind.DOCUMENT) // a later explicit change wins
+        assertEquals(1, c.appliedUndoCount(k(1)))
+        c.undoApplied(k(1))
+        assertNull(e2.value.assignment)
+        assertEquals(MediaAssignmentState.CATEGORY_ART_BY_USER, e3.value.state)
+        assertEquals(0, c.appliedUndoCount(k(1)))
+        assertEquals("The source keeps its own choice", MediaAssignmentState.CHOSEN_BY_USER, c.observe(k(1), "Babylon.5.S01E01.mkv").value.state)
+    }
+
     @Test fun seasonRulesWinOverShowRulesAndCarryOnlyAValidChosenPoster() {
         val rules = File(dir, "season-rules.json")
         fun ctl() = TransferMediaController(

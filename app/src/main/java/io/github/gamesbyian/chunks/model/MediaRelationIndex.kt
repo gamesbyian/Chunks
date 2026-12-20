@@ -23,8 +23,18 @@ data class MediaContentMember(
     val season: Int? = null,
     val episode: Int? = null,
     val credits: Set<MediaPersonCredit> = emptySet(),
-    /** Only high-specificity, verified, namespaced topic IDs belong here. */
-    val specificTopics: Set<String> = emptySet()
+    /** Only high-specificity, verified, namespaced topic IDs belong here, with their display names. */
+    val specificTopics: Map<String, String> = emptyMap(),
+    /**
+     * The same identity in other sources' namespaces, as the provider record itself states it
+     * (e.g. `imdb:title:tt0105946`). They join exactly like [workId], or [seriesId] when there is no work.
+     */
+    val equivalentIds: Set<String> = emptySet(),
+    /**
+     * The story this member tells, as a provider states it: a book work is its own story; a film or show
+     * states the work it is based on. Two members sharing one are adaptations of the same work.
+     */
+    val storyIds: Set<String> = emptySet()
 ) {
     init {
         require(memberId.isNotBlank())
@@ -32,7 +42,9 @@ data class MediaContentMember(
         require(seriesId == null || validMediaFacetId(seriesId))
         require((season == null) == (episode == null))
         require(season == null || (season >= 0 && episode!! >= 0))
-        require(specificTopics.all(::validMediaFacetId))
+        require(specificTopics.size <= 4 && specificTopics.keys.all(::validMediaFacetId) && specificTopics.values.all { it.isNotBlank() })
+        require(equivalentIds.size <= 4 && equivalentIds.all(::validMediaFacetId))
+        require(storyIds.size <= 2 && storyIds.all(::validMediaFacetId))
     }
 }
 
@@ -42,7 +54,7 @@ data class MediaTransferMembers(val key: UnifiedTransferKey, val members: List<M
 
 enum class MediaRelationKind(val rank: Int) {
     SAME_TORRENT(120),
-    SAME_WORK(100), ADJACENT_EPISODE(90), SAME_SERIES(80), SHARED_WRITER(70),
+    SAME_WORK(100), ADJACENT_EPISODE(90), ADAPTATION(85), SAME_SERIES(80), SHARED_WRITER(70),
     BIOGRAPHICAL_SUBJECT_AND_ARTIST(65), SAME_ARTIST(55), SHARED_ACTOR(45), SHARED_TOPIC(30)
 }
 
@@ -78,6 +90,7 @@ class MediaRelationIndex private constructor(
     companion object {
         /** Detail previews are bounded even for multi-thousand-member collections. */
         private const val MAX_MEMBER_EVIDENCE_IDS = 256
+        internal const val MAX_TOPIC_TRANSFERS = 6
 
         fun build(transfers: Collection<MediaTransferMembers>): MediaRelationIndex {
             require(transfers.map { it.key }.distinct().size == transfers.size) {
@@ -88,7 +101,11 @@ class MediaRelationIndex private constructor(
                 for (term in terms(member)) inverted.getOrPut(term) { mutableMapOf() }
                     .getOrPut(transfer.key) { mutableListOf() }.add(member)
             }
-            val postings = inverted.mapValues { (_, byTransfer) ->
+            // A theme many transfers share ("love", "World War II") says little about any two of them:
+            // only a topic held by a few transfers relates them.
+            val postings = inverted.filter { (term, byTransfer) ->
+                !term.startsWith("topic:") || byTransfer.size <= MAX_TOPIC_TRANSFERS
+            }.mapValues { (_, byTransfer) ->
                 byTransfer.mapValues { (_, members) -> members.toList() }
             }
             return MediaRelationIndex(transfers.associateBy { it.key }, postings,
@@ -98,13 +115,16 @@ class MediaRelationIndex private constructor(
         private fun terms(member: MediaContentMember): Set<String> = buildSet {
             member.workId?.let { add("work:" + it) }
             member.seriesId?.let { add("series:" + it) }
+            val equivalentType = when { member.workId != null -> "work:"; member.seriesId != null -> "series:"; else -> null }
+            if (equivalentType != null) for (id in member.equivalentIds) add(equivalentType + id)
             for (credit in member.credits) when (credit.role) {
                 MediaCreditRole.WRITER -> add("writer:" + credit.personId)
                 MediaCreditRole.ACTOR -> add("actor:" + credit.personId)
                 MediaCreditRole.BIOGRAPHICAL_SUBJECT, MediaCreditRole.PERFORMER ->
                     add("subject-artist:" + credit.personId)
             }
-            for (topic in member.specificTopics) add("topic:" + topic)
+            for (topic in member.specificTopics.keys) add("topic:" + topic)
+            for (story in member.storyIds) add("story:" + story)
         }
     }
 
@@ -204,6 +224,7 @@ class MediaRelationIndex private constructor(
             "writer" -> MediaRelationKind.SHARED_WRITER
             "actor" -> MediaRelationKind.SHARED_ACTOR
             "topic" -> MediaRelationKind.SHARED_TOPIC
+            "story" -> MediaRelationKind.ADAPTATION
             "subject-artist" -> {
                 val sourceRoles = source.credits.filter { it.personId == identifier }.map { it.role }.toSet()
                 val targetRoles = candidate.credits.filter { it.personId == identifier }.map { it.role }.toSet()
@@ -218,8 +239,11 @@ class MediaRelationIndex private constructor(
             }
             else -> return null
         }
-        val humanName = if (type == "writer" || type == "actor" || type == "subject-artist")
-            source.credits.firstOrNull { it.personId == identifier }?.displayName else null
+        val humanName = when (type) {
+            "writer", "actor", "subject-artist" -> source.credits.firstOrNull { it.personId == identifier }?.displayName
+            "topic" -> source.specificTopics[identifier]
+            else -> null
+        }
         return MediaRelationEvidence(relation, identifier, humanName, source.memberId, candidate.memberId)
     }
 }

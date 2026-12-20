@@ -266,7 +266,7 @@ internal class Aria2Rpc(
 
                 override suspend fun write(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) {
                     representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
-                    val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put(field.key, target.toString()))
+                    val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put(field.key, field.wire(target)))
                     if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
                 }
             })

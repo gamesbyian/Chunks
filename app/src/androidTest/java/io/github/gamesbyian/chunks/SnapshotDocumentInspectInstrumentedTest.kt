@@ -68,7 +68,7 @@ class SnapshotDocumentInspectInstrumentedTest {
 
     @Test fun screenClearlySaysReadOnlyAndUnimplementedRestore() {
         compose.setContent {
-            MaterialTheme { SnapshotDocumentInspectScreen(onBack = {}) }
+            MaterialTheme { SnapshotDocumentInspectScreen(onReview = { false }, onBack = {}) }
         }
         compose.onNodeWithText("Inspect transfer snapshot").assertExists()
         compose.onNodeWithText("Choose .chunksnap file").assertExists()

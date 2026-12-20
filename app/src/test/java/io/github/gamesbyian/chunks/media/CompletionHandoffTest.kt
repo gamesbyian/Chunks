@@ -1,0 +1,500 @@
+package io.github.gamesbyian.chunks.media
+
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.SealingKeys
+import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.media.CompletionHandoff.State
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import java.io.IOException
+import java.net.URI
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private fun hash(n: Int) = "%040x".format(n)
+
+@RunWith(RobolectricTestRunner::class)
+class CompletionHandoffTest {
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val apiKey = "0123456789abcdef0123456789abcdef"
+    private var now = 1_000_000L
+
+    private class Keys(var broken: Boolean = false) : SealingKeys {
+        private var key: SecretKey? = null
+        override fun encryptionKey(): SecretKey {
+            if (broken) throw IllegalStateException("keystore")
+            return key ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+        }
+        override fun decryptionKey() = key
+        override fun erase() { key = null }
+    }
+
+    /** A Sonarr that accepts copy-only scans and reports them completed. */
+    private class Manager : ServiceHttp {
+        val scans = mutableListOf<String>()
+        var unreachable = false
+        var loseReply = false
+        var rejectPath: String? = null
+        private fun command(id: Int) = JSONObject().put("id", id).put("name", "DownloadedEpisodesScan").put("status", "completed")
+            .put("body", JSONObject().put("name", "DownloadedEpisodesScan").put("path", scans[id - 1]).put("importMode", "copy"))
+            .toString().toByteArray()
+        override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+            if (unreachable) throw ServiceRequestNotSent("Sonarr could not be reached")
+            return when {
+                uri.rawPath == "/api/v3/system/status" -> if (headers["X-Api-Key"] == null) 401 to ByteArray(0)
+                    else 200 to JSONObject().put("appName", "Sonarr").put("version", "4.0.20.3014").toString().toByteArray()
+                uri.rawPath == "/api/v3/health" -> 200 to "[]".toByteArray()
+                uri.rawPath.startsWith("/api/v3/command/") -> 200 to command(uri.rawPath.substringAfterLast('/').toInt())
+                else -> 404 to ByteArray(0)
+            }
+        }
+        override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> {
+            val json = JSONObject(body.decodeToString())
+            check(json.getString("importMode") == "Copy")
+            if (json.getString("path") == rejectPath) return 400 to ByteArray(0)
+            scans += json.getString("path")
+            if (loseReply) throw IOException("reset")
+            return 201 to command(scans.size)
+        }
+    }
+
+    private class Client(override val kind: io.github.gamesbyian.chunks.rpc.TorrentClientKind =
+        io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT) : TorrentClient {
+        val listed = linkedMapOf<String, ClientTorrent>()
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = listed.values.toList()
+        override suspend fun torrent(hash: String) = listed[hash]
+        val fileLists = mutableMapOf<String, List<io.github.gamesbyian.chunks.rpc.ClientFile>>()
+        override suspend fun files(hash: String) = fileLists[hash] ?: error("unused")
+        override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+        fun put(n: Int, done: Long = 100, state: ClientRunState = ClientRunState.SEEDING, dir: String = "/srv/dl") {
+            listed[hash(n)] = ClientTorrent(hash(n), "Show $n", state, 100, done, 0, 0, dir)
+        }
+    }
+
+    private lateinit var keys: Keys
+    private lateinit var store: CompletionHandoff.Store
+    private lateinit var manager: Manager
+    private val rule = CompletionHandoff.Rule("rule-1", "client-1", "binding-1", MediaManagerKind.SONARR, "https://sonarr.example",
+        "/srv/dl", "/data/complete")
+
+    @Before fun setUp() {
+        context.getSharedPreferences("chunks_completion_handoff_v1", 0).edit().clear().commit()
+        keys = Keys()
+        store = CompletionHandoff.Store(context, keys)
+        manager = Manager()
+        assertTrue(store.add(rule, apiKey))
+    }
+
+    private fun runner() = CompletionHandoff.Runner(store, { kind ->
+        MediaManagerImport(kind, manager, MediaManagerImport.Receipts(), pollDelayMs = 0, polls = 2)
+    }, clock = { now })
+
+    private fun tick(client: Client) = runBlocking { runner().tick("client-1", "binding-1", { true }) { client } }
+
+    @Test fun firstCheckRecordsCompleteJobsThenEachNewCompletionIsHandedOffOnce() {
+        val client = Client()
+        client.put(1)
+        assertEquals(0, tick(client))
+        assertTrue(manager.scans.isEmpty())
+        // Still downloading, checking, and complete outside the mapped folder.
+        client.put(2, done = 50, state = ClientRunState.DOWNLOADING)
+        client.put(3, state = ClientRunState.CHECKING)
+        client.put(4, dir = "/other")
+        client.put(5)
+        assertEquals(1, tick(client))
+        assertEquals(listOf("/data/complete/Show 5"), manager.scans)
+        assertEquals(State.COMPLETED, store.journal().single { it.hash == hash(5) }.state)
+        assertEquals(State.UNMAPPED, store.journal().single { it.hash == hash(4) }.state)
+        client.put(2)
+        assertEquals(1, tick(client))
+        assertEquals(0, tick(client))
+        assertEquals(listOf("/data/complete/Show 5", "/data/complete/Show 2"), manager.scans)
+        // Cleared records and a removed-then-re-added job never cause a resend.
+        assertTrue(store.clear(includeUnconfirmed = true))
+        client.listed.remove(hash(5))
+        tick(client)
+        client.put(5)
+        assertEquals(0, tick(client))
+        assertEquals(2, manager.scans.size)
+    }
+
+    @Test fun anAria2InventoryCompletionIsHandedOffOnceAndPendingMetadataIsIgnored() {
+        val env = io.github.gamesbyian.chunks.model.EnvironmentId("aria")
+        fun obs(n: Int, ppm: Int, started: Boolean = true, pending: Boolean? = null) = io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
+            io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(env, hash(n)), "Show $n", "Show $n", 100, ppm, started, 0, 0, 0,
+            metadataPending = pending, reportedSaveFolder = "/srv/dl")
+        var rows = listOf(obs(1, 1_000_000))
+        val client = InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) { rows }
+        fun run() = runBlocking { runner().tick("client-1", "binding-1", { true }) { client } }
+        assertEquals(0, run())
+        // Downloading, waiting for metadata, then a paused complete job and a seeding one.
+        rows = listOf(obs(1, 1_000_000), obs(2, 400_000), obs(3, 0, pending = true), obs(4, 1_000_000, started = false),
+            obs(5, 1_000_000))
+        assertEquals(2, run())
+        assertEquals(listOf("/data/complete/Show 4", "/data/complete/Show 5"), manager.scans.sorted())
+        assertEquals(0, run())
+        assertTrue(runCatching { runBlocking { client.remove(hash(4), false) } }.isFailure)
+    }
+
+    @Test fun aLostReplyIsNeverResentAndAnUnreachableManagerIsRetriedLater() {
+        val client = Client()
+        tick(client)
+        manager.loseReply = true
+        client.put(6)
+        assertEquals(1, tick(client))
+        assertEquals(State.UNCERTAIN, store.journal().single().state)
+        manager.loseReply = false
+        assertEquals(0, tick(client))
+        assertEquals(1, manager.scans.size)
+        manager.unreachable = true
+        client.put(7)
+        tick(client)
+        assertEquals(1, manager.scans.size)
+        assertNotNull(store.rules().single().lastIssue)
+        assertNull(store.journal().singleOrNull { it.hash == hash(7) })
+        // Waits for its retry time, then sends.
+        manager.unreachable = false
+        assertEquals(0, tick(client))
+        now += 11 * 60_000
+        assertEquals(1, tick(client))
+        assertEquals("/data/complete/Show 7", manager.scans.last())
+        assertNull(store.rules().single().lastIssue)
+    }
+
+    @Test fun aRefusedItemDoesNotBlockLaterOnesAndAChangedClientPausesTheRule() {
+        val client = Client()
+        tick(client)
+        manager.rejectPath = "/data/complete/Show 10"
+        client.put(10)
+        client.put(11)
+        assertEquals(2, tick(client))
+        assertEquals(State.REFUSED, store.journal().single { it.hash == hash(10) }.state)
+        assertEquals(State.COMPLETED, store.journal().single { it.hash == hash(11) }.state)
+        assertNull(store.rules().single().lastIssue)
+        assertEquals(0, tick(client))
+        // The same saved name now reaches a different server or account.
+        client.put(12)
+        assertEquals(0, runBlocking { runner().tick("client-1", "binding-2", { true }) { client } })
+        assertNotNull(store.rules().single().lastIssue)
+        // The refused scan was answered 400 and never queued.
+        assertEquals(listOf("/data/complete/Show 11"), manager.scans)
+    }
+
+    @Test fun transmissionNeedsSeedingAndAStaleSendingRecordBecomesUnconfirmed() {
+        val transmission = Client(io.github.gamesbyian.chunks.rpc.TorrentClientKind.TRANSMISSION)
+        tick(transmission)
+        transmission.put(13, state = ClientRunState.STOPPED)
+        transmission.listed["NOT-A-HASH"] = ClientTorrent("NOT-A-HASH", "y", ClientRunState.SEEDING, 1, 1, 0, 0, "/srv/dl")
+        assertEquals(0, tick(transmission))
+        assertTrue(store.journal().isEmpty())
+        // An earlier process committed this record and died before any reply.
+        assertTrue(store.begin(CompletionHandoff.Record(CompletionHandoff.recordKey(rule.id, hash(14)), rule.id, hash(14),
+            State.SENDING, now)))
+        transmission.put(13)
+        assertEquals(1, tick(transmission))
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == hash(14) }.state)
+        assertTrue(store.readable())
+    }
+
+    private class Receiver : io.github.gamesbyian.chunks.TorrentLinkTransport {
+        val bodies = mutableListOf<String>()
+        val signatures = mutableListOf<String?>()
+        var status = 204
+        var lose = false
+        override fun get(uri: URI, addresses: List<java.net.InetAddress>, timeoutMs: Int) = error("No GET")
+        override fun postJsonSigned(uri: URI, addresses: List<java.net.InetAddress>, timeoutMs: Int,
+            headers: Map<String, String>, body: ByteArray, current: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkHop {
+            check(current() && uri.toString() == "https://hooks.example/chunks")
+            assertEquals(listOf("93.184.216.34"), addresses.map { it.hostAddress })
+            bodies += body.decodeToString()
+            signatures += headers["X-Chunks-Signature"]
+            if (lose) throw IOException("Reply lost")
+            val code = status
+            return object : io.github.gamesbyian.chunks.TorrentLinkHop {
+                override val status = code
+                override val contentLength = 0L
+                override fun header(name: String): String? = null
+                override fun body(): java.io.InputStream = ByteArray(0).inputStream()
+                override fun close() = Unit
+            }
+        }
+    }
+
+    @Test fun aStandingWebhookAnnouncesEachCompletionOnceWithoutTransferDetails() {
+        val receiver = Receiver()
+        var dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ dns }, receiver)
+        val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
+        val hook = CompletionHandoff.Rule("hook-1", "client-1", "binding-1", null, review.uri.toString(), "/srv/dl", "",
+            label = review.label, pins = review.pins.map { it.hostAddress!! })
+        assertTrue(store.remove(rule.id))
+        assertTrue(store.add(hook, "s3cret!"))
+        val runner = CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
+        fun run(client: Client) = runBlocking { runner.tick("client-1", "binding-1", { true }) { client } }
+        val client = Client()
+        client.put(1)
+        run(client)
+        client.put(2)
+        client.put(3, dir = "/elsewhere")
+        assertEquals(1, run(client))
+        val body = JSONObject(receiver.bodies.single())
+        assertEquals(setOf("event", "time", "id"), body.keys().asSequence().toSet())
+        assertEquals("remote_transfer_complete", body.getString("event"))
+        assertEquals(CompletionHandoff.eventId("hook-1", hash(2)), body.getString("id"))
+        assertFalse(receiver.bodies.single().contains(hash(2)) || receiver.bodies.single().contains("Show"))
+        assertTrue(receiver.signatures.single()!!.matches(Regex("sha256=[0-9a-f]{64}")))
+        assertEquals(State.DELIVERED, store.journal().single { it.hash == hash(2) }.state)
+        assertEquals(0, run(client))
+        // A lost reply is never resent; a non-2xx reply is recorded and not resent.
+        receiver.lose = true
+        client.put(4)
+        run(client)
+        receiver.lose = false
+        receiver.status = 500
+        client.put(5)
+        run(client)
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == hash(4) }.state)
+        assertEquals(State.UNACKNOWLEDGED, store.journal().single { it.hash == hash(5) }.state)
+        assertEquals(0, run(client))
+        assertEquals(3, receiver.bodies.size)
+        // A changed DNS answer sends nothing and pauses the rule; the item is kept for later.
+        dns = listOf(java.net.InetAddress.getByName("93.184.216.35"))
+        client.put(6)
+        assertEquals(1, run(client))
+        assertEquals(3, receiver.bodies.size)
+        assertNull(store.journal().singleOrNull { it.hash == hash(6) })
+        assertTrue(store.rules().single().lastIssue!!.contains("changed"))
+        // No answer while offline is reported as such; once the reviewed answer returns, the item is sent.
+        dns = emptyList()
+        now += 11 * 60_000
+        assertEquals(1, run(client))
+        assertTrue(store.rules().single().lastIssue!!.contains("could not be resolved"))
+        dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
+        now += 21 * 60_000
+        assertEquals(1, run(client))
+        assertEquals(4, receiver.bodies.size)
+        assertEquals(State.UNACKNOWLEDGED, store.journal().single { it.hash == hash(6) }.state)
+        assertNull(store.rules().single().lastIssue)
+    }
+
+    /** Plex: the section list and one scan GET per request; nothing else is answered. */
+    private class Plex : ServiceHttp {
+        var folders = listOf("/data/tv")
+        var extra = emptyList<String>()
+        var status = 200
+        var loseReply = false
+        val scans = mutableListOf<String>()
+        override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+            check(uri.path == "/library/sections" && headers["X-Plex-Token"] == "plex-token-123")
+            if (status == 401) return 401 to ByteArray(0)
+            val locations = org.json.JSONArray().apply { folders.forEach { put(JSONObject().put("path", it)) } }
+            val other = org.json.JSONArray().apply { extra.forEach { put(JSONObject().put("path", it)) } }
+            return 200 to JSONObject().put("MediaContainer", JSONObject().put("Directory", org.json.JSONArray()
+                .put(JSONObject().put("key", "1").put("title", "TV").put("type", "show").put("Location", locations))
+                .put(JSONObject().put("key", "2").put("title", "Anime").put("type", "show").put("Location", other))))
+                .toString().toByteArray()
+        }
+        override fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean) = get(uri, headers)
+        override fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> {
+            check(uri.rawPath == "/library/sections/1/refresh" && headers["X-Plex-Token"] == "plex-token-123")
+            scans += java.net.URLDecoder.decode(uri.rawQuery.removePrefix("path="), "UTF-8")
+            if (loseReply) throw IOException("reset")
+            return status to ByteArray(0)
+        }
+    }
+
+    @Test fun aPlexHandoffScansEachNewCompletionsFolderOnceAndNeverClaimsTheResult() {
+        assertTrue(store.remove(rule.id))
+        val plexRule = CompletionHandoff.Rule("rule-p", "client-1", "binding-1", null, "https://plex.example", "/srv/dl",
+            "/data/tv", plexSection = 1)
+        assertTrue(store.add(plexRule, "plex-token-123"))
+        // The rule survives a reread as a Plex rule, not a webhook.
+        assertEquals(1, store.rules().single().plexSection)
+        assertFalse(store.rules().single().webhook)
+        val plex = Plex()
+        val runner = CompletionHandoff.Runner(store, { error("No manager") }, { now }, plex = PlexLibraryScan(plex))
+        fun tick(client: Client) = runBlocking { runner.tick("client-1", "binding-1", { true }) { client } }
+        val client = Client()
+        client.put(1)
+        assertEquals(0, tick(client))
+        client.put(2)
+        client.put(3, dir = "/elsewhere")
+        assertEquals(1, tick(client))
+        assertEquals(listOf("/data/tv/Show 2"), plex.scans)
+        assertEquals(State.PLEX_ACCEPTED, store.journal().single { it.hash == hash(2) }.state)
+        assertEquals(State.UNMAPPED, store.journal().single { it.hash == hash(3) }.state)
+        assertEquals(0, tick(client))
+        // A lost reply is not confirmed and never resent.
+        plex.loseReply = true
+        client.put(4)
+        assertEquals(1, tick(client))
+        assertEquals(State.UNCERTAIN, store.journal().single { it.hash == hash(4) }.state)
+        plex.loseReply = false
+        now += 7 * 60 * 60_000
+        assertEquals(0, tick(client))
+        assertEquals(2, plex.scans.size)
+        // A refused token sends no scan, records nothing for the item and pauses the rule until it is retried.
+        plex.status = 401
+        client.put(5)
+        tick(client)
+        assertEquals(2, plex.scans.size)
+        assertTrue(store.journal().none { it.hash == hash(5) })
+        assertEquals(PlexLibraryScan.TOKEN_REFUSED, store.rules().single().lastIssue)
+        plex.status = 200
+        now += 7 * 60 * 60_000
+        assertEquals(1, tick(client))
+        assertEquals("/data/tv/Show 5", plex.scans.last())
+        // A library whose folders no longer contain the mapped folder refuses that item only; nothing is sent.
+        plex.folders = listOf("/data/movies")
+        client.put(6)
+        tick(client)
+        assertEquals(3, plex.scans.size)
+        assertEquals(State.REFUSED, store.journal().single { it.hash == hash(6) }.state)
+        assertNull(store.rules().single().lastIssue)
+        // A single-file payload is scanned through the folder that holds it.
+        plex.folders = listOf("/data/tv")
+        client.put(7, dir = "/srv/dl/show")
+        client.fileLists[hash(7)] = listOf(io.github.gamesbyian.chunks.rpc.ClientFile(0, "Show 7", 100, 100,
+            io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL))
+        assertEquals(1, tick(client))
+        assertEquals("/data/tv/show", plex.scans.last())
+        // A folder another library also holds is refused, not guessed.
+        plex.folders = listOf("/data/tv")
+        plex.extra = listOf("/data/tv/anime")
+        client.put(8, dir = "/srv/dl/anime")
+        tick(client)
+        assertEquals(4, plex.scans.size)
+        assertEquals(State.REFUSED, store.journal().single { it.hash == hash(8) }.state)
+    }
+
+    @Test fun thePlexLibraryIsFoundOnlyWhenExactlyOneContainsTheFolder() {
+        val tv = PlexLibraryScan.Section(1, "TV", "show", listOf("/data/tv"))
+        val anime = PlexLibraryScan.Section(2, "Anime", "show", listOf("/data/tv/anime"))
+        assertEquals(tv, PlexLibraryScan.sectionFor(listOf(tv, anime), "/data/tv/new"))
+        assertNull(PlexLibraryScan.sectionFor(listOf(tv, anime), "/data/tv/anime/new"))
+        assertNull(PlexLibraryScan.sectionFor(listOf(tv), "/data/tvshows"))
+        assertFalse(PlexLibraryScan.inside("/data/tv", "/data/tv"))
+        assertTrue(PlexLibraryScan.inside("D:\\Media\\TV\\Show", "D:\\Media\\TV"))
+    }
+
+    /** Live Plex Media Server at CHUNKS_INTEROP_PLEX_URL (loopback only) with a library at CHUNKS_INTEROP_PLEX_FOLDER. */
+    @Test fun liveplexAcceptsOneScanOfTheExactFolder() = runBlocking {
+        val base = System.getenv("CHUNKS_INTEROP_PLEX_URL").orEmpty().trimEnd('/')
+        org.junit.Assume.assumeTrue(base.startsWith("http://127.0.0.1:"))
+        val folder = System.getenv("CHUNKS_INTEROP_PLEX_FOLDER").orEmpty()
+        // A loopback-only test transport: production refuses anything but public HTTPS.
+        val loopback = object : ServiceHttp {
+            fun exchange(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+                require(uri.host == "127.0.0.1")
+                val c = uri.toURL().openConnection() as java.net.HttpURLConnection
+                c.instanceFollowRedirects = false
+                headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                return c.responseCode to (if (c.responseCode < 400) c.inputStream.readBytes() else ByteArray(0))
+            }
+            override fun get(uri: URI, headers: Map<String, String>) = exchange(uri, headers)
+            override fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean) = exchange(uri, headers)
+        }
+        val scan = PlexLibraryScan(loopback)
+        val sections = (scan.sections(base, "chunks-fixture-token") as PlexLibraryScan.Sections.Listed).sections
+        val section = requireNotNull(PlexLibraryScan.sectionFor(sections, folder))
+        println("Plex library ${section.key} ${section.type} ${section.folders}")
+        assertEquals(PlexLibraryScan.Outcome.Accepted, scan.request(base, "chunks-fixture-token", section.key, folder))
+        // Outside every folder of that library: refused before any scan request.
+        assertEquals(PlexLibraryScan.Outcome.Refused(PlexLibraryScan.OUTSIDE, item = true),
+            scan.request(base, "chunks-fixture-token", section.key, "/elsewhere/folder"))
+        assertEquals(PlexLibraryScan.Outcome.Refused(PlexLibraryScan.SECTION_GONE),
+            scan.request(base, "chunks-fixture-token", 999, folder))
+    }
+
+    @Test fun pathsMapOnlyInsideTheRootAndTheKeyIsNeverKeptUnsealed() {
+        fun t(dir: String, name: String) = ClientTorrent(hash(1), name, ClientRunState.SEEDING, 1, 1, 0, 0, dir)
+        assertEquals("/data/complete/a/Show", CompletionHandoff.mapPath(rule, t("/srv/dl/a", "Show")))
+        // Never the mapped root itself or a folder holding other jobs.
+        assertNull(CompletionHandoff.mapPath(rule, t("/srv", "dl")))
+        assertNull(CompletionHandoff.mapPath(rule, t("/srv/dl", "a/b")))
+        assertNull(CompletionHandoff.mapPath(rule, t("/srv/dlx", "Show")))
+        assertNull(CompletionHandoff.mapPath(rule, t("/srv/dl/../x", "Show")))
+        assertEquals("D:\\media\\a\\Show", CompletionHandoff.mapPath(rule.copy(managerRoot = "D:\\media"), t("/srv/dl/a", "Show")))
+        assertEquals(apiKey, store.apiKey(rule.id))
+        assertFalse(context.getSharedPreferences("chunks_completion_handoff_v1", 0).all.values.any { "$it".contains(apiKey) })
+        val brokenStore = CompletionHandoff.Store(context, Keys(broken = true))
+        assertFalse(brokenStore.add(rule.copy(id = "rule-2"), apiKey))
+        assertEquals(1, store.rules().size)
+        assertTrue(store.remove(rule.id))
+        assertNull(store.apiKey(rule.id))
+    }
+
+    @Test fun anUnreadableStoreSendsNothingUntilReset() {
+        val client = Client()
+        tick(client)
+        context.getSharedPreferences("chunks_completion_handoff_v1", 0).edit().putString("sent", "{\"x\":[\"bad\"]}").commit()
+        client.put(8)
+        assertEquals(0, tick(client))
+        assertTrue(manager.scans.isEmpty())
+        assertTrue(store.reset())
+        // The rule starts again from the client as it is: job 8 is already complete, so it is not sent.
+        assertEquals(0, tick(client))
+        client.put(9)
+        assertEquals(1, tick(client))
+        assertEquals(listOf("/data/complete/Show 9"), manager.scans)
+    }
+
+    /** qBittorrent from CHUNKS_INTEROP_QBITTORRENT_URL/USER/PASS saving to CHUNKS_INTEROP_QBITTORRENT_SAVE. */
+    @Test fun liveQBittorrentCompletionIsHandedOffOnce() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
+        val save = System.getenv("CHUNKS_INTEROP_QBITTORRENT_SAVE").orEmpty()
+        org.junit.Assume.assumeTrue(url.isNotEmpty() && save.startsWith("/"))
+        val client = io.github.gamesbyian.chunks.rpc.QBittorrentClient(io.github.gamesbyian.chunks.rpc.RemoteCredentials(url,
+            System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty(), System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty()))
+        val ops = io.github.gamesbyian.chunks.rpc.ClientOperations(client, 40, 500)
+        val live = rule.copy(id = "live", clientRoot = save)
+        assertTrue(store.add(live, apiKey))
+        assertTrue(store.remove(rule.id))
+        val handoff = CompletionHandoff.Runner(store, { kind ->
+            MediaManagerImport(kind, manager, MediaManagerImport.Receipts(), pollDelayMs = 0, polls = 2)
+        }, clock = { now })
+        assertEquals(0, handoff.tick("client-1", "binding-1", { true }) { client })
+        val name = "chunks-handoff-" + System.nanoTime().toString(36)
+        val bytes = ByteArray(40_000).also(java.security.SecureRandom()::nextBytes)
+        val dir = java.io.File(save, name).apply { mkdirs() }
+        java.io.File(dir, "x.bin").writeBytes(bytes)
+        val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(name,
+                listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("x.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+                pieceLength = 16 * 1024))
+        val added = ops.add(io.github.gamesbyian.chunks.rpc.ClientAddRequest(
+            io.github.gamesbyian.chunks.rpc.ClientAddSource.TorrentFile(built.torrent), null, startNow = false))
+        try {
+            println("PROBE add ${added::class.simpleName}")
+            // A stopped add does not check existing data; the client's own recheck verifies every piece.
+            client.recheck(built.infoHashV1)
+            var row: ClientTorrent? = null
+            repeat(40) { if (row == null || !CompletionHandoff.complete(row!!, client.kind)) { kotlinx.coroutines.delay(250); row = client.torrent(built.infoHashV1) } }
+            assertTrue("qBittorrent reports the existing data complete", CompletionHandoff.complete(requireNotNull(row), client.kind))
+            assertEquals(1, handoff.tick("client-1", "binding-1", { true }) { client })
+            assertEquals(listOf("/data/complete/$name"), manager.scans)
+            assertEquals(State.COMPLETED, store.journal().single().state)
+            assertEquals(0, handoff.tick("client-1", "binding-1", { true }) { client })
+            assertEquals(1, manager.scans.size)
+            println("PROBE handed off ${row!!.runState} ${manager.scans.single()}")
+        } finally {
+            println("PROBE remove ${ops.remove(built.infoHashV1, deleteData = true)::class.simpleName}")
+            dir.deleteRecursively()
+        }
+    }
+}

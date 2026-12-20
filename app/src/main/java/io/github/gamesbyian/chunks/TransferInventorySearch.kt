@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.media.MediaTransferKey
+import io.github.gamesbyian.chunks.model.CollectionMembershipFilter
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.LocalQueueCatalog
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
@@ -115,17 +116,36 @@ private data class CombinedSearchCandidate(
 internal fun rememberCombinedTransferSearch(
     sources: List<EnvironmentTransferSnapshot>,
     query: UnifiedTransferQuery,
-    mediaTitles: Map<MediaTransferKey, String>
+    mediaTitles: Map<MediaTransferKey, String>,
+    /** Device-local collection names per exact row; null while still loading. Searchable like a name. */
+    collections: Map<UnifiedTransferKey, List<String>>? = emptyMap(),
+    /** A chosen collection narrows the view (nested collections included); null shows every row. */
+    collection: String? = null,
+    /** Browsing type per exact row; null while still being worked out. */
+    types: Map<UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>? = emptyMap(),
+    /** A chosen type narrows the view; null shows every row. */
+    type: io.github.gamesbyian.chunks.media.MediaTypeGroup? = null
 ): UnifiedTransferQueryResult? {
+    // A choice cannot be applied before the rows' memberships or types are known: show the pending state.
+    if (collection != null && collections == null) return null
+    if (type != null && types == null) return null
+    val names = collections.orEmpty()
+    fun searchable(key: UnifiedTransferKey, title: String?): String? =
+        (listOfNotNull(title) + names[key].orEmpty()).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    val typed = types.orEmpty()
+    val include: ((UnifiedTransferKey) -> Boolean)? = if (collection == null && type == null) null else { key ->
+        CollectionMembershipFilter.matches(collection, names[key].orEmpty()) && (type == null || typed[key] == type)
+    }
     if (query.search.isBlank() || sources.sumOf { it.transfers.size } <= IMMEDIATE_TRANSFER_COUNT) {
-        return remember(sources, query, mediaTitles) {
-            UnifiedTransferCatalog.query(sources, query) { mediaTitles[MediaTransferKey.of(it)] }
+        return remember(sources, query, mediaTitles, names, collection, typed, type) {
+            UnifiedTransferCatalog.query(sources, query, mediaTitle = { searchable(it, mediaTitles[MediaTransferKey.of(it)]) }, include = include)
         }
     }
-    val candidates = remember(sources, query.scope, mediaTitles) {
+    val candidates = remember(sources, query.scope, mediaTitles, names) {
         UnifiedTransferCatalog.pending(sources, query.scope).sources.flatMap { source ->
             source.transfers.map { row ->
-                CombinedSearchCandidate(row.key, row.displayName, row.originalName, row.privateRecordKey?.let { mediaTitles[MediaTransferKey.of(it)] })
+                CombinedSearchCandidate(row.key, row.displayName, row.originalName,
+                    row.privateRecordKey?.let { searchable(it, mediaTitles[MediaTransferKey.of(it)]) })
             }
         }
     }
@@ -138,7 +158,7 @@ internal fun rememberCombinedTransferSearch(
             }
         }
     } ?: return null
-    return remember(sources, query, matches) {
-        UnifiedTransferCatalog.query(sources, query, searchMatches = matches)
+    return remember(sources, query, matches, names, collection, typed, type) {
+        UnifiedTransferCatalog.query(sources, query, searchMatches = matches, include = include)
     }
 }

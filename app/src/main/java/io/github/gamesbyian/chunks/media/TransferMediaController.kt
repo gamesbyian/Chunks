@@ -89,7 +89,7 @@ class TransferMediaController(
     companion object {
         val AUDIO_TAG_EXTENSIONS = setOf("mp3", "flac", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "oga")
         const val MAX_STATES = 96
-        private const val MAX_UNDO = 32
+        private const val MAX_UNDO = 256
         const val MAX_PENDING_AUTOMATIC = 6
         private const val ARTLESS_POSTER_RETRY_MS = 30L * 60_000
         /** Bounds one Similar Transfers index build (visible inventory, all environments). */
@@ -123,18 +123,37 @@ class TransferMediaController(
     }
 
     /** Exact-transfer confirmed (automatic or user-chosen), non-adult identities for naming consumers. Off the main thread. */
+    /** One transfer's confirmed (non-adult) identity, or null. Call off the main thread. */
+    fun confirmedMatch(key: MediaTransferKey): MediaCandidate? =
+        store.get(key)?.displayMatch?.takeIf { it.kind != MediaKind.ADULT }
+
     fun confirmedAssignments(): Map<MediaTransferKey, TransferMediaAssignment> = store.all()
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
     /**
-     * Confirmed (automatic or user-chosen) match titles for list search, keyed by exact transfer.
+     * The category each transfer is shown as, where the person chose one or a match confirmed it
+     * (category choice first, as in [TransferMediaUiState.displayKind]). Call off the main thread.
+     */
+    fun chosenKinds(): Map<MediaTransferKey, MediaKind> = store.all().mapNotNull { a ->
+        (a.categoryOverride ?: a.displayMatch?.kind)?.let { a.key to it }
+    }.toMap()
+
+    /**
+     * Confirmed (automatic or user-chosen) match titles, alternative titles, series, creators and credited people for list search, keyed by exact transfer.
      * Local only; suggestions, category choices and adult content never become searchable text.
      * Call off the main thread.
      */
     fun searchableTitles(): Map<MediaTransferKey, String> = store.all().mapNotNull { a ->
         val m = a.displayMatch ?: return@mapNotNull null
         if (m.kind == MediaKind.ADULT) return@mapNotNull null
-        a.key to listOfNotNull(m.title, m.episodeTitle).joinToString(" ")
+        // Alternative and original titles and named creators of the confirmed identity find it too
+        // ("Shingeki no Kyojin", "Stephen King"); bounded so search text stays small.
+        // Provider-identified people (cast, writers, authors, artists) and the film/game series find it as well.
+        a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + m.aliases.take(4) +
+            m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
+            m.creatorRefs.map { it.name }.distinct().take(8) +
+            m.genres.take(5)) // provider-stated genres classify: "documentary", "jazz", "horror"
+            .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()
     private val states = object : LinkedHashMap<MediaTransferKey, MutableStateFlow<TransferMediaUiState>>(64, 0.75f, true) {
         // Each state may reference a ~0.6 MB bitmap: keep only recently observed rows (visible + margin).
@@ -148,7 +167,20 @@ class TransferMediaController(
     private val embedded = HashMap<MediaTransferKey, io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags>()
 
     /** File-informed recognitions by exact key + original name, shared by rows, Details and inventory. */
-    private val fileEvidenceCache = MediaFileEvidenceCache()
+    private val fileEvidenceCache = object {
+        val inner = MediaFileEvidenceCache()
+        fun get(key: MediaTransferKey, name: String) = inner.get(key, name)
+        fun put(key: MediaTransferKey, name: String, recognition: MediaRecognition) {
+            if (inner.put(key, name, recognition)) fileEvidenceRevisionFlow.update { it + 1 }
+        }
+        fun clear() { inner.clear(); fileEvidenceRevisionFlow.update { it + 1 } }
+    }
+    private val fileEvidenceRevisionFlow = MutableStateFlow(0L)
+    /** Increments when a transfer's file-informed recognition changes; type browsing re-reads [fileInformedKinds]. */
+    val fileEvidenceRevision: StateFlow<Long> get() = fileEvidenceRevisionFlow
+
+    /** Kinds recognized with a transfer's own file list, keyed with the original name they were made for. */
+    fun fileInformedKinds(): Map<MediaTransferKey, Pair<String, MediaKind>> = fileEvidenceCache.inner.kinds()
 
     private fun recognizeWithEvidence(key: MediaTransferKey, input: MediaRecognitionInput): MediaRecognition {
         // A name-only observer (list row, offscreen inventory) must not discard file
@@ -209,7 +241,7 @@ class TransferMediaController(
             val a = store.get(key) ?: if (enabled && localRulesAllowed()) applyRuleIfAny(key, flow.value.recognition) else null
             flow.update { it.copy(assignment = store.get(key), automaticLookupEnabled = enabled,
                 automaticMessage = artworkGapReason(a ?: it.assignment) ?:
-                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled)) }
+                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled, it.recognition.kind)) }
             if (a?.displayMatch != null || a?.userArtwork != null) loadArtwork(key)
             if (automaticDue(key, a, flow.value.recognition)) maybeAutomatic(key)
         }
@@ -254,7 +286,10 @@ class TransferMediaController(
      */
     fun offerFileEvidence(key: MediaTransferKey, originalName: String, files: List<MediaFileHint>) {
         if (files.isEmpty()) return
-        fileEvidenceCache.put(key, originalName, MediaRecognizer.recognize(originalName, files))
+        val recognized = MediaRecognizer.recognize(originalName, files)
+        // Details re-reads a job's files on each list refresh: unchanged evidence changes nothing.
+        if (fileEvidenceCache.get(key, originalName) == recognized) return
+        fileEvidenceCache.put(key, originalName, recognized)
         val f = flow(key) ?: return
         val input = synchronized(this) { inputs[key] }
         if (input != null && input.name == originalName && input.files.isEmpty()) {
@@ -274,7 +309,7 @@ class TransferMediaController(
             val a = store.get(key) ?: if (enabled && localRulesAllowed()) applyRuleIfAny(key, f.value.recognition) else null
             f.update { it.copy(assignment = store.get(key), automaticLookupEnabled = enabled,
                 automaticMessage = artworkGapReason(a ?: it.assignment) ?:
-                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled)) }
+                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled, it.recognition.kind)) }
             if (a?.displayMatch != null || a?.userArtwork != null) loadArtwork(key)
             if (automaticDue(key, a, f.value.recognition)) maybeAutomatic(key)
         }
@@ -356,12 +391,13 @@ class TransferMediaController(
     }
 
     /** Safe status for an unresolved title. Never stores or displays a raw query or path. */
-    private fun automaticPauseReason(enabledForTransfer: Boolean): String? {
+    private fun automaticPauseReason(enabledForTransfer: Boolean, kind: MediaKind? = null): String? {
         val s = settings()
         val net = network()
         return when {
             !enabledForTransfer -> "Automatic identification excluded for this transfer"
             !s.automaticLookup -> "Automatic identification switched off in Options"
+            kind != null && !s.automaticFor(kind) -> "Automatic identification switched off for this category in Options"
             !s.showArtwork || !s.downloadArtwork -> "Automatic artwork collection switched off in Options"
             !s.onlineLookupConsent -> "Online identification needs your consent in Options"
             !net.online -> "Offline; artwork lookup will resume with a connection"
@@ -402,7 +438,8 @@ class TransferMediaController(
         val providerRevision = providerConfigurationRevision.get()
         val dataGeneration = mediaDataGeneration.get()
         val permitted = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-            mediaDataGeneration.get() == dataGeneration && automaticAllowed(key, authorized) }
+            mediaDataGeneration.get() == dataGeneration && automaticAllowed(key, authorized) &&
+            settings().automaticFor(recognition.kind) }
         if (!permitted()) return
         if (!synchronized(this) { pendingAutomatic.add(key) }) return
         try {
@@ -700,8 +737,106 @@ class TransferMediaController(
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, searchResults = null, artwork = null, artworkSource = null, poster = null, banner = null, message = null) }
+            completeChoice(key, a)
             loadArtwork(key, pin = true)
         }
+    }
+
+    /**
+     * A chosen search result or alternate gets the details an automatic match would have had (this
+     * transfer's season/episode, cast and writing credits) from its own provider. Only typed numbers
+     * and the provider's id leave the device. Lands only if nothing changed meanwhile.
+     */
+    private fun completeChoice(key: MediaTransferKey, chosen: TransferMediaAssignment) {
+        val c = chosen.match ?: return
+        if (c.creatorRefs.isNotEmpty() || c.season != null || c.episodeTitle != null || c.kind == MediaKind.ADULT) return
+        val rec = flow(key)?.value?.recognition
+        val q = MediaLookupQuery.create(c.kind, c.title, c.year, rec?.season, rec?.episode, null, null, manual = true)
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val allowed = { providerConfigurationRevision.get() == providerRevision && mediaDataGeneration.get() == dataGeneration &&
+            authorization(key)() && settings().onlineLookupConsent }
+        val refined = runCatching { service.complete(c, q, settings(), network(), allowed) }.getOrDefault(c)
+        if (refined == c) return
+        val next = chosen.copy(match = refined)
+        if (!replaceIfUnchanged(key, chosen, next, allowed)) return
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == chosen }?.after = next }
+        flow(key)?.update { if (it.assignment == chosen) it.copy(assignment = next) else it }
+    }
+
+    /**
+     * The user asked to refresh the current match's details (credits, series, IDs, episode facts) from its
+     * own provider. Identity, images already chosen and the match's state are kept; only provider facts are
+     * added or updated. Returns true when anything changed, false when the provider answered with nothing new,
+     * and null when it was not asked or did not answer (offline, paused, refused), so the action stays available.
+     */
+    suspend fun refreshDetails(key: MediaTransferKey): Boolean? = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext null
+        val c = before.displayMatch?.takeIf { it.kind != MediaKind.ADULT } ?: return@withContext null
+        val rec = flow(key)?.value?.recognition
+        val q = MediaLookupQuery.create(c.kind, c.title, c.year, c.season ?: rec?.season, c.episode ?: rec?.episode, null, null, manual = true)
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
+            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val result = try { service.refreshDetails(c, q, settings(), network(), allowed) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        if (result == null || !result.answered) return@withContext null
+        val refined = result.value
+        // Same record only; images keep their order and flags, without duplicates.
+        val merged = refined.takeIf { it.ref == c.ref }?.copy(artwork = (c.artwork + refined.artwork).distinctBy { it.url },
+            title = c.title, year = c.year) ?: return@withContext false
+        if (merged == c) return@withContext false
+        val next = before.copy(match = merged)
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext null
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
+        flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
+        true
+    }
+
+    /** Whether "Refresh details" can be offered: a non-adult match whose provider adds details on refresh. */
+    fun canRefreshDetails(key: MediaTransferKey): Boolean {
+        val cur = flow(key)?.value ?: return false
+        val m = cur.assignment?.displayMatch ?: return false
+        return settings().onlineLookupConsent && cur.displayKind != MediaKind.ADULT && service.refreshes(m, settings(), m.season ?: cur.recognition.season)
+    }
+
+    /** Whether "Find more images" can be offered for this transfer's current match. */
+    fun canFindMoreImages(key: MediaTransferKey): Boolean {
+        val cur = flow(key)?.value ?: return false
+        val match = cur.assignment?.displayMatch ?: return false
+        val s = settings()
+        return s.onlineLookupConsent && s.showArtwork && cur.displayKind != MediaKind.ADULT &&
+            match.artwork.none { it.gallery } && service.offersMoreArtwork(match, s)
+    }
+
+    /**
+     * The user asked for more images of the current match: one request to its own provider. New images
+     * join the match as gallery images, which the poster, banner and tile galleries offer but automatic
+     * selection never prefers, so nothing on screen changes until the user picks one. Returns how many
+     * images were added (zero when the provider answered with none new), or null when it was not asked or
+     * did not answer, or the match changed meanwhile.
+     */
+    suspend fun findMoreImages(key: MediaTransferKey): Int? = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext null
+        val match = before.displayMatch ?: return@withContext null
+        if (!canFindMoreImages(key)) return@withContext null
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
+            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val known = match.artwork.map { it.url }.toSet()
+        val result = service.moreArtwork(match, settings(), network(), allowed)
+        if (!result.answered) return@withContext null
+        val found = result.value.filter { it.url !in known }
+        if (found.isEmpty()) return@withContext 0
+        val next = before.copy(match = match.copy(artwork = match.artwork + found))
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext null
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
+        flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
+        found.size
     }
 
     /** A transfer that could share the user's choice, shown in a preview before anything is applied. */
@@ -713,18 +848,34 @@ class TransferMediaController(
      * A preview only; nothing changes until [applyChoiceTo] is called with the user's selection.
      */
     @Synchronized
-    fun relatedForChoice(key: MediaTransferKey): List<RelatedCandidate> {
+    fun relatedForChoice(key: MediaTransferKey): List<RelatedCandidate> = sameNamed(key).filterNot(::userDecided)
+        .map { RelatedCandidate(it.key, it.recognition.raw, it.recognition.season, it.recognition.episode) }
+        .sortedWith(compareBy({ it.season ?: -1 }, { it.episode ?: -1 }, { it.originalName }))
+
+    /** Same-named transfers the user already decided themselves: shown as a count, never changed by Apply to related. */
+    @Synchronized
+    fun relatedKeptCount(key: MediaTransferKey): Int = sameNamed(key).count(::userDecided)
+
+    private fun userDecided(s: TransferMediaUiState) =
+        s.state == MediaAssignmentState.CHOSEN_BY_USER || s.state == MediaAssignmentState.CATEGORY_ART_BY_USER
+
+    /**
+     * Another client/account's transfer is related only while it is currently shown to the user, so a
+     * locked or hidden profile's names are never previewed or changed from here.
+     */
+    private fun sameAccount(a: MediaTransferKey, b: MediaTransferKey) =
+        a.value.substringBefore('|', "").let { it.isNotEmpty() && it == b.value.substringBefore('|', "") } || authorization(a)()
+
+    private fun sameNamed(key: MediaTransferKey): List<TransferMediaUiState> {
         val source = states[key]?.value ?: return emptyList()
         val title = source.recognition.title?.let { MediaText.withoutArticle(MediaText.normalize(it)) } ?: return emptyList()
         if (source.recognition.kind == MediaKind.ADULT) return emptyList()
         return states.values.map { it.value }.filter { s ->
-            s.key != key && s.recognition.kind != MediaKind.ADULT &&
+            s.key != key && sameAccount(s.key, key) && s.recognition.kind != MediaKind.ADULT &&
                 s.recognition.kind.compatibleWith(source.recognition.kind) && s.recognition.kind != MediaKind.UNKNOWN &&
                 s.recognition.title?.let { MediaText.withoutArticle(MediaText.normalize(it)) } == title &&
-                (source.recognition.year == null || s.recognition.year == null || s.recognition.year == source.recognition.year) &&
-                s.state != MediaAssignmentState.CHOSEN_BY_USER && s.state != MediaAssignmentState.CATEGORY_ART_BY_USER
-        }.map { RelatedCandidate(it.key, it.recognition.raw, it.recognition.season, it.recognition.episode) }
-            .sortedWith(compareBy({ it.season ?: -1 }, { it.episode ?: -1 }, { it.originalName }))
+                (source.recognition.year == null || s.recognition.year == null || s.recognition.year == source.recognition.year)
+        }
     }
 
     /**
@@ -732,19 +883,24 @@ class TransferMediaController(
      * series identity plus their own recognized season/episode (no per-episode network calls); the
      * artwork is the shared series/album/work art. Presentation only, reversible per transfer.
      */
-    fun applyChoiceTo(source: MediaTransferKey, targets: Collection<MediaTransferKey>, includePoster: Boolean = false) {
+    fun applyChoiceTo(source: MediaTransferKey, targets: Collection<MediaTransferKey>, includeImages: Boolean = false) {
         scope.launch(lookupDispatcher) {
             // Only a match the user actually chose spreads; an automatic match under a user image does not.
             val sourceAssignment = store.get(source)?.takeIf { it.state == MediaAssignmentState.CHOSEN_BY_USER &&
                 it.stateBeforeImage != MediaAssignmentState.AUTOMATIC } ?: return@launch
             val chosen = sourceAssignment.match ?: return@launch
-            // The poster role travels only by explicit choice, and only where that exact image is valid for the target.
-            val posterUrl = sourceAssignment.userPosterUrl?.takeIf { includePoster }
+            // Chosen poster/banner roles and the tile crop travel only by explicit choice, and an image
+            // only where that exact image is valid for the target.
+            val posterUrl = sourceAssignment.userPosterUrl?.takeIf { includeImages }
+            val bannerUrl = sourceAssignment.userBannerUrl?.takeIf { includeImages }
+            val squareCrop = sourceAssignment.squareCrop?.takeIf { includeImages }
+            // An episode's wide images may be that episode's own still, so they never spread.
             val series = chosen.copy(episodeTitle = null, overview = if (chosen.kind == MediaKind.TV_EPISODE) null else chosen.overview,
-                artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER }, creatorRefs = showLevelCreators(chosen))
+                artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER || chosen.kind != MediaKind.TV_EPISODE },
+                creatorRefs = showLevelCreators(chosen))
             val batch = mutableListOf<Pair<MutableStateFlow<TransferMediaUiState>, TransferMediaAssignment>>()
             for (t in targets.distinct()) {
-                if (t == source) continue
+                if (t == source || !sameAccount(t, source)) continue
                 val f = flow(t) ?: continue
                 val prev = store.get(t)
                 if (prev?.state == MediaAssignmentState.CHOSEN_BY_USER || prev?.state == MediaAssignmentState.CATEGORY_ART_BY_USER) continue
@@ -755,16 +911,32 @@ class TransferMediaController(
                     artwork = series.artwork.filter { a -> a.season == null || a.season == r.season }) else series
                 val poster = posterUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> posterCandidates(c).firstOrNull { it.url == u } }
                 poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
+                val banner = bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
+                banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
                 val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied from a related transfer",
-                    userPosterUrl = poster?.url, updatedAtMs = clock())
+                    userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = squareCrop, updatedAtMs = clock())
+                beginUndo(t, prev)
                 batch.add(f to a)
             }
+            for ((_, a) in batch) commitUndo(a.key, a)
+            synchronized(undoLock) { appliedBatches.remove(source); appliedBatches[source] = batch.map { it.second } }
+            for ((f, a) in batch) f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
+            // Persisting last bumps the assignment revision once Undo state and rows are ready.
             store.putAll(batch.map { it.second })
-            for ((f, a) in batch) {
-                f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
-                loadArtwork(a.key, pin = true)
-            }
+            for ((_, a) in batch) loadArtwork(a.key, pin = true)
         }
+    }
+
+    /** Transfers of the latest Apply-to-related from [source] that still show exactly what it applied (memory only). */
+    fun appliedUndoCount(source: MediaTransferKey): Int =
+        (synchronized(undoLock) { appliedBatches[source] } ?: emptyList()).count(::stillApplied)
+
+    private fun stillApplied(a: TransferMediaAssignment) = flow(a.key)?.value?.assignment == a && canUndo(a.key)
+
+    /** Undo the latest Apply-to-related from [source] on every target nothing has changed since. */
+    fun undoApplied(source: MediaTransferKey) {
+        val applied = synchronized(undoLock) { appliedBatches.remove(source) } ?: return
+        applied.filter(::stillApplied).forEach { undo(it.key) }
     }
 
     /** A saved rule fills only transfers without any assignment; no network, reversible per transfer. */
@@ -781,8 +953,10 @@ class TransferMediaController(
             artwork = base.artwork.filter { a -> a.season == null || a.season == r.season }) else base
         val poster = rule.posterUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> posterCandidates(c).firstOrNull { it.url == u } }
         poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
+        val banner = rule.bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
+        banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
         val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied by your rule",
-            userPosterUrl = poster?.url, updatedAtMs = clock())
+            userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = rule.squareCrop, updatedAtMs = clock())
         val allowed = { authorized() && !automationStore.isExcluded(key) }
         return if (replaceIfUnchanged(key, expected, a, allowed)) a else store.get(key)
     }
@@ -805,20 +979,26 @@ class TransferMediaController(
             val ruleYear = if (family == "movie") m.year else r.year
             val season = r.season?.takeIf { seasonOnly && family == "tv" }
             if (seasonOnly && season == null) return@launch
+            // An episode's wide images may be that episode's own still, so they never become a rule.
             val series = m.copy(episodeTitle = null, episode = null, creatorRefs = showLevelCreators(m),
-                artwork = m.artwork.filter { it.role != ArtworkRole.BANNER && (it.season == null || (season != null && it.season == season)) })
+                artwork = m.artwork.filter { (it.role != ArtworkRole.BANNER || m.kind != MediaKind.TV_EPISODE) &&
+                    (it.season == null || (season != null && it.season == season)) })
             val poster = a.userPosterUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.POSTER && it.url == u } }
+            val banner = a.userBannerUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.BANNER && it.url == u } }
             val id = "$family|$title|${ruleYear ?: ""}" + (season?.let { "|s$it" } ?: "")
-            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster))
+            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster, banner, a.squareCrop))
         }
     }
 
     /** Episode-specific credits never travel to other episodes, seasons or future arrivals. */
     private fun showLevelCreators(m: MediaCandidate) =
-        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") } else m.creatorRefs
+        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") || it.id.startsWith("tmdb:writer:") }
+        else m.creatorRefs
 
     fun rules(): List<MediaAssignmentRule> = ruleStore.all()
     fun removeRule(id: String) { scope.launch(lookupDispatcher) { ruleStore.remove(id) } }
+    /** Synchronous removal for the settings list; call off the main thread. Existing transfer choices stay. */
+    fun removeRuleNow(id: String) = ruleStore.remove(id)
     /** Composition-safe: answers only once the rule file was opened on the background dispatcher. */
     fun ruleFor(key: MediaTransferKey): MediaAssignmentRule? {
         if (!ruleStoreLazy.isInitialized()) return null
@@ -898,10 +1078,24 @@ class TransferMediaController(
      */
     fun inspectLocalAudio(key: MediaTransferKey, files: List<MediaFileHint>, open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?) {
         val f = flow(key) ?: return
-        val candidate = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }
-            .minWithOrNull(compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }) ?: return
+        val shallowFirst = compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }
+        val audio = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }.minWithOrNull(shallowFirst)
+        // A comic archive, then an EPUB, then a video's attached cover (Matroska, then M4V), only when there is no audio to read.
+        val candidate = audio ?: listOf("cbz", "epub", "mkv", "m4v").firstNotNullOfOrNull { ext ->
+            files.filter { it.path.substringAfterLast('.').lowercase() == ext }.minWithOrNull(shallowFirst) } ?: return
+        val ext = candidate.path.substringAfterLast('.').lowercase()
         scope.launch(lookupDispatcher) {
-            val tags = runCatching { open(candidate)?.let { io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it) } }.getOrNull()
+            val tags = runCatching { open(candidate)?.let {
+                when {
+                    audio != null -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)
+                    ext == "cbz" -> io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
+                    ext == "epub" -> io.github.gamesbyian.chunks.media.inspection.EpubReader.read(it)
+                    // A video's tags are not an album identity: keep only its title and cover.
+                    ext == "m4v" -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)?.takeIf { t -> t.picture != null }
+                        ?.let { t -> io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags(t.format, title = t.title,
+                            picture = t.picture, pictureMime = t.pictureMime, video = true) }
+                    else -> io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader.read(it)
+                } } }.getOrNull()
                 ?: return@launch
             synchronized(this@TransferMediaController) { embedded[key] = tags }
             val input = synchronized(this@TransferMediaController) { inputs[key] } ?: return@launch
@@ -985,6 +1179,9 @@ class TransferMediaController(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MediaTransferKey, UndoEntry>) = size > MAX_UNDO
     }
     private val deferredImports = LinkedHashSet<ArtworkCandidate>()
+    private val appliedBatches = object : LinkedHashMap<MediaTransferKey, List<TransferMediaAssignment>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MediaTransferKey, List<TransferMediaAssignment>>) = size > 8
+    }
 
     private fun beginUndo(key: MediaTransferKey, before: TransferMediaAssignment?) {
         synchronized(undoLock) { undoEntries.remove(key); undoEntries[key] = UndoEntry(before) }
@@ -1202,6 +1399,20 @@ class TransferMediaController(
         }
     }
 
+    /** List tile only: fit the whole image (null) or fill the square keeping start/centre/end (-1/0/1). No file or network change. */
+    fun setSquareCrop(key: MediaTransferKey, crop: Int?) {
+        val f = flow(key) ?: return
+        if (crop != null && crop !in -1..1) return
+        scope.launch(lookupDispatcher) {
+            val prev = store.get(key)?.takeIf { it.squareCrop != crop } ?: return@launch
+            beginUndo(key, prev)
+            val a = prev.copy(squareCrop = crop, updatedAtMs = clock())
+            store.put(a)
+            commitUndo(key, a)
+            f.update { it.copy(assignment = a) }
+        }
+    }
+
     /**
      * Detail header: load the user's chosen banner (pinned, so offline-capable). Nothing is shown
      * or fetched unless a banner was explicitly chosen for this transfer.
@@ -1305,7 +1516,7 @@ class TransferMediaController(
             snapshot.forEach { (key, f) ->
                 val enabled = !automationStore.isExcluded(key)
                 f.update { cur -> cur.copy(automaticMessage =
-                    artworkGapReason(cur.assignment) ?: if (cur.match != null) null else automaticPauseReason(enabled)) }
+                    artworkGapReason(cur.assignment) ?: if (cur.match != null) null else automaticPauseReason(enabled, cur.recognition.kind)) }
                 if (authorization(key)() && s.onlineLookupConsent && s.automaticLookup &&
                     s.showArtwork && s.downloadArtwork && automaticDue(key, f.value.assignment, f.value.recognition)) maybeAutomatic(key)
                 if (!s.showArtwork) f.update { it.copy(artwork = null, artworkSource = null, poster = null, banner = null) }
@@ -1323,7 +1534,7 @@ class TransferMediaController(
         mediaDataGeneration.incrementAndGet()
         fileEvidenceCache.clear()
         return scope.launch(lookupDispatcher) {
-            synchronized(undoLock) { undoEntries.clear(); deferredImports.clear() }
+            synchronized(undoLock) { undoEntries.clear(); deferredImports.clear(); appliedBatches.clear() }
             store.clear(); ruleStore.clear(); clearQueryCache(); artwork.clearSafely(clearArtwork)
             synchronized(this@TransferMediaController) { states.values.toList() }.forEach { f ->
                 f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, banner = null,

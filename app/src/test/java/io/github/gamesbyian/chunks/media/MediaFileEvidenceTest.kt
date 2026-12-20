@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class MediaFileEvidenceTest {
+    @get:org.junit.Rule val rule = androidx.compose.ui.test.junit4.v2.createComposeRule()
     private val clock = FakeClock()
     private var settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
     private val dir: File = Files.createTempDirectory("media-evidence").toFile()
@@ -64,7 +65,7 @@ class MediaFileEvidenceTest {
              "overview":"Synthetic fixture","poster_path":"/syntheticPlanet.jpg","popularity":30.0}]}""")
         .onBytes("image.tmdb.org", jpeg(), headers = mapOf("Content-Type" to "image/jpeg"))
 
-    private fun providerRequests() = http.requests.filter { it.contains("api.themoviedb.org") }
+    private fun providerRequests() = http.requests.filter { it.contains("api.themoviedb.org") && !it.contains("credits") }
 
     private fun controller(evidence: MediaFileEvidenceSource): TransferMediaController {
         val tmdb = TmdbProvider { "0123456789abcdef0123456789abcdef" }
@@ -195,6 +196,53 @@ class MediaFileEvidenceTest {
         c.offerFileEvidence(server, folderName, movieFiles)
         assertEquals(MediaKind.MOVIE, row.value.recognition.kind)
         assertEquals(MediaAssignmentState.AUTOMATIC, row.value.state)
+    }
+
+    @Test fun detailsSinkOffersOnlyItsOwnJobsFileListAndRepeatsChangeNothing() {
+        val c = controller(MediaFileEvidenceSource.NONE)
+        val row = c.observe(server, folderName) { true }
+        val key = UnifiedTransferKey.of(EnvironmentId("rtorrent-profile"), "c".repeat(40))
+        val sink = detailFileEvidenceSink(key, folderName) { k, n, f -> c.offerFileEvidence(k, n, f) }
+        // A list read for another hash (a stale panel) never classifies this job.
+        sink.offer("d".repeat(40), movieFiles)
+        assertEquals(MediaKind.UNKNOWN, row.value.recognition.kind)
+        sink.offer("C".repeat(40), movieFiles)
+        assertEquals(MediaKind.MOVIE, row.value.recognition.kind)
+        assertEquals(MediaAssignmentState.AUTOMATIC, row.value.state)
+        // Details re-reads files on every list refresh: the same evidence starts no further work.
+        val before = http.requests.size
+        val state = row.value
+        repeat(3) { sink.offer("c".repeat(40), movieFiles) }
+        assertEquals(before, http.requests.size)
+        assertTrue(state === row.value)
+    }
+
+    @Test fun fileInformedKindsAreListedWithTheirNameAndRevisionMovesOnlyOnChange() {
+        settings = settings.copy(onlineLookupConsent = false)
+        val c = controller(MediaFileEvidenceSource.NONE)
+        val start = c.fileEvidenceRevision.value
+        c.offerFileEvidence(server, folderName, movieFiles)
+        assertEquals(mapOf(server to (folderName to MediaKind.MOVIE)), c.fileInformedKinds())
+        val after = c.fileEvidenceRevision.value
+        assertTrue(after > start)
+        c.offerFileEvidence(server, folderName, movieFiles)
+        assertEquals(after, c.fileEvidenceRevision.value)
+    }
+
+    @Test fun aShownServerFileListClassifiesOnlyThatJob() {
+        settings = settings.copy(onlineLookupConsent = false)
+        val c = controller(MediaFileEvidenceSource.NONE)
+        val key = UnifiedTransferKey.of(EnvironmentId("rtorrent-profile"), "c".repeat(40))
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTransferMediaController provides c) {
+                androidx.compose.material3.Text("card")
+                OfferShownFileEvidence(key, folderName, movieFiles)
+                // A card with no files yet offers nothing.
+                OfferShownFileEvidence(UnifiedTransferKey.of(EnvironmentId("rtorrent-profile"), "d".repeat(40)), folderName, null)
+            }
+        }
+        rule.waitUntil(5_000) { c.fileInformedKinds().isNotEmpty() }
+        assertEquals(mapOf(server to (folderName to MediaKind.MOVIE)), c.fileInformedKinds())
     }
 
     @Test fun nonVideoCompositionIsNeverLookedUpAsAMovie() = runBlocking {

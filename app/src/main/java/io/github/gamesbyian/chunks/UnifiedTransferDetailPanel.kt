@@ -121,6 +121,7 @@ internal fun UnifiedTransferDetailPanel(
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
                     originalName = transfer.originalName, requireEditOwner = true,
+                    mediaKey = io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key),
                         localRegistration = transfer.localRegistration?.takeIf {
                             transfer.key.environment == EnvironmentSnapshots.LOCAL && !transfer.localIdentityUnresolved &&
                                 transfer.metadataPending != true && detail.readState == TransferDetailReadState.CURRENT
@@ -164,7 +165,9 @@ internal fun UnifiedTransferDetailPanel(
                     Text("Refresh " + environmentLabel, textAlign = TextAlign.Center)
                 }
             }
-        if (!hidden) exactServerOperations?.invoke()
+        // A file list those controls read for this exact job also informs its media type (on device only).
+        if (!hidden && exactServerOperations != null) io.github.gamesbyian.chunks.media.ProvideDetailFileEvidence(
+            detail.observation?.key, detail.observation?.originalName, exactServerOperations)
         if (!hidden) localOperations?.invoke()
         if (!hidden && onOpenOwningList == null && detail.observation != null) {
             Text("This transfer is listed here for reference. Sign in to its own client " +

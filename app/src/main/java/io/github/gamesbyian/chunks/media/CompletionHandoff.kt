@@ -1,0 +1,527 @@
+package io.github.gamesbyian.chunks.media
+
+import android.content.Context
+import android.util.Base64
+import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
+import io.github.gamesbyian.chunks.SealedBlob
+import io.github.gamesbyian.chunks.SealingKeys
+import io.github.gamesbyian.chunks.discovery.ProwlarrClient
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import java.net.URI
+import java.security.MessageDigest
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * O093 / F12.08: opt-in automatic handoff of completed transfers on one saved typed client to one Sonarr or Radarr.
+ *
+ * A rule binds one saved client, one authenticated manager (its API key sealed with the Android Keystore) and one
+ * folder mapping from the client's view to the manager's. Checks run beside the typed-client policy loop, so only
+ * while Chunks is open and that client is verified. The first check records what is already complete and hands off
+ * nothing. Later, a transfer whose selected data the client reports fully downloaded (not checking, moving or in
+ * error) is handed off once: its folder is mapped, a record and the sent hash are committed, and
+ * [MediaManagerImport] asks the manager for one copy-only scan with exact command readback. A lost reply stays
+ * uncertain and is never resent. Items outside the mapped folder are recorded and never sent. Nothing deletes or
+ * moves the seeding files.
+ */
+internal object CompletionHandoff {
+    const val MAX_PER_CHECK = 2
+    const val MAX_JOURNAL = 200
+    const val MAX_KNOWN = 50_000
+    private const val RETRY_MS = 10L * 60_000
+    private const val MAX_RETRY_MS = 6L * 60 * 60_000
+
+    data class Rule(
+        val id: String,
+        val profileId: String,
+        /** [clientBinding] of the saved client when the rule was made: an edited endpoint or account pauses it. */
+        val clientBinding: String,
+        /** The manager, or null for a Plex library ([plexSection]) or a webhook receiver at [address] pinned to [pins]. */
+        val kind: MediaManagerKind?,
+        val address: String,
+        /** Absolute POSIX folder as the client reports it (adapters report only POSIX folders). */
+        val clientRoot: String,
+        /** The same folder as the manager sees it. */
+        val managerRoot: String,
+        /** Hashes complete or seen as complete; null until the first check records the client as it is. */
+        val known: List<String>? = null,
+        val nextDueMillis: Long = 0,
+        val failures: Int = 0,
+        val lastIssue: String? = null,
+        /** Webhook only: the receiver name and the public addresses reviewed at setup. */
+        val label: String = "",
+        val pins: List<String> = emptyList(),
+        /** Plex only: the library section whose folders contain [managerRoot], found at setup. */
+        val plexSection: Int? = null
+    ) {
+        val webhook get() = kind == null && plexSection == null
+        override fun toString() = "Completion handoff rule (redacted)"
+    }
+
+    enum class State(val wire: String, val description: String, val open: Boolean = false) {
+        SENDING("sending", "Sending", open = true),
+        ACCEPTED("accepted", "Scan accepted, not yet finished"),
+        COMPLETED("completed", "Scan finished"),
+        FAILED("failed", "Scan failed. Not sent again"),
+        REFUSED("refused", "Refused by the manager. Not sent again"),
+        DELIVERED("delivered", "Receiver acknowledged"),
+        UNACKNOWLEDGED("unacknowledged", "Receiver did not acknowledge. Not sent again"),
+        EARLIER("earlier", "Already requested earlier for this folder"),
+        UNMAPPED("unmapped", "Not sent: outside the mapped folder"),
+        UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true),
+        PLEX_ACCEPTED("plex_accepted", "Plex accepted the scan request. Plex does not report its result")
+    }
+
+    data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
+                      val commandId: Long? = null)
+
+    fun clientBinding(p: io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile) = sha256("handoff-client-v1" +
+        "\u0000${p.backend.name}\u0000${p.credentials.endpoint}\u0000${p.credentials.username}\u0000${p.delugeDaemonHostId}")
+
+    /** The webhook event ID and idempotency key: stable per rule and transfer, revealing neither. */
+    fun eventId(ruleId: String, hash: String) = sha256("chunks.webhook.remote.v1:$ruleId:$hash")
+
+    /** The whole webhook body: an event name, time and ID. No name, hash, path or client. */
+    fun webhookBody(ruleId: String, hash: String, at: Long) = "{\"event\":\"remote_transfer_complete\"," +
+        "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",\"id\":\"${eventId(ruleId, hash)}\"}"
+
+    fun recordKey(ruleId: String, hash: String) = sha256("handoff-item-v1\u0000$ruleId\u0000$hash")
+
+    private fun sha256(text: String) = MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    /**
+     * The client reports every selected byte present and the job seeding, or idle where the adapter reports a data
+     * error separately. Transmission keeps a stopped job with a local data error as stopped, so there only seeding counts.
+     */
+    fun complete(t: ClientTorrent, kind: io.github.gamesbyian.chunks.rpc.TorrentClientKind): Boolean =
+        t.hash.matches(HASH) && finished(t, kind)
+
+    /** [complete] without the v1 hash requirement, for counting only. */
+    fun finished(t: ClientTorrent, kind: io.github.gamesbyian.chunks.rpc.TorrentClientKind): Boolean =
+        t.totalBytes != null && t.totalBytes > 0 && t.completedBytes == t.totalBytes &&
+            (t.runState == ClientRunState.SEEDING || kind != io.github.gamesbyian.chunks.rpc.TorrentClientKind.TRANSMISSION &&
+                (t.runState == ClientRunState.STOPPED || t.runState == ClientRunState.QUEUED))
+
+    private val HASH = Regex("[0-9a-f]{40}")
+    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * The payload path as the manager sees it, or null when it is not inside [Rule.clientRoot]. Separators after the
+     * root follow the manager root's style. Traversal segments are refused.
+     */
+    fun mapPath(rule: Rule, t: ClientTorrent): String? {
+        val parts = relativeParts(rule, t) ?: return null
+        val managerRoot = MediaManagerImport.normalPath(rule.managerRoot) ?: return null
+        val separator = if (managerRoot.startsWith('/')) "/" else "\\"
+        return MediaManagerImport.normalPath(managerRoot + separator + parts.joinToString(separator))
+    }
+
+    /** The job's own payload below [Rule.clientRoot], as path segments, or null when it is not strictly inside. */
+    fun relativeParts(rule: Rule, t: ClientTorrent): List<String>? {
+        val folder = t.downloadDirectory ?: return null
+        // Only the job's own payload, never the folder that holds other jobs.
+        if (t.name.isBlank() || t.name == "." || t.name == ".." || t.name.any { it == '/' || it == '\\' || it.isISOControl() }) return null
+        val payload = folder.trimEnd('/', '\\') + "/" + t.name
+        val root = rule.clientRoot.trimEnd('/', '\\')
+        if (root.isEmpty() || !payload.startsWith(root) || payload.length <= root.length + 1 || payload[root.length] != '/') return null
+        val parts = payload.substring(root.length + 1).split('/', '\\').filter { it.isNotEmpty() }
+        if (parts.isEmpty() || parts.any { it == "." || it == ".." }) return null
+        return parts
+    }
+
+    /** One process-wide lock for every read-modify-write; any unreadable part blocks dispatch until reset. */
+    class Store internal constructor(context: Context, private val keys: SealingKeys) {
+        constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
+
+        private val prefs = context.applicationContext.getSharedPreferences("chunks_completion_handoff_v1", Context.MODE_PRIVATE)
+
+        fun rulesOrNull(): List<Rule>? = synchronized(LOCK) {
+            try {
+                val json = JSONArray(prefs.getString(K_RULES, "[]") ?: "[]")
+                (0 until json.length()).map { decodeRule(json.getJSONObject(it)) }
+            } catch (_: Exception) { null }
+        }
+
+        fun rules(): List<Rule> = rulesOrNull().orEmpty()
+
+        fun journalOrNull(): List<Record>? = synchronized(LOCK) {
+            try {
+                val json = JSONArray(prefs.getString(K_JOURNAL, "[]") ?: "[]")
+                (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
+            } catch (_: Exception) { null }
+        }
+
+        fun journal(): List<Record> = journalOrNull().orEmpty()
+
+        private fun sentOrNull(): Map<String, List<String>>? = try {
+            val json = JSONObject(prefs.getString(K_SENT, "{}") ?: "{}")
+            json.keys().asSequence().toList().associateWith { id ->
+                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(h.matches(HASH)) } } }
+            }
+        } catch (_: Exception) { null }
+
+        fun readable(): Boolean = synchronized(LOCK) { rulesOrNull() != null && journalOrNull() != null && sentOrNull() != null }
+
+        /** The rule's API key, or null when it cannot be opened (the person signs in again by replacing the rule). */
+        fun apiKey(ruleId: String): String? = synchronized(LOCK) {
+            val packed = prefs.getString(K_KEY + ruleId, null) ?: return@synchronized null
+            try {
+                val key = keys.decryptionKey() ?: return@synchronized null
+                String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8)
+            } catch (_: Exception) { null }
+        }
+
+        /** Adds a new rule with its sealed key. Refused when the key cannot be sealed: nothing is kept in plain text. */
+        fun add(rule: Rule, apiKey: String): Boolean = synchronized(LOCK) {
+            if (!readable()) return@synchronized false
+            val all = rules()
+            if (all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
+            val sealed = try {
+                Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            } catch (_: Exception) { return@synchronized false }
+            val fresh = rule.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null)
+            write { putString(K_KEY + rule.id, sealed).putString(K_RULES, encodeRules(all + fresh)) }
+        }
+
+        fun remove(ruleId: String): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            write { remove(K_KEY + ruleId).putString(K_RULES, encodeRules(all.filter { it.id != ruleId })) }
+        }
+
+        /** Saves a check's outcome only if the rule was not edited or removed meanwhile. */
+        fun advance(expected: Rule, next: Rule): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            if (all.none { it == expected }) return@synchronized false
+            write { putString(K_RULES, encodeRules(all.map { if (it == expected) next else it })) }
+        }
+
+        fun sent(ruleId: String, hash: String): Boolean = synchronized(LOCK) {
+            val sent = sentOrNull() ?: return@synchronized true
+            val journal = journalOrNull() ?: return@synchronized true
+            sent[ruleId].orEmpty().contains(hash) || journal.any { it.key == recordKey(ruleId, hash) }
+        }
+
+        /** Commit the record and the sent hash before anything leaves the device. Open records are never trimmed. */
+        fun begin(record: Record): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            if (current.any { it.key == record.key } || sent[record.ruleId].orEmpty().contains(record.hash)) return@synchronized false
+            val open = current.filter { it.state.open }
+            if (open.size >= MAX_OPEN) return@synchronized false
+            val next = listOf(record) + open + current.filter { !it.state.open }.take(maxOf(0, MAX_JOURNAL - open.size - 1))
+            sent[record.ruleId] = (listOf(record.hash) + sent[record.ruleId].orEmpty()).take(MAX_SENT)
+            write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) }
+        }
+
+        fun settle(key: String, state: State, at: Long, commandId: Long?): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            write { putString(K_JOURNAL, encodeJournal(current.map {
+                if (it.key == key) it.copy(state = state, atMillis = at, commandId = commandId ?: it.commandId) else it
+            })) }
+        }
+
+        /** A record left Sending by an earlier process can have been sent: it becomes Not confirmed. */
+        fun settleStale(): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            if (current.none { it.state == State.SENDING && it.key !in inFlight }) return@synchronized true
+            write { putString(K_JOURNAL, encodeJournal(current.map {
+                if (it.state == State.SENDING && it.key !in inFlight) it.copy(state = State.UNCERTAIN) else it
+            })) }
+        }
+
+        /** Nothing was sent: forget the record so a later check can try again. */
+        fun withdraw(record: Record): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            sent[record.ruleId] = sent[record.ruleId].orEmpty().filter { it != record.hash }
+            write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeSent(sent)) }
+        }
+
+        /** Remove finished records, or with [includeUnconfirmed] all. Sent hashes stay, so nothing is resent. */
+        fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
+            val current = journalOrNull() ?: return@synchronized false
+            write { putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed })) }
+        }
+
+        /** For an unreadable store only: remaining rules start again from the client as it is. */
+        fun reset(): Boolean = synchronized(LOCK) {
+            val rules = rulesOrNull()?.map { it.copy(known = null, nextDueMillis = 0, failures = 0, lastIssue = null) }
+            val editor: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor = {
+                putString(K_JOURNAL, "[]").putString(K_SENT, "{}").putString(K_RULES, encodeRules(rules.orEmpty()))
+            }
+            if (rules == null) write { prefs.all.keys.filter { it.startsWith(K_KEY) }.forEach { remove(it) }; editor() }
+            else write(editor)
+        }
+
+        private fun write(block: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor) =
+            try { prefs.edit().block().commit() } catch (_: RuntimeException) { false }
+
+        private fun encodeRules(rules: List<Rule>) = JSONArray().apply {
+            rules.forEach { r ->
+                put(JSONObject().put("id", r.id).put("profile", r.profileId)
+                    .put("kind", r.kind?.name ?: if (r.plexSection != null) PLEX else WEBHOOK).put("address", r.address)
+                    .put("binding", r.clientBinding).put("client", r.clientRoot).put("manager", r.managerRoot).put("due", r.nextDueMillis)
+                    .put("failures", r.failures).apply {
+                        r.known?.let { put("known", JSONArray(it)) }
+                        r.lastIssue?.let { put("issue", it) }
+                        if (r.webhook) put("label", r.label).put("pins", JSONArray(r.pins))
+                        r.plexSection?.let { put("section", it) }
+                    })
+            }
+        }.toString()
+
+        private fun decodeRule(o: JSONObject) = Rule(o.getString("id"), o.getString("profile"), o.getString("binding"),
+            o.getString("kind").let { if (it == WEBHOOK || it == PLEX) null else MediaManagerKind.valueOf(it) }, o.getString("address"),
+            o.getString("client"), o.getString("manager"),
+            o.optJSONArray("known")?.let { a -> (0 until a.length()).map { a.getString(it) } },
+            o.getLong("due"), o.getInt("failures"), if (o.has("issue")) o.getString("issue") else null,
+            o.optString("label"), o.optJSONArray("pins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+            if (o.getString("kind") == PLEX) o.getInt("section") else null)
+
+        private fun encodeJournal(records: List<Record>) = JSONArray().apply {
+            records.forEach { r ->
+                put(JSONObject().put("key", r.key).put("rule", r.ruleId).put("hash", r.hash).put("state", r.state.wire)
+                    .put("at", r.atMillis).apply { r.commandId?.let { put("command", it) } })
+            }
+        }.toString()
+
+        private fun decodeRecord(o: JSONObject) = Record(o.getString("key"), o.getString("rule"),
+            o.getString("hash").also { require(it.matches(HASH)) }, State.entries.single { it.wire == o.getString("state") },
+            o.getLong("at"), if (o.has("command")) o.getLong("command") else null)
+
+        private fun encodeSent(sent: Map<String, List<String>>) = JSONObject().apply {
+            sent.forEach { (id, hashes) -> if (hashes.isNotEmpty()) put(id, JSONArray(hashes)) }
+        }.toString()
+
+        internal companion object {
+            /** Persisted alias; changing it strands every saved manager key. */
+            const val ALIAS = "chunks_completion_handoff_key_v1"
+            private val LOCK = Any()
+            private const val K_RULES = "rules"
+            private const val K_JOURNAL = "journal"
+            private const val K_SENT = "sent"
+            private const val K_KEY = "key:"
+            private const val WEBHOOK = "WEBHOOK"
+            private const val PLEX = "PLEX"
+            private const val MAX_RULES = 20
+            private const val MAX_OPEN = 50
+            private const val MAX_SENT = 5000
+        }
+    }
+
+    class Runner(
+        private val store: Store,
+        private val importer: (MediaManagerKind) -> MediaManagerImport,
+        private val clock: () -> Long = System::currentTimeMillis,
+        private val webhook: io.github.gamesbyian.chunks.CompletionWebhook = io.github.gamesbyian.chunks.CompletionWebhook(),
+        private val plex: PlexLibraryScan = PlexLibraryScan()
+    ) {
+        /**
+         * One pass over [profileId]'s rules for the saved client whose [clientBinding] is [binding]. Returns the
+         * number of scan requests attempted.
+         */
+        suspend fun tick(profileId: String, binding: String, ownerCurrent: () -> Boolean, client: () -> TorrentClient): Int {
+            if (!ownerCurrent() || !store.readable()) return 0
+            val due = store.rules().filter { it.profileId == profileId && clock() >= it.nextDueMillis }
+            if (due.isEmpty()) return 0
+            store.settleStale()
+            for (rule in due.filter { it.clientBinding != binding }) {
+                // A different server or account under the same saved name: nothing is sent until set up again.
+                store.advance(rule, rule.copy(lastIssue = CLIENT_CHANGED, nextDueMillis = clock() + MAX_RETRY_MS))
+            }
+            val torrentClient = client()
+            val listed = torrentClient.torrents()
+            if (!ownerCurrent()) return 0
+            val completeNow = listed.filter { complete(it, torrentClient.kind) }
+            var attempted = 0
+            for (rule in due.filter { it.clientBinding == binding }) {
+                fun current() = ownerCurrent() && store.rules().any { it == rule }
+                if (!current()) return attempted
+                val known = rule.known
+                if (known == null) {
+                    // First check: what is complete now is recorded, not handed off.
+                    val now = completeNow.map { it.hash }.distinct()
+                    store.advance(rule, if (now.size <= MAX_KNOWN) rule.copy(known = now)
+                        else rule.copy(lastIssue = "This client lists too many completed transfers.", nextDueMillis = clock() + MAX_RETRY_MS))
+                    continue
+                }
+                val knownSet = known.toHashSet()
+                val handled = mutableSetOf<String>()
+                var issue: String? = null
+                for (t in completeNow) {
+                    if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
+                    if (t.hash in knownSet || store.sent(rule.id, t.hash)) continue
+                    // The client did not report a folder: nothing is known yet, so nothing is recorded.
+                    if (t.downloadDirectory == null) continue
+                    val record = Record(recordKey(rule.id, t.hash), rule.id, t.hash, State.SENDING, clock())
+                    val path = if (rule.webhook) relativeParts(rule, t)?.let { "" } else mapPath(rule, t)
+                    if (path == null) {
+                        if (store.begin(record.copy(state = State.UNMAPPED))) handled += t.hash
+                        else issue = OPEN_LIMIT
+                        continue
+                    }
+                    val apiKey = store.apiKey(rule.id)
+                    if (apiKey == null) { issue = "The saved API key cannot be opened. Remove and add this handoff again."; break }
+                    inFlight += record.key
+                    try {
+                        if (!store.begin(record)) { issue = OPEN_LIMIT; break }
+                        attempted++
+                        issue = when {
+                            rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path)
+                            rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
+                                plexFolder(torrentClient, rule, t, path), ::current)
+                            else -> deliver(rule, t, record, apiKey, ::current)
+                        }
+                        // A withdrawn item stays out of the known set so a later check tries it again.
+                        if (issue == null) handled += t.hash
+                        if (issue == STOPPED) { issue = null; break }
+                    } finally {
+                        inFlight -= record.key
+                    }
+                }
+                // Known = complete jobs the client still lists that were known or handled; removed jobs drop out.
+                val listedHashes = listed.map { it.hash }.toHashSet()
+                val nextKnown = (known.filter { it in listedHashes } + handled).distinct()
+                val failures = if (issue != null) rule.failures + 1 else 0
+                val delay = if (issue != null) minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0
+                store.advance(rule, rule.copy(known = nextKnown, failures = failures, lastIssue = issue,
+                    nextDueMillis = if (issue != null) clock() + delay else 0))
+            }
+            return attempted
+        }
+
+        /** Sends one scan. Returns a rule-level issue that pauses the rule, or null. */
+        private suspend fun dispatch(rule: Rule, kind: MediaManagerKind, t: ClientTorrent, record: Record, apiKey: String,
+                                     path: String): String? {
+            var dispatched = false
+            val outcome = try {
+                importer(kind).request(rule.address, apiKey, path, t.hash.takeIf { t.reportedBep52 == null }) {
+                    dispatched = true
+                }
+            } catch (cancel: CancellationException) {
+                if (dispatched) store.settle(record.key, State.UNCERTAIN, clock(), null) else store.withdraw(record)
+                throw cancel
+            } catch (_: Exception) {
+                if (!dispatched) { store.withdraw(record); return "The handoff could not be prepared." }
+                MediaManagerImport.Outcome.Uncertain
+            }
+            when (outcome) {
+                is MediaManagerImport.Outcome.Refused -> {
+                    // Nothing was sent. A refusal of this item ends it; anything else pauses the rule and retries.
+                    if (outcome.item) {
+                        store.withdraw(record)
+                        store.begin(record.copy(state = State.REFUSED, atMillis = clock()))
+                        return null
+                    }
+                    store.withdraw(record)
+                    return outcome.reason
+                }
+                is MediaManagerImport.Outcome.Observed -> store.settle(record.key, when (outcome.state) {
+                    MediaManagerImport.CommandState.COMPLETED -> State.COMPLETED
+                    MediaManagerImport.CommandState.FAILED, MediaManagerImport.CommandState.ABORTED,
+                    MediaManagerImport.CommandState.CANCELLED -> State.FAILED
+                    else -> State.ACCEPTED
+                }, clock(), outcome.commandId)
+                is MediaManagerImport.Outcome.AlreadyRequested -> store.settle(record.key, State.EARLIER, clock(), outcome.commandId)
+                is MediaManagerImport.Outcome.Candidate, MediaManagerImport.Outcome.Uncertain ->
+                    store.settle(record.key, State.UNCERTAIN, clock(), null)
+            }
+            return null
+        }
+
+        /**
+         * Plex scans folders: a single-file payload is scanned through the folder that holds it, as Plex sees it. When
+         * the client cannot list files, the payload's own path is sent.
+         */
+        private suspend fun plexFolder(client: TorrentClient, rule: Rule, t: ClientTorrent, path: String): String {
+            val files = try {
+                client.files(t.hash)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) { null } ?: return path
+            val single = files.size == 1 && files[0].path.trim('/', '\\') == t.name
+            if (!single) return path
+            val cut = path.trimEnd('/', '\\').let { maxOf(it.lastIndexOf('/'), it.lastIndexOf('\\')) }
+            return if (cut > 0) path.substring(0, cut) else rule.managerRoot
+        }
+
+        /** One Plex scan of the mapped folder. Returns a rule-level issue that pauses the rule, or null. */
+        private suspend fun scan(rule: Rule, section: Int, record: Record, token: String, path: String,
+                                 current: () -> Boolean): String? {
+            var dispatched = false
+            val outcome = try {
+                plex.request(rule.address, token, section, path, current) { dispatched = true }
+            } catch (cancel: CancellationException) {
+                if (dispatched) store.settle(record.key, State.UNCERTAIN, clock(), null) else store.withdraw(record)
+                throw cancel
+            } catch (_: Exception) {
+                if (!dispatched) { store.withdraw(record); return "The handoff could not be prepared." }
+                PlexLibraryScan.Outcome.Uncertain
+            }
+            when (outcome) {
+                is PlexLibraryScan.Outcome.Refused -> {
+                    store.withdraw(record)
+                    if (!outcome.item) return if (current()) outcome.reason else STOPPED
+                    store.begin(record.copy(state = State.REFUSED, atMillis = clock()))
+                }
+                PlexLibraryScan.Outcome.Accepted -> store.settle(record.key, State.PLEX_ACCEPTED, clock(), null)
+                PlexLibraryScan.Outcome.Uncertain -> store.settle(record.key, State.UNCERTAIN, clock(), null)
+            }
+            return null
+        }
+
+        /** One webhook POST: only an event name, time and ID leave the device. */
+        private fun deliver(rule: Rule, t: ClientTorrent, record: Record, secret: String, current: () -> Boolean): String? {
+            val review = try {
+                io.github.gamesbyian.chunks.CompletionWebhook.Review(rule.label, URI(rule.address),
+                    rule.pins.map { pin ->
+                        // Only stored numeric addresses: an IPv4 dotted quad or text with ':' is parsed, never looked up.
+                        require(IPV4.matches(pin) && pin.split('.').all { it.toInt() <= 255 } ||
+                            ':' in pin && pin.all { it in "0123456789abcdefABCDEF:." })
+                        java.net.InetAddress.getByName(pin)
+                    }.toSet())
+            } catch (_: Exception) { store.withdraw(record); return ADDRESS_CHANGED }
+            when (webhook.recheck(review)) {
+                null -> { store.withdraw(record); return NO_ANSWER }
+                false -> { store.withdraw(record); return ADDRESS_CHANGED }
+                true -> Unit
+            }
+            val body = webhookBody(rule.id, t.hash, record.atMillis).toByteArray(Charsets.UTF_8)
+            val outcome = webhook.post(review, eventId(rule.id, t.hash), body, secret, current)
+            val state = when (outcome) {
+                io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> State.DELIVERED
+                io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNACKNOWLEDGED -> State.UNACKNOWLEDGED
+                io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN -> State.UNCERTAIN
+                else -> {
+                    // Nothing was sent: stopped, or refused before the request (a changed answer, proxy or network).
+                    store.withdraw(record)
+                    return if (current()) BLOCKED else STOPPED
+                }
+            }
+            store.settle(record.key, state, clock(), null)
+            return null
+        }
+    }
+
+    private const val STOPPED = "\u0000stopped"
+    private const val NO_ANSWER = "The receiver's address could not be resolved now. Chunks tries again later."
+    private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
+    private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
+    private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
+    private const val CLIENT_CHANGED = "The saved client now points at a different server or account. Remove and set up this handoff again."
+    private const val OPEN_LIMIT = "Too many unconfirmed handoffs. Check the manager, then clear the records."
+
+    fun runner(context: Context) = Runner(Store(context), { kind ->
+        MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(context))
+    })
+
+    /** A rule's manager address must normalize like the import request's own. */
+    fun validAddress(address: String) = ProwlarrClient.normalBase(address) != null
+
+    fun newId(): String = UUID.randomUUID().toString()
+}

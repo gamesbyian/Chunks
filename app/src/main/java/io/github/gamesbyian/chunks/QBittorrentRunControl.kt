@@ -101,13 +101,18 @@ internal fun QBittorrentRunControl(
             if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup) }
         }) { Text(if (stopLookup) "Check and stop metadata lookup" else "Verify and ${kind.label.lowercase()}") }
         if (stopLookup) return
+        if (!stop) ExistingDataCheck(profile, registration, enabled, { latest() }) {
+            val client = create().client as? QBittorrentClient
+            if (client?.ownsProfile(profile.id) == true)
+                dispatch(ProtocolOperationKind.QBITTORRENT_RECOVERY) { client.checkExistingData(registration) }
+        }
         val matched = if (documentPicker != null) RunWithDocument(documentPicker, registration, stop, enabled, { latest() }) { document ->
             val client = create().client as? QBittorrentClient
             if (client?.ownsProfile(profile.id) == true) dispatch(kind) {
                 client.setReportedStarted(registration, start = !stop, document = document)
             }
         } else null
-        val selection = matched.takeUnless { stop }
+        val selection = matched
         val document = selection?.document
         val latestDocument by rememberUpdatedState(document)
         fun reviewCurrent() = latest() && latestDocument === document && selection?.current?.invoke() != false
@@ -122,6 +127,37 @@ internal fun QBittorrentRunControl(
         }
         if (!stop) ReportedPriorityControl(profile, registration, enabled, document, ::reviewCurrent, ::dispatch)
     }
+}
+
+@Composable
+private fun ExistingDataCheck(
+    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity,
+    enabled: Boolean, ownerCurrent: () -> Boolean, submit: () -> Unit
+) {
+    val guard = rememberGuardedSettingApply(profile to registration) { enabled && ownerCurrent() }
+    var review by remember(guard, enabled) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
+    val shown = review?.takeIf { it.current() }
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (shown == null) {
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = { review = guard.capture() }) {
+            Text("Review existing data")
+        }
+        return
+    }
+    Text("Check files already in ${registration.place} on ${profile.label}. Use only for a stopped transfer " +
+        "with all files wanted and no reported pieces or downloads. Chunks reads the private definition.")
+    Text("qBittorrent starts the job temporarily to recheck it. It can contact peers and trackers. " +
+        "Check your files first. Turn off queueing, automatic management, share limits, completion scripts, backups and email, " +
+        "preallocation, incomplete folders and the incomplete suffix.")
+    Text("Confirmation means qBittorrent now reports every piece present and the transfer stopped. " +
+        "If the result is unclear, check the client before taking further action.")
+    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+        if (review === shown && shown.current()) {
+            review = null
+            submit()
+        }
+    }) { Text("Recheck existing data") }
+    OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Cancel recheck") }
 }
 
 @Composable
@@ -208,7 +244,7 @@ private fun ReportedPriorityControl(
 internal fun SelectedFileStart(
     review: QBittorrentClient.PriorityReview, label: String, place: String, enabled: Boolean, confirm: () -> Unit
 ) {
-    val action = if (review.partialBytes != null) "Resume" else "Start"
+    val action = if (review.completedBytes != null) "Resume" else "Start"
     var expanded by remember(review) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     if (!expanded) {
@@ -218,7 +254,9 @@ internal fun SelectedFileStart(
         return
     }
     Text("$action on $label · $place")
-    review.partialBytes?.let { Text("qBittorrent reports $it bytes completed. Check the existing files on that client first.") }
+    review.completedBytes?.let { Text("qBittorrent reports $it bytes completed. Check the existing files on that client first.") }
+    if (review.completedBytes == review.files.filter { review.priority(it.index) != WantedPriority.SKIP }.sumOf { it.sizeBytes })
+        Text("All selected files are reported complete. Resume can seed them or download missing data.")
     for (file in review.files) {
         val choice = if (review.priority(file.index) == WantedPriority.SKIP) "Skip" else "Download"
         Text("$choice · ${file.path} · ${file.sizeBytes} bytes")
@@ -255,7 +293,7 @@ private fun ReportedCapControl(
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     val shown = review
     if (shown == null) {
-        val source = if (document == null) "the private export" else "the matching document and stopped file list"
+        val source = if (document == null) "the private export" else "the matching document and file list"
         Text("Review this transfer’s ${direction.label} limit on ${profile.label}. Chunks uses $source to verify the transfer before checking the limit.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!current() || reading) return@OutlinedButton

@@ -59,6 +59,11 @@ data class TransferMediaAssignment(
     val userPosterUrl: String? = null,
     /** URL of the wide banner-role image of [match] the user chose for the detail header; never automatic. */
     val userBannerUrl: String? = null,
+    /**
+     * List tile presentation chosen by the user: null fits the whole image (default); -1, 0 or 1
+     * fills the square tile, keeping the start (top/left), centre or end (bottom/right) in view.
+     */
+    val squareCrop: Int? = null,
     val lastStatus: MediaLookupStatus? = null,
     val lastMessage: String? = null,
     val attempts: List<ProviderAttempt> = emptyList(),
@@ -119,9 +124,11 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
             "cat" to Json.str(a.categoryOverride?.name), "sbi" to Json.str(a.stateBeforeImage?.name),
             "ua" to a.userArtwork?.let { u -> Json.obj("u" to Json.Str(u.url), "w" to Json.num(u.width), "h" to Json.num(u.height),
                 // A chosen provider image keeps its source and role (its cache key); imports omit both.
-                "p" to Json.str(u.provider.takeIf { it != LOCAL_PROVIDER }), "r" to Json.str(u.role.name.takeIf { u.provider != LOCAL_PROVIDER })) }, "ls" to Json.str(a.lastStatus?.name), "lm" to Json.str(a.lastMessage),
+                "p" to Json.str(u.provider.takeIf { it != LOCAL_PROVIDER }), "r" to Json.str(u.role.name.takeIf { u.provider != LOCAL_PROVIDER }),
+                // A provider image's author/licence credit travels with it (equality and attribution).
+                "c" to Json.str(u.credit.takeIf { u.provider != LOCAL_PROVIDER })) }, "ls" to Json.str(a.lastStatus?.name), "lm" to Json.str(a.lastMessage),
             "at" to Json.arr(a.attempts.map { Json.obj("p" to Json.Str(it.provider), "o" to Json.Str(it.outcome), "c" to Json.Bool(it.fromCache)) }),
-            "up" to Json.str(a.userPosterUrl), "ub" to Json.str(a.userBannerUrl), "u" to Json.num(a.updatedAtMs), "rv" to Json.num(a.recognizerVersion))
+            "up" to Json.str(a.userPosterUrl), "ub" to Json.str(a.userBannerUrl), "sc" to Json.num(a.squareCrop), "u" to Json.num(a.updatedAtMs), "rv" to Json.num(a.recognizerVersion))
 
         fun decode(j: Json): TransferMediaAssignment? = runCatching {
             TransferMediaAssignment(
@@ -133,9 +140,11 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
                     val provider = u["p"]?.string?.takeIf { it.matches(Regex("[a-z][a-z0-9-]{0,31}")) } ?: LOCAL_PROVIDER
                     val role = if (provider == LOCAL_PROVIDER) ArtworkRole.SQUARE
                         else u["r"]?.string?.let { r -> ArtworkRole.valueOf(r) } ?: ArtworkRole.SQUARE
-                    ArtworkCandidate(provider, u["u"]!!.string!!, role, u["w"]?.int, u["h"]?.int) }.getOrNull() },
+                    ArtworkCandidate(provider, u["u"]!!.string!!, role, u["w"]?.int, u["h"]?.int,
+                        credit = u["c"]?.string?.takeIf { provider != LOCAL_PROVIDER && it.length <= 200 }) }.getOrNull() },
                 userPosterUrl = j["up"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
                 userBannerUrl = j["ub"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
+                squareCrop = j["sc"]?.int?.takeIf { it in -1..1 },
                 stateBeforeImage = j["sbi"]?.string?.let { runCatching { MediaAssignmentState.valueOf(it) }.getOrNull() },
                 lastStatus = j["ls"]?.string?.let { runCatching { MediaLookupStatus.valueOf(it) }.getOrNull() },
                 lastMessage = j["lm"]?.string,

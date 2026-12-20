@@ -130,6 +130,49 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun orderKeepsThePendingJournalWhenNativeSnapshotIsTooLarge() = kotlinx.coroutines.runBlocking {
+        val store = FinishInOrderStore(org.robolectric.RuntimeEnvironment.getApplication())
+        val state = temp.newFolder("state-limit")
+        val setup = engine(state)
+        val source = temp.newFolder("episodes-limit")
+        for (episode in 1..3) File(source, "Public S01E0$episode.mkv")
+            .writeBytes(ByteArray(32768) { (episode * 7 + it).toByte() })
+        val bytes = TorrentBuilder().path(source).pieceSize(16384).generate().entry().bencode()
+        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+        val added = setup.addStoppedChecked(bytes, temp.newFolder("target-limit"), id) as LocalAddResult.AddedStopped
+        assertEquals(LocalCommandOutcome.VERIFIED, setup.recheckRegistration(added.status).outcome)
+        assertTrue(setup.saveResumeDataFor(added.status.infoHash))
+        setup.close()
+        engines.remove(setup)
+        val first = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = state, resumeSnapshotLimitBytes = 1)).also { it.start(); engines += it }
+        val row = requireNotNull(first.exactStatus(id))
+        val files = requireNotNull(first.readVerifiedFileInventory(row.infoHash)).files
+        val record = FinishInOrderRecord(FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK,
+            files, requireNotNull(FinishInOrderPlanner.suggest(files)).order))
+        assertTrue(FinishInOrderController.saveReviewed(first, store, row, files, null, record))
+        val runner = FinishInOrderController.runner(first, store, row)
+        assertTrue(runner.step(row.infoHash, record) is FinishInOrderRunner.Step.Suspended)
+        val held = requireNotNull(store.get(row.localRecordIdentity()))
+        assertTrue(held.pending.isNotEmpty() && held.suspendedReason != null)
+        val live = requireNotNull(first.files(row.infoHash))
+        assertTrue(held.pending.all { edit -> live.single { it.index == edit.index }.priority == edit.requestedPriority })
+        val retry = held.copy(suspendedReason = null)
+        assertEquals(false, FinishInOrderController.saveReviewed(first, store, row, live, null, record))
+        assertEquals(false, FinishInOrderController.saveReviewed(first, store, row, live, record, retry))
+        assertEquals(false, FinishInOrderController.saveReviewed(first, store, row, files, held, retry))
+        assertEquals(false, FinishInOrderController.saveReviewed(first, store,
+            row.copy(nativeReviewToken = "earlier"), live, held, retry))
+        assertEquals(held, store.get(row.localRecordIdentity()))
+        assertTrue(FinishInOrderController.saveReviewed(first, store, row, live, held, retry))
+        assertTrue(runner.step(row.infoHash, retry) is FinishInOrderRunner.Step.Suspended)
+        val unresolved = requireNotNull(store.get(row.localRecordIdentity()))
+        assertEquals(held.pending, unresolved.pending)
+        assertTrue(unresolved.suspendedReason.orEmpty().contains("saving"))
+        assertEquals(live, first.files(row.infoHash))
+        assertEquals(false, first.sequentialDownload(row.infoHash))
+    }
+
     @Test fun verifiedOrderPolicySurvivesRestartAndClearsOnlyTheOwnedFlag() = kotlinx.coroutines.runBlocking {
         val store = FinishInOrderStore(org.robolectric.RuntimeEnvironment.getApplication())
         for (pure in listOf(true, false)) {
@@ -151,6 +194,9 @@ class LocalV2DiskCheckTest {
             assertTrue(store.saveNew(row.localRecordIdentity(), record))
             val runner = FinishInOrderController.runner(first, store, row)
             assertTrue(runner.step(row.infoHash, record) is FinishInOrderRunner.Step.Applied)
+            val observed = requireNotNull(first.files(row.infoHash))
+            assertTrue(first.confirmRecoveredOrder(row, observed))
+            assertEquals(false, first.confirmRecoveredOrder(row, files))
             assertTrue(first.saveOrderState(row, true))
             assertEquals(false, first.saveOrderState(row.copy(savePath = "/other"), true))
             first.close()

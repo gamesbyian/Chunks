@@ -150,6 +150,7 @@ internal sealed class TorrentLinkResult {
         const val TOO_LARGE = "This link returned more than 2 MiB, which is too large for a .torrent file. Nothing was added."
         const val NOT_TORRENT = "The link did not return a supported BitTorrent .torrent file. Nothing was added."
         const val UNEXPECTED = "The site returned an unexpected response. Nothing was added."
+        const val STOPPED = "Stopped before the download finished. Nothing was added."
 
         private const val WHERE = "Options → Privacy & network → Download sign-ins"
         fun signInExpired(host: String) = "Your saved sign-in for $host has expired, so Chunks did not use the link. " +
@@ -180,7 +181,7 @@ internal class TorrentLinkFetcher(
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false,
-              qBittorrentDocument: Boolean = false): TorrentLinkResult {
+              qBittorrentDocument: Boolean = false, proceed: () -> Boolean = { true }): TorrentLinkResult {
         if ((!local && start.expectedV2 != null) || start.expectedV1 != null && (!local || start.expectedV2 == null)) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
@@ -194,6 +195,8 @@ internal class TorrentLinkFetcher(
             is DownloadSignInLookup.Unreadable -> return TorrentLinkResult.Refused(TorrentLinkResult.signInUnreadable(start.uri.host.orEmpty()))
         }
         repeat(maxRedirects + 1) {
+            // An unattended caller can withdraw before any further request.
+            if (!proceed()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
             if (!uri.scheme.equals("https", ignoreCase = true))
                 return TorrentLinkResult.Refused(TorrentLinkResult.DOWNGRADE)
             // A redirect is a new source chosen by a remote site, not a user

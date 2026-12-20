@@ -1,0 +1,54 @@
+package io.github.gamesbyian.chunks.media
+
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+
+/**
+ * A list-only view of a client that has no typed command client (aria2), built from the same authenticated, identity-checked
+ * read-only inventory as Transfers. It can only list. Completion handoffs use it to notice finished transfers; every other
+ * call is refused.
+ */
+internal class InventoryReadClient(
+    override val kind: TorrentClientKind,
+    private val read: suspend () -> List<UnifiedTransferObservation>
+) : TorrentClient {
+    override suspend fun torrents(): List<ClientTorrent> = read().mapNotNull(::row)
+
+    override suspend fun torrent(hash: String): ClientTorrent? = torrents().firstOrNull { it.hash == hash }
+    override suspend fun session(): ClientSessionInfo = refuse()
+    override suspend fun files(hash: String): List<ClientFile> = refuse()
+    override suspend fun add(request: ClientAddRequest): Unit = refuse()
+    override suspend fun setStarted(hash: String, started: Boolean): Unit = refuse()
+    override suspend fun remove(hash: String, deleteData: Boolean): Unit = refuse()
+    override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = refuse()
+    override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = refuse()
+    override suspend fun recheck(hash: String): Unit = refuse()
+
+    private fun refuse(): Nothing = throw ClientRefusedException("This client is read here only")
+
+    companion object {
+        /** A transfer still waiting for its metadata is left out: its name, size and files are not known yet. */
+        fun row(t: UnifiedTransferObservation): ClientTorrent? {
+            if (t.metadataPending == true) return null
+            val size = t.sizeBytes?.takeIf { it > 0 }
+            val complete = size != null && t.progressPpm == 1_000_000
+            val state = when {
+                t.hasError -> ClientRunState.ERROR
+                complete && t.started == true -> ClientRunState.SEEDING
+                complete -> ClientRunState.STOPPED
+                t.started == true -> ClientRunState.DOWNLOADING
+                else -> ClientRunState.STOPPED
+            }
+            return ClientTorrent(t.key.infoHash, t.originalName, state, size, if (complete) size else null,
+                t.downloadBytesPerSecond, t.uploadBytesPerSecond, t.reportedSaveFolder)
+        }
+    }
+}

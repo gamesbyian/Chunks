@@ -300,6 +300,34 @@ fun rememberConfirmedMediaAssignments(): State<Map<MediaTransferKey, TransferMed
     }
 }
 
+/** Chosen or confirmed categories by exact transfer, refreshed off the main thread on change. */
+@Composable
+fun rememberChosenMediaKinds(): State<Map<MediaTransferKey, MediaKind>> {
+    val controller = LocalTransferMediaController.current
+        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaKind>()) }.collectAsState()
+    val revision = controller.assignmentRevision.collectAsState().value
+    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
+        value = try {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { controller.chosenKinds() }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+}
+
+/** Kinds recognized from transfers' own file lists (with the name each was made for), refreshed as evidence arrives. */
+@Composable
+fun rememberFileInformedKinds(): State<Map<MediaTransferKey, Pair<String, MediaKind>>> {
+    val controller = LocalTransferMediaController.current
+        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, Pair<String, MediaKind>>()) }.collectAsState()
+    val revision = controller.fileEvidenceRevision.collectAsState().value
+    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
+        value = kotlinx.coroutines.withContext(Dispatchers.Default) { controller.fileInformedKinds() }
+    }
+}
+
 /**
  * Confirmed match titles for list search, refreshed off the main thread whenever an assignment
  * changes. Empty without a controller (tests, previews) — search then matches names only.

@@ -238,6 +238,14 @@ class TorrentLinkImportTest {
 
         val loop = fetcher(mapOf(a to { u -> FakeConnection(u, 302, mapOf("Location" to a)) })).fetch(link(a))
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.TOO_MANY_REDIRECTS), loop)
+        // An unattended caller that withdraws is never sent to the next hop.
+        val opened = mutableListOf<String>()
+        var allowed = true
+        val stopped = fetcher(mapOf(
+            a to { u -> opened += a; allowed = false; FakeConnection(u, 302, mapOf("Location" to b)) },
+            b to { u -> opened += b; FakeConnection(u, 200, body = torrent) })).fetch(link(a), proceed = { allowed })
+        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.STOPPED), stopped)
+        assertEquals(listOf(a), opened)
     }
 
     @Test fun everyRedirectReappliesCredentialPortAndBoundedUrlAdmission() {

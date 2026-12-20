@@ -5,6 +5,9 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,12 +45,18 @@ internal suspend fun runProtocolPolicyLoop(
     val privacyStore = TransferPrivacyPolicyStore(context)
     var clientGeneration = RemoteCredentialLock.capture()
     val job = currentCoroutineContext()[Job]
+    // O027/O093: feed intake and completion handoff run beside the loop so a slow feed cannot delay policy enforcement. One check per
+    // profile at a time; its client sessions are its own and are dropped with a credential change.
+    val intake = CoroutineScope(currentCoroutineContext() + SupervisorJob(job) + Dispatchers.IO)
+    val intakeJobs = mutableMapOf<String, Job>()
+    val intakeClients = java.util.concurrent.ConcurrentHashMap<String, io.github.gamesbyian.chunks.rpc.ClientOperations>()
     while (true) {
         delay(tickMillis)
         if (!host.mayRun() || profiles.isEmpty()) continue
         val generation = RemoteCredentialLock.capture()
         if (generation != clientGeneration) {
             clients.clear()
+            intakeClients.clear()
             clientGeneration = generation
         }
         val policies = withContext(Dispatchers.IO) { FinishInOrderStore.scheduledPolicies(context) }
@@ -74,6 +83,27 @@ internal suspend fun runProtocolPolicyLoop(
                             host.transientProfile() === expectedTransient
                     }
             }
+            // O093/O114: completion handoff for a saved aria2 client, from its identity-checked read-only inventory.
+            if (aria != null && expected != null && intakeJobs[profile.id]?.isActive != true) {
+                intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
+                    val gate = AutomationGate.forProfile(profile.id)
+                    if (!gate.tryLock()) return@launch
+                    try {
+                        io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
+                            io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                            io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) {
+                                CombinedReadOnlyProtocolAdmission.accept(profile, profile.inspect(), System.currentTimeMillis()).transfers
+                            }
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // Unreachable client or receiver: the rule's next due time decides the retry.
+                    } finally {
+                        gate.unlock()
+                    }
+                }
+            }
             try {
                 if (aria != null) withContext(Dispatchers.IO) {
                     val switch = RemoteSeeding.EnforcementSwitch(context)
@@ -87,8 +117,53 @@ internal suspend fun runProtocolPolicyLoop(
                         registration.snapshot.torrents.map { it.infoHash }.sorted()) return@withContext
                     ProtocolOperationReceipts.install(context)
                     RemoteSeeding.tickAria2(context, profile.id, aria, activation, registration, ownerCurrent)
-                } else if (factory != null) tickProtocolRemotePolicies(context, profile.id, policies, ownerCurrent) {
-                    clients.getOrPut(profile.id) { factory() }
+                } else if (factory != null) {
+                    tickProtocolRemotePolicies(context, profile.id, policies, ownerCurrent) {
+                        clients.getOrPut(profile.id) { factory() }
+                    }
+                    // O027: automatic feed intake for this exact saved client, only when separately enabled.
+                    if (expected != null && intakeJobs[profile.id]?.isActive != true) {
+                        intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
+                            // A background check already running this client's automation finishes first.
+                            val gate = AutomationGate.forProfile(profile.id)
+                            if (!gate.tryLock()) return@launch
+                            try {
+                                try {
+                                    io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // Unreachable or refused: the rule's next due time decides the retry.
+                                }
+                                // O093: opt-in completion handoff to a media manager for this exact saved client.
+                                try {
+                                    io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }.client
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // Unreachable client or manager: the next check tries again.
+                                }
+                                // O043: the end of a timed switch to alternative limits on this exact saved client.
+                                try {
+                                    TemporarySpeedMode.tick(context, profile.id,
+                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                                        intakeClients.getOrPut(profile.id) { factory() }.client
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    // The override stays for a later try.
+                                }
+                            } finally {
+                                gate.unlock()
+                            }
+                        }
+                    }
                 }
             } catch (cancel: CancellationException) {
                 // An invalidated owner ends this profile's work. A cancelled

@@ -16,6 +16,11 @@ data class MediaProviderInfo(
     val artworkHosts: Set<String>,
     val requiresUserKey: Boolean = false,
     val providesArtwork: Boolean = true,
+    /**
+     * Kinds a lookup can be (re)tried for missing art, when narrower than [kinds]. Empty when the provider's
+     * images only ever come with its own match (asking again cannot add one); its saved images still load.
+     */
+    val artworkKinds: Set<MediaKind>? = null,
     /** Default-on once the user has granted online lookup consent. */
     val enabledByDefault: Boolean = true
 ) {
@@ -50,6 +55,18 @@ interface MediaMetadataProvider {
      * Returns the refined candidate, or the original on any failure (metadata stays independently useful).
      */
     fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate = candidate
+
+    /**
+     * More images of this exact record, fetched only on the user's explicit request (one request at most).
+     * Returns HTTPS images from the provider's own artwork hosts, or nothing on any failure.
+     */
+    fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> = emptyList()
+
+    /** True when [moreArtwork] can add images for this provider. */
+    val offersMoreArtwork: Boolean get() = false
+
+    /** True when [refine] adds facts (e.g. credits) to a matched work even without a season. */
+    val refinesWithoutSeason: Boolean get() = false
 }
 
 /** Shared status → outcome mapping and safe JSON fetching for adapters. */

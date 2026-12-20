@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues|browser-sharing|cross-seed-copy|ssl-torrent) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -137,6 +137,7 @@ if [[ "$scope" == storage ]]; then
         'InstalledLocalFileRenameTest#confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen'
         'InstalledLocalPayloadRelocationTest#copiedTransferVerifiesFromItsNewPlaceThenOnlyItsOriginalsAreRemoved'
         'InstalledArchiveSourceCleanupTest#verifiedExtractionAllowsDeletingOnlyItsExactVolumesAndTheyStaySkipped'
+        'storage.OwnedDownloadsMediaTypesInstrumentedTest#everyExtractableTypeIsPublishedAndReadBackWithTheMimeMediaStoreKeeps'
         'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
     )
@@ -187,6 +188,16 @@ if [[ "$scope" == local-observations || "$scope" == local-observations-and-e1 ||
     else
         cases+=("${observation_cases[@]}")
     fi
+fi
+if [[ "$scope" == browser-sharing ]]; then
+    cases=('LocalBrowserSharingInstrumentedTest#runningPublicTransferReachesAWebRtcPeerThroughWssSignaling')
+fi
+if [[ "$scope" == cross-seed-copy ]]; then
+    cases=('LocalDetailsOperationsInstrumentedTest#independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback'
+           'LocalDetailsOperationsInstrumentedTest#renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd')
+fi
+if [[ "$scope" == ssl-torrent ]]; then
+    cases=('LocalSslTorrentInstrumentedTest#keystoreSealedCertificateReceivesFromACertifiedSeedAndABarePeerDoesNot')
 fi
 if [[ "$scope" == metered-budget ]]; then
     protocol_args=(-e chunksMeteredBaseline authorized)

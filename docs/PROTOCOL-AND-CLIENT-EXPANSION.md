@@ -18,9 +18,11 @@ Transfers compares two authenticated inventory responses before showing a declar
 
 On qBittorrent 5.1.0 and 5.3.1 with queueing off, **Verify and stop** reads the private export for this operation. **Verify and start** can allocate files, download and share data. This default path requires two matching private definitions and complete wanted file lists under the selected folder. Both actions verify the authenticated account, full digests, registration time and directory before sending one request using the native locator. The WebUI cannot atomically compare a registration and change its state. A concurrent external replacement remains possible. Check the same registration and requested state after dispatch. A lost reply, changed registration or interruption leaves a full-identity receipt for explicit read-only reconciliation. That check reports current membership only. It cannot establish what happened earlier. Other versions, removal and automatic changes remain outside this capability.
 
-A resolved magnet may report full metadata before it can export piece layers. In Details, **Choose matching .torrent** reads a complete document on this device. Both digests must match when reported. The document stays on the device and its trackers do not replace the client’s trackers. Confirm Start or Stop separately. Require two matching observations of the registration, folder, native paths, lengths, piece ranges and wanted priorities against the document. The same account, version, queue, receipt and state checks apply. While stopped, the matched document also supports priority review and both transfer limits with all files wanted. Select the document again after leaving the review. The client must still obtain missing layers from peers. Chunks cannot guarantee peer availability or verify the remote filesystem through this operation.
+If files are already in the reviewed folder, use **Review existing data** and **Recheck existing data** on a stopped registration with no pieces, downloads or skipped files. This requires the client’s complete private export. qBittorrent temporarily starts the transfer for checking and can contact the network. Disable queueing, automatic management, manual category paths, share limits, completion email, scripts and backups, preallocation, the incomplete suffix and separate download folders. Chunks requires a transition to stopped with every piece, file and wanted byte reported complete and no downloaded bytes. An incomplete result, a slow check or a lost response can leave confirmation pending. Check qBittorrent before acting again. Chunks cannot independently read the remote disk.
 
-For a stopped multi-file job with zero completed and downloaded bytes, open **Review file priorities** before Start. Choose **Skip this file** or restore a wanted priority. Keep at least one file selected. The separate incomplete folder, unwanted folder, incomplete suffix and preallocation must be off. Use **Review selected files before Start** to check every path, length and choice, then **Start with this selection** with queueing off. The ordinary all-files Start refuses skips. Check the destination first. qBittorrent can create full-size zero-filled files for skipped entries. Selected progress does not establish which files contain data. After Stop, **Review selected files before Resume** can resume a partial selection without changing which files are wanted. It requires two stable reports of the same selection and progress, positive downloaded and completed counters, zero progress on skipped files and file fractions consistent with the reported completed bytes. Rounded or contradictory reports can block Resume. These are client reports. Check existing files on the client first. Peer availability can change after a stop.
+A resolved magnet may report full metadata before it can export piece layers. In Details, **Choose matching .torrent** reads a complete document on this device. Both digests must match when reported. The document stays on the device and its trackers do not replace the client’s trackers. Confirm Start or Stop separately. Require two matching observations of the registration, folder, native paths, lengths, piece ranges and wanted priorities against the document. The same account, version, queue, receipt and state checks apply. Use the matching document to review priorities while stopped. Both transfer limits support selected files while stopped, downloading or seeding. A changed state or priority can invalidate the review. Select the document again after leaving the review. The client must still obtain missing layers from peers. Chunks cannot guarantee peer availability or verify the remote filesystem through this operation.
+
+For a stopped multi-file job with zero completed and downloaded bytes, open **Review file priorities** before Start. Choose **Skip this file** or restore a wanted priority. Keep at least one file selected. The separate incomplete folder, unwanted folder, incomplete suffix and preallocation must be off. Use **Review selected files before Start** to check every path, length and choice, then **Start with this selection** with queueing off. The ordinary all-files Start refuses skips. Check the destination first. qBittorrent can create full-size zero-filled files for skipped entries. Selected progress does not establish which files contain data. After Stop, **Review selected files before Resume** can resume a partial or complete selection without changing which files are wanted. A completed selection can seed or download repairs. Confirmation for a completed selection requires seeding state and unchanged completed file reports. It requires two stable reports of the same selection and progress, positive downloaded and completed counters, zero progress on skipped files and file fractions consistent with the reported completed bytes. Rounded or contradictory reports can block Resume. These are client reports. Check existing files on the client first. Peer availability can change after a stop.
 
 While qBittorrent 5.1.0 or 5.3.1 reports an active metadata lookup, **Check and stop metadata lookup** requires queueing off, the same full topics and registration, no definition and zero payload. This stops one unforced lookup without exporting a definition. If metadata arrives during the request the same job might be paused. A changed state leaves the result unconfirmed. Check membership without retrying, including when the client now reports a hybrid for a previously v2-only topic. This cannot authorize another operation or resume the lookup.
 
@@ -183,12 +185,29 @@ change and restoration against the actual daemon before exercising Start.
 ### O186 · BiglyBT Start, Stop and file priorities from Details
 
 **Review BiglyBT controls** opens the existing shared command panel
-for a fully selected incomplete public v1 download. The registration needs
+for a public v1 download whose selected files are incomplete, or for a stopped
+job whose file choices can be edited. The registration needs
 a known directory and an unforced, error-free queue with all other reported
 jobs stopped. Starting requires a fresh consistent positive download and
 total limit. The operation may allocate files, announce or contact peers.
-Stopping can leave partial files on the remote client. No force, Add or file selection
-write is available through this panel.
+Stopping can leave partial files on the remote client. No force or Add is
+available through this panel.
+
+A stopped job's Files review can skip files and add them back. Skip uses only
+the Vuze `files-dnd` key, which XMWebUI 1.3.3 maps to `setSkipped(true)`.
+Never send `files-unwanted`. With the plugin's uncheck mode set to delete,
+it deletes data. BiglyBT can also move or rename skipped files, using a
+DND subfolder or a prefix, so Skip is limited to files with zero reported
+bytes. Adding a file back sends `files-wanted` with its priority band in
+the same request. Keep at least one file wanted. Readback requires two matching file
+reads, the unchanged registration and a selected size equal to the sum of
+the wanted file lengths. A pinned 4.2.0.0 core with XMWebUI built from source
+verified Skip, refusal to skip every file, adding files back, persistence
+across a daemon restart, and Start and Stop of a partially selected job.
+Existing payload SHA-256 values were unchanged. The skipped file was still
+created as a sparse zero-filled placeholder. Per-transfer `uploadLimited`
+and `downloadLimited` stay disabled. XMWebUI 1.3.3 passes the key name,
+not its value, to `getBoolean`, so any write resets that limit to unlimited.
 
 **Remove, keep files** requires every reported transfer to be stopped.
 The selected registration must still be incomplete, fully selected and

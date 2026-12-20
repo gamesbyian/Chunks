@@ -43,6 +43,7 @@ import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService
@@ -1027,6 +1028,49 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
+    private fun verifyMultiFileAutomaticRar(
+        engine: LocalTorrentEngine, port: LocalDetailsPort, review: LocalArchiveInventory.Review,
+        candidate: io.github.gamesbyian.chunks.model.RarVolumeCandidates.Candidate,
+        members: List<RarStoreVolumeFixture.Generated>, published: MutableList<android.net.Uri>
+    ) {
+        assertTrue(candidate.volumes.size >= 2)
+        val settings = LocalArchiveAutomaticSettings(context)
+        val initial = settings.read()
+        assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = false)))
+        try {
+            fun automatic(worker: LocalRarDownloadsExtraction.Worker) = LocalRarDownloadsExtraction
+                .extractAutomatically(context, engine, review, candidate, context.cacheDir, worker) { true }
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(2, 0, false),
+                automatic(LocalRarAndroidWorker(context) { false }))
+            val inspected = port.extractArchive(context, review, candidate, LocalRarDownloadsExtraction.Manual.Inspect)
+                as LocalRarDownloadsExtraction.Outcome.Contents
+            assertEquals(listOf("Multi.mkv", "Multi.en.srt", "Notes/readme.txt"), inspected.files.map { it.member.path })
+            for ((index, choice) in inspected.files.withIndex().take(2)) {
+                val evidence = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, choice.operationId))
+                val uri = android.net.Uri.parse(requireNotNull(evidence.rowUri)).also { published += it }
+                val sha = MessageDigest.getInstance("SHA-256")
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { sha.update(it.readBytes()) }
+                assertEquals(members[index].sha256, sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+            assertNull(OwnedMediaStorePublicationJournal.readEvidence(context, inspected.files[2].operationId))
+            // A completed automatic subset is not decoded again, and is never a whole-group record.
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(0, 2, false),
+                automatic { _, _, _, _ -> throw AssertionError("Completed automatic subset decoded again") })
+            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, candidate)
+                is LocalArchiveSourceCleanup.Check.NotEligible)
+            // Saving the rest by hand reuses both receipts and completes the group for cleanup.
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(1, 2, true), port.extractArchive(context,
+                review, candidate, LocalRarDownloadsExtraction.Manual.SaveAll(inspected.files)))
+            published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal
+                .readEvidence(context, inspected.files[2].operationId)?.rowUri))
+            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, candidate)
+                is LocalArchiveSourceCleanup.Check.Eligible)
+            Log.i("ChunksArchiveStages", "rar_automatic_multi saved=2 skipped_nested=1 no_redecode=true cleanup_after_rest=true")
+        } finally {
+            assertTrue(settings.save(initial))
+        }
+    }
+
     /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
@@ -1044,6 +1088,9 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(generated.volumes.size > 32)
             // A small single-video group in the same torrent keeps the private-copy path.
             val clip = RarStoreVolumeFixture.writeRar5(payload, "Clip", "Clip.mkv", 600_003L, 250_000, 77)
+            // A multi-file group: automatic extraction saves its two top-level typed files only.
+            val multi = RarStoreVolumeFixture.writeRar5(payload, "Multi", listOf("Multi.mkv" to 500_009L,
+                "Multi.en.srt" to 9_001L, "Notes/readme.txt" to 4_003L), 200_000, 91)
             fun digest(file: File) = MessageDigest.getInstance("SHA-256").let { sha ->
                 file.inputStream().use { input ->
                     val buffer = ByteArray(1 shl 20)
@@ -1051,7 +1098,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 }
                 sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             }
-            val originals = (generated.volumes + clip.volumes).associate { it.name to digest(it) }
+            val originals = (generated.volumes + clip.volumes + multi.first().volumes).associate { it.name to digest(it) }
             val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
                 .generate().entry().bencode()
             engine.start()
@@ -1088,6 +1135,8 @@ class LocalArchiveInventoryInstrumentedTest {
             assertFalse(LocalArchiveInventory.canStageExactBytes(group))
             assertTrue(LocalArchiveInventory.canPinExactBytes(group))
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            verifyMultiFileAutomaticRar(engine, port, review, review.candidates.single { it.stem == "Multi" },
+                multi, published)
             val inspected = port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Inspect)
                 as LocalRarDownloadsExtraction.Outcome.Contents
             assertEquals(listOf(LocalArchiveOutputManifest.Member("Large Show.mkv", size, generated.sha256),
@@ -1119,7 +1168,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 as LocalArchiveSourceCleanup.Check.Eligible
             assertEquals("2 extracted files", eligible.outputName)
             assertEquals(size + subtitles, eligible.outputBytes)
-            (generated.volumes + clip.volumes).forEach { assertEquals(originals.getValue(it.name), digest(it)) }
+            (generated.volumes + clip.volumes + multi.first().volumes)
+                .forEach { assertEquals(originals.getValue(it.name), digest(it)) }
             Log.i("ChunksArchiveStages", "large_in_place volumes=${group.volumes.size} bytes=$size " +
                 "published_verified=true deduplicated=true originals_intact=true")
             Log.i("ChunksArchiveStages", "extract_all members=2 cleanup_eligible=true")
@@ -1248,6 +1298,8 @@ class LocalArchiveInventoryInstrumentedTest {
             writeZip(bad, listOf(Triple("Bad.mkv", 200_000L, true)), 9)
             java.io.RandomAccessFile(bad, "rw").use { file -> file.seek(1_000); val b = file.read(); file.seek(1_000); file.write(b xor 1) }
             writeZip(File(payload, "Evil.zip"), listOf(Triple("../evil.txt", 1_000L, true)), 5)
+            writeZip(File(payload, "Auto.zip"), listOf(Triple("Auto clip.mkv", 400_003L, true),
+                Triple("Folder/Inner.srt", 2_001L, false), Triple("Comma, name.txt", 3_001L, false)), 21)
             val pack = File(payload, "Pack.zip")
             val packDigests = writeZip(pack, listOf(Triple("Pack/Episode.mkv", 3_000_001L, false),
                 Triple("Pack/Episode.en.srt", 40_003L, false)), 11)
@@ -1271,7 +1323,8 @@ class LocalArchiveInventoryInstrumentedTest {
             val reviewed = requireNotNull(review) { "No stopped native readback of the ZIP transfer" }
             assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
             org.junit.Assert.assertNotNull("Archive fixture stopped layout", engine.readStoppedFilePriorities(hash))
-            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip"),
+            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip",
+                "Zip release/Auto.zip"),
                 reviewed.zips.map { it.path }.toSet())
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             fun zip(name: String) = reviewed.zips.single { it.path.endsWith("/$name") }
@@ -1303,6 +1356,22 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 2, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            // Automatic extraction saves only top-level supported files under their exact names, once.
+            // Before cleanup: deleting a neighbour can leave a shared boundary piece unverifiable.
+            val after = requireNotNull(LocalZipTransferExtraction.review(engine, hash))
+            val autoZip = after.zips.single { it.path.endsWith("/Auto.zip") }
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(1, 0, 0, 1),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
+            val auto = port.inspectZip(context, after, autoZip) { true } as LocalZipTransferExtraction.Inspection.Verified
+            val autoKey = LocalZipTransferExtraction.operationId(context, after, auto, auto.members.first())
+            published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, autoKey)?.rowUri))
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED, OwnedMediaStorePublicationJournal.assess(context, autoKey).verdict)
+            auto.members.drop(1).forEach { member ->
+                assertFalse(java.nio.file.Files.exists(OwnedMediaStorePublicationJournal.journalRoot(context)
+                    .resolve(LocalZipTransferExtraction.operationId(context, after, auto, member) + ".log")))
+            }
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 1, 0, 1),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
             // An unsupported member keeps the whole ZIP from cleanup; a fully saved ZIP becomes eligible.
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Big.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
@@ -1323,12 +1392,255 @@ class LocalArchiveInventoryInstrumentedTest {
             assertFalse(pack.exists())
             assertEquals(0, engine.readFilePriorities(hash, 16)!!.single { it.path.endsWith("/Pack.zip") }.priority)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            Log.i("ChunksArchiveStages", "zip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
             Log.i("ChunksArchiveStages", "zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true")
             Log.i("ChunksArchiveStages", "local_zip pinned=true bytes=${big.length()} saved_verified=2 deduplicated=true " +
                 "crc_refused=true unsafe_refused=true originals_intact=true")
         } finally {
             try {
                 // Never mask the original failure; remove only this case's own rows.
+                published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
+            } finally {
+                try { engine.close() } finally { root.deleteRecursively() }
+            }
+        }
+    }
+
+    /** One 7z in [parts] volumes of [partBytes]: a stored member and an LZMA2 member, built on device. */
+    private fun writeSevenZip(dir: File, stem: String, members: List<Triple<String, Long, Boolean>>, partBytes: Long,
+                              seed: Long): Pair<List<File>, List<String>> {
+        // 7-Zip's own layout: one stored folder per file and per-file CRCs in SubStreamsInfo (the
+        // Commons writer keeps CRCs at folder level only, which the worker's member policy refuses).
+        val whole = File(dir, "$stem.whole")
+        val digests = mutableListOf<String>()
+        val crcs = mutableListOf<Long>()
+        java.io.RandomAccessFile(whole, "rw").use { out ->
+            out.setLength(0)
+            out.write(ByteArray(32))
+            for ((index, member) in members.withIndex()) {
+                val (_, size, random) = member
+                val sha = MessageDigest.getInstance("SHA-256")
+                val crc = java.util.zip.CRC32()
+                val source = java.util.Random(seed + index)
+                val buffer = ByteArray(1 shl 20)
+                var left = size
+                while (left > 0) {
+                    val n = minOf(left, buffer.size.toLong()).toInt()
+                    if (random) source.nextBytes(buffer) else for (i in 0 until n) buffer[i] = ('a' + source.nextInt(6)).code.toByte()
+                    out.write(buffer, 0, n)
+                    sha.update(buffer, 0, n)
+                    crc.update(buffer, 0, n)
+                    left -= n
+                }
+                digests += sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                crcs += crc.value
+            }
+            fun java.io.ByteArrayOutputStream.number(value: Long) {
+                var first = 0
+                var mask = 0x80
+                var i = 0
+                while (i < 8) {
+                    if (value < (1L shl (7 * (i + 1)))) { first = first or (value ushr (8 * i)).toInt(); break }
+                    first = first or mask
+                    mask = mask ushr 1
+                    i++
+                }
+                write(first)
+                var rest = value
+                repeat(i) { write((rest and 0xff).toInt()); rest = rest ushr 8 }
+            }
+            fun java.io.ByteArrayOutputStream.little(value: Long, bytes: Int) {
+                var rest = value
+                repeat(bytes) { write((rest and 0xff).toInt()); rest = rest ushr 8 }
+            }
+            val header = java.io.ByteArrayOutputStream()
+            with(header) {
+                write(0x01); write(0x04)
+                write(0x06); number(0); number(members.size.toLong()); write(0x09)
+                members.forEach { number(it.second) }; write(0x00)
+                write(0x07); write(0x0B); number(members.size.toLong()); write(0)
+                repeat(members.size) { number(1); write(0x01); write(0x00) }
+                write(0x0C); members.forEach { number(it.second) }; write(0x00)
+                write(0x08); write(0x0A); write(1); crcs.forEach { little(it, 4) }; write(0x00)
+                write(0x00)
+                val names = java.io.ByteArrayOutputStream().apply {
+                    write(0)
+                    members.forEach { m -> m.first.forEach { c -> write(c.code and 0xff); write(c.code ushr 8) }; write(0); write(0) }
+                }
+                write(0x05); number(members.size.toLong())
+                write(0x11); number(names.size().toLong()); write(names.toByteArray()); write(0x00)
+                write(0x00)
+            }
+            val headerBytes = header.toByteArray()
+            val offset = out.filePointer - 32
+            out.write(headerBytes)
+            val start = java.io.ByteArrayOutputStream().apply {
+                little(offset, 8); little(headerBytes.size.toLong(), 8)
+                little(java.util.zip.CRC32().apply { update(headerBytes) }.value, 4)
+            }.toByteArray()
+            val signature = java.io.ByteArrayOutputStream().apply {
+                write(byteArrayOf('7'.code.toByte(), 'z'.code.toByte(), 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C, 0, 4))
+                little(java.util.zip.CRC32().apply { update(start) }.value, 4)
+                write(start)
+            }.toByteArray()
+            out.seek(0)
+            out.write(signature)
+        }
+        val parts = mutableListOf<File>()
+        whole.inputStream().buffered(1 shl 20).use { input ->
+            val buffer = ByteArray(1 shl 20)
+            var number = 1
+            while (true) {
+                val part = File(dir, "$stem.7z.%03d".format(number))
+                var written = 0L
+                part.outputStream().use { output ->
+                    while (written < partBytes) {
+                        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), partBytes - written).toInt())
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        written += n
+                    }
+                }
+                if (written == 0L) { assertTrue(part.delete()); break }
+                parts += part
+                number++
+                if (written < partBytes) break
+            }
+        }
+        assertTrue(whole.delete())
+        return parts to digests
+    }
+
+    /** A split 7z over the private-copy budget: verified in place, decoded by the isolated worker, saved. */
+    private fun verifyLargeSevenZip() {
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-7z").toFile()
+        val stateDir = File(root, "engine-state").apply { assertTrue(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = stateDir))
+        val published = mutableListOf<android.net.Uri>()
+        try {
+            val payload = File(root, "Seven release").apply { assertTrue(mkdir()) }
+            val video = 132L * 1024 * 1024 + 3
+            val (parts, digests) = writeSevenZip(payload, "Show", listOf(Triple("Show/Episode 1.mkv", video, true),
+                Triple("Show/Subs/Episode 1, en.srt", 90_001L, false)), 5L * 1024 * 1024, 4242)
+            assertTrue(parts.size > SevenZipVolumeReview.MAX_VOLUMES)
+            val (broken, _) = writeSevenZip(payload, "Broken", listOf(Triple("Broken.mkv", 300_000L, true)), 1L shl 30, 7)
+            val brokenFile = File(payload, "Broken.7z").also { assertTrue(broken.single().renameTo(it)) }
+            val (autoParts, autoDigests) = writeSevenZip(payload, "Auto", listOf(Triple("Clip.mkv", 1_000_000L, true),
+                Triple("Notes/Clip.srt", 5_000L, false), Triple("Read, me.txt", 4_000L, false)), 600_000L, 99)
+            assertEquals(2, autoParts.size)
+            java.io.RandomAccessFile(brokenFile, "rw").use { file -> file.seek(5_000); val b = file.read(); file.seek(5_000); file.write(b xor 1) }
+            val originals = payload.listFiles()!!.associate { it.name to it.readBytesDigest() }
+            val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
+                .generate().entry().bencode()
+            engine.start()
+            val hash = (engine.addStoppedChecked(metadata, root) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(engine.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 120_000_000_000L
+            var review: LocalSevenZipInventory.Review? = null
+            while (System.nanoTime() < deadline) {
+                val state = engine.status(hash)
+                if (state?.stopped == true && !state.stopsAfterCheck && state.state != LocalTransferState.CHECKING &&
+                    state.progressPpm == 1_000_000) {
+                    review = LocalSevenZipInventory.review(engine, hash)?.takeIf { r -> r.groups.all { it.canExtract } }
+                    if (review != null) break
+                }
+                Thread.sleep(200)
+            }
+            val reviewed = requireNotNull(review) { "No stopped native readback of the 7z transfer" }
+            Log.i("ChunksArchiveStages", "sevenzip_progress reviewed")
+            assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
+            val group = reviewed.groups.single { it.files.size == parts.size }
+            assertTrue(group.canExtract && !group.canInspect)
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            val corrupt = reviewed.groups.single { it.files.size == 1 }
+            assertEquals(null, port.verifySevenZipContents(context, reviewed, corrupt, CharArray(0)) { true })
+            Log.i("ChunksArchiveStages", "sevenzip_progress corrupt_refused")
+            val members = requireNotNull(port.verifySevenZipContents(context, reviewed, group, CharArray(0)) { true })
+            assertEquals(listOf("Show/Episode 1.mkv", "Show/Subs/Episode 1, en.srt"), members.map { it.path })
+            assertEquals(digests, members.map { it.sha256 })
+            Log.i("ChunksArchiveStages", "sevenzip_progress verified")
+            fun cleanup() = port.checkSevenZipCleanup(context, reviewed, group) { false }
+            assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
+            for (member in members.take(1)) {
+                // Not eligible until every file of the archive is saved and verified.
+                assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
+                val saved = port.publishSevenZipMember(context, reviewed, group, member, CharArray(0)) { true }
+                    .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
+                published += saved.receipt.uri
+                val stem = LocalSevenZipDownloadsPublication.requestedName(member.path).substringBeforeLast('.')
+                assertTrue(saved.receipt.publishedName, saved.receipt.publishedName.startsWith(stem))
+                val readback = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                requireNotNull(context.contentResolver.openInputStream(saved.receipt.uri)).use { input ->
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; readback.update(buffer, 0, n); length += n }
+                }
+                assertEquals(member.size, length)
+                assertEquals(member.sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+            assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
+            // Save all: one decode saves the rest, reuses the first receipt and records the whole set.
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(members.size - 1, 1),
+                port.publishSevenZipAll(context, reviewed, group, members, CharArray(0)) { true })
+            for (member in members.drop(1)) {
+                val receipt = port.publishSevenZipMember(context, reviewed, group, member, CharArray(0)) { true }
+                    .let { it as? LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished ?: throw AssertionError("$it") }
+                val uri = android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal
+                    .readEvidence(context, receipt.operationId)?.rowUri)).also { published += it }
+                assertEquals(member.sha256, requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    val sha = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+                    sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                })
+            }
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(0, members.size),
+                port.publishSevenZipAll(context, reviewed, group, members, CharArray(0)) { true })
+            assertTrue(port.publishSevenZipMember(context, reviewed, group, members.first(), CharArray(0)) { true }
+                is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
+            payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            // Approved automatic extraction saves only the top-level file that keeps its exact name, once.
+            val autoGroup = reviewed.groups.single { it.files.first().path.endsWith("/Auto.7z.001") }
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(1, 0),
+                LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true })
+            val autoMember = requireNotNull(port.verifySevenZipContents(context, reviewed, autoGroup, CharArray(0)) { true })
+                .single { it.path == "Clip.mkv" }
+            val autoReceipt = port.publishSevenZipMember(context, reviewed, autoGroup, autoMember, CharArray(0)) { true }
+                .let { it as? LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished ?: throw AssertionError("$it") }
+            val automaticUri = android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal
+                .readEvidence(context, autoReceipt.operationId)?.rowUri)).also { published += it }
+            assertEquals(autoDigests.first(), requireNotNull(context.contentResolver.openInputStream(automaticUri)).use { input ->
+                val sha = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(1 shl 16)
+                while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            })
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(0, 1),
+                LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true })
+            Log.i("ChunksArchiveStages", "sevenzip_progress saved")
+            val partBytes = parts.sumOf { it.length() }
+            val eligible = cleanup().let { it as? LocalArchiveSourceCleanup.Check.Eligible ?: throw AssertionError("$it") }
+            assertEquals("2 extracted files", eligible.outputName)
+            assertEquals(members.sumOf { it.size }, eligible.outputBytes)
+            assertEquals(partBytes, eligible.bytes)
+            assertTrue(port.checkSevenZipCleanup(context, reviewed, corrupt) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
+            val removed = port.removeArchiveVolumes(context, eligible) { false }.let {
+                it as? LocalArchiveSourceCleanup.Removal.Removed ?: throw AssertionError("$it")
+            }
+            assertEquals(parts.size, removed.files)
+            assertTrue(parts.none { it.exists() })
+            assertTrue(engine.readFilePriorities(hash, 64)!!.filter { it.path.contains("/Show.7z.") }.all { it.priority == 0 })
+            assertEquals(originals.getValue("Broken.7z"), brokenFile.readBytesDigest())
+            published.forEach { uri ->
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { it.read() }
+            }
+            Log.i("ChunksArchiveStages", "large_7z volumes=${parts.size} bytes=$partBytes " +
+                "members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true")
+            Log.i("ChunksArchiveStages", "sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
+            Log.i("ChunksArchiveStages", "sevenzip_save_all one_decode=true reused_receipt=1 no_decode_when_saved=true")
+            Log.i("ChunksArchiveStages", "sevenzip_cleanup partial_ineligible=true removed=${removed.files} others_intact=true")
+        } finally {
+            try {
                 published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
             } finally {
                 try { engine.close() } finally { root.deleteRecursively() }
@@ -1402,6 +1714,12 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             context.unbindService(connection)
         }
+    }
+
+    /** Its own instrument call and deadline in the app stages: a 27-volume set through the isolated worker. */
+    @Test fun largeSplitSevenZipIsSavedAutomatedAndCleanedUpExactly() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("chunksArchiveSevenZip") == "true")
+        verifyLargeSevenZip()
     }
 
     @Test fun canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps() {

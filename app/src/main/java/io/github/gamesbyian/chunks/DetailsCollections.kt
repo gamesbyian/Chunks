@@ -35,7 +35,9 @@ internal fun DetailsCollections(
     noteCopyOwner: DetailCopyOwner? = null,
     originalName: String? = null,
     requireEditOwner: Boolean = false,
-    localRegistration: String? = null
+    localRegistration: String? = null,
+    /** Exact media identity key; lets a confirmed identity suggest a collection name. */
+    mediaKey: io.github.gamesbyian.chunks.media.MediaTransferKey? = null
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
@@ -64,7 +66,7 @@ internal fun DetailsCollections(
         var suggested by remember { mutableStateOf<String?>(null) }
         if (originalName != null && editOwner != null && outcome?.current == true) {
             CollectionSuggestionControls(scope, originalName, registry, revision,
-                DetailCopyOwner(editOwner.generation, canEdit)) { name -> suggested = name }
+                DetailCopyOwner(editOwner.generation, canEdit), mediaKey) { name -> suggested = name }
         }
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && localRegistration != null && editOwner != null)
             EarlierLocalMemberships(infoHash, localRegistration, store, canEdit)

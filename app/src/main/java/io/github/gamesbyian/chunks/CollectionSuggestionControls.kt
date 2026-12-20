@@ -30,8 +30,29 @@ import kotlinx.coroutines.withContext
 
 internal data class CollectionNameSuggestion(val collection: String, val evidence: String)
 
+/** A collection name implied by a confirmed identity: the show, the comic series, the album artist or book author. */
+internal fun identifiedCollectionSuggestion(match: io.github.gamesbyian.chunks.media.MediaCandidate?): CollectionNameSuggestion? {
+    match ?: return null
+    val source = match.attribution.providerName
+    val (name, what) = when {
+        match.kind.isTv -> match.title to "TV series"
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.MOVIE -> (match.franchise?.name ?: return null) to "film series"
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.GAME -> (match.franchise?.name ?: return null) to "game series"
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.COMIC ||
+            match.kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE -> match.title to match.kind.label.lowercase()
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM -> (match.creatorRefs.firstOrNull()?.name ?: return null) to "album artist"
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.BOOK ||
+            match.kind == io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK -> (match.creatorRefs.firstOrNull()?.name ?: return null) to "author"
+        else -> return null
+    }
+    val clean = name.trim().take(80).takeIf { it.isNotEmpty() } ?: return null
+    return CollectionNameSuggestion(clean, "Confirmed identity: $what from $source.")
+}
+
 internal fun collectionNameSuggestions(originalName: String, rules: List<CollectionNameRegistry.NameRule>,
-                                       registeredNames: List<String>): List<CollectionNameSuggestion> = buildList {
+                                       registeredNames: List<String>,
+                                       identified: CollectionNameSuggestion? = null): List<CollectionNameSuggestion> = buildList {
+    identified?.let { add(it) }
     for (rule in rules) {
         if (rule.collection in registeredNames && rule.matches(originalName))
             add(CollectionNameSuggestion(rule.collection, "Saved original-name rule matched “${rule.phrase}”."))
@@ -44,7 +65,11 @@ internal fun collectionNameSuggestions(originalName: String, rules: List<Collect
 
 @Composable
 internal fun CollectionSuggestionControls(scope: String, originalName: String, registry: CollectionNameRegistry,
-                                          membershipRevision: Int, owner: DetailCopyOwner, onUse: (String) -> Unit) {
+                                          membershipRevision: Int, owner: DetailCopyOwner,
+                                          mediaKey: io.github.gamesbyian.chunks.media.MediaTransferKey? = null,
+                                          onUse: (String) -> Unit) {
+    val media = io.github.gamesbyian.chunks.media.LocalTransferMediaController.current
+    var identified by remember(scope, owner.generation, mediaKey) { mutableStateOf<CollectionNameSuggestion?>(null) }
     val coroutine = rememberCoroutineScope()
     val currentOwner by rememberUpdatedState(owner)
     var opened by remember(scope, owner.generation) { mutableStateOf(false) }
@@ -61,7 +86,11 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
         if (opened && allowed()) {
             loading = true
             val saved = withContext(Dispatchers.IO) { registry.names(scope) to registry.nameRules(scope) }
+            val fromIdentity = withContext(Dispatchers.IO) {
+                mediaKey?.let { k -> media?.let { identifiedCollectionSuggestion(it.confirmedMatch(k)) } }
+            }
             if (allowed()) {
+                identified = fromIdentity
                 data = saved
                 loading = false
             }
@@ -90,9 +119,9 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
         return
     }
     val (registeredNames, rules) = confirmed
-    val suggestions = collectionNameSuggestions(originalName, rules.orEmpty(), registeredNames)
+    val suggestions = collectionNameSuggestions(originalName, rules.orEmpty(), registeredNames, identified)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (suggestions.isEmpty()) Text("No Collection suggestion matched the original torrent name.")
+        if (suggestions.isEmpty()) Text("No Collection suggestion matched the original torrent name or its identity.")
         suggestions.forEach { suggestion ->
             Text(suggestion.collection, style = MaterialTheme.typography.titleSmall)
             Text(suggestion.evidence, style = MaterialTheme.typography.bodySmall)

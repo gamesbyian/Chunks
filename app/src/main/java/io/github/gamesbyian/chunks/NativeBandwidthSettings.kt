@@ -101,11 +101,17 @@ internal fun RTorrentBandwidthSettingsEntry(
 @Composable
 internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile, initiallyOpen: Boolean = false) {
     val bound = remember(profile) { RemoteProtocolCombinedProfiles.saved(listOf(profile)).singleOrNull() } ?: return
-    ProtocolBandwidthSettingsEntry(bound, initiallyOpen)
+    // Only a saved, verified typed client can be switched back later without Chunks open.
+    val timed = remember(profile) {
+        if (RemoteBackgroundMonitor.automatable(profile) && RemoteBackgroundMonitor.eligible(profile))
+            TimedSwitchTarget(profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(profile)) else null
+    }
+    ProtocolBandwidthSettingsEntry(bound, initiallyOpen, timed)
 }
 
 @Composable
-internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolProfile, initiallyOpen: Boolean = false) {
+internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolProfile, initiallyOpen: Boolean = false,
+                                            timed: TimedSwitchTarget? = null) {
     val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
     if (profile.backend == RemoteBackendKind.ARIA2) {
         var opened by remember(profile.identityWitness) { mutableStateOf(initiallyOpen) }
@@ -137,7 +143,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         val modeEditor = remember(client) { ClientSpeedModeEditor(client) }
-        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor) {
+        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor, timed = timed) {
             if (client is TransmissionClient) {
                 client.authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
             } else {
@@ -188,6 +194,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
         NativeDiskCacheSettings(profile.label, kind, diskEditor,
             ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
+        if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile.label, client) {
+            latestWitness.value == boundWitness
+        }
         }
     }
 }
@@ -204,8 +213,11 @@ internal fun NativeBandwidthSettings(
     label: String, kind: String, identity: EnvironmentId?, editor: ClientBandwidthEditor?,
     restartNote: String? = null,
     modeEditor: ClientSpeedModeEditor? = null,
+    timed: TimedSwitchTarget? = null,
     load: suspend () -> BandwidthReading?
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var duration by remember(identity, editor) { mutableStateOf<Long?>(null) }
     var refresh by remember(identity, editor) { mutableIntStateOf(0) }
     var loading by remember(identity, editor) { mutableStateOf(true) }
     var reading by remember(identity, editor) { mutableStateOf<BandwidthReading?>(null) }
@@ -268,6 +280,7 @@ internal fun NativeBandwidthSettings(
         }
         if (configured != null && editor != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        if (timed != null) TimedSwitchStatus(timed, refresh)
         val field = editing
         val alternate = configured?.alternate
         val switchTo = modeTarget
@@ -276,6 +289,7 @@ internal fun NativeBandwidthSettings(
             Text("Switch $label to its ${if (switchTo) "alternative" else "normal"} limits now? This changes the client " +
                 "itself and applies to every transfer on it. While its speed schedule is on, the client switches again " +
                 "at the window's next start or end; turning the schedule off does not switch back by itself.")
+            if (timed != null && switchTo) TimedSwitchChoice(duration) { duration = it }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     applying = true
@@ -288,12 +302,15 @@ internal fun NativeBandwidthSettings(
                             SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
                         }
                         result = speedModeOutcomeText(switchTo, outcome)
+                        if (timed != null) recordManualSwitch(context, timed, duration.takeIf { switchTo }, outcome)
+                            ?.let { result += " $it" }
+                        duration = null
                         modeTarget = null
                         applying = false
                         refresh++
                     }
                 }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode.apply")) { Text("Apply change") }
-                OutlinedButton(onClick = { modeTarget = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                OutlinedButton(onClick = { modeTarget = null; duration = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
             }
         } else if (editor != null && configured != null && !loading && !applying) {
             if (field == null) {
@@ -303,7 +320,7 @@ internal fun NativeBandwidthSettings(
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${fieldName(candidate)}") }
                     }
                     if (modeEditor != null && alternate != null) {
-                        OutlinedButton(onClick = { result = null; modeTarget = !alternate.enabled },
+                        OutlinedButton(onClick = { result = null; duration = null; modeTarget = !alternate.enabled },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode")) {
                             Text(if (alternate.enabled) "Switch to normal limits now" else "Switch to alternative limits now")
                         }

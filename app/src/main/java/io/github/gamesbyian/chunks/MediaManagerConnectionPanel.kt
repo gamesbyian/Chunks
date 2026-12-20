@@ -54,6 +54,7 @@ internal fun MediaManagerConnectionPanel() {
                 Text("Ask ${kind.title} to import a completed download")
             }
         }
+        MediaCompletionHandoffSection()
     }
     manager?.let { MediaManagerCheckDialog(it) { manager = null } }
     importer?.let { MediaManagerImportDialog(it, initialPath = "", infoHash = null) { importer = null } }
@@ -148,6 +149,7 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                 Text("$name scans one completed download folder and copies what it imports. " +
                     "Chunks sends one request and never moves or deletes the seeding files. " +
                     "Enter the folder exactly as $name sees it.")
+                Text("If the reply is lost, you can check for a matching scan. Without a confirmed command ID, Chunks keeps another request for this folder blocked.")
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
                     label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
@@ -193,8 +195,11 @@ internal fun mediaManagerImportReport(name: String, outcome: MediaManagerImport.
     MediaManagerImport.Outcome.Uncertain ->
         "$name may have received the request, but Chunks could not confirm it. It will not be sent again. " +
             "Use Check the earlier request."
+    is MediaManagerImport.Outcome.Candidate ->
+        "$name command ${outcome.commandId} is a Copy scan for this folder (status: ${outcome.state.name.lowercase()}). " +
+            "It may be an earlier scan. Chunks cannot confirm which request it belongs to and will not resend."
     is MediaManagerImport.Outcome.AlreadyRequested ->
-        "An import request for this folder was already sent from this device" +
+        "An import request for this folder was already recorded on this device" +
             (outcome.commandId?.let { " ($name command $it)" } ?: "") + ". Use Check the earlier request; nothing was sent."
     is MediaManagerImport.Outcome.Observed -> buildString {
         append("$name command ${outcome.commandId}: ")

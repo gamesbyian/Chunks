@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
@@ -75,6 +76,11 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
         file == null -> Text("No ZIP archives in this transfer.", style = MaterialTheme.typography.bodySmall)
         else -> {
             androidx.compose.runtime.key(current, file) { LocalZipArchiveCard(current, file, engine, onWorking, authorized) }
+            androidx.compose.runtime.key(current) {
+                LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
+                    "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
+                        "names, when Auto-extract archives is on. Other files stay available here.")
+            }
             if (current.zips.size > 1) {
                 Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -194,4 +200,40 @@ internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String
         add(if (outcome.wholeArchive) "Every file in this ZIP is saved and verified; the ZIP was kept and can be checked for deletion below."
             else "The ZIP was kept.")
     }.joinToString(" ")
+}
+
+/** The transfer's automatic-extraction approval (shared with its RAR review), offered beside its ZIPs. */
+@Composable
+internal fun LocalArchiveAutomaticApproval(
+    hash: String, place: String, token: String, full: TorrentIdentity?, engine: () -> LocalDetailsPort?, explanation: String
+) {
+    val app = LocalContext.current.applicationContext
+    val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
+    var approved by remember { mutableStateOf<Boolean?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    androidx.compose.runtime.LaunchedEffect(settings, hash, place, token, full) {
+        approved = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            settings.approved(hash, place, token, full)
+        }
+    }
+    val current = approved ?: return
+    Text(explanation, style = MaterialTheme.typography.bodySmall)
+    ArchiveSwitch("Allow automatic extraction for this transfer", current, !busy) { next ->
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                val saved = runInterruptible(Dispatchers.IO) {
+                    val status = engine()?.status(hash)
+                    (!next || (status?.nativeReviewToken == token && status.savePath == place &&
+                        status.verifiedV2Identity == full)) &&
+                        settings.setApproved(hash, place, token, next, full)
+                }
+                if (saved) approved = next else failed = true
+            } finally { busy = false }
+        }
+    }
+    if (failed) Text("Could not confirm the extraction approval.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

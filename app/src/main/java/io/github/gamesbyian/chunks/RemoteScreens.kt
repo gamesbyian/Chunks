@@ -939,6 +939,7 @@ internal fun ConnectionScreen(
         if (android.os.Build.VERSION.SDK_INT >= 37) item(key = "connection-network-access") {
             ConnectionNetworkAccess()
         }
+        if (rosterVisible) item(key = "remote-background-monitor") { RemoteBackgroundMonitorSection() }
         item { MediaManagerConnectionPanel() }
         if (rosterVisible && enableAdditionalProtocols) item(key = "additional-client-inspection") {
             AdditionalClientInspection()
@@ -1543,6 +1544,7 @@ internal fun TransferCard(
     // Exact profile/hash identity prevents a recycled row inheriting another
     // torrent's expansion. No network/file operation occurs on disclosure.
     var detailsOpen by rememberSaveable(moveScope, transfer.hash) { mutableStateOf(false) }
+    if (expanded && files != null) RemoteCardFileEvidence(progressEnvironmentId, transfer, files)
     Card(
         colors = CardDefaults.cardColors(containerColor = ChunksColors.Surface),
         shape = RoundedCornerShape(24.dp),
@@ -1814,8 +1816,8 @@ internal fun OrganizeScreen(
     // Counts apply only to the currently loaded rTorrent view. A transfer
     // in another view is not silently interpreted as removed or unassigned.
     val manualCounts = remember(membershipsByHash) {
-        membershipsByHash.values.flatten().groupingBy { it }.eachCount()
-            .toList().sortedBy { it.first.lowercase() }
+        // A nested member ("Movies / Sci-fi") also counts toward its parent, matching the filter.
+        CollectionMembershipFilter.choices(membershipsByHash.values)
     }
     // Search still covers the original title, Chunks alias and path. Apply
     // collection membership before paging; never hide later eligible matches.
@@ -2100,3 +2102,11 @@ internal fun StatTile(label: String, value: String, color: Color, modifier: Modi
 /** A failure the user should read before retrying. */
 internal fun Notice(title: String, message: String) =
     ChunksBanner(title, message, ChunksTone.ERROR, Modifier.padding(horizontal = 2.dp))
+
+/** The expanded card's own file list, already read for this exact job, also tells its media type. */
+@Composable
+private fun RemoteCardFileEvidence(environmentId: String?, transfer: RemoteTransfer, files: List<RemoteFile>) {
+    val key = rememberRemoteTransferKey(environmentId, transfer.hash)
+    val hints = remember(files) { files.map { io.github.gamesbyian.chunks.media.MediaFileHint(it.path, it.sizeBytes.takeIf { s -> s >= 0 }) } }
+    io.github.gamesbyian.chunks.media.OfferShownFileEvidence(key, transfer.name, hints)
+}

@@ -14,6 +14,8 @@ sealed interface LocalMetainfoPreview {
     val pieceLength: Long
     val trackerCount: Int
     val trackerHosts: List<String>
+    /** O212: distinct ws/wss (WebTorrent) tracker URLs, which the native engine never uses. */
+    val browserTrackerCount: Int get() = 0
     val isPrivate: Boolean
     val files: List<TorrentMetainfoFile>
     val identity: TorrentIdentity get() = TorrentIdentity(infoHashV1, v2InfoHash)
@@ -23,7 +25,8 @@ sealed interface LocalMetainfoPreview {
 private data class V2LocalPreview(
     override val name: String, override val v2InfoHash: String, override val sizeBytes: Long,
     override val pieceLength: Long, override val trackerCount: Int, override val trackerHosts: List<String>,
-    override val isPrivate: Boolean, override val files: List<TorrentMetainfoFile>
+    override val isPrivate: Boolean, override val files: List<TorrentMetainfoFile>,
+    override val browserTrackerCount: Int = 0
 ) : LocalMetainfoPreview {
     override val infoHashV1: String? get() = null
     override val fileCount: Int get() = files.size
@@ -50,7 +53,8 @@ data class TorrentMetainfoPreview(
      * independently verified to agree ([TorrentMetainfoReader.reviewForAdd] only).
      * Null for v1 metainfo. [infoHashV1] is always a genuine v1 digest, never a v2 locator.
      */
-    override val v2InfoHash: String? = null
+    override val v2InfoHash: String? = null,
+    override val browserTrackerCount: Int = 0
 ) : LocalMetainfoPreview {
     /** Both exact digests the person reviewed; null for v1 metainfo. */
     internal fun hybridIdentity(): TorrentIdentity? = v2InfoHash?.let { TorrentIdentity(infoHashV1, it) }
@@ -325,7 +329,7 @@ object TorrentMetainfoReader {
         val size = files.fold(0L) { sum, file -> Math.addExact(sum, file.sizeBytes) }
         require(size > 0) { "Torrent has no payload bytes" }
         return V2LocalPreview(definition.name, requireNotNull(definition.identity.v2), size, definition.pieceLength,
-            trackerCount(root), trackerHosts(root), info["private"] == 1L, files)
+            trackerCount(root), trackerHosts(root), info["private"] == 1L, files, trackerCount(root, browser = true))
     }
 
     /** Independently inspect BEP 52 before enabling any adapter or storage operation. */
@@ -425,7 +429,7 @@ object TorrentMetainfoReader {
             "Torrent piece hashes do not match payload size and piece length"
         }
         return TorrentMetainfoPreview(name, requireNotNull(identity.v1), fileCount, total, pieceLength, trackerCount(root),
-            trackerHosts(root), info["private"] == 1L, layout)
+            trackerHosts(root), info["private"] == 1L, layout, browserTrackerCount = trackerCount(root, browser = true))
     }
 
     /**
@@ -454,11 +458,11 @@ object TorrentMetainfoReader {
         return hosts.toList()
     }
 
-    private fun trackerCount(root: Map<*, *>): Int {
+    private fun trackerCount(root: Map<*, *>, browser: Boolean = false): Int {
         val urls = HashSet<String>()
         fun add(value: Any?) {
             val text = (value as? ByteArray)?.toString(Charsets.UTF_8)?.trim() ?: return
-            if (plausibleTrackerUrl(text)) urls += text.lowercase(java.util.Locale.ROOT)
+            if (if (browser) browserTrackerUrl(text) else plausibleTrackerUrl(text)) urls += text.lowercase(java.util.Locale.ROOT)
         }
         add(root["announce"])
         (root["announce-list"] as? List<*>)?.forEach { tier -> (tier as? List<*>)?.forEach(::add) }
@@ -469,7 +473,19 @@ object TorrentMetainfoReader {
      * Only well-formed, usable tracker URLs count toward the magnet preview.
      * A malformed percent escape is ignored rather than throwing from Compose.
      */
-    fun magnetTrackerCount(magnet: String): Int {
+    fun magnetTrackerCount(magnet: String): Int = magnetTrackers(magnet, ::plausibleTrackerUrl)
+
+    /** O212: distinct ws/wss (WebTorrent) trackers in a magnet; the native engine never uses them. */
+    fun magnetBrowserTrackerCount(magnet: String): Int = magnetTrackers(magnet, ::browserTrackerUrl)
+
+    private fun browserTrackerUrl(value: String): Boolean {
+        if (value.length !in 1..2048 || value.any { it.code < 32 || it.code == 127 }) return false
+        val uri = try { java.net.URI(value) } catch (_: java.net.URISyntaxException) { return false }
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return false
+        return (scheme == "ws" || scheme == "wss") && !uri.isOpaque && !uri.host.isNullOrBlank()
+    }
+
+    private fun magnetTrackers(magnet: String, accept: (String) -> Boolean): Int {
         if (magnet.length > 8192 || !magnet.startsWith("magnet:?", ignoreCase = true)) return 0
         val trackers = HashSet<String>()
         magnet.substringAfter('?').split('&').forEach { part ->
@@ -480,7 +496,7 @@ object TorrentMetainfoReader {
             } catch (_: IllegalArgumentException) {
                 return@forEach
             }
-            if (plausibleTrackerUrl(value)) trackers += value.lowercase(java.util.Locale.ROOT)
+            if (accept(value)) trackers += value.lowercase(java.util.Locale.ROOT)
         }
         return trackers.size
     }

@@ -1,0 +1,4 @@
+{"links":{"self":"/works/OL27448W/editions.json?limit=50","work":"/works/OL27448W"},"size":3,
+"entries":[{"key":"/books/OL1M","title":"The Lord of the Rings","covers":[8406786,-1],"languages":[{"key":"/languages/eng"}]},
+{"key":"/books/OL2M","title":"The Lord of the Rings","covers":[8406786,14627509]},
+{"key":"/books/OL3M","title":"Le Seigneur des anneaux"}]}

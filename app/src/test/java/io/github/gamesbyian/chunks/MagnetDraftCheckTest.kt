@@ -96,4 +96,14 @@ class MagnetDraftCheckTest {
     @Test fun shortHashKeepsBothEnds() {
         assertEquals("dd8255ec…db1f6d1c", MagnetDraftCheck.shortHash(hex))
     }
+
+    @Test fun browserTrackersAreCountedSeparatelyAndNamedAsUnusedByTheEngine() {
+        val link = "magnet:?xt=urn:btih:$hex&tr=wss%3A%2F%2Fsignal.example%2Fannounce&tr=ws%3A%2F%2Fa.example%2F" +
+            "&tr=udp%3A%2F%2Ftracker.example%3A1337&tr=wss%3A%2F%2Fsignal.example%2Fannounce"
+        val check = valid(link)
+        assertEquals(1, check.trackerCount)
+        assertEquals(2, check.browserTrackerCount)
+        assertTrue(browserTrackerNotice(2)!!.contains("does not use them"))
+        assertNull(browserTrackerNotice(valid("magnet:?xt=urn:btih:$hex").browserTrackerCount))
+    }
 }

@@ -108,3 +108,65 @@ internal fun CompletionWebhookDialog(
         }
     )
 }
+
+/**
+ * Reviews one destination for an active completion rule. Checking resolves addresses only.
+ * The rule sends at most one POST after its notice. The key is never saved.
+ */
+@Composable
+internal fun CompletionRuleWebhookFields(
+    enabled: Boolean,
+    privacyRevision: Int,
+    onReviewed: (LocalCompletionWatches.WebhookAction?) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val webhook = remember { CompletionWebhook() }
+    var endpoint by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var signingKey by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
+    var reviewed by remember { mutableStateOf<CompletionWebhook.Review?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    fun changed() {
+        reviewed = null
+        status = null
+        onReviewed(null)
+    }
+    Text("After the notice, Chunks sends one POST without asking again. It contains the event type, " +
+        "UTC time and a unique ID. A lost reply is not retried. The rule and key end when Chunks restarts.")
+    OutlinedTextField(name, { if (it.length <= 48) { name = it; changed() } },
+        label = { Text("Destination name") }, singleLine = true, enabled = enabled && !checking,
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(endpoint, { if (it.length <= 1_100) { endpoint = it; changed() } },
+        label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled && !checking,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(signingKey, { if (it.length <= 128) { signingKey = it; changed() } },
+        label = { Text("Signing key (optional)") }, singleLine = true, enabled = enabled && !checking,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth())
+    val review = reviewed
+    if (review != null) Text("Reviewed: ${review.label} at ${review.uri.toASCIIString()}. " +
+        "A changed address answer, redirect or private address blocks the send.")
+    status?.let { Text(it) }
+    if (checking) Text("Checking the destination’s address…")
+    TextButton(enabled = enabled && !checking && review == null && name.isNotBlank() && endpoint.isNotBlank() &&
+        signingKey.all { it.code in 33..126 }, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        checking = true
+        val proposedName = name
+        val proposedUrl = endpoint
+        val proposedKey = signingKey
+        scope.launch {
+            try {
+                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl) }
+                if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey) return@launch
+                reviewed = checked
+                if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
+                onReviewed(checked?.let { LocalCompletionWatches.WebhookAction(it, proposedKey, privacyRevision, webhook) })
+            } finally {
+                checking = false
+            }
+        }
+    }) { Text("Check destination") }
+}

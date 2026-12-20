@@ -70,10 +70,18 @@ internal class MediaFileEvidenceCache(private val maxEntries: Int = DEFAULT_MAX_
     fun get(key: MediaTransferKey, name: String): MediaRecognition? =
         entries[key]?.takeIf { it.name == name }?.recognition
 
+    /** Returns true when this changed what is known for [key]. */
     @Synchronized
-    fun put(key: MediaTransferKey, name: String, recognition: MediaRecognition) {
+    fun put(key: MediaTransferKey, name: String, recognition: MediaRecognition): Boolean {
+        val prior = entries[key]
+        if (prior != null && prior.name == name && prior.recognition == recognition) return false
         entries[key] = Entry(name, recognition)
+        return true
     }
+
+    /** Each key's original name and file-informed kind, for browsing by type. */
+    @Synchronized
+    fun kinds(): Map<MediaTransferKey, Pair<String, MediaKind>> = entries.mapValues { (_, e) -> e.name to e.recognition.kind }
 
     @Synchronized
     fun clear() = entries.clear()

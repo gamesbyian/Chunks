@@ -66,20 +66,44 @@ internal object OwnedMediaStoreDocumentPublication {
             Build.VERSION.SDK_INT == 37 && extension == "vtt" -> normalizedSubtitleTypes[extension]
             else -> null
         }
-        return documentTypes[extension] ?: platformType ?: mediaTypes[extension]
+        return documentTypes[extension] ?: platformType ?: mediaTypes[extension] ?: platformMediaType(extension)
+    }
+
+    /**
+     * Common extracted media, images, documents and archives. Never executables or scripts. Their MIME
+     * is the platform's own for the extension, the one MediaStore keeps for the row; an extension the
+     * platform does not type stays unsupported.
+     */
+    val extractedMediaExtensions = setOf(
+        "avi", "mov", "webm", "m4v", "mpg", "mpeg", "wmv", "ts",
+        "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp",
+        "pdf", "epub", "cbz", "cbr",
+        "zip", "rar", "7z"
+    )
+
+    private fun platformMediaType(extension: String): String? {
+        if (extension !in extractedMediaExtensions) return null
+        val mime = try {
+            android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+        } catch (_: RuntimeException) { null } ?: return null
+        // A generic or executable type would not keep its meaning in Downloads.
+        return mime.takeIf { it != "application/octet-stream" && "android.package" !in it && it.length <= 100 }
     }
 
     fun validPublication(name: String, mime: String, publishedName: Boolean): Boolean {
         val extension = extension(name, if (publishedName) publishedStem else requestedStem)
         if (extension in documentTypes) return mime in documentTypes.values
-        return if (publishedName) mediaTypes[extension] == mime || normalizedSubtitleTypes[extension] == mime
+        return if (publishedName) mediaTypes[extension] == mime || normalizedSubtitleTypes[extension] == mime ||
+            platformMediaType(extension) == mime
         else zipMemberMime(name) == mime
     }
 
     private fun extension(name: String, stem: Regex): String {
         val dot = name.lastIndexOf('.')
         if (dot < 1 || !stem.matches(name.substring(0, dot))) return ""
-        return name.substring(dot + 1)
+        // Types are matched case-insensitively (".MKV", ".JPG"); the row keeps the name as given.
+        return name.substring(dot + 1).lowercase(java.util.Locale.ROOT)
     }
 
     data class Receipt(

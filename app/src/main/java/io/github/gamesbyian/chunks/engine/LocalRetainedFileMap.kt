@@ -150,6 +150,19 @@ internal object LocalRetainedFileMap {
             resume.copyOfRange(range.valueStart, range.end).contentEquals(string(digest))
     }
 
+    // A random per-Add identifier, never a magnet address or an instruction by itself.
+    private const val ORDER_ID = "chunks-order-id"
+
+    fun withOrderId(resume: ByteArray, id: String): ByteArray? =
+        insert(resume, ORDER_ID, string(id.toByteArray(Charsets.US_ASCII)))
+
+    fun orderId(resume: ByteArray): String? {
+        val field = Scanner(resume).topLevel()?.get(ORDER_ID) ?: return null
+        if (field.end - field.valueStart != 35) return null
+        val encoded = resume.copyOfRange(field.valueStart, field.end).toString(Charsets.US_ASCII)
+        return encoded.removePrefix("32:").takeIf { Regex("[0-9a-f]{32}").matches(it) }
+    }
+
     private const val SELECTION_REVIEW = "chunks-review-selection"
 
     fun withSelectionReview(resume: ByteArray, requested: java.util.BitSet? = null): ByteArray? {

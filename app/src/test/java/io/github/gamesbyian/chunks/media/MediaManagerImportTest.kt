@@ -7,6 +7,7 @@ import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,10 +31,11 @@ class MediaManagerImportTest {
         var listReply: () -> String = { "[]" }
         var anonymousStatus = 401
 
+        var detail: String? = null
         fun command(id: Long, status: String, path: String = "/downloads/complete/Example Show S01") = JSONObject()
             .put("id", id).put("name", kind.scanCommand).put("status", status)
             .put("message", "Scan $status")
-            .put("body", JSONObject().put("name", kind.scanCommand).put("path", path)).toString()
+            .put("body", JSONObject().put("name", kind.scanCommand).put("path", path).put("importMode", "copy")).toString()
 
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
             gets += uri.rawPath
@@ -45,7 +47,7 @@ class MediaManagerImportTest {
                         .toString().toByteArray()
                 "/api/v3/health" -> 200 to "[]".toByteArray()
                 "/api/v3/command" -> 200 to listReply().toByteArray()
-                "/api/v3/command/41" -> 200 to command(41, statuses.removeFirstOrNull() ?: "completed").toByteArray()
+                "/api/v3/command/41" -> 200 to (detail ?: command(41, statuses.removeFirstOrNull() ?: "completed")).toByteArray()
                 else -> 404 to ByteArray(0)
             }
         }
@@ -87,7 +89,7 @@ class MediaManagerImportTest {
     /**
      * Process death after dispatch: the claim was recorded before the request, so a fresh
      * process reopening the same store reports the folder as already requested, never sends
-     * again, and resolves it only by the read-only lookup. A final state clears the record.
+     * again, and shows a possible match without attributing an earlier scan to the lost response.
      */
     @Test fun anAmbiguousDispatchSurvivesProcessDeathAndIsNeverResent() = runBlocking {
         val dir = temp.newFolder("receipts")
@@ -96,24 +98,27 @@ class MediaManagerImportTest {
         fun reopened() = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0)
         assertEquals(MediaManagerImport.Outcome.Uncertain, reopened().request("https://manager.example", key, path, null))
         assertEquals(1, fake.posts.size)
-        // A record names no address, folder or key in its file name.
+        // Neither the marker nor its name discloses the service, directory or sign-in.
+        assertEquals("1", dir.listFiles()!!.single().readText())
         assertTrue(dir.list()!!.none { it.contains("manager") || it.contains("downloads") || it.contains(key) })
         val restarted = reopened()
         assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null),
             restarted.request("https://manager.example", key, path, null))
         assertEquals(MediaManagerImport.Outcome.Uncertain, restarted.check("https://manager.example", key, path))
         assertEquals(1, fake.posts.size)
-        // The read-only lookup finds the one matching command: its ID is then durable too.
+        // A sole matching command may still belong to an earlier request.
         fake.listReply = { "[${fake.command(41, "queued")}]" }
         fake.statuses = ArrayDeque(listOf("started"))
-        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.STARTED, "Scan started"),
+        assertEquals(MediaManagerImport.Outcome.Candidate(41, MediaManagerImport.CommandState.STARTED),
             reopened().check("https://manager.example", key, path))
-        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L),
-            reopened().request("https://manager.example", key, path, null))
-        // Completed: nothing is ambiguous, so the next process may ask again.
-        fake.statuses = ArrayDeque(listOf("completed"))
-        assertTrue(reopened().check("https://manager.example", key, path) is MediaManagerImport.Outcome.Observed)
-        assertEquals(0, dir.list()!!.size)
+        for (state in listOf(MediaManagerImport.CommandState.COMPLETED, MediaManagerImport.CommandState.FAILED)) {
+            fake.statuses = ArrayDeque(listOf(state.name.lowercase()))
+            assertEquals(MediaManagerImport.Outcome.Candidate(41, state),
+                reopened().check("https://manager.example", key, path))
+            assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null),
+                reopened().request("https://manager.example", key, path, null))
+            assertEquals("1", dir.listFiles()!!.single().readText())
+        }
         assertEquals(1, fake.posts.size)
     }
 
@@ -142,6 +147,28 @@ class MediaManagerImportTest {
         assertEquals(0, fake.posts.size)
     }
 
+    @Test fun legacyClaimStillBlocksOnlyTheOriginalManagerFolder() {
+        val dir = temp.newFolder("legacy")
+        val oldKey = "SONARR\u0000https://manager.example\u0000$path"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(oldKey.encodeToByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val marker = java.io.File(dir, "$digest.claim")
+        marker.writeText(oldKey)
+        val id = java.io.File(dir, "$digest.id")
+        for (untrusted in listOf("41", "ack-v1:41", "ack-v1:0\n", "ack-v1:41\nextra")) {
+            id.writeText(untrusted)
+            assertEquals(true to null, MediaManagerImport.Receipts(dir).lookup(oldKey))
+        }
+        val store = MediaManagerImport.Receipts(dir)
+        assertFalse(store.claim(oldKey))
+        assertTrue(store.claim("$oldKey-other"))
+        assertEquals(oldKey, marker.readText())
+        assertEquals("1", dir.listFiles()!!.single { it != marker && it.extension == "claim" }.readText())
+        val restarted = MediaManagerImport.Receipts(dir)
+        assertFalse(restarted.claim(oldKey))
+        assertFalse(restarted.claim("$oldKey-other"))
+    }
+
     @Test fun aCorruptCommandRecordStaysUncertainAndBlocksASecondSend() = runBlocking {
         val dir = temp.newFolder("receipts")
         val fake = Fake(MediaManagerKind.SONARR)
@@ -157,7 +184,7 @@ class MediaManagerImportTest {
         assertEquals(1, fake.posts.size)
     }
 
-    @Test fun aLostReplyIsUncertainNeverResentAndResolvedByReadOnlyLookup() = runBlocking {
+    @Test fun aLostReplyIsUncertainNeverResentAndShowsOnlyACandidate() = runBlocking {
         val fake = Fake(MediaManagerKind.RADARR)
         fake.postReply = { throw IOException("connection reset after the request") }
         val adapter = adapter(fake)
@@ -172,7 +199,7 @@ class MediaManagerImportTest {
         fake.listReply = { "[${fake.command(41, "completed")},${fake.command(42, "completed", "/other")}]" }
         // The single match is then read back fresh by id; its live state is what is reported.
         fake.statuses = ArrayDeque(listOf("completed"))
-        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.COMPLETED, "Scan completed"),
+        assertEquals(MediaManagerImport.Outcome.Candidate(41, MediaManagerImport.CommandState.COMPLETED),
             adapter.check("https://manager.example", key, path))
         assertEquals(1, fake.posts.size)
     }
@@ -198,6 +225,23 @@ class MediaManagerImportTest {
         // A wrong command echoed back is not acceptance.
         fake.postReply = { 201 to fake.command(41, "queued", "/other").toByteArray() }
         assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.request("https://manager.example", key, path, null))
+    }
+
+    @Test fun terminalReplyAndUnrelatedReadbacksCannotReleaseTheClaim() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val adapter = adapter(fake)
+        val failure = fake.command(41, "failed")
+        fake.postReply = { 201 to failure.encodeToByteArray() }
+        fake.detail = fake.command(41, "failed", "/other")
+        val address = "https://manager.example"
+        assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.request(address, key, path, null))
+        for (wrong in listOf(failure.replace("copy", "move"), failure.replaceFirst(fake.kind.scanCommand, "Other"),
+            fake.command(42, "failed"), failure.replace("copy", "auto"))) {
+            fake.detail = wrong
+            assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.check(address, key, path))
+            assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L), adapter.request(address, key, path, null))
+        }
+        assertEquals(1, fake.posts.size)
     }
 
     @Test fun onlyAFinalFailureReadBackPermitsAnotherRequest() = runBlocking {

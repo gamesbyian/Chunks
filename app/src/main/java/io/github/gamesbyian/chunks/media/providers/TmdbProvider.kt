@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -63,6 +64,119 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val refinesWithoutSeason: Boolean get() = true
+
+    /**
+     * A matched movie gains its film series (TMDB collection), billed cast (top six) and writing credits; a matched TV show gains its
+     * billed cast plus, for a known season, that season's poster, and for a known episode its title,
+     * overview, still and episode-only writers. Provider-qualified refs; any failure keeps what is known.
+     */
+    override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
+        if (candidate.ref.provider != ID) return candidate
+        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return candidate
+        val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return candidate
+        val api = Api(key, http)
+        return when (candidate.ref.entityType) {
+            "movie" -> api.get("movie/$id?append_to_response=credits")?.let { json ->
+                val franchise = json["belongs_to_collection"]?.let { col ->
+                    col["id"]?.long?.let { MediaCreatorRef.of("tmdb:collection:$it", col["name"]?.string) } }
+                val credits = json["credits"]
+                val credited = withXrefs(if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits)),
+                    json["imdb_id"]?.string, null)
+                franchise?.let { credited.copy(franchise = it) } ?: credited
+            } ?: candidate
+            "tv" -> {
+                val season = query.season
+                val episode = query.episode
+                // The exact season/episode is checked first: a show without it (e.g. while telling
+                // same-title shows apart) costs one request and gains nothing.
+                val placed = when {
+                    season == null -> candidate
+                    episode != null -> episode(candidate, api.get("tv/$id/season/$season/episode/$episode"), season, episode)
+                    else -> season(candidate, api.get("tv/$id/season/$season"), season)
+                }
+                if (season != null && placed === candidate) return candidate
+                api.get("tv/$id?append_to_response=credits,external_ids")?.let { show ->
+                    val credited = show["credits"]?.let { withCredits(placed, cast(it), emptyList()) } ?: placed
+                    withXrefs(credited, show["external_ids"]?.get("imdb_id")?.string, show["external_ids"]?.get("tvdb_id")?.long)
+                } ?: placed
+            }
+            else -> candidate
+        }
+    }
+
+    override val offersMoreArtwork get() = isConfigured()
+
+    /** The movie's or show's posters and backdrops, English or language-neutral first. */
+    override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
+        if (candidate.ref.provider != ID) return emptyList()
+        val type = candidate.ref.entityType.takeIf { it == "movie" || it == "tv" } ?: return emptyList()
+        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return emptyList()
+        val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return emptyList()
+        val api = Api(key, http)
+        fun list(json: Json, field: String, role: ArtworkRole, size: String, max: Int, season: Int? = null) = (json[field] as? Json.Arr)?.items.orEmpty()
+            .sortedByDescending { it["vote_average"]?.double ?: 0.0 }.mapNotNull { i ->
+                val path = i["file_path"]?.string?.let(::imagePath) ?: return@mapNotNull null
+                runCatching { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/$size$path", role, i["width"]?.int?.takeIf { it > 0 },
+                    i["height"]?.int?.takeIf { it > 0 }, i["iso_639_1"]?.string?.takeIf { it.matches(Regex("[a-z]{2}")) }, season, gallery = true) }.getOrNull()
+            }.take(max)
+        // A season's own posters come first for a season or episode match; they never serve another season.
+        val season = candidate.season?.takeIf { type == "tv" && it in 0..999 }
+        val seasonPosters = season?.let { s -> api.get("tv/$id/season/$s/images?include_image_language=en,null")
+            ?.let { list(it, "posters", ArtworkRole.POSTER, "w500", 8, s) } }.orEmpty()
+        val json = api.get("$type/$id/images?include_image_language=en,null") ?: return seasonPosters
+        return (seasonPosters + list(json, "posters", ArtworkRole.POSTER, "w500", 10) + list(json, "backdrops", ArtworkRole.BANNER, "w780", 8))
+            .distinctBy { it.url }
+    }
+
+    private inner class Api(private val key: String, private val http: MediaHttp) {
+        // A v4 read-access token is a JWT and goes in the header; a v3 key is a query parameter.
+        private val bearer = key.startsWith("eyJ")
+        fun get(path: String): Json? {
+            val auth = if (bearer) "" else (if ('?' in path) "&" else "?") + "api_key=${ProviderHttp.enc(key)}"
+            val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
+            val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/$path$auth", headers)
+            return json.takeIf { failure == null }
+        }
+    }
+
+    /** IMDb/TheTVDB ids TMDB states for this record let the same work relate across providers. */
+    private fun withXrefs(c: MediaCandidate, imdb: String?, tvdb: Long?): MediaCandidate {
+        val add = listOfNotNull(
+            imdb?.takeIf { it.matches(Regex("tt\\d{5,10}")) }?.let { MediaMetadataCacheKey("imdb", "title", it) },
+            tvdb?.takeIf { it > 0 }?.let { MediaMetadataCacheKey("thetvdb", "series", it.toString()) })
+        return if (add.isEmpty()) c else c.copy(crossReferences = (c.crossReferences + add).distinct())
+    }
+
+    private fun withCredits(c: MediaCandidate, cast: List<MediaCreatorRef>, writers: List<MediaCreatorRef>) =
+        if (cast.isEmpty() && writers.isEmpty()) c else c.copy(creatorRefs = (c.creatorRefs + writers + cast).distinctBy { it.id })
+
+    private fun cast(json: Json) = json["cast"]?.array.orEmpty().sortedBy { it["order"]?.long ?: Long.MAX_VALUE }.take(6)
+        .mapNotNull { c -> c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }.distinctBy { it.id }
+
+    private fun writers(json: Json) = json["crew"]?.array.orEmpty().filter { c ->
+        c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
+        c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4)
+
+    private fun episode(c: MediaCandidate, json: Json?, season: Int, episode: Int): MediaCandidate {
+        val name = json?.get("name")?.string?.takeIf { it.isNotBlank() } ?: return c
+        val still = json["still_path"]?.string?.let(::imagePath)?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w780$it", ArtworkRole.BANNER) }
+        return c.copy(kind = MediaKind.TV_EPISODE, season = json["season_number"]?.int ?: season,
+            episode = json["episode_number"]?.int ?: episode, episodeTitle = name,
+            overview = ProviderHttp.plain(json["overview"]?.string)?.takeIf { it.isNotBlank() } ?: c.overview,
+            creatorRefs = (writers(json) + c.creatorRefs).distinctBy { it.id },
+            artwork = c.artwork.filter { it.role != ArtworkRole.BANNER } + listOfNotNull(still) +
+                c.artwork.filter { it.role == ArtworkRole.BANNER })
+    }
+
+    private fun season(c: MediaCandidate, json: Json?, season: Int): MediaCandidate {
+        if (json?.get("season_number")?.int != season) return c
+        // Season-specific art is preferred only once that exact season is established.
+        val poster = json["poster_path"]?.string?.let(::imagePath)
+            ?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w500$it", ArtworkRole.POSTER, season = season) }
+        return c.copy(kind = MediaKind.TV_SEASON, season = season, artwork = listOfNotNull(poster) + c.artwork)
+    }
+
     private fun imagePath(p: String): String? = p.takeIf {
         // TMDB image IDs may contain URL-safe '-'/'_'. Keep a single bounded
         // root filename: never accept traversal, query strings or external URLs.
@@ -71,6 +185,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
 
     companion object {
         const val ID = "tmdb"
+        private val WRITING_JOBS = setOf("Screenplay", "Writer", "Story", "Novel", "Author", "Characters")
         fun isPlausibleCredential(s: String): Boolean {
             val t = s.trim()
             return t.matches(Regex("[0-9a-f]{32}")) || t.matches(Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))

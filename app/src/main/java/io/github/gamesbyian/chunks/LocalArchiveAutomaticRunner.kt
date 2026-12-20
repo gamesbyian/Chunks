@@ -20,7 +20,7 @@ internal object LocalArchiveAutomaticRunner {
     // A refusal is retried after a new native handle, final selected-file
     // roster, or timing decision. Durable receipts fence possible publication.
     private data class Attempt(
-        val token: String, val group: RarVolumeCandidates.Candidate,
+        val token: String, val group: Any,
         val timing: LocalArchiveAutomaticSettings.Values
     )
     private val attempted = object : LinkedHashMap<Attempt, Long>(128, 0.75f, true) {
@@ -82,6 +82,38 @@ internal object LocalArchiveAutomaticRunner {
                                 .coerceIn(30_000L, 10 * 60_000L)
                         }
                         return@execute
+                    }
+                    // ZIPs of the same approved transfer, under the same timing decision.
+                    val zips = LocalZipTransferExtraction.review(engine, observed.infoHash) ?: continue
+                    if (zips.token != review.nativeToken || zips.place != review.savePath || zips.full != review.full) continue
+                    for (file in zips.zips) {
+                        if (!authorized()) break
+                        if (!LocalZipTransferExtraction.complete(file)) continue
+                        val attempt = Attempt(review.nativeToken, file, approval.values)
+                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        val outcome = LocalZipTransferExtraction.extractAutomatically(app, engine, zips, file, ::authorized)
+                        if (authorized()) {
+                            // Receipts fence every publication; only a refusal before any write may retry.
+                            attempted[attempt] = if (outcome is LocalZipTransferExtraction.Outcome.Refused)
+                                SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
+                        }
+                        if (outcome != null) return@execute
+                    }
+                    // Complete unencrypted 7z sets, likewise.
+                    val sevens = LocalSevenZipInventory.review(engine, observed.infoHash) ?: continue
+                    if (sevens.token != review.nativeToken || sevens.place != review.savePath || sevens.full != review.full) continue
+                    for (group in sevens.groups) {
+                        if (!authorized()) break
+                        if (!group.canExtract) continue
+                        val attempt = Attempt(review.nativeToken, group, approval.values)
+                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        val outcome = LocalSevenZipDownloadsPublication.extractAutomatically(app, engine, sevens, group, ::authorized)
+                        if (authorized()) {
+                            // Receipts fence every publication; only a refusal (no receipt written) may retry.
+                            attempted[attempt] = if (outcome?.failed == LocalSevenZipDownloadsPublication.Outcome.Refused)
+                                SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
+                        }
+                        if (outcome != null) return@execute
                     }
                 }
             } catch (_: RuntimeException) {

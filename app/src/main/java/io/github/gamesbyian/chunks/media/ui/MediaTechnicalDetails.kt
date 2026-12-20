@@ -25,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -270,7 +272,8 @@ private fun displayedChapter(chapter: MediaChapter): String {
 @Composable
 internal fun MediaTechnicalDetails(
     fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier,
-    copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }, relativePathForNaming: String? = null
+    copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }, relativePathForNaming: String? = null,
+    previewGrabber: io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber? = null
 ) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
@@ -348,6 +351,9 @@ internal fun MediaTechnicalDetails(
                         }
                     }
                 }
+                if (info.video.isNotEmpty()) key(fileName, info) {
+                    VideoPreviewSection(fileName, info.durationMs, open, currentReadAllowed, previewGrabber)
+                }
                 if (copyOwner != null && relativePathForNaming != null && info.video.isNotEmpty()) {
                     MediaFilenameReview(relativePathForNaming, info, copyOwner) {
                         currentReadAllowed() && state.info === info
@@ -367,6 +373,58 @@ internal fun MediaTechnicalDetails(
         }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
     }
 }
+
+/**
+ * Explicit "Generate preview": one decoded frame of this local video, held only on this screen. Not cached,
+ * copied or shared; a preview is not proof of the file's integrity.
+ */
+@Composable
+private fun VideoPreviewSection(fileName: String, durationMs: Long?, open: () -> MediaByteSource?, readAllowed: () -> Boolean,
+                                grabber: io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber?) {
+    var preview by remember { mutableStateOf<io.github.gamesbyian.chunks.media.inspection.VideoPreview?>(null) }
+    var running by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val shown = preview
+    if (shown != null && readAllowed()) {
+        val image = remember(shown) { shown.frame.asImageBitmap() }
+        val at = formatChapterTime(shown.atMs)
+        androidx.compose.foundation.Image(image, contentDescription = "Preview frame from $fileName at $at",
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(8.dp)))
+        Text("Frame at $at, decoded on this device from ${formatPreviewBytes(shown.bytesRead)} of the file. " +
+            "A preview only; it does not prove the file is complete or intact.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        return
+    }
+    if (running) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Decoding preview" }, strokeWidth = 2.dp)
+        Text("Decoding one frame…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    } else {
+        Text(if (failed) "A preview frame could not be decoded from this file."
+            else "Decodes one frame on this device, reading up to " +
+                formatPreviewBytes(io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.MAX_READ_BYTES) + " of this file.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        OutlinedButton(onClick = {
+            if (!readAllowed()) return@OutlinedButton
+            running = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()[Job]
+                    val allowed = { job?.isActive != false && readAllowed() }
+                    val source = try { open() } catch (_: IOException) { null } catch (_: SecurityException) { null }
+                    source?.let { io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(it, durationMs, allowed, grabber) }
+                }
+                preview = result?.takeIf { readAllowed() }
+                failed = result == null
+                running = false
+            }
+        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (failed) "Try preview again" else "Generate preview") }
+    }
+}
+
+private fun formatPreviewBytes(bytes: Long): String =
+    if (bytes >= 1L shl 20) "${(bytes + (1L shl 19)) shr 20} MiB" else "${(bytes + 512) shr 10} KiB"
 
 @Composable
 private fun MediaFilenameReview(path: String, info: MediaTechnicalInfo, owner: DetailCopyOwner, authorized: () -> Boolean) {

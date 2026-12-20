@@ -131,6 +131,26 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
+    /** O217: native share flag and recorded original file choices; null when unknown. */
+    fun shareMode(infoHash: String): io.github.gamesbyian.chunks.engine.LocalShareModeStatus? = null
+    fun sslStatus(infoHash: String): io.github.gamesbyian.chunks.engine.LocalSslStatus? = null
+    fun installSslCertificate(infoHash: String, registration: String?, root: String,
+                              credential: io.github.gamesbyian.chunks.engine.LocalSslCredential):
+        io.github.gamesbyian.chunks.engine.LocalSslOutcome = io.github.gamesbyian.chunks.engine.LocalSslOutcome.NOT_FOUND
+    fun enterShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+        io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
+    fun exitShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+        io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
+    fun clearShareMode(infoHash: String, registration: String?): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
+        io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.NOT_FOUND
+    /** O108: browser (WebTorrent) sharing as read back; null when not shared. */
+    fun browserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareStatus? = null
+    /** O108: start sharing with browsers for the reviewed registration (when one was reviewed). */
+    fun startBrowserSharing(infoHash: String, registration: String?, url: String):
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
+    fun stopBrowserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
     /** O219: remove the exact reviewed tracker entry; refused for private torrents. */
     fun removeTracker(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
@@ -164,6 +184,11 @@ internal interface LocalDetailsPort {
     ): LocalSevenZipDownloadsPublication.Outcome = LocalSevenZipDownloadsPublication.Outcome.Refused
     fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         SevenZipVolumeReview.Header.UNAVAILABLE
+    fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean): Boolean = false
+    fun publishSevenZipAll(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+        authorized: () -> Boolean): LocalSevenZipDownloadsPublication.AllOutcome? = null
     fun zipReview(infoHash: String): LocalZipTransferExtraction.Review? = null
     fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
@@ -185,6 +210,8 @@ internal interface LocalDetailsPort {
     /** O054: the same check for one complete ZIP whose every file was saved. */
     fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        group: SevenZipVolumeReview.Group, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     /** O054: the separately confirmed deletion of that exact archive group. */
     fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal? = null
@@ -274,6 +301,29 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
         engine.promoteTrackerTier(infoHash, witness, tier)
     override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
+    override fun browserSharing(infoHash: String) = engine.browserSharing(infoHash)
+    override fun shareMode(infoHash: String) = engine.shareMode(infoHash)
+    override fun sslStatus(infoHash: String) = engine.sslStatus(infoHash)
+    override fun installSslCertificate(infoHash: String, registration: String?, root: String,
+                                       credential: io.github.gamesbyian.chunks.engine.LocalSslCredential) =
+        reviewedRow(infoHash, registration)?.let { engine.installSslCertificate(it, root, credential) }
+            ?: io.github.gamesbyian.chunks.engine.LocalSslOutcome.CHANGED
+    private fun reviewedRow(infoHash: String, registration: String?) =
+        engine.status(infoHash)?.takeIf { registration == null || it.nativeReviewToken == registration }
+    override fun enterShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
+        ?.let { engine.enterShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
+    override fun exitShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
+        ?.let { engine.exitShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
+    override fun clearShareMode(infoHash: String, registration: String?) = reviewedRow(infoHash, registration)
+        ?.let { engine.clearUnrecordedShareMode(it) } ?: io.github.gamesbyian.chunks.engine.LocalShareModeOutcome.CHANGED
+    override fun startBrowserSharing(infoHash: String, registration: String?, url: String):
+        io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome {
+        val row = engine.status(infoHash) ?: return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
+        if (registration != null && row.nativeReviewToken != registration)
+            return io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.CHANGED
+        return engine.startBrowserSharing(row, url)
+    }
+    override fun stopBrowserSharing(infoHash: String) = engine.stopBrowserSharing(infoHash)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
@@ -297,6 +347,13 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     ) = LocalSevenZipDownloadsPublication.publish(context, engine, review, candidate, member, password, authorized)
     override fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         LocalSevenZipInventory.inspect(engine, review, candidate)
+    override fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean) =
+        LocalSevenZipDownloadsPublication.completeGroup(context, engine, review, candidate, password, authorized)
+    override fun publishSevenZipAll(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+        authorized: () -> Boolean) =
+        LocalSevenZipDownloadsPublication.publishAll(context, engine, review, candidate, password, authorized, members)
     override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
     override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean) =
@@ -322,6 +379,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean) =
         LocalArchiveSourceCleanup.checkZip(context, engine, review, file, cancelled)
+    override fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        group: SevenZipVolumeReview.Group, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.checkSevenZip(context, engine, review, group, cancelled)
     override fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean) = LocalArchiveSourceCleanup.remove(context, engine, eligible, cancelled)
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
@@ -434,6 +494,7 @@ internal fun LocalDetailsOperations(
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
+                LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
                     LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
                     LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
@@ -479,6 +540,9 @@ internal fun LocalDetailsOperations(
                     reviewedRegistration?.reportedSaveFolder) {
                     LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
                     LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsShareMode(infoHash, locked, engine, ::change, reviewedRegistration)
+                    LocalDetailsSslCertificate(infoHash, locked, engine, ::change, reviewedRegistration)
                 }
             }
             LocalDetailsCounters(infoHash, engine)
@@ -749,6 +813,7 @@ private fun LocalDetailsRemove(
             }
         },
         onCancel = { reviewed = null })
+    LocalRemoveArchiveCleanup(shown.infoHash, locked, engine)
     if (fullReview != null && fullReview.key.identity.v1 == null) {
         VerifiedFileDeletionReview(shown, locked, engine) { reviewed = null }
         return

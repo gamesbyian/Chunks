@@ -55,7 +55,7 @@ internal fun AliasBatchReviewScreen(
     val proposals = remember(transfers, aliasScope, aliasRevision, confirmed) {
         AliasReviewPlanner.discover(transfers, { aliasStore.get(aliasScope, it.hash) != null },
             identified = { t -> identifiedMediaNameSuggestions(remoteTransferKey(serverEnvironment, t.hash)
-                ?.let { confirmed[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] }) })
+                ?.let { confirmed[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] }, t.name) })
     }
     val selected = remember(aliasScope) { mutableStateMapOf<String, Boolean>() }
     val edits = remember(aliasScope) { mutableStateMapOf<String, String>() }

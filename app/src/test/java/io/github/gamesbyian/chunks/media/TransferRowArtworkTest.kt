@@ -447,13 +447,21 @@ class TransferRowArtworkTest {
             TransferMediaController.RelatedCandidate(MediaTransferKey("b"), "Babylon.5.S01E03", 1, 3),
             TransferMediaController.RelatedCandidate(MediaTransferKey("c"), "Babylon.5.S02E01", 2, 1))
         var applied: List<MediaTransferKey>? = null
+        var findMore = 0
+        var frames = 0
         rule.setContent {
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
                     onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
-                    related = related, onApplyToRelated = { t, _ -> applied = t })
+                    related = related, relatedKept = 2, onApplyToRelated = { t, _ -> applied = t },
+                    onFindMoreImages = { findMore++ }, onUseVideoFrame = { frames++ }, onPickImage = {})
             } } }
         }
+        rule.onNodeWithText("2 more you already set yourself stay as they are.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Find more images from TVmaze").performScrollTo().performClick()
+        assertEquals(1, findMore)
+        rule.onNodeWithText("Use a frame from the video").performScrollTo().performClick()
+        assertEquals(1, frames)
         rule.onNodeWithText("Season 1 (2)").performScrollTo().assertIsSelected()
         assertTrue(rule.onAllNodesWithText("Babylon.5.S02E01").fetchSemanticsNodes().isEmpty())
         rule.onNodeWithText("Whole show (3)").performScrollTo().performClick()
@@ -477,6 +485,28 @@ class TransferRowArtworkTest {
         rule.onNodeWithText("Use for future season 1").performScrollTo().performClick()
         rule.onNodeWithText("Use for the whole show").performScrollTo().performClick()
         assertEquals(listOf(true, false), saved)
+    }
+
+    @Test fun squareCropChooserOffersFitAndFillFocusForTallArt() {
+        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES, "Babylon 5",
+            attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m, squareCrop = 0),
+            artwork = Bitmap.createBitmap(68, 100, Bitmap.Config.ARGB_8888))
+        val chosen = mutableListOf<Int?>()
+        rule.setContent {
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
+                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {}, onSquareCrop = { chosen += it })
+                io.github.gamesbyian.chunks.media.ui.TransferMediaArtwork(st, 48.dp, width = 60.dp, height = 48.dp,
+                    modifier = Modifier.testTag("tile"))
+            } } }
+        }
+        rule.onNodeWithText("Fill, centre").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("Fill, top").performScrollTo().performClick()
+        rule.onNodeWithText("Whole image").performScrollTo().performClick()
+        assertEquals(listOf(-1, null), chosen)
+        rule.onNodeWithTag("tile").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun posterGalleryAppearsOnlyForSeveralPostersAndMarksTheChoice() {
@@ -521,9 +551,50 @@ class TransferRowArtworkTest {
         val before = c.assignmentRevision.value
         c.lookup(k)
         assertTrue(c.assignmentRevision.value > before)
-        assertEquals("Babylon 5 Soul Mates", c.searchableTitles()[k])
+        assertEquals("Babylon 5 Soul Mates Drama Action Science-Fiction", c.searchableTitles()[k])
         c.useCategoryArt(k, MediaKind.MOVIE)
         assertNull("Category-only choices are not searchable titles", c.searchableTitles()[k])
+    }
+
+    @Test fun searchableTextIncludesCreditedPeopleAndSeriesOfConfirmedMatchesOnly() {
+        val c = controller()
+        val k = MediaTransferKey.of(local)
+        c.observe(k, "Blade.Runner.1982.mkv")
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
+            creatorRefs = listOf(MediaCreatorRef("tmdb:cast:3", "Harrison Ford"), MediaCreatorRef("tmdb:writer:5", "Hampton Fancher")),
+            franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), genres = listOf("Science Fiction", "Drama"))
+        c.choose(k, film)
+        assertEquals("Blade Runner Blade Runner Collection Harrison Ford Hampton Fancher Science Fiction Drama", c.searchableTitles()[k])
+        c.useCategoryArt(k, MediaKind.MOVIE)
+        assertNull(c.searchableTitles()[k])
+    }
+
+    @Test fun savedRulesListShowsScopeAndRemovesTheExactRule() {
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES, "Babylon 5",
+            attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+        val show = MediaAssignmentRule("tv|babylon 5|", "babylon 5", "tv", null, m, 1)
+        val s2 = MediaAssignmentRule("tv|babylon 5||s2", "babylon 5", "tv", null, m, 2, season = 2, posterUrl = "https://static.tvmaze.com/s2.jpg")
+        val removed = mutableListOf<MediaAssignmentRule>()
+        rule.setContent { ChunksTheme { Surface {
+            io.github.gamesbyian.chunks.media.ui.SavedMediaRulesList(listOf(show, s2)) { removed += it }
+        } } }
+        rule.onNodeWithText("TV series · season 2 only · with your detail poster · TVmaze").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove rule for Babylon 5 season 2").performClick()
+        assertEquals(listOf(s2), removed)
+    }
+
+    @Test fun searchableTitlesIncludeAlternativeTitlesAndNamedCreators() {
+        val c = controller()
+        val k = MediaTransferKey.of(local)
+        c.observe(k, "Shingeki.no.Kyojin.S01E01.mkv")
+        c.choose(k, MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("anilist", "anime", "16498"), MediaKind.TV_SERIES,
+            "Attack on Titan", originalTitle = "進撃の巨人", aliases = listOf("Shingeki no Kyojin", "attack on titan"),
+            creators = listOf("MBS"), attribution = MediaAttribution("AniList", "AniList", null)))
+        assertEquals("Attack on Titan 進撃の巨人 Shingeki no Kyojin", c.searchableTitles()[k])
+        c.choose(k, MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("openlibrary", "work", "OL81633W"), MediaKind.BOOK,
+            "Carrie", creators = listOf("Stephen King"), attribution = MediaAttribution("Open Library", "CC0", null)))
+        assertEquals("Carrie Stephen King", c.searchableTitles()[k])
     }
 
     @Test fun identifyPanelKindChoicesStayReachableAndTappableAt200Percent() {

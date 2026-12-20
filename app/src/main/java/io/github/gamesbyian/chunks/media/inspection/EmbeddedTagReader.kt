@@ -56,7 +56,7 @@ internal class BudgetedMediaByteSource(
     }
 }
 
-enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG }
+enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG, COMIC_INFO, EPUB, MATROSKA }
 
 /** Facts read from the file's own tags: labelled "Embedded tags", still not a verified catalog identity. */
 data class EmbeddedMediaTags(
@@ -68,12 +68,18 @@ data class EmbeddedMediaTags(
     val year: Int? = null,
     val track: Int? = null,
     val picture: ByteArray? = null,
-    val pictureMime: String? = null
+    val pictureMime: String? = null,
+    /** EPUB only: a checksum-valid ISBN-13 from the package identifiers. */
+    val isbn: String? = null,
+    /** Read from a video file (Matroska attachment or MP4 video `covr`): its cover only, never an identity. */
+    val video: Boolean = false
 ) {
-    val hasIdentity: Boolean get() = album != null && (albumArtist ?: artist) != null
+    /** Audio needs album and artist; a comic's ComicInfo needs its series and an EPUB its title ([album]). */
+    val hasIdentity: Boolean get() = !video && album != null && (format == EmbeddedTagFormat.COMIC_INFO || format == EmbeddedTagFormat.EPUB ||
+        (albumArtist ?: artist) != null)
     override fun equals(other: Any?) = other is EmbeddedMediaTags && other.format == format && other.title == title &&
         other.artist == artist && other.albumArtist == albumArtist && other.album == album && other.year == year &&
-        other.track == track && other.pictureMime == pictureMime && (other.picture?.contentEquals(picture) ?: (picture == null))
+        other.track == track && other.pictureMime == pictureMime && other.video == video && (other.picture?.contentEquals(picture) ?: (picture == null))
     override fun hashCode() = listOf(format, title, artist, albumArtist, album, year, track).hashCode()
 }
 

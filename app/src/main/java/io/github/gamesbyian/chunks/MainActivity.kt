@@ -800,6 +800,15 @@ internal fun ChunksApp(
                 addProtocolTargetId != null && protocolAddAttempt.profileId == addProtocolTargetId)
     }
 
+    fun reviewSnapshotSource(source: PendingLocalAdd): Boolean {
+        if (section != Section.SNAPSHOT_INSPECT || addSourceOccupied() ||
+            !TransferPrivacyRuntime.session.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE) ||
+            !retainedAddOwner.stageSnapshotSource(source)) return false
+        localSnapshotAddReview = true
+        section = Section.ADD_CHOOSE
+        return true
+    }
+
     fun readSharedDocument(document: ExternalAddSource.TorrentDocument) {
         if (pendingSharedDocument == document) pendingSharedDocument = null
         sharedTorrentError = null
@@ -1234,9 +1243,7 @@ internal fun ChunksApp(
             }
         }
     }
-    val routingSourceKey = routingSource?.let { source ->
-        source.v2InfoHash?.let { "${source.infoHashV1}/$it" } ?: source.infoHashV1
-    } ?: routingMagnetHash
+    val routingSourceKey = routingSource?.routingKey() ?: routingMagnetHash
     val routingSuggestionIsSelected = AddRouting.isSelected(routingSuggestion?.environmentId,
         addProtocolTargetId, addTargetIsAuthenticated, connectedRTorrentId,
         localSelected = addDestination == UniversalAddRouteTarget.Local)
@@ -1747,7 +1754,7 @@ internal fun ChunksApp(
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 onBack = { section = Section.TRANSFERS }
             ) {
-                SnapshotDocumentInspectScreen(onBack = { section = Section.TRANSFERS })
+                SnapshotDocumentInspectScreen(::reviewSnapshotSource, onBack = { section = Section.TRANSFERS })
             }
         } else if (section == Section.COMBINED) {
             val addController = retainedAddOwner.attempts
@@ -3168,7 +3175,7 @@ internal fun ChunksApp(
                     scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                     onBack = { section = Section.TRANSFERS }
                 ) {
-                    SnapshotDocumentInspectScreen(
+                    SnapshotDocumentInspectScreen(::reviewSnapshotSource,
                         onBack = { section = Section.TRANSFERS })
                 }
                 Section.ARCHIVES -> LocalTransferPrivacyGate(

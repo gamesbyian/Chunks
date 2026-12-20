@@ -21,6 +21,28 @@ settings and directory hints for these sources. The record supports
 inspection only. It conveys no account binding or restore authority. Older
 readers may reject these source kinds.
 
+## qBittorrent client snapshot
+
+In a qBittorrent profile's **Client settings**, **Prepare qBittorrent
+snapshot** reads all of the client's transfers again. It records each name and
+v1 hash under schema 1 source `qbittorrent`. qBittorrent lists a v2-capable
+job under its truncated v2 digest. Hybrid and pure v2 jobs are left out rather
+than flattened to v1-only records. A client with more than 512 transfers is
+refused with that limit. Folder fields, settings, magnets and payloads are
+never recorded.
+
+**Include original .torrent definitions** is a separate choice. It reads each
+definition through qBittorrent's export endpoint. A definition is kept only if
+its v1 hash and name match the inventory row. qBittorrent re-encodes keys
+outside the info dictionary, so file bytes can differ while the hash stays
+the same. Renamed transfers and unavailable or oversized replies remain
+inventory-only. The review shows the observed,
+recorded and left-out counts, the verified definitions, and the warning that
+definitions can contain private tracker passkeys. Sharing rechecks the client
+binding. Import rejects settings, hints, magnets and BEP 52 rows for this
+source. Kept definitions can be inspected and saved like other
+verified snapshot definitions. The export never writes to the client.
+
 ## Portable settings
 
 The optional settings export reads Chunks display aliases from the exact
@@ -130,6 +152,14 @@ Compare a schema 4, 5 or 6 Local archive with a fresh complete Local inventory. 
 The separate device-private receipt is keyed by the target engine and full identity. It binds the snapshot excluding advisory settings, original definition digest and approved Place before dispatch. A changed archive cannot unlock a repeat. **Check previous restore only** requires a matching record and checks the current stopped registration, complete inventory, Place and retained definition. A missing, replaced or unverified identity stays unresolved. The check never materializes a folder or repeats Add. The original v1 journal, remote workflows and batch eligibility are unchanged.
 
 ## Restore one stopped rTorrent definition
+
+In **Inspect transfer snapshot**, choose **Review in Add** for one verified .torrent.
+Chunks checks the original bytes and full identity again and opens a new draft
+with this device selected. Choose the client, folder and Start behavior in Add.
+A remote Add sends the original definition, which can include private passkeys.
+No source grant, saved alias, priority or historical folder carries over.
+Finish any pending Add first. Opening the draft makes no registration and
+does not confirm a previous restore.
 
 In a connected rTorrent account, compare a verified snapshot against the
 complete session and choose **Review stopped remote restore** on a missing

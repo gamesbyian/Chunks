@@ -136,6 +136,21 @@ internal object LocalCrossSeedComparison {
         fun accumulator() = if (candidateV2 != null && candidateV2.identity.v1 == null)
             PieceAccumulator.pureV2(length, candidateV2) else PieceAccumulator(length, pieceLength, hashes)
         val mappingRequired: Boolean get() = members != candidateMembers
+
+        /** Each source file's path under the candidate's own layout, or null without a strict bijection. */
+        fun candidatePaths(): Map<String, String>? {
+            val physical = members.filterNot { it.padding }
+            if (candidateSourceOrdinals.size != candidateMembers.size) return null
+            val named = HashMap<String, String>()
+            for ((position, ordinal) in candidateSourceOrdinals.withIndex()) {
+                val member = candidateMembers[position]
+                if ((ordinal == null) != member.padding) return null
+                if (ordinal == null) continue
+                val source = physical.getOrNull(ordinal) ?: return null
+                if (source.sizeBytes != member.sizeBytes || named.put(source.path, member.path) != null) return null
+            }
+            return named.takeIf { it.size == physical.size && it.values.toSet().size == it.size }
+        }
         override fun toString() = "CrossSeedVerificationTicket(private)"
     }
 
@@ -311,7 +326,8 @@ internal object LocalCrossSeedComparison {
         verifyAt(port, hash, ticket, null, cancelled)
 
     internal fun verifyAt(port: LocalDetailsPort, hash: String, ticket: VerificationTicket, copy: File?,
-                          cancelled: () -> Boolean): Verification {
+                          cancelled: () -> Boolean, renamed: Map<String, String>? = null): Verification {
+        require(renamed == null || copy != null)
         if (cancelled()) return Verification.CANCELLED
         return try {
             fun current() = port.status(hash)?.takeIf { ticket.source.current(it) && it.stopped && it.error == null }
@@ -327,12 +343,14 @@ internal object LocalCrossSeedComparison {
                         file.sizeBytes != declared.value.sizeBytes || !file.wanted
                 }) return Verification.CHANGED
             val root = copy ?: File(status.savePath)
-            fun onDisk() = LocalFileDiskCheck.check(root, files).results.all {
+            val disk = if (renamed == null) files
+            else files.map { it.copy(path = renamed[it.path] ?: return Verification.CHANGED) }
+            fun onDisk() = LocalFileDiskCheck.check(root, disk).results.all {
                 it.status == LocalFileDiskCheck.Status.PRESENT
             }
             if (!onDisk()) return Verification.UNAVAILABLE
             val canonical = root.canonicalFile
-            val backing = files.map { File(canonical, it.path) }
+            val backing = disk.map { File(canonical, it.path) }
             val identities = backing.map { file ->
                 val stat = android.system.Os.lstat(file.absolutePath)
                 LocalPinnedReadIdentity.from(stat).takeIf { it.matches(stat) }

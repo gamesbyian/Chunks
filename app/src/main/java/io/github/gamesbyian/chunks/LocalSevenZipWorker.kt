@@ -29,7 +29,8 @@ class LocalSevenZipWorkerService : Service() {
 
     private val endpoint = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != VERIFY && code != RETIRE && code != DECODE_OUTPUT) return super.onTransact(code, data, reply, flags)
+            if (code != VERIFY && code != RETIRE && code != DECODE_OUTPUT && code != DECODE_ALL)
+                return super.onTransact(code, data, reply, flags)
             if (!Process.isIsolated()) return false
             data.enforceInterface(DESCRIPTOR)
             if (code == RETIRE) {
@@ -37,26 +38,30 @@ class LocalSevenZipWorkerService : Service() {
                 return true
             }
             if (reply == null || !used.compareAndSet(false, true)) return false
-            Executors.newSingleThreadScheduledExecutor().schedule(
-                { Process.killProcess(Process.myPid()) }, 25, TimeUnit.SECONDS
-            )
+            // Setup only; extended once the declared output is known (see [extend]).
+            setup = retirement.schedule({ Process.killProcess(Process.myPid()) }, WORKER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             val password = data.createCharArray()
             val volumes = mutableListOf<ParcelFileDescriptor>()
             var output: ParcelFileDescriptor? = null
             val result = try {
                 val count = data.readInt()
-                require(password != null && password.size <= MAX_PASSWORD && count in 1..SevenZipVolumeReview.MAX_VOLUMES)
+                require(password != null && password.size <= MAX_PASSWORD && count in 1..SevenZipVolumeReview.MAX_LARGE_VOLUMES)
                 repeat(count) { volumes += ParcelFileDescriptor.CREATOR.createFromParcel(data) }
+                val budget = data.readLong()
+                require(budget in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
                 val selection = if (code == DECODE_OUTPUT) {
                     val path = requireNotNull(data.readString())
                     val bytes = data.readLong()
-                    require(FLAT_MEMBER.matches(path) && !path.endsWith('.') &&
-                        bytes in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES)
+                    require(memberName(path) && bytes in 1..budget)
                     output = ParcelFileDescriptor.CREATOR.createFromParcel(data)
                     MemberSelection(path, bytes)
-                } else null
+                } else {
+                    // Every member, in archive order, within the whole-archive budget.
+                    if (code == DECODE_ALL) output = ParcelFileDescriptor.CREATOR.createFromParcel(data)
+                    null
+                }
                 require(data.dataAvail() == 0)
-                verify(volumes, password, output, selection)
+                verify(volumes, password, output, selection, budget)
             } catch (_: Exception) {
                 null
             } catch (_: LinkageError) {
@@ -71,19 +76,34 @@ class LocalSevenZipWorkerService : Service() {
             reply.writeNoException()
             reply.writeInt(Process.myUid())
             reply.writeInt(Process.myPid())
-            reply.writeString(result)
+            // A save names its one row, then the whole archive's manifest it was checked within.
+            reply.writeString(if (code == DECODE_OUTPUT) result?.second else result?.first)
+            if (code == DECODE_OUTPUT) reply.writeString(result?.first)
             return true
         }
     }
 
     override fun onBind(intent: Intent?): IBinder = endpoint
 
+    private val retirement = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var setup: java.util.concurrent.ScheduledFuture<*>? = null
+
+    /** Replaces the setup timer once, sized from actual input and declared output at a 2 MiB/s floor. */
+    private fun extend(inputBytes: Long, outputBytes: Long, keyDerivations: Int = 0) {
+        val pending = setup ?: return
+        setup = null
+        retirement.schedule({ Process.killProcess(Process.myPid()) },
+            WORKER_TIMEOUT_MS + LocalArchiveOutputManifest.decodeSeconds(inputBytes, outputBytes) * 1000 +
+                keyDerivations * 2_000L, TimeUnit.MILLISECONDS)
+        pending.cancel(false)
+    }
+
     private data class MemberSelection(val path: String, val bytes: Long)
 
     private fun verify(
         volumes: List<ParcelFileDescriptor>, password: CharArray, output: ParcelFileDescriptor?,
-        selection: MemberSelection?
-    ): String? {
+        selection: MemberSelection?, budget: Long
+    ): Pair<String, String?>? {
         var total = 0L
         var firstBytes = 0L
         val identities = HashSet<Pair<Long, Long>>()
@@ -92,9 +112,10 @@ class LocalSevenZipWorkerService : Service() {
             val stat = Os.fstat(fd)
             val mode = Os.fcntlInt(fd, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE
             if (index == 0) firstBytes = stat.st_size
-            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0L || mode != OsConstants.O_RDONLY ||
+            // A private copy is unlinked; a completed volume pinned in place keeps its single link.
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink > 1L || mode != OsConstants.O_RDONLY ||
                 !identities.add(stat.st_dev to stat.st_ino) || stat.st_size !in 1..firstBytes ||
-                stat.st_size > SevenZipVolumeReview.MAX_BYTES - total ||
+                stat.st_size > SevenZipVolumeReview.MAX_LARGE_BYTES - total ||
                 (index != volumes.lastIndex && stat.st_size != firstBytes)) return null
             total += stat.st_size
         }
@@ -113,9 +134,9 @@ class LocalSevenZipWorkerService : Service() {
                 channel.position(0)
             }
             return MultiReadOnlySeekableByteChannel(channels).use { joined ->
-                if (output == null) verifyMembers(joined, total, password, null, null)
+                if (output == null) verifyMembers(joined, total, password, null, null, budget)
                 else ParcelFileDescriptor.AutoCloseOutputStream(output).use { writer ->
-                    verifyMembers(joined, total, password, requireNotNull(selection), writer)
+                    verifyMembers(joined, total, password, selection, writer, budget)
                 }
             }
         } finally {
@@ -127,31 +148,41 @@ class LocalSevenZipWorkerService : Service() {
 
     private fun verifyMembers(
         channel: SeekableByteChannel, inputBytes: Long, password: CharArray, selection: MemberSelection?,
-        output: OutputStream?
-    ): String? {
+        output: OutputStream?, budget: Long
+    ): Pair<String, String?>? {
         val builder = SevenZFile.builder().setSeekableByteChannel(channel)
-            .setMaxMemoryLimitKiB(32 * 1024).setTryToRecoverBrokenArchives(false)
+            .setMaxMemoryLimitKiB(memoryLimitKiB()).setTryToRecoverBrokenArchives(false)
         if (password.isNotEmpty()) builder.setPassword(password)
         return builder.get().use { archive ->
-            val members = archive.entries.take(MAX_REVIEW_MEMBERS + 1)
-            if (members.size !in 1..MAX_REVIEW_MEMBERS) return null
+            // Directory entries carry no bytes and create nothing; every other entry is a member.
+            val all = archive.entries.toList()
+            if (all.size > MAX_ENTRIES) return null
+            val members = all.filterNot { it.isDirectory && !it.hasStream() }
+            if (members.size !in 1..LocalArchiveOutputManifest.MAX_MEMBERS) return null
+            val declared = members.fold(0L) { sum, member ->
+                if (member.size !in 1..budget || member.size > budget - sum) return null
+                sum + member.size
+            }
+            // Each encrypted folder repeats the AES key derivation.
+            extend(inputBytes, declared, if (password.isNotEmpty()) members.size else 0)
             val selected = selection?.let { target ->
                 members.singleOrNull { it.name == target.path && it.size == target.bytes } ?: return null
             }
             val wire = StringBuilder()
             var selectedRow: String? = null
-            var remaining = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES
+            var remaining = budget
             for (member in members) {
-                val row = verifyMember(archive, member, remaining, output.takeIf { member === selected }) ?: return null
+                val row = verifyMember(archive, member, remaining,
+                    output.takeIf { selection == null || member === selected }) ?: return null
                 wire.append(row)
                 if (member === selected) selectedRow = row
                 remaining -= member.size
             }
             if (channel.size() != inputBytes) return null
             val fullManifest = wire.toString()
-            if (LocalArchiveOutputManifest.parse(fullManifest, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) == null)
+            if (LocalArchiveOutputManifest.parse(fullManifest, budget) == null)
                 return null
-            if (selection == null) fullManifest else selectedRow
+            fullManifest to (if (selection == null) null else selectedRow ?: return null)
         }
     }
 
@@ -160,13 +191,15 @@ class LocalSevenZipWorkerService : Service() {
         val unixType = (attributes ushr 16) and 0xf000
         val name = member.name ?: return null
         val size = member.size
-        if (member.isDirectory || member.isAntiItem || !member.hasStream() || !member.hasWindowsAttributes ||
-            attributes and 0x8000 == 0 || unixType != 0x8000 || !member.hasCrc ||
-            size !in 1..budget ||
-            !FLAT_MEMBER.matches(name) || name.endsWith('.')) return null
+        // Archives made on Windows carry no Unix type; reparse points (links) and directories are refused,
+        // and a Unix type, when present, must be a regular file.
+        if (member.isDirectory || member.isAntiItem || !member.hasStream() || !member.hasCrc ||
+            member.hasWindowsAttributes && (attributes and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+                attributes and UNIX_EXTENSION != 0 && unixType != 0x8000) ||
+            size !in 1..budget || !memberName(name)) return null
         val digest = MessageDigest.getInstance("SHA-256")
         val crc = CRC32()
-        val buffer = ByteArray(8192)
+        val buffer = ByteArray(64 * 1024)
         var read = 0L
         archive.getInputStream(member).use { input ->
             while (true) {
@@ -189,9 +222,24 @@ class LocalSevenZipWorkerService : Service() {
         const val VERIFY = IBinder.FIRST_CALL_TRANSACTION
         const val RETIRE = VERIFY + 1
         const val DECODE_OUTPUT = RETIRE + 1
+        const val DECODE_ALL = DECODE_OUTPUT + 1
         const val MAX_PASSWORD = 128
-        const val MAX_REVIEW_MEMBERS = 8
-        private val FLAT_MEMBER = Regex("[A-Za-z0-9_.-]{1,128}")
+        const val MAX_REVIEW_MEMBERS = LocalArchiveOutputManifest.MAX_MEMBERS
+        private const val MAX_ENTRIES = 4_096
+        private const val WORKER_TIMEOUT_MS = 25_000L
+        private const val FILE_ATTRIBUTE_DIRECTORY = 0x10
+        private const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+        private const val UNIX_EXTENSION = 0x8000
+        /** Manifest-safe: the parent parses the same rules again; no separators that could forge a row. */
+        private val MEMBER = Regex("[A-Za-z0-9_.,() \\-/]{1,128}")
+
+        fun memberName(name: String): Boolean = MEMBER.matches(name) && name.split('/').let { parts ->
+            parts.size <= 8 && parts.none { it.isEmpty() || it.startsWith(' ') || it.endsWith(' ') || it.endsWith('.') }
+        }
+
+        /** LZMA dictionaries of large archives are big; bound by this isolated process's own heap. */
+        private fun memoryLimitKiB(): Int =
+            (Runtime.getRuntime().maxMemory() / 2 / 1024).coerceIn(32L * 1024, Int.MAX_VALUE.toLong()).toInt()
     }
 }
 
@@ -200,29 +248,44 @@ internal object LocalSevenZipAndroidWorker {
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray,
         cancelled: () -> Boolean
     ): List<LocalArchiveOutputManifest.Member>? {
-        val manifest = request(context, volumes, password, cancelled) ?: return null
-        return LocalArchiveOutputManifest.parse(manifest, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES)
+        // Review writes nothing; the whole archive may declare up to the large limit.
+        val budget = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES
+        val manifest = request(context, volumes, password, cancelled, budget = budget) ?: return null
+        return LocalArchiveOutputManifest.parse(manifest, budget)
             ?.members?.takeIf { members ->
                 members.size <= LocalSevenZipWorkerService.MAX_REVIEW_MEMBERS &&
-                    members.all { it.size > 0 && '/' !in it.path }
+                    members.all { it.size > 0 && LocalSevenZipWorkerService.memberName(it.path) }
             }
     }
 
     fun decodeAndRetire(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
-        output: ParcelFileDescriptor, budget: Long, selectedPath: String
-    ): String? = request(context, volumes, password, cancelled, output, budget, selectedPath)
+        output: ParcelFileDescriptor, budget: Long, selectedPath: String,
+        archiveBytes: Long = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES,
+        wholeManifest: (String) -> Unit = {}
+    ): String? = request(context, volumes, password, cancelled, output, budget, selectedPath, archiveBytes, wholeManifest)
+
+    /** Every member of the archive in order; the reply is the whole manifest of what was written. */
+    fun decodeAllAndRetire(
+        context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
+        output: ParcelFileDescriptor, budget: Long
+    ): String? = request(context, volumes, password, cancelled, output, budget)
 
     private fun request(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor? = null, budget: Long = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
-        selectedPath: String? = null
+        selectedPath: String? = null,
+        archiveBytes: Long = budget,
+        wholeManifest: (String) -> Unit = {}
     ): String? {
-        if (volumes.size !in 1..SevenZipVolumeReview.MAX_VOLUMES ||
+        if (volumes.size !in 1..SevenZipVolumeReview.MAX_LARGE_VOLUMES ||
             password.size > LocalSevenZipWorkerService.MAX_PASSWORD ||
-            budget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) return null
+            budget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES ||
+            archiveBytes !in budget..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
+        // The worker sizes its own deadline from the declared output; this is the outer backstop.
+        val allowance = LocalRarAndroidWorker.allowanceMs(volumes.sumOf { it.size }, archiveBytes)
         return LocalArchiveWorkerSession(context, LocalSevenZipWorkerService::class.java,
-            LocalSevenZipWorkerService.DESCRIPTOR, LocalSevenZipWorkerService.RETIRE, cancelled).attempt { endpoint ->
+            LocalSevenZipWorkerService.DESCRIPTOR, LocalSevenZipWorkerService.RETIRE, cancelled, allowance).attempt { endpoint ->
             val input = Parcel.obtain()
             val reply = Parcel.obtain()
             try {
@@ -230,11 +293,20 @@ internal object LocalSevenZipAndroidWorker {
                 input.writeCharArray(password)
                 input.writeInt(volumes.size)
                 volumes.forEach { it.descriptor.writeToParcel(input, 0) }
-                val code = if (output == null) LocalSevenZipWorkerService.VERIFY else {
-                    input.writeString(requireNotNull(selectedPath))
-                    input.writeLong(budget)
-                    output.writeToParcel(input, 0)
-                    LocalSevenZipWorkerService.DECODE_OUTPUT
+                // Whole-archive output limit; a save also names the one member's exact size below.
+                input.writeLong(archiveBytes)
+                val code = when {
+                    output == null -> LocalSevenZipWorkerService.VERIFY
+                    selectedPath == null -> {
+                        output.writeToParcel(input, 0)
+                        LocalSevenZipWorkerService.DECODE_ALL
+                    }
+                    else -> {
+                        input.writeString(selectedPath)
+                        input.writeLong(budget)
+                        output.writeToParcel(input, 0)
+                        LocalSevenZipWorkerService.DECODE_OUTPUT
+                    }
                 }
                 if (!endpoint.transact(code, input, reply, 0)) return@attempt null
                 reply.readException()
@@ -242,7 +314,12 @@ internal object LocalSevenZipAndroidWorker {
                 val pid = reply.readInt()
                 if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return@attempt null
                 val manifest = reply.readString() ?: return@attempt null
-                manifest.takeIf { reply.dataAvail() == 0 && it.length in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES }
+                val whole = if (code != LocalSevenZipWorkerService.DECODE_OUTPUT) manifest
+                    else reply.readString() ?: return@attempt null
+                if (reply.dataAvail() != 0 || manifest.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES ||
+                    whole.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES) return@attempt null
+                if (code == LocalSevenZipWorkerService.DECODE_OUTPUT) wholeManifest(whole)
+                manifest
             } finally {
                 reply.recycle()
                 input.recycle()

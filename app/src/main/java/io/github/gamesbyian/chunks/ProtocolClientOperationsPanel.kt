@@ -157,6 +157,7 @@ internal fun ProtocolClientOperationsPanel(
     waitingForDownload: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
+    val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val operations = remember(hash, sourceClientId, sourceGeneration, createOperations) { createOperations() }
     val receiptKey = remember(hash, sourceClientId) {
@@ -200,7 +201,7 @@ internal fun ProtocolClientOperationsPanel(
     val inspectRoutingFiles = current && showMove && suggestForFiles != null && routingMetadataPending != true
     LaunchedEffect(operations, hash, routingMetadataPending, inspectRoutingFiles) {
         if (!inspectRoutingFiles || routingFileNames != null) return@LaunchedEffect
-        val names = try { filesOf(operations, hash).map { it.path } }
+        val names = try { filesOf(operations, hash, fileEvidence).map { it.path } }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
         if (!names.isNullOrEmpty()) routingFileNames = names
     }
@@ -512,7 +513,7 @@ internal fun ProtocolClientOperationsPanel(
                             files = try {
                                 // Files are an explicit, bounded read of the exact hash.
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    filesOf(operations, hash)
+                                    filesOf(operations, hash, fileEvidence)
                                 }
                             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
                                 notice = "Files: " + RemoteProtocolConnect.explain(failure); null
@@ -688,8 +689,10 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
             val bandsOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
-            if (bandsOnly) Text("BiglyBT reports Low, Normal or High. Applying a change replaces that file’s exact " +
-                "priority, including custom values. Files stay selected. A priority does not promise download order.")
+            if (bandsOnly) Text("BiglyBT reports Low, Normal, High or Skip. Applying a change replaces that file’s exact " +
+                "priority, including custom values. Skip is limited to files with no reported bytes. BiglyBT may still " +
+                "create the file or fill shared pieces. Keep at least one file wanted. " +
+                "A priority does not promise download order.")
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
             val fixedSelection = linked?.hasProgress == true || ariaRegistration != null && shown.size < 2
             if (linked?.completedSelection == true) Text("aria2 reports the selected files complete. Resume can upload them and download repairs. Seed hash checking must be on. File choices are locked.")
@@ -737,8 +740,8 @@ internal fun ProtocolClientOperationsPanel(
                     }
                     files = null
                 },
-                enabled = enabled && changed.isNotEmpty() && (!selectionOnly || shown.any {
-                    (draft[it.index] ?: it.priority) == ClientFilePriority.NORMAL
+                enabled = enabled && changed.isNotEmpty() && (!(selectionOnly || bandsOnly) || shown.any {
+                    (draft[it.index] ?: it.priority) != ClientFilePriority.SKIP
                 }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
@@ -924,8 +927,13 @@ private fun priorityLabel(p: ClientFilePriority) = when (p) {
     ClientFilePriority.HIGH -> "High"
 }
 
-private suspend fun filesOf(operations: ClientOperations, hash: String): List<ClientFile> =
-    operations.files(hash)
+private suspend fun filesOf(operations: ClientOperations, hash: String,
+                            evidence: io.github.gamesbyian.chunks.media.DetailFileEvidenceSink?): List<ClientFile> =
+    operations.files(hash).also { files ->
+        if (evidence != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            evidence.offer(hash, files.map { io.github.gamesbyian.chunks.media.MediaFileHint(it.path, it.sizeBytes.takeIf { s -> s >= 0 }) })
+        }
+    }
 
 @Composable
 private fun Aria2AdmissionActions(

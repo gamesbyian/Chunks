@@ -43,17 +43,9 @@
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "runCatching",
   "fingerprint": "77b5a5cacba19f334495c41e",
-  "count": 3,
+  "count": 2,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "engine is LocalTorrentEngine; engine.files(hash) is a plain fun and reviewedSkips/reviewedPriorities are non-suspend lambdas."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
-  "kind": "runCatching",
-  "fingerprint": "364f8cc5d63005a20d7ec56d",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalTorrentEngine.setFilePriority and its registration check are synchronous."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
@@ -354,10 +346,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "a74d354055bfd4a8e13d0bae",
+  "fingerprint": "2d45f87d1af8fbdd5aabf5c8",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry."
+  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
@@ -543,30 +535,30 @@
   "disposition": "SAFE-NONSUSPEND",
   "reason": "syncWatch is a plain fun (DiscoveryWatch.sync: SharedPreferences read and JobScheduler schedule/cancel), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
  },
-    {
-      "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
-      "kind": "broad-catch",
-      "fingerprint": "f491ca8d95170d615647a9ed",
-      "count": 1,
-      "disposition": "SAFE-NONSUSPEND",
-      "reason": "TorrentMetainfoReader.preview is a plain fun parsing bytes already in memory; the IllegalStateException catch wraps no suspension point, so no CancellationException can arise inside it."
-    },
-    {
-      "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
-      "kind": "runCatching",
-      "fingerprint": "7e05372f96256c1492db609a",
-      "count": 1,
-      "disposition": "SAFE-RETHROWS",
-      "reason": "The provider worker transports the complete Result through a cancellable continuation. The caller propagates errors with getOrThrow, and a cancelled continuation cannot publish a late directory result."
-    },
-    {
-      "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "kind": "runCatching",
-      "fingerprint": "7864aac5f8dae568a06ee4d5",
-      "count": 1,
-      "disposition": "SAFE-NONSUSPEND",
-      "reason": "LocalDetailsPort.sharedPieces is a plain fun (one synchronized native read), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
-    },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+  "kind": "broad-catch",
+  "fingerprint": "f491ca8d95170d615647a9ed",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "TorrentMetainfoReader.preview is a plain fun parsing bytes already in memory; the IllegalStateException catch wraps no suspension point, so no CancellationException can arise inside it."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+  "kind": "runCatching",
+  "fingerprint": "7e05372f96256c1492db609a",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The provider worker transports the complete Result through a cancellable continuation. The caller propagates errors with getOrThrow, and a cancelled continuation cannot publish a late directory result."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
+  "kind": "runCatching",
+  "fingerprint": "7864aac5f8dae568a06ee4d5",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalDetailsPort.sharedPieces is a plain fun (one synchronized native read), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
+ },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "broad-catch",
@@ -598,5 +590,101 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalAnonymousModePort.choose is a non-suspend interface method (EngineLocalAnonymousModePort delegates to plain LocalEngineHolder/LocalTorrentEngine functions); withContext is outside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
+  "kind": "broad-catch",
+  "fingerprint": "9850a32e32c336e37b5d02fe",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Cancellation is caught first, recorded as an uncertain Add and rethrown. Other failures become an uncertain outcome that is reconciled only by reading the client, never resent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt",
+  "kind": "broad-catch",
+  "fingerprint": "7d61b9fbe70299b057950efa",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no client choices."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
+  "kind": "broad-catch",
+  "fingerprint": "81ee732f5f0b352eca079e69",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The preceding handler settles the record (uncertain once sent, withdrawn before) and rethrows cancellation. Other failures after dispatch are recorded as uncertain and never resent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/MediaCompletionHandoffSection.kt",
+  "kind": "broad-catch",
+  "fingerprint": "600ff5322981f73027ea012e",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no client choices."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitor.kt",
+  "kind": "broad-catch",
+  "fingerprint": "be75d2bd95e6140fcbe0ac46",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Wraps synchronous client construction from a saved profile, with no suspension point. The suspending list read has its own handler that rethrows cancellation."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitorSection.kt",
+  "kind": "broad-catch",
+  "fingerprint": "04a9f98a29e70b31e3accdc3",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Wraps a synchronous roster read inside withContext(Dispatchers.IO) with no suspension point. An unreadable roster shows no clients."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitor.kt",
+  "kind": "broad-catch",
+  "fingerprint": "f9fae42e0cedc381ed9f40e7",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Cancellation is rethrown unless it came from this client's own write fence (consent, login generation or lock changed) while the job itself is still running; then only this client's automation ends and the pass continues. Other failures leave each runner's own durable records for the next check."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitor.kt",
+  "kind": "broad-catch",
+  "fingerprint": "2cd47c7ed7aea66a6b401351",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Reads the saved client list synchronously with no suspension point; an unreadable list skips this client's automation, failing closed."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
+  "kind": "broad-catch",
+  "fingerprint": "3d389a52011019e028f5974a",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The switch back rethrows every CancellationException after restoring the unsent override for a later try; only a write recorded at the boundary stays marked sent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
+  "kind": "broad-catch",
+  "fingerprint": "e5b8bbfb8ce166d81dd30e14",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The background pass rethrows cancellation when its job is stopped; a write-fence stop for one changed client ends only that client's attempt, which revert has already left for a later try."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
+  "kind": "broad-catch",
+  "fingerprint": "c44482ff0912d25d8c2fdb0a",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The Plex scan rethrows every CancellationException after settling the record: uncertain once dispatched, withdrawn when nothing was sent. Other failures before dispatch withdraw the record; after dispatch they read as uncertain and are never resent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/PlexLibraryScan.kt",
+  "kind": "broad-catch",
+  "fingerprint": "7c6aa655bf3f41d49e1c2724",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Parses Plex's section list already in memory with no suspension point; a malformed answer reads as not Plex and nothing is sent."
  }
 ]

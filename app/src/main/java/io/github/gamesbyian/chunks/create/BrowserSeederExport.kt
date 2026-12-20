@@ -90,7 +90,8 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
     }) { Text(if (checked) "Hide browser compatibility" else "Check browser compatibility") }
     if (!checked) return
     Text("Torrent app link available. Browser sharing needs a WebRTC seeder and reachable signaling. " +
-        "Chunks cannot confirm either here. The Local seed and LAN tracker alone cannot serve browser peers.")
+        "Chunks cannot confirm either here. The LAN tracker cannot serve browser peers. To let this device's " +
+        "Local seed serve them, open it in Details and choose Share with browsers.")
     val plan = export
     if (plan == null) {
         Text("External seeder export requires a public single-file V1 torrent without collection or related torrent metadata.")

@@ -49,6 +49,14 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val scope = rememberCoroutineScope()
     var ruleVersion by remember { mutableStateOf(0) }
     val localCover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
+    // The main feature: the largest video file of the transfer.
+    val mainVideo = remember(files) { files.filter { it.path.substringAfterLast('.').lowercase() in VIDEO_FRAME_EXTENSIONS }
+        .maxByOrNull { it.sizeBytes ?: 0L } }
+    var framing by remember(key) { mutableStateOf(false) }
+    // A decode outlives nothing: leaving this transfer's chooser ends reading and drops the frame.
+    val shown = remember(key) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    androidx.compose.runtime.DisposableEffect(key) { shown.set(true); onDispose { shown.set(false) } }
+    var frameMessage by remember(key) { mutableStateOf<String?>(null) }
     LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
     LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
 
@@ -66,6 +74,14 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var postersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
     var banners by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
     var bannersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var findingMore by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var moreMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
+    val canFindMore = remember(state.assignment, settings) { controller.canFindMoreImages(key) }
+    var refreshing by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var refreshMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
+    var refreshAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var moreAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
+    val canRefresh = remember(state.assignment, settings) { controller.canRefreshDetails(key) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
             scope.launch {
@@ -85,33 +101,81 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onImageUrl = { controller.importImageUrl(key, it) },
         localCoverName = localCover?.path?.substringAfterLast('/')?.takeIf { readLocalFile != null },
         related = remember(state.assignment) { controller.relatedForChoice(key) },
+        relatedKept = remember(state.assignment) { controller.relatedKeptCount(key) },
         onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
         onApplyToRelated = { targets, withPoster -> controller.applyChoiceTo(key, targets, withPoster) },
         onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
         ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
             (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
-                (if (r.posterUrl != null) " with your chosen poster." else ".") } },
+                (ruleImageNames(r)?.let { " with your chosen $it." } ?: ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
+        onRefreshDetails = if (canRefresh && !refreshAnswered) ({
+            refreshing = true
+            scope.launch {
+                val outcome = controller.refreshDetails(key)
+                refreshAnswered = outcome != null
+                refreshMessage = when (outcome) {
+                    true -> "Details updated."
+                    false -> "No newer details were found."
+                    null -> "Could not reach ${state.match?.attribution?.providerName ?: "the provider"} right now. Try again later."
+                }
+                refreshing = false
+            }
+        }) else null,
+        refreshingDetails = refreshing, refreshDetailsMessage = refreshMessage,
+        onFindMoreImages = if (canFindMore && !moreAnswered) ({
+            findingMore = true
+            scope.launch {
+                val added = controller.findMoreImages(key)
+                moreAnswered = added != null
+                moreMessage = when {
+                    added == null -> "Could not reach ${state.match?.attribution?.providerName ?: "the provider"} right now. Try again later."
+                    added > 0 -> "Found $added more image" + (if (added == 1) "" else "s") + ". Choose from the galleries below."
+                    else -> "No more images were found."
+                }
+                // Galleries already open show the new images straight away.
+                if (added != null && added > 0) {
+                    if (alternatives != null) alternatives = controller.alternatives(key, 16)
+                    if (posters != null) posters = controller.posterAlternatives(key, 16)
+                    if (banners != null) banners = controller.bannerAlternatives(key, 16)
+                }
+                findingMore = false
+            }
+        }) else null,
+        findingMoreImages = findingMore, moreImagesMessage = moreMessage,
         onLoadAlternatives = {
             alternativesLoading = true
-            scope.launch { alternatives = controller.alternatives(key); alternativesLoading = false }
+            scope.launch { alternatives = controller.alternatives(key, 16); alternativesLoading = false }
         },
         alternatives = alternatives, alternativesLoading = alternativesLoading,
         onChooseAlternative = { controller.chooseAlternative(key, it) },
         onLoadPosters = {
             postersLoading = true
-            scope.launch { posters = controller.posterAlternatives(key); postersLoading = false }
+            scope.launch { posters = controller.posterAlternatives(key, 16); postersLoading = false }
         },
         posters = posters, postersLoading = postersLoading,
         onChoosePoster = { controller.choosePoster(key, it) },
         onLoadBanners = {
             bannersLoading = true
-            scope.launch { banners = controller.bannerAlternatives(key); bannersLoading = false }
+            scope.launch { banners = controller.bannerAlternatives(key, 16); bannersLoading = false }
         },
         banners = banners, bannersLoading = bannersLoading,
         onChooseBanner = { controller.chooseBanner(key, it) },
         onRemoveBanner = { controller.removeBanner(key) },
+        onSquareCrop = { controller.setSquareCrop(key, it) },
+        appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(rev, state.assignment) { controller.appliedUndoCount(key) } },
+        onUndoApplied = { controller.undoApplied(key) },
         onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null,
+        onUseVideoFrame = if (mainVideo != null && openLocalFile != null) ({
+            framing = true
+            scope.launch {
+                val bytes = withContext(Dispatchers.IO) { videoFrameImage(mainVideo, openLocalFile) { shown.get() } }
+                if (bytes != null && shown.get()) controller.importUserImage(key, bytes)
+                frameMessage = if (bytes != null) null else "A frame could not be decoded from ${mainVideo.path.substringAfterLast('/')}."
+                framing = false
+            }
+        }) else null,
+        videoFrameBusy = framing, videoFrameMessage = frameMessage,
         onUseLocalCover = localCover?.takeIf { readLocalFile != null }?.let { cover -> {
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { runCatching { readLocalFile!!(cover) }.getOrNull() }
@@ -119,6 +183,24 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
             }
         } })
 
+}
+
+private val VIDEO_FRAME_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "mov")
+
+/** One informative frame of [file] as JPEG bytes for a user image, read through the bounded local source; null on failure. */
+private suspend fun videoFrameImage(file: MediaFileHint,
+                                    open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?,
+                                    stillShown: () -> Boolean): ByteArray? {
+    val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+    val allowed = { job?.isActive != false && stillShown() }
+    if (!allowed()) return null
+    val duration = try { open(file)?.let { io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(it)?.durationMs } }
+        catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
+    val source = try { open(file) } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null } ?: return null
+    val preview = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(source, duration, allowed) ?: return null
+    return java.io.ByteArrayOutputStream().use { out ->
+        if (preview.frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)) out.toByteArray() else null
+    }
 }
 
 /** Detail header block wired to [ChunksMedia]; loads the poster role for the header on demand. */
@@ -161,6 +243,14 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
         cacheSummary = summary,
         onClearData = { scope.launch { media.clearAllMediaData().join(); generation++ } },
         modifier = modifier, showHeading = showHeading)
+    var rules by remember { mutableStateOf<List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?>(null) }
+    var rulesRevision by remember { mutableStateOf(0) }
+    LaunchedEffect(media, generation, rulesRevision) {
+        rules = withContext(Dispatchers.IO) { media.controller.rules() }
+    }
+    SavedMediaRulesList(rules, modifier) { rule ->
+        scope.launch { withContext(Dispatchers.IO) { media.controller.removeRuleNow(rule.id) }; rulesRevision++ }
+    }
 }
 
 /** Reads at most [limit] bytes; an over-limit image is passed on and rejected by the size policy. */

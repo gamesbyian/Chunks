@@ -237,6 +237,7 @@ private fun ActiveCompletionRuleDetails(
             }
             add("Then · Post one Android notification")
             reviewed.collection?.let { add("Then · Add to Collection on this device · ${it.name}") }
+            reviewed.webhook?.let { add("Then · Send one webhook POST · ${it.review.label}") }
             if (rule.offerHandoff) add("Then · Offer an app or webhook delivery for foreground confirmation")
         }.joinToString("\n")
     }
@@ -283,8 +284,9 @@ private fun ActiveCompletionRuleDetails(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectableInformation(clipboard) { Text(report) }
-                if (reviewed.collection != null) {
-                    Text("Keep the notification, conditions and selected files. Existing Collection membership stays unchanged.")
+                if (reviewed.collection != null || reviewed.webhook != null) {
+                    Text(if (reviewed.webhook != null) "Keep the notification, conditions and selected files. No webhook will be sent."
+                        else "Keep the notification, conditions and selected files. Existing Collection membership stays unchanged.")
                     OutlinedButton(onClick = {
                         if (policy == TransferPrivacyPolicyStore.revision &&
                             foreground == TransferPrivacyRuntime.lifecycleRevision &&
@@ -293,17 +295,18 @@ private fun ActiveCompletionRuleDetails(
                         }
                         close()
                     }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Cancel Collection action and keep notification")
+                        Text(if (reviewed.webhook != null) "Cancel webhook and keep notification"
+                            else "Cancel Collection action and keep notification")
                     }
                 }
-                if (reviewed.collection == null) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (reviewed.rule.onError) "Edit error conditions" else "Edit conditions and delivery preference")
                 }
-                if (reviewed.collection == null) OutlinedButton(onClick = {
+                if (reviewed.collection == null && reviewed.webhook == null) OutlinedButton(onClick = {
                     if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply settings to other active rules…") }
-                if (reviewed.collection == null) Text("Reuse the event, conditions and delivery preference. The name and download stay out of the template.")
-                if (reviewed.collection == null) LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
+                if (reviewed.collection == null && reviewed.webhook == null) Text("Reuse the event, conditions and delivery preference. The name and download stay out of the template.")
+                if (reviewed.collection == null && reviewed.webhook == null) LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
             }
         },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {

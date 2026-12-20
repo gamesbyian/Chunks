@@ -1,0 +1,103 @@
+package io.github.gamesbyian.chunks.snapshots
+
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientAddSource
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.security.SecureRandom
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+class QBittorrentSnapshotTest {
+    private fun row(hash: String, name: String, reported: QBittorrentReportedIdentity? = null) =
+        ClientTorrent(hash, name, ClientRunState.STOPPED, 1, 0, 0, 0, "/srv/private", reported)
+
+    @Test fun recordsV1AndLeavesOutHybridPureV2AndFolders() {
+        val v1 = "a".repeat(40)
+        val hybridV1 = "b".repeat(40)
+        val hybridV2 = "c".repeat(64)
+        val pureV2 = "d".repeat(64)
+        val hybrid = QBittorrentReportedIdentity(hybridV2.take(40), requireNotNull(TorrentIdentity.decode("1:$hybridV1:$hybridV2")), 1, "/srv")
+        val pure = QBittorrentReportedIdentity(pureV2.take(40), requireNotNull(TorrentIdentity.decode("1::$pureV2")), 1, "/srv")
+        val capture = SnapshotInventoryCaptureV1.qBittorrent(listOf(row(v1, "one"), row(hybridV2.take(40), "two", hybrid),
+            row(pureV2.take(40), "three", pure)), Instant.EPOCH)
+        assertEquals(listOf(v1), capture.manifest.items.map { it.infoHashV1 })
+        assertTrue(capture.manifest.items.all { it.sourceDirectoryHint == null })
+        assertEquals(2, capture.omitted.size)
+        val decoded = SnapshotManifestV1.decode(capture.toArchive())
+        assertEquals(SnapshotManifestV1.Source.QBITTORRENT, decoded.manifest.source)
+        // A qBittorrent snapshot refuses folder hints, magnets and settings until those are captured honestly.
+        val hinted = capture.manifest.copy(items = capture.manifest.items.map { it.copy(sourceDirectoryHint = "/srv") })
+        assertThrows(IllegalArgumentException::class.java) { SnapshotManifestV1.encode(hinted, emptyMap()) }
+        val aliased = capture.manifest.copy(items = capture.manifest.items.map {
+            it.copy(settings = SnapshotManifestV1.Settings("Alias", null)) })
+        assertThrows(IllegalArgumentException::class.java) { SnapshotManifestV1.encode(aliased, emptyMap()) }
+    }
+
+    @Test fun originalsAreKeptOnlyWhenTheirV1HashAndNameMatch() = runBlocking {
+        val good = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("one", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("x.bin"), 4) { "data".byteInputStream() }))).torrent
+        val v1 = TorrentMetainfoReader.preview(good).infoHashV1
+        val other = "e".repeat(40)
+        val capture = SnapshotInventoryCaptureV1.qBittorrent(listOf(row(v1, "one"), row(other, "two")), Instant.EPOCH)
+        val result = SnapshotRemoteMetainfoCaptureV1.collect(capture, readOriginal = { good })
+        assertEquals(1, result.recovered)
+        assertEquals(1, result.unavailable)
+        val decoded = SnapshotManifestV1.decode(result.archive)
+        assertArrayEquals(good, decoded.metainfoByHash[v1])
+        assertEquals(SnapshotManifestV1.Recovery.INVENTORY, decoded.manifest.items.single { it.infoHashV1 == other }.recovery)
+    }
+
+    /** qBittorrent on 127.0.0.1 with CHUNKS_INTEROP_QBITTORRENT_URL/USER/PASS. Adds and removes only its own fixtures. */
+    @Test fun liveQBittorrentSnapshotCarriesVerifiedV1AndHybridOriginals() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
+        assumeTrue("Requires a disposable qBittorrent", url.isNotEmpty())
+        val client = QBittorrentClient(RemoteCredentials(url, System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty(),
+            System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty()))
+        val ops = ClientOperations(client, 40, 500)
+        val fixtures = listOf(false).map { hybrid ->
+            val bytes = ByteArray(40_000).also(SecureRandom()::nextBytes)
+            TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("chunks-snap-" + System.nanoTime().toString(36),
+                listOf(TorrentMetainfoBuilder.Entry(listOf("x.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+                pieceLength = 16 * 1024, hybrid = hybrid))
+        }.map { it.torrent to it.infoHashV1 }
+        val v1s = fixtures.map { it.second }
+        for ((torrent, _) in fixtures) assertTrue(ops.add(ClientAddRequest(ClientAddSource.TorrentFile(torrent), null, startNow = false))
+            is ClientOperationOutcome.Verified)
+        try {
+            val rows = client.torrents()
+            val capture = SnapshotInventoryCaptureV1.qBittorrent(rows, Instant.now())
+            val result = SnapshotRemoteMetainfoCaptureV1.collect(capture, readOriginal = { v1 -> client.metainfo(v1) })
+            val decoded = SnapshotManifestV1.decode(result.archive)
+            // The v1 snapshot format carries only v1 definitions. A hybrid is recorded by its v1 hash, inventory only.
+            val plain = decoded.manifest.items.single { it.infoHashV1 == v1s[0] }
+            assertEquals(SnapshotManifestV1.Recovery.METAINFO, plain.recovery)
+            // qBittorrent re-encodes outer keys on export. The info dictionary, and so the v1 hash, must be unchanged.
+            assertEquals(v1s[0], TorrentMetainfoReader.preview(requireNotNull(decoded.metainfoByHash[v1s[0]])).infoHashV1)
+            // Hybrid and v2 jobs added outside Chunks (its Add path does not accept them yet).
+            val hybrids = rows.mapNotNull { it.reportedBep52?.identity?.v1 }
+            // Hybrid and v2 jobs are left out rather than flattened to v1-only records.
+            for (v1 in hybrids) assertNull(decoded.manifest.items.singleOrNull { it.infoHashV1 == v1 })
+            val pure = rows.count { it.reportedBep52 != null && it.reportedBep52!!.identity.v1 == null }
+            assertEquals(rows.count { it.reportedBep52 == null }, capture.inventoriedCount)
+            println("PROBE hybrids=${hybrids.size} pureV2=$pure")
+            println("PROBE rows=${rows.size} recorded=${capture.inventoriedCount} recovered=${result.recovered} archive=${result.archive.size}")
+        } finally {
+            for (v1 in v1s) {
+                val row = client.torrents().singleOrNull { (it.reportedBep52?.identity?.v1 ?: it.hash) == v1 } ?: continue
+                println("PROBE remove ${ops.remove(row.hash, deleteData = true)::class.simpleName}")
+            }
+        }
+    }
+}

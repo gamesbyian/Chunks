@@ -1,0 +1,208 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private class MonitorRow(val id: String, val label: String, val binding: String?, val entry: RemoteBackgroundMonitor.Entry?,
+                         val automatable: Boolean = false)
+
+private class MonitorView(val rows: List<MonitorRow>, val readable: Boolean, val notificationsAllowed: Boolean)
+
+/** O097: per-client consent and status for background monitoring. */
+@Composable
+internal fun RemoteBackgroundMonitorSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var view by remember { mutableStateOf<MonitorView?>(null) }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { refresh++ }
+    var confirming by remember { mutableStateOf<MonitorRow?>(null) }
+    var automating by remember { mutableStateOf<MonitorRow?>(null) }
+    var notice by remember { mutableStateOf("") }
+    LaunchedEffect(refresh) {
+        view = withContext(Dispatchers.IO) {
+            val entries = RemoteBackgroundMonitor.Store(context).entriesOrNull()
+            // Keep the schedule in step with the saved choices, including after an app update.
+            RemoteBackgroundMonitor.sync(context)
+            val saved = try {
+                RememberedRemoteProtocolProfiles(context).list().filter(RemoteBackgroundMonitor::eligible).map { p ->
+                    MonitorRow(p.id, p.label, CompletionHandoff.clientBinding(p), entries?.firstOrNull { it.profileId == p.id },
+                        RemoteBackgroundMonitor.automatable(p))
+                }
+            } catch (_: Exception) { emptyList() }
+            // Monitoring left on for a client that is no longer listed stays visible so it can be turned off.
+            val orphans = entries.orEmpty().filter { e -> saved.none { it.id == e.profileId } }
+                .map { MonitorRow(it.profileId, "Client no longer available", null, it) }
+            MonitorView(saved + orphans, entries != null, RemoteBackgroundMonitor.notificationsAllowed(context))
+        }
+    }
+    fun set(row: MonitorRow, on: Boolean) {
+        scope.launch {
+            notice = withContext(Dispatchers.IO) {
+                val store = RemoteBackgroundMonitor.Store(context)
+                when {
+                    !store.set(row.id, if (on) row.binding else null) -> "Could not save the background monitoring choice."
+                    RemoteBackgroundMonitor.sync(context) -> ""
+                    // Android refused the schedule: keep the switch truthful.
+                    on -> { store.set(row.id, null); "Android did not accept the background check, so monitoring stays off." }
+                    else -> "Monitoring is off, but Android has not cancelled the check yet. It reads nothing for this client."
+                }
+            }
+            refresh++
+        }
+    }
+    fun setAutomation(row: MonitorRow, on: Boolean) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setAutomation(row.id, on) }) ""
+                else "Could not save the background automation choice."
+            refresh++
+        }
+    }
+    fun setTraffic(row: MonitorRow, on: Boolean) {
+        scope.launch {
+            notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).setTraffic(row.id, on) }) ""
+                else "Could not save the traffic history choice."
+            refresh++
+        }
+    }
+    fun enable(row: MonitorRow) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        set(row, true)
+    }
+    val current = view ?: return
+    if (current.rows.isEmpty() && current.readable) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Background monitoring", style = MaterialTheme.typography.titleSmall)
+        Text("Off by default. Android checks a chosen client about every 30 minutes when a network is available, and " +
+            "may delay or skip checks to save battery. A check only reads the transfer list and notifies you of finished " +
+            "transfers and new errors. It never changes a transfer unless you also allow automatic intake and handoffs " +
+            "for that client in the background.", style = MaterialTheme.typography.bodySmall)
+        if (!current.readable) {
+            Text("Chunks cannot read its background monitoring choices, so no client is checked.",
+                color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = {
+                scope.launch {
+                    notice = if (withContext(Dispatchers.IO) { RemoteBackgroundMonitor.Store(context).reset() &&
+                            RemoteBackgroundMonitor.sync(context) }) "" else "Could not reset background monitoring."
+                    refresh++
+                }
+            }) { Text("Turn background monitoring off for all clients") }
+        }
+        if (current.rows.any { it.entry != null } && !current.notificationsAllowed)
+            Text("Notifications are off for Chunks, so background results show only here.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+        current.rows.forEach { row ->
+            val on = row.entry != null
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(on, enabled = on || row.binding != null && current.readable, role = Role.Switch) {
+                    if (it) confirming = row else set(row, false)
+                },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(row.label, Modifier.weight(1f))
+                Switch(on, onCheckedChange = null)
+            }
+            row.entry?.let { entry ->
+                val status = when {
+                    entry.problem != null -> entry.problem
+                    entry.lastSuccessMillis > 0 -> "Last background check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}"
+                    else -> "No background check yet."
+                }
+                Text(status, style = MaterialTheme.typography.bodySmall,
+                    color = if (entry.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (entry.problem != null && entry.lastSuccessMillis > 0)
+                    Text("Last successful check ${format.format(Date(entry.lastSuccessMillis))}: ${entry.summary}",
+                        style = MaterialTheme.typography.bodySmall)
+                if (row.binding != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(entry.automation, enabled = current.readable, role = Role.Switch) {
+                        if (it) automating = row else setAutomation(row, false)
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (row.automatable) "Also run automatic intake and handoffs in the background"
+                        else "Also run completion handoffs in the background", Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium)
+                    Switch(entry.automation, onCheckedChange = null)
+                }
+                if (row.binding != null && row.automatable) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(entry.traffic, enabled = current.readable, role = Role.Switch) { setTraffic(row, it) },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Keep a traffic history from these checks", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(entry.traffic, onCheckedChange = null)
+                    }
+                    if (entry.traffic) RemoteTrafficSummary(row.id, row.binding, entry.lastAttemptMillis)
+                }
+            }
+        }
+        if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
+    }
+    automating?.let { row ->
+        AlertDialog(onDismissRequest = { automating = null },
+            title = { Text("Run automation for ${row.label} in the background?") },
+            text = { Text((if (row.automatable) "During background checks, feed intake rules for this client can add " +
+                "transfers, and completion handoff rules can contact Sonarr, Radarr or a webhook, without Chunks being open. "
+                else "During background checks, completion handoff rules for this client can contact Sonarr, Radarr or a " +
+                    "webhook, without Chunks being open. ") + "Each still needs its own " +
+                "rule and consents, sends each item at most once and never resends an unconfirmed one. A transfer lock, a " +
+                "changed login or turning this off stops it.") },
+            confirmButton = { TextButton(onClick = { automating = null; setAutomation(row, true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { automating = null }) { Text("Cancel") } })
+    }
+    confirming?.let { row ->
+        AlertDialog(onDismissRequest = { confirming = null },
+            title = { Text("Monitor ${row.label} in the background?") },
+            text = { Text("Chunks will sign in to this client with its saved login from the background and read its " +
+                "transfer list, using network data. Nothing is changed. Notifications show counts only, not names. " +
+                "Turning this off stops the checks.") },
+            confirmButton = { TextButton(onClick = { confirming = null; enable(row) }) { Text("Monitor") } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } })
+    }
+}
+
+/** O080: this client's own counters over the last day and week, with what the checks could not cover. */
+@Composable
+private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: Long) {
+    val context = LocalContext.current
+    var lines by remember(profileId, binding) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(profileId, binding, checkedAt) {
+        lines = withContext(Dispatchers.IO) {
+            val samples = RemoteTrafficHistory.Store(context).samples(profileId, binding)
+            val now = System.currentTimeMillis()
+            val day = 24L * 60 * 60_000
+            listOf(RemoteTrafficHistory.describe("Last 24 hours", RemoteTrafficHistory.report(samples, now, day)),
+                RemoteTrafficHistory.describe("Last 7 days", RemoteTrafficHistory.report(samples, now, 7 * day)))
+        }
+    }
+    Text("Saved on this device from this client's own payload counters at each background check, for up to 35 days. " +
+        "Other clients are never added in. Turning this off deletes it.", style = MaterialTheme.typography.bodySmall)
+    lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+}

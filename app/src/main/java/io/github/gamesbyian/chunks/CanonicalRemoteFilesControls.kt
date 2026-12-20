@@ -88,6 +88,7 @@ internal fun CanonicalRemoteFilesControls(
     }
     var loading by remember(remote, aliasScope, transfer.hash) { mutableStateOf(false) }
     var problem by remember(remote, aliasScope, transfer.hash) { mutableStateOf<String?>(null) }
+    val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
 
     // Each new accepted inventory revision re-reads this job's files (priority readback
     // after a change included). Like ruTorrent/Transdroid, the previous exact-job list stays
@@ -124,7 +125,12 @@ internal fun CanonicalRemoteFilesControls(
                     files = null
                     problem = "This connection changed while reading files. Reopen Details."
                 }
-                else -> files = observed
+                else -> {
+                    files = observed
+                    fileEvidence?.let { sink -> withContext(Dispatchers.Default) {
+                        sink.offer(transfer.hash, observed.map { io.github.gamesbyian.chunks.media.MediaFileHint(it.path, it.sizeBytes.takeIf { s -> s >= 0 }) })
+                    } }
+                }
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel

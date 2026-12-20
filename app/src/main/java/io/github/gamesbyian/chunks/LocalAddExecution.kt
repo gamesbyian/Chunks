@@ -89,18 +89,12 @@ internal object LocalAddExecution {
             val files = runCatching { engine.files(hash) }.getOrNull()
             val levels = files?.let(reviewedPriorities)
             if (files == null || levels == null) LocalFileBatchOutcome.STALE_REVIEW else {
-                var worst = LocalFileBatchOutcome.UNCHANGED
-                for ((index, level) in levels.toSortedMap()) {
-                    changes[index] = level
-                    val file = runCatching { engine.files(hash) }.getOrNull()?.singleOrNull { it.index == index }
-                    val outcome = if (file == null) LocalFileBatchOutcome.STALE_REVIEW
-                        else runCatching { engine.setFilePriority(hash, file, level, registration = added.status) }
-                            .getOrDefault(LocalFileBatchOutcome.UNCERTAIN)
-                    if (outcome == LocalFileBatchOutcome.VERIFIED && worst == LocalFileBatchOutcome.UNCHANGED)
-                        worst = outcome
-                    else if (!AddFileChoices.confirmed(outcome)) { worst = outcome; break }
-                }
-                worst
+                changes.putAll(levels)
+                try {
+                    engine.applyAddedPriorities(added.status, files, levels.toMap())
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) { LocalFileBatchOutcome.UNCERTAIN }
             }
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))

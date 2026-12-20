@@ -175,19 +175,65 @@ internal fun environmentScopeCount(source: EnvironmentTransferSnapshot?): String
 
 /** A confident (automatic or person-chosen) media identity suggests "Title (Year)". */
 internal fun identifiedMediaNameSuggestions(
-    assignment: io.github.gamesbyian.chunks.media.TransferMediaAssignment?
+    assignment: io.github.gamesbyian.chunks.media.TransferMediaAssignment?,
+    /** The transfer's own name: a comic or magazine match is the series, so its issue comes from here. */
+    originalName: String? = null
 ): List<io.github.gamesbyian.chunks.model.DisplayNameSuggestion> {
-    val confident = assignment?.takeIf {
+    val m = assignment?.takeIf {
         it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.AUTOMATIC ||
             it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER
-    }?.match ?: return emptyList()
-    val title = confident.title.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
-    val episode = if (confident.season != null && confident.episode != null)
-        " S" + confident.season.toString().padStart(2, '0') + "E" + confident.episode.toString().padStart(2, '0')
-        else ""
-    val name = title + episode + (confident.year?.let { " ($it)" } ?: "")
-    return listOf(io.github.gamesbyian.chunks.model.DisplayNameSuggestion(name,
-        "Identified media (" + confident.attribution.providerName + ")"))
+    }?.match?.takeIf { it.kind != io.github.gamesbyian.chunks.media.MediaKind.ADULT } ?: return emptyList()
+    val title = m.title.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
+    val reason = "Identified media (" + m.attribution.providerName + ")"
+    val year = m.year?.let { " ($it)" } ?: ""
+    // Library-style names: "Show (Year) - S02E07 - Episode", "Show (Year) - Season 2", "Artist - Album (Year)".
+    val person = (m.creatorRefs.firstOrNull { it.id.startsWith("musicbrainz:artist:") || it.id.startsWith("openlibrary:author:") }?.name
+        ?: m.creators.firstOrNull())?.trim()?.takeIf { it.isNotEmpty() }
+    val part = periodicalPart(m.kind, originalName)
+    val styled = when {
+        // A magazine's matched year is usually when it was founded, so its issue carries its own date.
+        part != null && m.kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE -> "$title$part"
+        part != null -> "$title$year$part"
+        m.kind.isTv && m.season != null && m.episode != null -> "$title$year - S" + m.season.toString().padStart(2, '0') +
+            "E" + m.episode.toString().padStart(2, '0') + (m.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { " - $it" } ?: "")
+        m.kind.isTv && m.season != null -> "$title$year - Season ${m.season}"
+        // Matched as the whole show (e.g. anime by absolute number): the transfer's own episode keeps names distinct.
+        m.kind.isTv -> "$title$year" + (showPart(originalName) ?: "")
+        person != null && m.kind in setOf(io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM,
+            io.github.gamesbyian.chunks.media.MediaKind.BOOK, io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK) -> "$person - $title$year"
+        else -> "$title$year"
+    }.take(200)
+    return listOf(styled, "$title$year").distinct().map { io.github.gamesbyian.chunks.model.DisplayNameSuggestion(it, reason) }
+}
+
+/**
+ * The one issue/volume a comic or magazine transfer holds, from its own name: " v01", " #001",
+ * " v02 #007"; for a magazine " - 13 January 2024" or " #310 (2024)". Null when the name has none.
+ */
+private fun periodicalPart(kind: io.github.gamesbyian.chunks.media.MediaKind, originalName: String?): String? {
+    if (originalName == null || (kind != io.github.gamesbyian.chunks.media.MediaKind.COMIC &&
+            kind != io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE)) return null
+    val r = io.github.gamesbyian.chunks.media.MediaRecognizer.recognize(originalName)
+    if (r.kind != kind || "multi-work-pack" in r.ambiguities) return null
+    r.issueDate?.takeIf { kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE }?.let { return " - $it" }
+    val volume = r.volume?.let { " v" + it.toString().padStart(2, '0') } ?: ""
+    val magazine = kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE
+    val issue = r.issue?.let { " #" + it.toString().padStart(if (magazine) 1 else 3, '0') } ?: ""
+    val part = (volume + issue).ifEmpty { return null }
+    return if (magazine) part + (r.year?.let { " ($it)" } ?: "") else part
+}
+
+/** " - S01E05", " - 05" (absolute) or " - Season 2" from a TV transfer's own name, for a show-level match. */
+private fun showPart(originalName: String?): String? {
+    val r = io.github.gamesbyian.chunks.media.MediaRecognizer.recognize(originalName ?: return null)
+    if (!r.kind.isTv) return null
+    fun two(n: Int) = n.toString().padStart(2, '0')
+    return when {
+        r.season != null && r.episode != null -> " - S${two(r.season)}E${two(r.episode)}"
+        r.absoluteEpisode != null -> " - ${two(r.absoluteEpisode)}"
+        r.season != null && "multi-season-pack" !in r.ambiguities -> " - Season ${r.season}"
+        else -> null
+    }
 }
 
 /**

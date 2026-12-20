@@ -74,7 +74,7 @@ object ArtworkSelector {
     fun order(candidates: List<ArtworkCandidate>, role: ArtworkRole, providerOrder: List<String> = emptyList()): List<ArtworkCandidate> {
         val roles = fallbacks.getValue(role)
         return candidates.filter { it.role in roles }.distinctBy { it.url }.sortedWith(
-            compareBy<ArtworkCandidate> { roles.indexOf(it.role) }
+            compareBy<ArtworkCandidate> { it.gallery }.thenBy { roles.indexOf(it.role) }
                 .thenByDescending { (it.width ?: 0).toLong() * (it.height ?: 0) }
                 .thenBy { providerOrder.indexOf(it.provider).let { i -> if (i < 0) Int.MAX_VALUE else i } }
                 .thenBy { it.url })

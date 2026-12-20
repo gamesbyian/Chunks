@@ -19,24 +19,27 @@ class MediaLookupQuery private constructor(
     /** True when typed by the user in manual search rather than derived from a transfer name. */
     val manual: Boolean,
     /** Local naming evidence of anime (absolute numbering, fansub group, Japanese script). Not identity. */
-    val animeHint: Boolean = false
+    val animeHint: Boolean = false,
+    /** Checksum-valid ISBN-13 for a book (public edition identifier); never free text. */
+    val isbn: String? = null
 ) {
     /** Stable cache identity of the outbound query (not of the transfer). */
     val canonical: String get() = listOf(kind.name, MediaText.normalize(title), year ?: "", season ?: "",
         episode ?: "", creator?.let { MediaText.normalize(it) } ?: "", issue ?: "",
         // Manual searches keep their own (shorter) negative-cache receipts.
-        if (manual) "manual" else "auto").joinToString("|")
+        if (manual) "manual" else "auto").joinToString("|") + (isbn?.let { "|isbn:$it" } ?: "")
 
     override fun equals(other: Any?) = other is MediaLookupQuery && other.canonical == canonical && other.manual == manual
     override fun hashCode() = canonical.hashCode()
     override fun toString() = "MediaLookupQuery($canonical)"
 
-    fun withKind(kind: MediaKind) = MediaLookupQuery(kind, title, year, season, episode, creator, issue, manual, animeHint)
+    fun withKind(kind: MediaKind) = MediaLookupQuery(kind, title, year, season, episode, creator, issue, manual, animeHint, isbn)
 
     internal companion object {
         fun create(kind: MediaKind, title: String, year: Int?, season: Int?, episode: Int?, creator: String?,
-                   issue: Int?, manual: Boolean, animeHint: Boolean = false) =
-            MediaLookupQuery(kind, title, year, season, episode, creator, issue, manual, animeHint)
+                   issue: Int?, manual: Boolean, animeHint: Boolean = false, isbn: String? = null) =
+            MediaLookupQuery(kind, title, year, season, episode, creator, issue, manual, animeHint,
+                isbn?.let { Isbn.normalize(it) })
     }
 }
 
@@ -51,7 +54,10 @@ object MediaQuerySanitizer {
     const val MAX_WORDS = 14
 
     private val lookupKinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
-        MediaKind.VIDEO, MediaKind.MUSIC_ALBUM, MediaKind.AUDIOBOOK, MediaKind.BOOK, MediaKind.COMIC, MediaKind.GAME)
+        MediaKind.VIDEO, MediaKind.MUSIC_ALBUM, MediaKind.AUDIOBOOK, MediaKind.BOOK, MediaKind.COMIC, MediaKind.GAME,
+        MediaKind.MAGAZINE)
+    /** Software names (installers, versions) are only looked up when the user searches for them. */
+    private val manualKinds = lookupKinds + MediaKind.SOFTWARE
 
     private val sensitive = listOf(
         Regex("(?i)[a-z][a-z0-9+.-]{1,15}:/"),                      // any URL scheme
@@ -73,24 +79,27 @@ object MediaQuerySanitizer {
         if (r.isSensitive) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
         if (r.kind !in lookupKinds) return MediaQueryDecision.Refused("${r.kind.label} transfers are not looked up online")
         if (r.confidence == MediaConfidence.NONE || r.title == null) return MediaQueryDecision.Refused("Not enough information to identify")
-        val kind = if (r.kind == MediaKind.VIDEO) MediaKind.MOVIE else r.kind
+        // A "Season 1-5" pack is the show itself: look up the series, not its first season.
+        val multiSeason = r.kind == MediaKind.TV_SEASON && "multi-season-pack" in r.ambiguities
+        val kind = if (r.kind == MediaKind.VIDEO) MediaKind.MOVIE else if (multiSeason) MediaKind.TV_SERIES else r.kind
         val leaf = r.raw.substringAfterLast('/').trim()
         val anime = r.kind.isTv && (r.absoluteEpisode != null || leaf.startsWith("[") ||
             r.title.any { Character.UnicodeScript.of(it.code).let { s -> s == Character.UnicodeScript.HIRAGANA ||
                 s == Character.UnicodeScript.KATAKANA || s == Character.UnicodeScript.HAN } })
-        return build(kind, r.title, r.year, r.season, r.episode ?: r.absoluteEpisode?.takeIf { r.season != null },
-            r.artist, r.issue, manual = false, animeHint = anime)
+        return build(kind, r.title, r.year, r.season.takeUnless { multiSeason }, r.episode ?: r.absoluteEpisode?.takeIf { r.season != null },
+            r.artist, r.issue, manual = false, animeHint = anime,
+            isbn = r.isbn.takeIf { kind == MediaKind.BOOK || kind == MediaKind.AUDIOBOOK })
     }
 
     fun manual(kind: MediaKind, text: String, year: Int? = null, season: Int? = null, episode: Int? = null,
                creator: String? = null): MediaQueryDecision {
         if (kind == MediaKind.ADULT) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
-        val effective = if (kind in lookupKinds) kind else MediaKind.MOVIE
+        val effective = if (kind in manualKinds) kind else MediaKind.MOVIE
         return build(effective, text, year, season, episode, creator, null, manual = true)
     }
 
     private fun build(kind: MediaKind, rawTitle: String, year: Int?, season: Int?, episode: Int?, creator: String?,
-                      issue: Int?, manual: Boolean, animeHint: Boolean = false): MediaQueryDecision {
+                      issue: Int?, manual: Boolean, animeHint: Boolean = false, isbn: String? = null): MediaQueryDecision {
         val title = tidy(rawTitle) ?: return MediaQueryDecision.Refused("Search text is empty")
         val cleanCreator = creator?.let { tidy(it) }
         for (part in listOfNotNull(title, cleanCreator)) {
@@ -99,7 +108,7 @@ object MediaQuerySanitizer {
         }
         if (year != null && year !in 1870..2100) return MediaQueryDecision.Refused("Year out of range")
         return MediaQueryDecision.Allowed(MediaLookupQuery.create(kind, title, year, season?.takeIf { it in 0..99 },
-            episode?.takeIf { it in 0..9999 }, cleanCreator, issue, manual, animeHint))
+            episode?.takeIf { it in 0..9999 }, cleanCreator, issue, manual, animeHint, isbn))
     }
 
     private fun tidy(s: String): String? = Normalizer.normalize(s, Normalizer.Form.NFC)

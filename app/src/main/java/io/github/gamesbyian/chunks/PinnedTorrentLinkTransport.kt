@@ -59,6 +59,11 @@ internal fun interface TorrentLinkTransport {
                        body: ByteArray, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
+    /** One signed JSON PATCH, with the same single-attempt and grant rules as [postJsonSigned]. */
+    fun patchJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                        body: ByteArray, current: () -> Boolean): TorrentLinkHop =
+        throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
     fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                              authorization: String, current: () -> Boolean): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
@@ -152,9 +157,15 @@ internal class PinnedTorrentLinkTransport(
         return exchange(uri, addresses, timeoutMs, headers, body.copyOf(), current)
     }
 
+    override fun patchJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                                 body: ByteArray, current: () -> Boolean): TorrentLinkHop {
+        if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        return exchange(uri, addresses, timeoutMs, headers, body.copyOf(), current, patch = true)
+    }
+
     private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                          postBody: ByteArray? = null, current: (() -> Boolean)? = null,
-                         dav: (Request.Builder.() -> Unit)? = null): TorrentLinkHop {
+                         patch: Boolean = false, dav: (Request.Builder.() -> Unit)? = null): TorrentLinkHop {
         fun requireCurrent() {
             if (current?.invoke() == false) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
         }
@@ -214,7 +225,7 @@ internal class PinnedTorrentLinkTransport(
                 else if (postBody == null) get()
                 else {
                     val encoded = postBody.toRequestBody("application/json; charset=utf-8".toMediaType())
-                    post(object : RequestBody() {
+                    method(if (patch) "PATCH" else "POST", object : RequestBody() {
                         override fun contentType() = encoded.contentType()
                         override fun contentLength() = encoded.contentLength()
                         override fun isOneShot() = true
