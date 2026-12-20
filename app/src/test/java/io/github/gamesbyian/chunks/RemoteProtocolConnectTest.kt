@@ -11,6 +11,21 @@ import org.junit.Test
 class RemoteProtocolConnectTest {
     private fun n(kind: RemoteBackendKind, url: String) = RemoteProtocolConnect.normalizeEndpoint(kind, url)
 
+    @Test fun severalDistinctDaemonIdsRequireAChoiceAndDuplicatesAreRefused() {
+        assertEquals("one", RemoteProtocolConnect.selectDaemon(listOf("one")))
+        for (ids in listOf(emptyList(), listOf("one", "one"))) {
+            org.junit.Assert.assertThrows(ClientRefusedException::class.java) {
+                RemoteProtocolConnect.selectDaemon(ids)
+            }
+        }
+        val ids = listOf("first-private", "second-private")
+        val choice = org.junit.Assert.assertThrows(RemoteProtocolConnect.DaemonChoice::class.java) {
+            RemoteProtocolConnect.selectDaemon(ids)
+        }
+        assertEquals(ids, choice.ids)
+        assertFalse("private" in choice.toString() + RemoteProtocolConnect.explain(choice))
+    }
+
     @Test fun browserPagesBecomeExactApiEndpoints() {
         val t = RemoteBackendKind.TRANSMISSION
         assertEquals("https://h.example/u/transmission/rpc", n(t, "https://h.example/u/transmission/web/"))

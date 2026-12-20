@@ -50,10 +50,17 @@ internal object RemoteProtocolConnect {
     suspend fun resolveDelugeDaemon(credentials: RemoteCredentials, explicit: String): String {
         if (explicit.isNotBlank()) return explicit.trim()
         val ids = DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds()
+        return selectDaemon(ids)
+    }
+
+    class DaemonChoice(val ids: List<String>) : IOException("Choose a registered Deluge daemon")
+
+    internal fun selectDaemon(ids: List<String>): String {
+        if (ids.distinct().size != ids.size) throw ClientRefusedException("Deluge returned duplicate daemon IDs")
         return when (ids.size) {
             1 -> ids.single()
             0 -> throw ClientRefusedException("This Deluge Web UI has no registered daemon")
-            else -> throw ClientRefusedException("This Deluge Web UI has ${ids.size} daemons; enter the daemon ID to use")
+            else -> throw DaemonChoice(ids.toList())
         }
     }
 
@@ -82,6 +89,7 @@ internal object RemoteProtocolConnect {
 
     /** Fixed, credential-free wording; never echoes server bodies or URLs. */
     fun explain(error: Throwable): String = when (error) {
+        is DaemonChoice -> "This Web UI has several daemons. Choose one or enter its ID, then connect again."
         is RpcHttpStatusException -> when (error.status) {
             401, 403 -> "The login was refused. Check the username and password."
             404 -> "Nothing answered at that address. Check the client's URL."
