@@ -160,7 +160,7 @@ internal fun CompletionRuleWebhookFields(
         val proposedKey = signingKey
         scope.launch {
             try {
-                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
+                val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl) }
                 if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey) return@launch
                 reviewed = checked
                 if (checked == null) status = "Use a named public HTTPS endpoint without query parameters or sign-in in the URL."
