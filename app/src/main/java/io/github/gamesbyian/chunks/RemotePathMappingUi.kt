@@ -298,18 +298,18 @@ internal fun RemoteFilesOnThisDevice(
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"),
                 style = MaterialTheme.typography.bodySmall)
         }
-        found.take(MAX_LISTED).forEach { file ->
-            OutlinedButton(onClick = {
+        if (current && !busy && found.isNotEmpty()) key(clientId, hash, found) {
+            MappedFileResults(found) { file ->
                 val open = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.node.uri), file.node.mime ?: "*/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 try { context.startActivity(open) } catch (_: ActivityNotFoundException) {
                     status = "No app on this device opens ${file.path.substringAfterLast('/')}."
+                } catch (_: SecurityException) {
+                    found = emptyList()
+                    status = "Access to the folder changed. Check it again."
                 }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.open")) {
-                Text("Open ${file.path}")
             }
         }
-        if (found.size > MAX_LISTED) Text("And ${found.size - MAX_LISTED} more files.", style = MaterialTheme.typography.bodySmall)
 
         if (rules is RemotePathRuleStore.Read.Unreadable) {
             Text("Saved folders for $clientLabel could not be read, so none is used.", style = MaterialTheme.typography.bodySmall)
@@ -397,3 +397,41 @@ internal fun RemoteFilesOnThisDevice(
 }
 
 private const val MAX_LISTED = 20
+
+@Composable
+internal fun MappedFileResults(files: List<MappingCheck.Found>, open: (MappingCheck.Found) -> Unit) {
+    var query by remember(files) { mutableStateOf("") }
+    var start by remember(files, query) { mutableStateOf(0) }
+    val paths = remember(files) { files.map { it.path } }
+    if (files.size > 1) ClearableTransferSearchField(query, { query = it.take(256) },
+        "Search mapped files", semanticTag = "$REMOTE_PATHS_TAG.search")
+    val matches = rememberMatchingFileIndices(paths, query)
+    val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    if (matches == null) {
+        Text("Searching mapped files…", modifier = feedback)
+        return
+    }
+    if (matches.isEmpty()) {
+        Text("No mapped files match this search.", modifier = feedback)
+        return
+    }
+    val end = minOf(start + MAX_LISTED, matches.size)
+    if (matches.size > MAX_LISTED || query.isNotBlank()) {
+        Text("Showing ${start + 1}–$end of ${matches.size} mapped files", modifier = feedback)
+    }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    if (start > 0) OutlinedButton(modifier = button, onClick = { start = maxOf(0, start - MAX_LISTED) }) {
+        Text("Previous mapped files")
+    }
+    for (index in matches.subList(start, end)) {
+        val file = files[index]
+        key(index) {
+            OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
+                Text("Open ${file.path}")
+            }
+        }
+    }
+    if (end < matches.size) OutlinedButton(modifier = button, onClick = { start = end }) {
+        Text("More mapped files")
+    }
+}
