@@ -7176,6 +7176,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is DeletePreparation.Ready -> {
                 if (scope != null && LocalQueueDeletion.capture(prepared.targets) != scope)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Reviewed files changed")
+                if (prepared.padParent?.let { !Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true ||
+                    prepared.auxiliary.any { !LocalExclusiveRename.absent(it.toPath()) })
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A padding or part file appeared")
                 val completion = AtomicReference<Boolean?>(null)
                 val pending = PendingDelete(prepared.owner, completion)
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, pending) != null)
@@ -7220,8 +7223,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion? {
         return try {
-            val target = fullDeleteTargets(review)?.targets?.singleOrNull() ?: return null
-            LocalVerifiedDeletion.check(this, review, target)
+            val targets = fullDeleteTargets(review)?.targets ?: return null
+            LocalVerifiedDeletion.check(this, review, targets)
         } catch (_: Exception) { null }
     }
 
@@ -7234,7 +7237,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private sealed interface DeletePreparation {
-        data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>, val owner: TorrentIdentity) : DeletePreparation
+        data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>, val owner: TorrentIdentity,
+                         val auxiliary: List<File>, val padParent: File?) : DeletePreparation
         data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
             DeletePreparation
     }
@@ -7275,6 +7279,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return DeletePreparation.Blocked("Payload metadata unavailable") }
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
             return DeletePreparation.Blocked("Unsupported file count")
+        // The pinned delete_files implementation also unlinks virtual pads and the
+        // part file. These names are never included in the user's payload approval.
+        val nativeExtras = try {
+            buildSet {
+                for (i in 0 until storage.numFiles()) if (storage.padFileAt(i)) add(storage.filePath(i))
+                owner.v1?.let { add(".$it.parts") }
+                owner.v2?.let { add(".${it.take(40)}.parts") }
+            }.toList()
+        } catch (_: Exception) { return DeletePreparation.Blocked("Padding paths unavailable") }
         val relatives = try {
             (0 until storage.numFiles()).asSequence().filterNot { storage.padFileAt(it) }
                 .map { storage.filePath(it) }.toList()
@@ -7287,13 +7300,31 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is LocalPayloadCollisionSurvey.Ownership.Known -> observation.keys
             is LocalPayloadCollisionSurvey.Ownership.Unknown -> return DeletePreparation.Blocked(observation.problem)
         }
-        if (checkedPayloadReservations.overlapsPendingRebind(key, selected))
+        // libtorrent synthesizes name/.pad/N even when name itself is the only
+        // payload file. Its lstat returns ENOTDIR. Require the surveyed ordinary
+        // file at both observations before excluding that unreachable child.
+        val sole = relatives.singleOrNull()?.takeIf { owner.v2 != null && '/' !in it }
+        val auxiliary = nativeExtras.filterNot { path ->
+            sole != null && path.startsWith("$sole/.pad/") &&
+                path.removePrefix("$sole/.pad/").toLongOrNull()?.let { it > 0L } == true
+        }
+        val padParent = if (auxiliary.size != nativeExtras.size) File(root, requireNotNull(sole)) else null
+        if (padParent != null && !Files.isRegularFile(padParent.toPath(), LinkOption.NOFOLLOW_LINKS))
+            return DeletePreparation.Blocked("Cannot confirm the single payload file above the virtual pad")
+        if (LocalPayloadCollisionSurvey.inspect(root, auxiliary) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation)
+            return DeletePreparation.Blocked("A padding or part file is present or could not be checked. Remove and keep files instead.")
+        val extra = LocalPayloadCollisionSurvey.ownershipKeys(root, auxiliary)
+            ?: return DeletePreparation.Blocked("Cannot confirm padding and part file ownership")
+        if (extra.any { it in selected } || checkedPayloadReservations.claimedByOthers(key, extra))
+            return DeletePreparation.Blocked("Padding or part file overlaps a download")
+        val touched = selected + extra
+        if (checkedPayloadReservations.overlapsPendingRebind(key, touched))
             return DeletePreparation.Blocked("Payload reserved by a pending folder change")
-        competingBackingProblem(key, selected)?.let { return DeletePreparation.Blocked(it) }
+        competingBackingProblem(key, touched)?.let { return DeletePreparation.Blocked(it) }
         if (full != null && (!checkedPayloadReservations.matches(key, root, relatives) ||
                 checkedPayloadReservations.claimedByOthers(key, selected)))
             return DeletePreparation.Blocked("Cannot confirm exclusive ownership")
-        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) }, owner)
+        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) }, owner, auxiliary.map { File(root, it) }, padParent)
     }
 
     /** Called under the engine monitor for reviewed payload mutations. */

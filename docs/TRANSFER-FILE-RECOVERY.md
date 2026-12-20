@@ -156,11 +156,17 @@ Bind the selected document descriptor to the native candidate by regular-file ty
 
 Register the replacement stopped from the reviewed resume map. Require independent native index/path readback, stopped piece recheck, backing readback and a cold reopen of the committed map before reporting the relink as complete. A pending journal fences Start, Delete data and overlapping reservations. After interruption, use the retained prior BLOB and candidate map as read-only evidence to identify which registration is present. Recovery repeats the ownership checks and requires an explicit choice when the result cannot be established. The reattachment decision grants neither payload deletion nor automatic Start.
 
-## Removing a stopped pure-v2 file
+## Removing stopped pure-v2 payloads
 
-In Local Details, **Remove from this device** keeps a nondestructive option. **Check file for deletion** reviews one complete, stopped pure-v2 file up to 8 MiB in its original layout. It can include matching data present before Add. The user sees the exact transfer, folder, path and byte count before the separate irreversible action. Both review and dispatch check the full registration, ownership, part files, stable regular file identity and independently read Merkle pieces. Ambiguous ownership, hard links, reattached files and unresolved registrations block this action.
+In Local Details, **Remove from this device** keeps a nondestructive option. **Check file for deletion** reviews all 1–32 complete files of a stopped pure-v2 job in its original layout, up to 8 MiB total. It can include matching data present before Add. The user sees the exact transfer, folder, every path and each byte count before the separate irreversible action. Both review and dispatch check the full registration, ownership, part files, stable regular file identity and independently read Merkle pieces. Ambiguous ownership, hard links, reattached files and unresolved registrations block this action.
 
-Native deletion remains asynchronous. Match the full native digest set, check path absence and read the exact registration again. An unconfirmed result requires inspection. Never replay deletion after interruption. This action does not extend to shared files, multi-file pure-v2 jobs or arbitrary provider documents.
+Native deletion remains asynchronous. Match the full native digest set, check path absence and read the exact registration again. An unconfirmed result requires inspection. Never replay deletion after interruption. Shared files, reattached files and arbitrary provider documents remain excluded.
+
+### Native deletion paths across all Local torrent formats
+
+The packaged engine can unlink virtual pad names and its hidden part file during payload deletion. Check each native pad path and every applicable part-file name before dispatch. Refuse occupied names, overlapping reservations, indirect parents or uncertain access. A synthesized BEP 52 pad under the sole regular file cannot exist as a child. Verify that parent again at dispatch. These checks apply to manual deletion and queue space recovery. **Remove and keep files** remains available independently.
+
+An unrelated file inside the torrent folder can prevent native directory cleanup even after the payload disappears. A failed native deletion alert remains a failure, including when all reviewed files are absent. Never start a waiting job using an assumed space gain.
 
 ## UX and safety rules
 
