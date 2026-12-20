@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.DELUGE_REVIEWED_QUEUE_VERSION
+import io.github.gamesbyian.chunks.rpc.delugeQueueOrderVersions
 import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFile
@@ -429,7 +430,7 @@ internal fun ProtocolClientOperationsPanel(
         val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient && observedStarted == false else
             !moveOnly && activeSession != null && (transmission != null ||
                 (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
-                (operations.client is DelugeClient && activeSession.version == DELUGE_REVIEWED_QUEUE_VERSION))
+                (operations.client is DelugeClient && activeSession.version in delugeQueueOrderVersions))
         if (current && queueClient != null && queueSupported) {
             if (queueOnDevice) Text("Review the current session’s native download order after stopping its downloads.",
                 style = MaterialTheme.typography.bodySmall)

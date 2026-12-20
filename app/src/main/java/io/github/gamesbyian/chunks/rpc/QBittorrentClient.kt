@@ -227,7 +227,7 @@ internal class QBittorrentClient(
     override suspend fun queueRoster(): ReviewedQueueRoster {
         val version = text(request("GET", "app/version", maxResponseBytes = 128), 128)
         val owner = queueOwners[version]
-            ?: throw IOException("Reviewed queue moves require qBittorrent 5.1.0 or 5.3.1")
+            ?: throw IOException("Reviewed queue moves require qBittorrent 4.6.3, 5.1.0 or 5.3.1")
         // Keep only this switch from the exact preferences read. The rest can contain secrets.
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
@@ -236,6 +236,7 @@ internal class QBittorrentClient(
         val rows = ExactRpcJson.arrayBody(
             request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
                 maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY))
+        if (version == LEGACY_TRANSFER_VERSION) return ReviewedQueueRoster.legacyPausedDownloads(owner, rows)
         return ReviewedQueueRoster.qBittorrentOrder(owner, rows)
     }
 
@@ -2099,7 +2100,7 @@ internal class QBittorrentClient(
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
         const val NON_REMOVAL_ADMISSION_VERSION = "v5.1.0"
         val admissionVersions = setOf(REVIEWED_QUEUE_VERSION, NON_REMOVAL_ADMISSION_VERSION)
-        val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.0")
+        val queueOrderVersions = setOf(REVIEWED_QUEUE_VERSION, "v5.1.0", LEGACY_TRANSFER_VERSION)
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
         // refresh. Observe through that window after one ACK, without sending a second write.
         private val QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)

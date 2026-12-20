@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
+internal val delugeQueueOrderVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
 internal val delugeTransferSettingsVersions = setOf(DELUGE_REVIEWED_QUEUE_VERSION, "2.1.2.dev0")
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
@@ -401,7 +402,7 @@ internal class DelugeClientCore(
 
     suspend fun stoppedRates(hash: String): StoppedTransferRates {
         val exact = ClientHashes.requireHash(hash)
-        requireDedicatedQueueHost(transferSettings = true)
+        requireDedicatedQueueHost(delugeTransferSettingsVersions)
         require("core.set_torrent_options" in daemonMethods.orEmpty())
         val generation = admissionGeneration
         suspend fun read(): StoppedTransferRates {
@@ -440,7 +441,7 @@ internal class DelugeClientCore(
         val before = read()
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as String
         require(ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet) && read() == before)
-        requireDedicatedQueueHost(transferSettings = true)
+        requireDedicatedQueueHost(delugeTransferSettingsVersions)
         require(admissionGeneration === generation)
         return before
     }
@@ -859,14 +860,19 @@ internal class DelugeClientCore(
     suspend fun queueRoster(
         owner: DelugeClient, authorizedTransition: Pair<ReviewedQueueRoster, ReviewedQueueRoster>? = null
     ): ReviewedQueueRoster {
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(delugeQueueOrderVersions)
         suspend fun readRows(): JSONObject {
             val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added", "is_finished", "is_seed"))
-            return call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
+            val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
                 searchBounded = true) as? JSONObject ?: throw IOException("Deluge queue unavailable")
+            if (daemonVersion != DELUGE_REVIEWED_QUEUE_VERSION && rows.keys().asSequence().any {
+                val job = rows.getJSONObject(it)
+                job.opt("is_seed") != false || job.opt("is_finished") != false
+            }) throw IOException("This Deluge version requires a download-only queue")
+            return rows
         }
         val rows = readRows()
-        val roster = ReviewedQueueRoster.deluge(owner, rows)
+        val roster = ReviewedQueueRoster.deluge(owner to daemonVersion, rows)
         if (!roster.allStopped) return roster
         for (hash in rows.keys()) {
             val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
@@ -874,18 +880,18 @@ internal class DelugeClientCore(
             if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet))
                 throw IOException("Deluge queue needs fully identified version-1 transfers")
         }
-        val current = ReviewedQueueRoster.deluge(owner, readRows())
+        val current = ReviewedQueueRoster.deluge(owner to daemonVersion, readRows())
         // Deluge can apply an acknowledged native move while the authorized
         // identity checks are running. Both observations must be exact, and
         // only the one already authorized transition can settle the receipt.
         if (current != roster && authorizedTransition != (roster to current))
             throw IOException("Deluge queue changed during identity review")
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(delugeQueueOrderVersions)
         return current
     }
 
     suspend fun moveQueue(hash: String, direction: QueueOrderMove, beforeWrite: () -> Unit) {
-        requireDedicatedQueueHost()
+        requireDedicatedQueueHost(delugeQueueOrderVersions)
         val method = when (direction) {
             QueueOrderMove.FRONT -> "core.queue_top"
             QueueOrderMove.EARLIER -> "core.queue_up"
@@ -948,12 +954,11 @@ internal class DelugeClientCore(
         if (remove && result != true) throw IOException("Deluge did not confirm removal")
     }
 
-    private suspend fun requireDedicatedQueueHost(transferSettings: Boolean = false) {
+    private suspend fun requireDedicatedQueueHost(versions: Set<String> = setOf(DELUGE_REVIEWED_QUEUE_VERSION)) {
         connect()
         val status = selectedHostStatus()
         val version = status.opt(2) as? String
-        val supported = if (transferSettings) version == daemonVersion && version in delugeTransferSettingsVersions
-            else version == DELUGE_REVIEWED_QUEUE_VERSION
+        val supported = version == daemonVersion && version in versions
         if (!isConnected(status) || !supported ||
             !daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.queue_top",
                 "core.queue_up", "core.queue_down", "core.queue_bottom")))

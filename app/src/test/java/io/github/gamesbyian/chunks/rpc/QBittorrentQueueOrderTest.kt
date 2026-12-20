@@ -106,6 +106,27 @@ class QBittorrentQueueOrderTest {
         assertTrue(wire.writes.isEmpty())
     }
 
+    @Test fun legacyMovesRequireOnlyPausedUnforcedDownloads(): Unit = runBlocking {
+        val initial = before().replace("stoppedDL", "pausedDL")
+        val moved = front().replace("stoppedDL", "pausedDL")
+        val wire = Wire(initial, initial, moved, moved, initial, version = "v4.6.3", actionStatus = 200)
+        val client = client(wire)
+        withContext(ClientOperationWriteBoundary {}) {
+            assertTrue(client.moveInStoppedQueue(c, client.queueRoster(), QueueOrderMove.FRONT)
+                is ClientOperationOutcome.Verified)
+            val review = client.queueRoster()
+            wire.version = "v5.1.0"
+            assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.BACK) is ClientOperationOutcome.Refused)
+        }
+        assertEquals(listOf("hashes=$c"), wire.writes)
+        for (bad in listOf(before(), initial.replaceFirst("false", "true"),
+            initial.replaceFirst("pausedDL", "pausedUP"), initial.replaceFirst("pausedDL", "downloading"))) {
+            val blocked = Wire(bad, version = "v4.6.3")
+            assertTrue(runCatching { client(blocked).queueRoster() }.isFailure)
+            assertTrue(blocked.writes.isEmpty())
+        }
+    }
+
     @Test fun version510SupportsStoppedMovesAndCannotReuseAnotherVersionReview(): Unit = runBlocking {
         val middle = "[${row(a, 1)},${row(b, 3)},${row(c, 2)}]"
         val wire = Wire(before(), before(), middle, middle, before(), before(), front(), front(), before(),
