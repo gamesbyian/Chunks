@@ -344,7 +344,11 @@ class LocalV2DiskCheckTest {
     @Test fun stoppedHybridCanRecoverLayersFromAnIndependentStoppedV1Member() =
         checkTrackerRecovery(null, useLocal = true)
 
-    private fun checkTrackerRecovery(other: LoopbackTracker?, beforeAdd: Boolean = false, useLocal: Boolean = false) {
+    @Test fun stoppedHybridRecoversLayersFromSeparateV1AndPureV2Transfers() =
+        checkTrackerRecovery(null, useLocal = true, multiple = true)
+
+    private fun checkTrackerRecovery(other: LoopbackTracker?, beforeAdd: Boolean = false,
+                                     useLocal: Boolean = false, multiple: Boolean = false) {
         fun awaitState(label: String, check: () -> Boolean) {
             val end = System.nanoTime() + 30_000_000_000L
             while (!check()) {
@@ -354,8 +358,12 @@ class LocalV2DiskCheckTest {
         }
         LoopbackTracker().use { tracker ->
             val place = temp.newFolder("original")
-            val file = File(place, "public.bin").apply { writeBytes(ByteArray(if (useLocal) 65536 else 64000).also { Random(53).nextBytes(it) }) }
-            val bytes = TorrentBuilder().path(file).pieceSize(16384).addTracker(tracker.announceUrl)
+            val folder = if (multiple) File(place, "pair").apply { check(mkdir()) } else place
+            val file = File(folder, "public.bin").apply { writeBytes(ByteArray(if (useLocal) 65536 else 64000).also { Random(53).nextBytes(it) }) }
+            val otherFile = if (multiple) File(folder, "second.bin").apply {
+                writeBytes(ByteArray(65536).also { Random(54).nextBytes(it) })
+            } else null
+            val bytes = TorrentBuilder().path(if (multiple) folder else file).pieceSize(16384).addTracker(tracker.announceUrl)
                 .generate().entry().bencode()
             val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
             val identity = reader.inspectV2(bytes).identity
@@ -424,7 +432,24 @@ class LocalV2DiskCheckTest {
                 copy.writeBytes(ByteArray(65536))
                 assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options()) { true })
                 copy.writeBytes(file.readBytes())
-                val result = requireNotNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options()) { true })
+                val sources = if (otherFile == null) options() else {
+                    val secondRoot = temp.newFolder("second-copy")
+                    val secondCopy = otherFile.copyTo(File(secondRoot, "different.bin"))
+                    val pure = TorrentBuilder().path(secondCopy).pieceSize(32768).flags(TorrentBuilder.V2_ONLY)
+                        .generate().entry().bencode()
+                    val owner = reader.inspectV2(pure).identity
+                    val second = (receiver.addStoppedChecked(pure, secondRoot, owner) as LocalAddResult.AddedStopped).status
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(second).outcome)
+                    val next = LocalStoppedSwarmReview.layerSources(receiver, row, requireNotNull(owner.v2)) { true }.single()
+                    assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options()) { true })
+                    assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, listOf(next)) { true })
+                    val both = listOf(next) + options()
+                    assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, both) { false })
+                    assertTrue(requireNotNull(receiver.exactStatus(owner)).stopped)
+                    both
+                }
+                val result = requireNotNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, sources) { true })
+                if (otherFile != null) assertArrayEquals(otherFile.readBytes(), sources.first().backing.readBytes())
                 assertEquals(starts, tracker.starts.get())
                 assertTrue(copy.readBytes().contentEquals(file.readBytes()))
                 assertTrue(sibling.readBytes().contentEquals(ByteArray(32768) { 2 }))
