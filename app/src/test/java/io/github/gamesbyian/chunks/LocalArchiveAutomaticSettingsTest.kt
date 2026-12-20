@@ -26,6 +26,26 @@ class LocalArchiveAutomaticSettingsTest {
     private val otherPlace = "/archive-test/other"
     private val enabled = LocalArchiveAutomaticSettings.Values(enabled = true, early = true)
 
+    @Test fun globalRevocationRetiresInFlightAndPendingGrantsAcrossPlacesAndFullIdentities() {
+        val epoch = settings.revocation
+        val hybrid = TorrentIdentity(hash, "f".repeat(64))
+        assertTrue(settings.save(enabled))
+        assertTrue(settings.setApproved(hash, place, token, true))
+        assertTrue(settings.setApproved(hash, otherPlace, token, true, hybrid))
+        val first = requireNotNull(settings.automaticApproval(hash, place, token))
+        val second = requireNotNull(settings.automaticApproval(hash, otherPlace, token, hybrid))
+        LocalArchiveAutomaticSettings(context).revokeAll()
+        assertFalse(settings.stillApproved(first))
+        assertFalse(settings.stillApproved(second))
+        assertFalse(settings.approved(hash, place, token))
+        assertFalse(settings.setApproved(hash, otherPlace, token, true, hybrid, epoch))
+        assertNull(settings.automaticApproval(hash, otherPlace, token, hybrid))
+        assertEquals(enabled, settings.read())
+        assertTrue(settings.setApproved(hash, place, token, true))
+        assertFalse(settings.stillApproved(first))
+        settings.revokeAll()
+    }
+
     @Test fun copiedTimingDistinguishesSavedPreferencesFromAvailableTiming() {
         assertEquals("Local RAR worker · Unavailable\nSaved automatic extraction · On\nSaved early extraction · On\n" +
             "Timing for approved transfers · Unavailable in this build", archiveTimingReport(enabled, false))
