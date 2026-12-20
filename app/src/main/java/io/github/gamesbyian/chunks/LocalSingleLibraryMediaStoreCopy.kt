@@ -73,7 +73,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
         transfer.error == null && transfer.metadataKnown && transfer.progressPpm == 1_000_000 &&
             transfer.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
 
-    private fun plexTarget(original: String): Pair<String, String>? {
+    internal fun plexTarget(original: String): Pair<String, String>? {
         if (original.substringAfterLast('.') !in setOf("mkv", "mp4")) return null
         val finding = PlexNameAnalyzer.analyze(original)
         if (!finding.changed || finding.reasons.singleOrNull()?.code !in reviewedPlexEdits) return null

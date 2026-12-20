@@ -57,7 +57,8 @@ internal object OwnedMediaStoreDocumentPublication {
     private const val CHUNK = 32 * 1024
 
     fun flatMemberMime(name: String): String? =
-        documentTypes[extension(name, requestedStem)]
+        documentTypes[extension(name, requestedStem)] ?: if (name.substringAfterLast('.') in mediaTypes)
+            zipMemberMime(name) else null
 
     fun zipMemberMime(name: String): String? {
         val extension = extension(name, requestedStem)
@@ -268,7 +269,8 @@ internal object OwnedMediaStoreDocumentPublication {
         expectedSize: Long, expectedSha256: String, exactOperationId: String? = null,
         cancelled: () -> Boolean = { false },
         stage: (Stage) -> Unit = {},
-        maxBytes: Long = MAX_BYTES.toLong()
+        maxBytes: Long = MAX_BYTES.toLong(),
+        libraryGroup: UUID? = null
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(validPublication(requestedName, mime, publishedName = false) &&
@@ -280,7 +282,7 @@ internal object OwnedMediaStoreDocumentPublication {
         val extension = requestedName.substringAfterLast('.')
         val stem = requestedName.substringBeforeLast('.').take(140)
         // Even simultaneous same-title publishes request distinct names.
-        val unique = "${stem}-" + UUID.randomUUID().toString().replace("-", "") +
+        val unique = "${stem}-" + (libraryGroup ?: UUID.randomUUID()).toString().replace("-", "") +
             "." + extension
         val relative = Environment.DIRECTORY_DOWNLOADS + "/" + EXPORT_FOLDER + "/"
         val values = ContentValues().apply {

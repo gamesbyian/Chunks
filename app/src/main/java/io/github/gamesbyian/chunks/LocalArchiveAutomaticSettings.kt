@@ -55,10 +55,19 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         return synchronized(writes) { registrations[key] == nativeToken }
     }
 
-    fun setApproved(infoHash: String, savePath: String, nativeToken: String, approved: Boolean, full: TorrentIdentity? = null): Boolean {
+    val revocation get() = epoch.value
+
+    fun revokeAll() = synchronized(writes) {
+        activeApprovals = emptyMap()
+        registrations.clear()
+        epoch.value = Any()
+    }
+
+    fun setApproved(infoHash: String, savePath: String, nativeToken: String, approved: Boolean, full: TorrentIdentity? = null, reviewedEpoch: Any = revocation): Boolean {
         val key = approvalKey(infoHash, savePath, full) ?: return false
         if (nativeToken.isBlank() || nativeToken.length > 256) return false
         return synchronized(writes) {
+            if (reviewedEpoch !== epoch.value) return@synchronized false
             if (approved) {
                 if (key !in registrations && registrations.size >= 64) return@synchronized false
                 if (registrations[key] != nativeToken) {
@@ -87,6 +96,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         const val EARLY = "early-verified-archive-sets"
         val INFO_HASH = Regex("[0-9a-f]{40}")
         val writes = Any()
+        val epoch = androidx.compose.runtime.mutableStateOf(Any())
         var timingUnconfirmed = false
         // The legacy disk key identifies only the hash and path. It grants no authority here.
         val registrations = mutableMapOf<String, String>()
