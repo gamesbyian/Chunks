@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.LocalTransferConditions
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+
+import io.github.gamesbyian.chunks.CompletionHours
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -112,6 +116,9 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 }, style = MaterialTheme.typography.bodySmall)
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val due = if (rule.nextDueMillis > 0) DateFormat.getDateTimeInstance().format(Date(rule.nextDueMillis)) else null
+                    if (rule.conditions.enabled) Text("Requires on this phone · " +
+                        rule.conditions.unmet(DeviceTransferConditions(null, null, null, null)).joinToString())
+                    rule.window?.let { Text("Intake window · $it UTC") }
                     Text(intervalLabel(rule.intervalHours) + (due?.let { " · Next check no earlier than $it" } ?: ""))
                 }
                 if (rule?.localDownloads == true && current.showLocal && rule.localFiles)
@@ -188,6 +195,10 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }
+    var window by remember(feed) { mutableStateOf(existing?.window?.toString().orEmpty()) }
+    val range = CompletionHours.parse(window)
+    val validHours = window.isEmpty() || range != null
+    var conditions by remember(feed) { mutableStateOf(existing?.conditions ?: LocalTransferConditions()) }
     var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }
     var background by remember(feed) { mutableStateOf(existing?.localBackground == true) }
     var links by remember(feed) { mutableStateOf(if (client == "local") existing?.localFiles == true else existing?.links == true) }
@@ -237,19 +248,25 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
                     Text(if (start && fileStart) "Each eligible file can download immediately and use mobile data. A refused Start is never retried."
                         else "Local .torrent files stay stopped.")
                 }
+                IntakeConditions(conditions) { conditions = it }
                 IntakeInterval(hours) { hours = it }
+                OutlinedTextField(window, { window = it.take(12) }, singleLine = true, isError = !validHours,
+                    label = { Text("Daily intake hours in UTC (optional)") })
+                Text("For example, 22:30-06:00 includes the start and excludes the end. Leave blank for any time. " +
+                    "This limits automatic feed reads and new Add requests. Checks may miss short windows. " +
+                    "Already submitted work, active downloads and separate subscription alerts can continue.")
                 Text("Saving starts again from the feed as it is now. The first check records existing items. Later checks may be delayed by connection, permission or retry limits.")
             }
         },
         confirmButton = {
             val chosenFilter = filter
             val chosenClient = client
-            TextButton(enabled = chosenFilter != null && chosenClient != null, onClick = {
-                if (chosenFilter == null || chosenClient == null) return@TextButton
+            TextButton(enabled = validHours && chosenFilter != null && chosenClient != null, onClick = {
+                if (!validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
                     chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
-                    intervalHours = hours, localFileStart = chosenClient == "local" && links && start && fileStart))
+                    intervalHours = hours, window = range, conditions = conditions, localFileStart = chosenClient == "local" && links && start && fileStart))
             }) { Text("Turn on") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
@@ -355,6 +372,19 @@ private fun IntakeInterval(hours: Int, choose: (Int) -> Unit) {
         }, verticalAlignment = Alignment.CenterVertically) {
             RadioButton(hours == value, onClick = null)
             Text(intervalLabel(value))
+        }
+    }
+}
+
+@Composable
+private fun IntakeConditions(current: LocalTransferConditions, update: (LocalTransferConditions) -> Unit) {
+    Text("Require on this phone before an automatic feed check and Add. Unknown conditions delay intake. These checks do not control the remote server or pause downloads.")
+    SwitchRow("Wi-Fi", current.requireWifi) { update(current.copy(requireWifi = it)) }
+    SwitchRow("Unmetered connection", current.requireUnmetered) { update(current.copy(requireUnmetered = it)) }
+    SwitchRow("Charging", current.requireCharging) { update(current.copy(requireCharging = it)) }
+    for (percent in listOf(20, 50, 80)) {
+        SwitchRow("Battery at $percent% or higher", current.minimumBatteryPercent == percent) {
+            update(current.copy(minimumBatteryPercent = if (it) percent else null))
         }
     }
 }

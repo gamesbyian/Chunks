@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.LocalTransferConditions
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.discovery.FeedAutoIntake.State
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
@@ -43,10 +46,12 @@ class FeedAutoIntakeTest {
         override suspend fun session() = if (sessionDown) throw IOException("down") else ClientSessionInfo(kind, "test", "/dl",
             setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED))
         override suspend fun torrents() = listed.values.toList()
+        var challenge: suspend () -> Unit = {}
         var afterLookup: () -> Unit = {}
         override suspend fun torrent(hash: String) = listed[hash].also { afterLookup() }
         override suspend fun files(hash: String) = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
         override suspend fun add(request: ClientAddRequest) {
+            challenge()
             adds += request
             val hash = request.source.infoHash
             if (!loseReply || registerOnLoss) listed[hash] = ClientTorrent(hash, "x",
@@ -80,17 +85,97 @@ class FeedAutoIntakeTest {
             DiscoveryWatchPolicy.filterIdentity(filterText), "client-1", start = true), feed.id))
     }
 
+    private var observations = DeviceTransferConditions(null, null, null, null)
     private fun runner() = FeedAutoIntake.Runner(store, gate, { listOf(feed) }, { listOf(filterText) }, { _, ticket, active ->
         fetches++
         if (!active() || !gate.stillAllowed(ticket)) FeedFetch.Stopped
         else FeedFetch.Fetched(FeedParse.Parsed("Feed", entries, false), now)
-    }, clock = { now })
+    }, clock = { now }, device = { observations })
 
     private fun tick(client: Client, owner: () -> Boolean = { true }) = runBlocking {
         runner().tick("client-1", owner) { ClientOperations(client, 2, 1) }
     }
 
     private fun later() { now += FeedAutoIntake.INTERVAL_MS + 1 }
+
+    @Test fun deviceRequirementsSurviveAndStopAQueuedAddWhenThePhoneIsUnplugged() {
+        val rule = store.rules().getValue(feed.id).copy(conditions = LocalTransferConditions(true, true, true, 50))
+        assertTrue(store.setRule(rule, feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals(rule, store.rules().getValue(feed.id))
+        val client = Client()
+        entries = listOf(entry(1))
+        tick(client)
+        observations = DeviceTransferConditions(true, true, true, 49)
+        tick(client)
+        assertEquals(0, fetches)
+        observations = observations.copy(batteryPercent = 50)
+        tick(client)
+        assertEquals(1, fetches)
+        later()
+        entries = entries + entry(2)
+        client.afterLookup = { observations = observations.copy(charging = false) }
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertTrue(store.journal().isEmpty())
+        later()
+        observations = observations.copy(charging = true)
+        client.afterLookup = {}
+        tick(client)
+        assertEquals(hash(2), client.adds.single().source.infoHash)
+    }
+
+    @Test fun windowClosingOnAProtocolChallengeBlocksDispatchAndNeverReplays() {
+        val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))
+        assertTrue(store.setRule(store.rules().getValue(feed.id).copy(window = window), feed.id))
+        val client = Client()
+        val hour = FeedAutoIntake.INTERVAL_MS
+        now = 22 * hour
+        entries = listOf(entry(1))
+        tick(client)
+        now += hour
+        entries = entries + entry(2)
+        client.challenge = {
+            now = 28 * hour
+            io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence.check()
+        }
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertEquals(State.UNCERTAIN, store.journal().single().state)
+        client.challenge = {}
+        now = 46 * hour
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+    }
+
+    @Test fun overnightWindowSurvivesRestartAndClosesBeforeAnAddCanBeSubmitted() {
+        val window = requireNotNull(io.github.gamesbyian.chunks.CompletionHours.parse("22:00-04:00"))
+        val rule = store.rules().getValue(feed.id).copy(window = window)
+        assertTrue(store.setRule(rule, feed.id))
+        store = FeedAutoIntake.Store(context)
+        assertEquals(window, store.rules().getValue(feed.id).window)
+        val client = Client()
+        val hour = FeedAutoIntake.INTERVAL_MS
+        now = 22 * hour - 1
+        assertEquals(0, tick(client))
+        assertEquals(0, fetches)
+        now++
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        assertEquals(1, fetches)
+        entries = entries + entry(2)
+        now = 28 * hour - 1
+        client.afterLookup = { now = 28 * hour }
+        tick(client)
+        assertTrue(client.adds.isEmpty())
+        assertTrue(store.journal().isEmpty())
+        assertEquals(0, tick(client))
+        assertEquals(2, fetches)
+        client.afterLookup = {}
+        now = 46 * hour
+        tick(client)
+        assertEquals(hash(2), client.adds.single().source.infoHash)
+    }
 
     @Test fun aLongerScheduleSurvivesReopeningAndSkipsIntermediatePasses() {
         val rule = store.rules().getValue(feed.id)
