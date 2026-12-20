@@ -38,7 +38,7 @@ internal object RemoteCapabilities {
     private val rates = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
     private val network = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
     private val disk = listOf("pieces.memory.max", "network.max_open_files")
-    val settingKeys = rates + network + disk + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal")
+    val settingKeys = rates + network + disk + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
 
     fun panel(probe: RemoteProbe): List<Graded> {
         val settings = buildList {
@@ -59,10 +59,13 @@ internal object RemoteCapabilities {
                 listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_peers.seed.set")))
             add(Feature("Edit seed peer default", listOf("system.multicall") + network +
                 listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.max_peers.seed.set")))
-            add(Feature("Edit default download slots", listOf("system.multicall") + network +
-                listOf("throttle.max_downloads", "throttle.max_downloads.set")))
-            add(Feature("Edit default upload slots", listOf("system.multicall") + network +
-                listOf("throttle.max_uploads", "throttle.max_uploads.set")))
+            for (direction in listOf("download", "upload")) {
+                val minimum = "throttle.min_${direction}s"
+                val maximum = "throttle.max_${direction}s"
+                val read = listOf("system.multicall") + network + listOf(minimum, maximum)
+                add(Feature("Edit default $direction slots", read + "$maximum.set"))
+                add(Feature("Edit minimum $direction slots", read + "$minimum.set"))
+            }
             family("Read disk settings", disk, "Edit piece memory limit" to "pieces.memory.max.set")
             if (io.github.gamesbyian.chunks.rpc.openFileLimitReadOnlyReason(probe.version) == null)
                 add(Feature("Edit open-file limit", listOf("system.multicall") + disk + "network.max_open_files.set"))

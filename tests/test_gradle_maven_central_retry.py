@@ -99,27 +99,18 @@ printf 'wrong bytes' > "${!#}"
             self.assertEqual([build, *attempted, "sleep 30", build], calls)
             self.assertNotIn("Using verified", result.stdout)
 
-    def test_roborazzi_fallback_rejects_bad_bytes_and_other_versions(self):
-        for version in ("1.77.0", "1.77.1"):
-            failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
-                f"io/github/takahirom/roborazzi/roborazzi/{version}/roborazzi-{version}.aar")
-            result, calls = self.invoke(20, failure, 21)
-            self.assertEqual(21, result.returncode)
-            build = "gradle " + " ".join(TASKS)
-            attempted = ["mirror"] * 3 if version == "1.77.0" else []
-            self.assertEqual([build, *attempted, "sleep 30", build], calls)
-            self.assertNotIn("Using verified", result.stdout)
-
-    def test_roborazzi_core_android_fallback_rejects_bad_bytes_and_other_versions(self):
-        for version in ("1.77.0", "1.77.1"):
-            failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
-                f"io/github/takahirom/roborazzi/roborazzi-core-android/{version}/roborazzi-core-android-{version}.aar")
-            result, calls = self.invoke(20, failure, 21)
-            self.assertEqual(21, result.returncode)
-            build = "gradle " + " ".join(TASKS)
-            attempted = ["mirror"] * 3 if version == "1.77.0" else []
-            self.assertEqual([build, *attempted, "sleep 30", build], calls)
-            self.assertNotIn("Using verified", result.stdout)
+    def test_roborazzi_family_stops_on_bad_bytes_and_ignores_other_versions(self):
+        for module in ("roborazzi", "roborazzi-core-android", "roborazzi-compose"):
+            for version in ("1.77.0", "1.77.1"):
+                with self.subTest(module=module, version=version):
+                    failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+                        f"io/github/takahirom/roborazzi/{module}/{version}/{module}-{version}.aar")
+                    result, calls = self.invoke(20, failure, 21)
+                    self.assertEqual(21, result.returncode)
+                    build = "gradle " + " ".join(TASKS)
+                    attempted = ["mirror"] * 3 if version == "1.77.0" else []
+                    self.assertEqual([build, *attempted, "sleep 30", build], calls)
+                    self.assertNotIn("Using verified", result.stdout)
 
     def test_coroutines_only_stages_exact_version_and_never_uses_corrupt_files(self):
         for version in ("1.8.1", "1.8.2"):

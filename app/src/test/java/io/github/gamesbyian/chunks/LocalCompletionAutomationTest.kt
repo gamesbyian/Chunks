@@ -645,6 +645,50 @@ class LocalCompletionAutomationTest {
         }
     }
 
+    @Test fun savedSelectionRestoresOnlyAnExactNewPreviewAndNeverReplaysAfterCompletion() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val running = row("after restart")
+        val old = LocalCompletionWatches.key(row("previous session"))
+        val selection = LocalCompletionTemplates.Selection(old, 32, listOf(1))
+        val preset = LocalCompletionWatches.Rule("Device error", requireWifi = true, onError = true)
+        val store = LocalCompletionTemplates
+        val saved = requireNotNull(store.saveSelection(context, emptyList(), preset, selection))
+        val observed = AtomicReference(LocalCompletionObservation(running, listOf(1), false))
+        val shown = androidx.compose.runtime.mutableStateOf(running)
+        val find = "Find rules saved for this selection"
+        fun click(text: String) {
+            awaitText(text)
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        try {
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalCompletionNoticePanel(shown.value, current = true) { observed.get() }
+                }
+            }
+            click(find)
+            awaitText("Review matching rule 1")
+            observed.set(LocalCompletionObservation(running, listOf(2), false))
+            click("Review matching rule 1")
+            awaitText("The template or selected files changed. Check again.")
+            observed.set(LocalCompletionObservation(running, listOf(1), false))
+            click(find)
+            click("Review matching rule 1")
+            awaitText("Enable error rule")
+            assertNull(LocalCompletionNotices.watches.outcomes.value[LocalCompletionWatches.key(running)])
+            val done = running.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32)
+            observed.set(LocalCompletionObservation(done, listOf(1), true))
+            compose.runOnIdle { shown.value = done }
+            click(find)
+            awaitText("Selected files verified complete now.", true)
+            compose.onNodeWithText("Review matching rule 1").assertDoesNotExist()
+            assertNull(LocalCompletionNotices.watches.outcomes.value[LocalCompletionWatches.key(done)])
+        } finally { store.remove(context, saved, saved.single()) }
+    }
+
     private fun awaitText(text: String, substring: Boolean = false) {
         compose.waitUntil(timeoutMillis = 5_000) {
             try {

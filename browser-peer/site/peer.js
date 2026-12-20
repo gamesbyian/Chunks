@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -20,6 +20,7 @@ function stop(message) {
   ui.disconnect.hidden = ui.saveDefinition.hidden = true
   ui.saveDefinition.removeAttribute('href')
   if (old?.definitionLink) URL.revokeObjectURL(old.definitionLink)
+  if (old?.repairLink) URL.revokeObjectURL(old.repairLink)
   if (old?.link) URL.revokeObjectURL(old.link)
   ui.comparison.hidden = true
   ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
@@ -45,7 +46,7 @@ function stop(message) {
   ui.save.removeAttribute('href')
   ui.save.hidden = ui.stop.hidden = ui.summary.hidden = true
   ui.title.textContent = ui.details.textContent = ''
-  ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
+  ui.secondCopy.value = ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
   report(message)
 }
 ui.stop.onclick = () => stop('Stopped. Existing copies remain with recipients.')
@@ -57,7 +58,9 @@ document.addEventListener('visibilitychange', () => {
 ui.role.onchange = () => {
   const test = ui.role.value === 'test'
   const creating = ui.role.value === 'create'
-  ui.expectedRow.hidden = !['receive', 'verify', 'seed'].includes(ui.role.value)
+  ui.repairRow.hidden = ui.role.value !== 'repair'
+  ui.secondCopy.value = ''
+  ui.expectedRow.hidden = !['receive', 'verify', 'seed', 'repair'].includes(ui.role.value)
   if (ui.expectedRow.hidden) ui.expected.value = ''
   ui.creation.hidden = !creating
   ui.review.textContent = creating ? 'Create offline' : 'Check locally'
@@ -67,7 +70,7 @@ ui.role.onchange = () => {
   ui.pick.hidden = test || inspect || ui.role.value === 'receive'
   if (inspect) ui.payload.value = ''
   if (test || creating) ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
-  ui.tracker.disabled = creating || inspect || ui.role.value === 'verify'
+  ui.tracker.disabled = creating || inspect || ui.role.value === 'repair' || ui.role.value === 'verify'
   if (ui.tracker.disabled) ui.tracker.value = ''
 }
 ui.role.onchange()
@@ -246,7 +249,8 @@ ui.review.onclick = async () => {
   if (session || document.hidden) return
   const creating = ui.role.value === 'create'
   const inspecting = ui.role.value === 'inspect'
-  const offline = creating || inspecting || ui.role.value === 'verify'
+  const repairing = ui.role.value === 'repair'
+  const offline = repairing || creating || inspecting || ui.role.value === 'verify'
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
   const supplied = ui.expectedRow.hidden ? '' : ui.expected.value
@@ -306,7 +310,14 @@ ui.review.onclick = async () => {
         '\nCompare this hash with the sender before use.')
       return
     }
-    const original = ui.payload.files[0]
+    let original = ui.payload.files[0]
+    let replaced = 0
+    if (repairing) {
+      const result = await recoverPieces(s.plan, original, ui.secondCopy.files[0], () => session === s && !document.hidden)
+      if (session !== s) return
+      replaced = result.replaced
+      original = new Blob([result.data], { type: 'application/octet-stream' })
+    }
     if (offline || ui.role.value === 'seed') {
       if (original?.size !== length) throw new Error()
       s.data = new Uint8Array(await original.arrayBuffer())
@@ -320,7 +331,13 @@ ui.review.onclick = async () => {
       showDigest(s.digest)
       s.data = null
       offerSharing(s, original, toCode(s.plan))
+      if (repairing) {
+        s.repairLink = URL.createObjectURL(original)
+        ui.save.href = s.repairLink
+        ui.save.hidden = false
+      }
       report(
+        (repairing ? 'Pieces taken from the second copy: ' + replaced + '. ' : '') +
         'All pieces match the supplied definition. No connection started.\n' +
           name + ' · ' + length + ' bytes\nV1 · ' + hash +
           '\nCompare the hash with the sender. A match cannot establish file safety.',
@@ -335,6 +352,8 @@ ui.review.onclick = async () => {
           ? 'Choose a nonempty file up to 64 MiB and a valid public name without a final dot.'
           : inspecting
           ? 'Choose one supported public definition, browser code or QR image.'
+          : repairing
+          ? 'Recovery unconfirmed. Check both files and the definition. Each piece needs a complete matching copy.'
           : offline
           ? 'File match unconfirmed. Check the definition and selected file.'
           : 'Check the public definition, original file and WSS address including its path.',

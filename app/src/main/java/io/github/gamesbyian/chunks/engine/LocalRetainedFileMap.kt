@@ -37,11 +37,13 @@ internal object LocalRetainedFileMap {
         val verified: Boolean,
         val identities: Map<Int, LocalBackingIdentity>,
         val prior: ByteArray?,
-        val returned: Set<Int> = emptySet()
+        val returned: Set<Int> = emptySet(),
+        val folderCheck: Boolean = false
     ) {
         init {
             require(map.isNotEmpty() && identities.keys == map.keys) { "every mapped file needs its identity" }
             require(map.keys.containsAll(returned))
+            require(!folderCheck || (verified && prior == null))
             require(verified || prior != null) { "a pending layout retains its prior snapshot" }
             require(prior == null || prior.size in 1..MAX_PRIOR_BYTES)
         }
@@ -50,6 +52,9 @@ internal object LocalRetainedFileMap {
         // proof. It is never a native rename (a single-file self-map exports "").
         val nativeOverrides: Map<Int, String> get() = map - returned
 
+        /** A save path change retains the exact mapped identities but needs fresh piece evidence. */
+        fun moved() = Record(map, verified, identities, prior, returned, folderCheck = true)
+
         /** Verified by a check; still bound to its prior until [confirmed]. */
         fun promoted() = Record(map, true, identities, prior, returned)
 
@@ -57,7 +62,7 @@ internal object LocalRetainedFileMap {
         fun confirmed() = Record(map, true, identities, null, returned)
 
         override fun equals(other: Any?): Boolean = other is Record && map == other.map &&
-            verified == other.verified && identities == other.identities && returned == other.returned &&
+            folderCheck == other.folderCheck && verified == other.verified && identities == other.identities && returned == other.returned &&
             (prior?.contentEquals(other.prior) ?: (other.prior == null))
 
         override fun hashCode(): Int = map.hashCode() * 31 + identities.hashCode() + if (verified) 1 else 0
@@ -222,8 +227,10 @@ internal object LocalRetainedFileMap {
     private fun encodeRecord(record: Record): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         fun ascii(text: String) = out.write(text.toByteArray(Charsets.US_ASCII))
-        // Sorted keys: ids, map, prior, returned, v, verified.
-        ascii("d3:idsl")
+        // Sorted keys: folderCheck, ids, map, prior, returned, v, verified.
+        ascii("d")
+        if (record.folderCheck) ascii("11:folderChecki1e")
+        ascii("3:idsl")
         for ((index, id) in record.identities.toSortedMap())
             ascii("li${index}ei${id.device}ei${id.inode}ei${id.size}ee")
         ascii("e3:mapl")
@@ -253,6 +260,7 @@ internal object LocalRetainedFileMap {
         var prior: ByteArray? = null
         var version: Long? = null
         val returned = linkedSetOf<Int>()
+        var folderCheck = false
         var verified: Long? = null
         var previous: String? = null
         while (!reader.peek('e')) {
@@ -273,6 +281,10 @@ internal object LocalRetainedFileMap {
                     }
                     reader.expect('e')
                     map = entries
+                }
+                "folderCheck" -> {
+                    require(reader.integer() == 1L)
+                    folderCheck = true
                 }
                 "ids" -> {
                     reader.expect('l')
@@ -309,7 +321,7 @@ internal object LocalRetainedFileMap {
         reader.expect('e')
         require(reader.position == range.end) { "trailing record bytes" }
         require(version == (if (returned.isEmpty()) VERSION else RETURN_VERSION) && verified in setOf(0L, 1L) && !map.isNullOrEmpty() && identities != null) { "unsupported record" }
-        return Record(map, verified == 1L, identities, prior, returned)
+        return Record(map, verified == 1L, identities, prior, returned, folderCheck)
     }
 
     private class Reader(val bytes: ByteArray, var position: Int, val end: Int) {

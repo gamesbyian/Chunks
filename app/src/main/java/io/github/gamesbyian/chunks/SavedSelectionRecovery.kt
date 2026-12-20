@@ -1,0 +1,94 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import kotlinx.coroutines.*
+
+/** Match a disabled preset against a new native registration. This never reconstructs a live watch. */
+@Composable
+internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: Boolean,
+    enabled: Boolean, readSelection: () -> LocalCompletionObservation?,
+    apply: (LocalCompletionWatches.Rule, LocalCompletionObservation) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val privacy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(enabled)
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var matches by remember { mutableStateOf(emptyList<LocalCompletionTemplates.Template>()) }
+    var available by remember { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        available = withContext(Dispatchers.IO) {
+            LocalCompletionNotices.activityVisible(context) &&
+                LocalCompletionTemplates.read(context)?.any { it.selection != null } == true
+        }
+    }
+    if (!available) return
+    val button = Modifier.heightIn(min = 48.dp)
+    fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+        privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
+        LocalCompletionNotices.activityVisible(context)
+    fun recover(chosen: LocalCompletionTemplates.Template?) {
+        if (busy || !active() || chosen != null && chosen !in matches) return
+        busy = true
+        matches = emptyList()
+        message = null
+        scope.launch {
+            try {
+                val (observation, rows) = withContext(Dispatchers.IO) {
+                    check(active())
+                    val saved = checkNotNull(LocalCompletionTemplates.read(context))
+                    val observed = checkNotNull(readSelection())
+                    val status = observed.status
+                    check(active() && LocalCompletionWatches.key(status) == key && observed.selectedFiles.isNotEmpty())
+                    if (completed) check(LocalCompletionWatches.completed(status) && observed.verifiedFilesComplete)
+                    else check(LocalCompletionWatches.canWatch(status))
+                    val selection = LocalCompletionTemplates.Selection(key, status.wantedBytes, observed.selectedFiles)
+                    val exact = saved.filter { it.selection != null && it.accepts(selection) }
+                    check(saved == LocalCompletionTemplates.read(context))
+                    observed to exact
+                }
+                if (!active()) return@launch
+                when {
+                    chosen != null && chosen !in rows -> message = "The template or selected files changed. Check again."
+                    rows.isEmpty() -> message = "No template matches this torrent, location and selected files."
+                    completed -> {
+                        message = "Selected files verified complete now. This cannot confirm when they finished or whether a notice was delivered. Nothing was replayed."
+                        matches = rows
+                    }
+                    chosen != null && LocalCompletionNotices.allowed(context) -> apply(chosen.rule, observation)
+                    chosen != null -> message = "Check notification permission before restoring this rule."
+                    else -> {
+                        matches = rows
+                        message = "These disabled templates match the current selection. Review one before enabling. No previous action will be replayed."
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (active()) message = "Could not confirm the download and saved selections. Refresh and try again."
+            } finally { busy = false }
+        }
+    }
+    OutlinedButton({ recover(null) }, button, enabled = enabled && !busy) {
+        Text(if (busy) "Checking saved rules…" else "Find rules saved for this selection")
+    }
+    message?.let { Text(it) }
+    matches.forEachIndexed { index, row ->
+        Text(row.rule.templateDescription())
+        if (!completed) OutlinedButton({ recover(row) }, button, enabled = enabled && !busy) {
+            Text("Review matching rule ${index + 1}")
+        }
+    }
+}

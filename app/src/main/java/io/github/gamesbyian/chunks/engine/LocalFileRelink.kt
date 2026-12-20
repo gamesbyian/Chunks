@@ -15,4 +15,4 @@ internal sealed interface LocalFileRelink {
 }
 
 /** A reattachment awaiting confirmation; [unresolved] when its backing no longer matches the review. */
-internal data class LocalPendingReattachment(val unresolved: Boolean, val files: Int)
+internal data class LocalPendingReattachment(val unresolved: Boolean, val files: Int, val canRestore: Boolean = true)

@@ -20,7 +20,8 @@ internal object PortableNetworkSettings {
     private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT)
     fun fields(client: Client) = when (client) {
         Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT, NetworkField.NORMAL_MINIMUM,
-            NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT, NetworkField.SEED_PEERS, NetworkField.SEED_MINIMUM)
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT, NetworkField.SEED_PEERS, NetworkField.SEED_MINIMUM,
+            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS)
         Client.TRANSMISSION_NETWORK -> peers
         Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
         else -> emptyList()
