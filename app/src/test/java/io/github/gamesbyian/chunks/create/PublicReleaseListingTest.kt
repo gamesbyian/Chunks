@@ -98,6 +98,19 @@ class PublicReleaseListingTest {
             gh.compareProfiles(entry, selected, mapOf(first to 3, second to 100)) { true })
         assertEquals(listOf("$ghApi?per_page=10&page=3", "$ghApi/42", "$api?limit=10&page=100"), calls)
         calls.clear()
+        val missing = selected.mapValues { "absent" }
+        val outside = first.copy(login = "another")
+        assertNull(gh.compareProfiles(entry, missing, lookups = setOf(outside)) { true })
+        assertTrue(calls.isEmpty())
+        tagStatus = 404
+        assertEquals(mapOf(first to Result.ABSENT, second to Result.TAG_NOT_FOUND),
+            gh.compareProfiles(entry, missing, lookups = setOf(second)) { true })
+        assertEquals(listOf("$ghApi?per_page=10&page=1", "$api?limit=10&page=1", "$api/tags/absent"), calls)
+        calls.clear()
+        assertNull(gh.compareProfiles(entry, missing, lookups = setOf(first)) { calls.isEmpty() })
+        assertEquals(listOf("$ghApi?per_page=10&page=1"), calls)
+        calls.clear()
+        tagStatus = 200
         assertNull(gh.compareProfiles(entry, selected) { calls.size < 2 })
         assertEquals(listOf("$ghApi?per_page=10&page=1", "$ghApi/42"), calls)
         val original = PublicReleaseListing.revision(url, "me", entry.title, PublicReleaseListing.body(entry))
