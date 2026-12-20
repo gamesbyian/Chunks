@@ -153,18 +153,35 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 if (rule?.localDownloads == true && current.showLocal && rule.localBackground) Text(if (rule.localClosed) "Also when minimized or closed during Local transfers" else "Also while minimized during Local transfers")
                 if (rule != null && (!rule.localDownloads || current.showLocal)) {
                     val filter = savedFilters.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
+                    if (rule.baseline == null && rule.failures > 0)
+                        Text("Waiting for a complete first check. Check access and use a feed with at most 500 items.")
                     val resume = rule.paused
-                    if (resume) Text("Resuming keeps the last check. Matching entries published while paused may be added automatically. " +
+                    var skipListed by remember(rule) { mutableStateOf(false) }
+                    if (resume && rule.baseline != null) {
+                        SwitchRow("Skip items listed at the next successful check", skipListed) { skipListed = it }
+                    }
+                    val reviewedSkip = skipListed
+                    if (resume) Text((if (reviewedSkip || rule.baseline == null)
+                        "The first successful check records all listed items without adding them. Later arrivals may qualify. "
+                        else "Matching entries published while paused may be added automatically. ") +
                         "Filter · ${filter ?: "Unavailable"}" + if (rule.links) " · Includes .torrent links" else "")
                     else Text("Pausing stops new checks. Requests already sent can still complete.")
                     OutlinedButton(onClick = {
                         save({
                             (!resume || !rule.localDownloads || localVisible(context)) &&
-                                FeedAutoIntake.Store(context).togglePause(rule)
+                                FeedAutoIntake.Store(context).togglePause(rule, reviewedSkip)
                         }, "Could not confirm this change. Check the current rule.")
                     }, enabled = !resume || (settings.automaticIntake && client != null && filter != null),
                         modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (resume) "Resume automatic intake" else "Pause automatic intake")
+                        Text(if (reviewedSkip) "Resume and skip listed items" else if (resume) "Resume automatic intake" else "Pause automatic intake")
+                    }
+                    if (!resume && rule.nextDueMillis < System.currentTimeMillis() + 24 * FeedAutoIntake.INTERVAL_MS) {
+                        Text("Postponing keeps the last check. Items still listed later can qualify.")
+                        OutlinedButton({
+                            val now = System.currentTimeMillis()
+                            save({ FeedAutoIntake.Store(context).postponeDay(rule, now) },
+                                "Could not postpone this check. Review the current schedule.")
+                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Postpone checks for 24 hours") }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,7 +349,7 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
             TextButton(enabled = days != 0 && validHours && chosenFilter != null && chosenClient != null, onClick = {
                 if (days == 0 || !validHours || chosenFilter == null || chosenClient == null) return@TextButton
                 onSave(FeedAutoIntake.Rule(feed.id, FeedAutoIntake.binding(feed), DiscoveryWatchPolicy.filterIdentity(chosenFilter),
-                    chosenClient, start, links = links && chosenClient != "local", localDownloads = chosenClient == "local",
+                    chosenClient, start, revision = java.util.UUID.randomUUID().toString(), links = links && chosenClient != "local", localDownloads = chosenClient == "local",
                     localFiles = links && chosenClient == "local", localBackground = background && chosenClient == "local",
                     localFolders = chosenClient == "local" && links && folders,
                     localClosed = closed && background && chosenClient == "local",
