@@ -117,6 +117,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
     var busy by remember { mutableStateOf(false) }
     var permission by remember { mutableStateOf(true) }
     var singleReply by remember(review) { mutableStateOf(false) }
+    var lastObservation by remember(seed) { mutableStateOf<TrackerReceipt?>(null) }
     var announced by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<AtomicBoolean?>(null) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -129,7 +130,13 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
     fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && isCurrent()
     fun stop() {
         pending?.set(false)
-        active?.close()
+        active?.let { session ->
+            session.close()
+            review?.invitation?.let { endpoint ->
+                lastObservation = TrackerReceipt(seed.infoHash, endpoint.addressText, endpoint.trackerPort,
+                    java.time.Instant.now(), session.singleReply, session.peerAnnounced, session.spent)
+            }
+        }
         active = null
         review = null
         announced = false
@@ -167,6 +174,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             }
         }
     }
+    if (active == null && review == null) lastObservation?.let { TrackerHistory(it, isCurrent) }
     Text("Local network tracker", modifier = Modifier.semantics { heading() })
     Text("A torrent app on the same network can use a temporary link to find this seed. " +
         "The tracker works for up to 15 minutes while this screen is open. Its invitation uses unencrypted HTTP. " +
@@ -259,6 +267,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                             }, elapsedMillis = SystemClock::elapsedRealtime, singleReply = once)
                         }
                         if (started != null && authority.get() && freshReview()) {
+                            lastObservation = null
                             active = started
                             message = null
                         } else {
