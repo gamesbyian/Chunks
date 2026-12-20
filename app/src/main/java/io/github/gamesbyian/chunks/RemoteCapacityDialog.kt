@@ -274,7 +274,14 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                 item {
                     if (plan.ready && chosen == null) {
                         if (selected.isEmpty()) {
-                            if (!plan.canWait) Text("Queue next unavailable. Starting in this position could displace another transfer.")
+                            if (!plan.canWait) Text(when {
+                                !plan.deluge && !plan.transmission && plan.target.seed ->
+                                    "Queue next unavailable. qBittorrent reports no queue position for seeds."
+                                !plan.deluge && !plan.transmission && plan.seeds > 0 &&
+                                    (!plan.limits.downloads.limited || plan.downloads.toLong() < plan.limits.downloads.slots) ->
+                                    "Queue next unavailable. A normal Start could take an active seed’s slot."
+                                else -> "Queue next unavailable. Starting in this position could displace another transfer."
+                            })
                             OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = touch) { Text("Queue next") }
                             OutlinedButton(onClick = { mode = Mode.FORCE }, enabled = plan.canForce, modifier = touch) { Text("Review Start anyway") }
                             if (plan.deluge) Text("Deluge has no verified forced Start. Choose active transfers to free capacity.")
