@@ -49,14 +49,25 @@ internal data class TaskCheckpoint(val job: Int, val observedAt: Long, val phase
     }
 }
 
+internal enum class ManualProgress(val label: String) {
+    OPEN("Not started"), ACTIVE("In progress"), WAITING("Waiting for input"), INTERRUPTED("Interrupted"),
+    UNCERTAIN("Uncertain"), FAILED("Failed"), NA("Not applicable"), DONE("Marked done by you");
+
+    companion object {
+        fun legacy(done: Boolean) = if (done) DONE else OPEN
+    }
+}
+
 /** Explicit declarations only. List order preserves transitions even if the clock changes. */
 internal data class ManualMilestone(
     val job: UnifiedTransferKey, val title: String, val required: Boolean,
     val id: UUID = UUID.randomUUID(), val created: Long = System.currentTimeMillis(),
-    val changes: List<Pair<Boolean, Long>> = emptyList()
+    val changes: List<Pair<ManualProgress, Long>> = emptyList()
 ) {
-    val done get() = changes.lastOrNull()?.first == true
+    val progress get() = changes.lastOrNull()?.first ?: ManualProgress.OPEN
+    val done get() = progress == ManualProgress.DONE
     init {
+        require(!required || progress != ManualProgress.NA)
         require(TransferOutcome.validGoal(title) && created >= 0 && changes.size <= 16)
         require(changes.all { it.second >= 0 } && changes.zipWithNext().all { it.first.first != it.second.first })
     }
@@ -164,9 +175,12 @@ internal data class MultiJobTask(
         return copy(marked = false, milestones = milestones - expected)
     }
 
-    fun toggle(expected: ManualMilestone, time: Long): MultiJobTask {
-        require(!archived && expected in milestones)
-        val change = expected.copy(changes = (expected.changes + (!expected.done to time)).takeLast(16))
+    fun toggle(expected: ManualMilestone, time: Long): MultiJobTask =
+        record(expected, ManualProgress.legacy(!expected.done), time)
+
+    fun record(expected: ManualMilestone, progress: ManualProgress, time: Long): MultiJobTask {
+        require(!archived && expected in milestones && progress != expected.progress)
+        val change = expected.copy(changes = (expected.changes + (progress to time)).takeLast(16))
         return copy(milestones = milestones.map { if (it.id == change.id) change else it },
             marked = marked && (!change.required || change.done))
     }
@@ -212,7 +226,7 @@ internal class MultiJobStore(root: File) {
         val bytes = data.copyOf(data.size - 32)
         require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
         DataInputStream(bytes.inputStream()).use { input ->
-            val version = input.readInt().also { require(it in 1..5) }
+            val version = input.readInt().also { require(it in 1..6) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
                 val title = input.readUTF()
@@ -234,7 +248,9 @@ internal class MultiJobStore(root: File) {
                         val owner = jobs[input.readInt().also { require(it in jobs.indices) }]
                         ManualMilestone(owner.key, input.readUTF(), input.readBoolean(), UUID.fromString(input.readUTF()),
                             input.readLong(), List(input.readInt().also { require(it in 0..16) }) {
-                                input.readBoolean() to input.readLong()
+                                val state = if (version >= 6) ManualProgress.valueOf(input.readUTF())
+                                    else ManualProgress.legacy(input.readBoolean())
+                                state to input.readLong()
                             })
                     }
                     val prior: Map<EnvironmentId, String> = if (version < 5) emptyMap() else buildMap {
@@ -255,9 +271,12 @@ internal class MultiJobStore(root: File) {
         require(after.size <= 100 && after.distinctBy { it.id }.size == after.size)
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { output ->
-            val retained = after.any { it.priorOwners.isNotEmpty() }
+            val extended = after.any { task -> task.milestones.any { step ->
+                step.changes.any { it.first != ManualProgress.OPEN && it.first != ManualProgress.DONE }
+            } }
+            val retained = extended || after.any { it.priorOwners.isNotEmpty() }
             val requirements = retained || after.any { task -> task.jobs.any { it.requireData } }
-            output.writeInt(if (retained) 5 else if (requirements) 4 else 3)
+            output.writeInt(if (extended) 6 else if (retained) 5 else if (requirements) 4 else 3)
             output.writeInt(after.size)
             after.forEach { task ->
                 output.writeUTF(task.id.toString())
@@ -291,8 +310,8 @@ internal class MultiJobStore(root: File) {
                     output.writeUTF(step.id.toString())
                     output.writeLong(step.created)
                     output.writeInt(step.changes.size)
-                    step.changes.forEach { (done, time) ->
-                        output.writeBoolean(done)
+                    step.changes.forEach { (progress, time) ->
+                        if (extended) output.writeUTF(progress.name) else output.writeBoolean(progress == ManualProgress.DONE)
                         output.writeLong(time)
                     }
                 }

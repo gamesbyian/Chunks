@@ -172,10 +172,40 @@ class MultiJobTaskTest {
         assertEquals(corrected, MultiJobStore(root).read().single())
         val reopened = restored.toggle(restored.milestones.first(), 122)
         assertFalse(reopened.marked)
-        assertEquals(listOf(true to 123L, false to 122L), reopened.milestones.first().changes)
+        assertEquals(listOf(ManualProgress.DONE to 123L, ManualProgress.OPEN to 122L), reopened.milestones.first().changes)
         assertTrue(reopened.jobs.all { it.verifiedAt == null })
         assertThrows(IllegalArgumentException::class.java) { reopened.copy(jobs = jobs.take(1)) }
         assertThrows(IllegalArgumentException::class.java) { reopened.copy(archived = true).toggle(optional, 123) }
+    }
+
+    @Test fun manualProgressRestoresWithoutConvertingFailuresOrUncertaintyToReceipts() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val store = MultiJobStore(root)
+        val step = ManualMilestone(jobs.first().key, "Check recipient", true)
+        val extra = ManualMilestone(jobs.last().key, "Check artwork", false)
+        val legacy = task.add(step).add(extra).toggle(step, 1).copy(marked = true)
+        store.save(emptyList(), listOf(legacy))
+        var saved = store.read().single()
+        assertEquals(legacy, saved)
+        val stale = saved.milestones.first()
+        for (state in listOf(ManualProgress.UNCERTAIN, ManualProgress.INTERRUPTED, ManualProgress.ACTIVE,
+            ManualProgress.WAITING, ManualProgress.FAILED)) {
+            val next = saved.record(saved.milestones.first(), state, 2)
+            store.save(listOf(saved), listOf(next))
+            saved = MultiJobStore(root).read().single()
+            assertEquals(next, saved)
+            assertFalse(saved.ready)
+            assertFalse(saved.marked)
+            assertEquals(listOf(0), saved.remainingIndices())
+        }
+        assertThrows(IllegalArgumentException::class.java) { saved.record(stale, ManualProgress.OPEN, 4) }
+        assertThrows(IllegalArgumentException::class.java) { saved.record(saved.milestones.first(), ManualProgress.NA, 4) }
+        val skipped = saved.record(extra, ManualProgress.NA, 5)
+        assertThrows(IllegalArgumentException::class.java) { skipped.revise(skipped.milestones.last(), extra.title, true) }
+        val complete = skipped.toggle(skipped.milestones.first(), 6)
+        assertTrue(complete.ready)
+        assertFalse(complete.marked)
+        assertTrue(complete.jobs.all { it.verifiedAt == null })
     }
 
     @Test fun versionTwoUpgradePreservesOriginalJobOrderAndTimestamps() {

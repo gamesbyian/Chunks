@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -349,6 +351,8 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
+    // Bind the displayed proposal even if a manual privacy lock arrives before recomposition.
+    val copyVisibility = TransferPrivacyRuntime.visibilityRevision
     fun captureCopyOwner(target: ProtocolMoveTarget): () -> Boolean {
         val policyEpoch = TransferPrivacyPolicyStore.revision
         val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
@@ -356,6 +360,7 @@ internal fun ProtocolClientOperationsPanel(
         return {
             scope.coroutineContext[kotlinx.coroutines.Job]?.isActive == true &&
                 currentOwner === operations && isOwnerCurrent() && target.ownerCurrent() &&
+                copyVisibility == TransferPrivacyRuntime.visibilityRevision &&
                 currentConnections[target.id] == target.connectionWitness &&
                 RemoteCredentialLock.current(credentialEpoch) &&
                 policyEpoch == TransferPrivacyPolicyStore.revision &&
@@ -614,6 +619,12 @@ internal fun ProtocolClientOperationsPanel(
                                     }
                                 ) {
                                     transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && observedStarted == true, late = late,
+                                        prepareManualLookup = { exact ->
+                                            withContext(Dispatchers.IO) {
+                                                ownerCurrent() && io.github.gamesbyian.chunks.media.ChunksMedia.get(context.applicationContext)
+                                                    .controller.prepareJobCopy(exact, sourceClientId, target.id)
+                                            }
+                                        },
                                         recordMatch = { proof -> withContext(Dispatchers.IO) {
                                             history != null && routeRecord != null && ownerCurrent() && history.record(routeRecord, proof)
                                         } },
@@ -646,6 +657,10 @@ internal fun ProtocolClientOperationsPanel(
                                                 .getOrDefault(TransferAliasStore.MoveAliasCarry.FAILED)
                                         }
                                         aliasResult = carried
+                                        val art = withContext(Dispatchers.IO) {
+                                            copiedJobArt(context.applicationContext, result.hash, sourceClientId, target.id, ownerCurrent)
+                                        }
+                                        if (ownerCurrent() && art != null) notice = notice.orEmpty() + " " + art
                                         if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
                                             notice = notice + " Its Chunks display name was not copied."
                                     }
@@ -1213,6 +1228,11 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
     Text("Copies only the torrent job. The other client downloads its files itself; " +
         "nothing on $clientLabel is changed unless you then remove it here.",
         style = MaterialTheme.typography.bodySmall)
+    Text("If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. " +
+        "That preference can remain even if Add is unconfirmed. Copying never turns lookup on. " +
+        "After confirmation Chunks also carries an imported image or category tile to an unassigned destination. " +
+        "Provider images and identification stay separate.",
+        style = MaterialTheme.typography.bodySmall)
     routingSuggestion?.let { (id, why) ->
         moveTargets.firstOrNull { it.id == id }?.let { target ->
             Text("Smart Routing suggests ${target.label} ($why). Nothing moves until you copy and finish.",
@@ -1229,4 +1249,27 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
 @Composable
 private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (List<ClientFile>) -> Unit) {
     if (files != null) editor(files)
+}
+
+private suspend fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
+                         current: () -> Boolean): String? {
+    if (!current()) return null
+    val result = try {
+        io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller.carryJobArt(hash, source, target, current)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: java.io.IOException) {
+        CarriedArt.UNCONFIRMED
+    } catch (_: IllegalStateException) {
+        CarriedArt.UNCONFIRMED
+    } catch (_: IllegalArgumentException) {
+        CarriedArt.UNCONFIRMED
+    }
+    return when (result) {
+        CarriedArt.IMPORT -> "Imported image linked."
+        CarriedArt.CATEGORY -> "Category tile copied."
+        CarriedArt.ALREADY_SET -> "Destination artwork settings kept."
+        CarriedArt.UNCONFIRMED -> "Artwork copy unconfirmed."
+        CarriedArt.NONE -> null
+    }
 }

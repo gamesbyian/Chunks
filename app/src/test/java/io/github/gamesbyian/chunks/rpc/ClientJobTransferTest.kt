@@ -48,6 +48,25 @@ class ClientJobTransferTest {
         ClientJobTransfer(ClientOperations(a, 3, 1), a, ClientOperations(b, 3, 1), b,
             "source-" + a.name, "target-" + b.name)
 
+    @Test fun manualLookupGateOnlyAfterAbsenceAndBeforeDispatch() = runBlocking {
+        val a = Fake("source", mutableSetOf(hash))
+        val b = Fake("target", mutableSetOf(hash))
+        val move = transfer(a, b)
+        var reserved = false
+        assertTrue(move.copy(hash, null, false, prepareManualLookup = { error("Already present") })
+            is ClientJobTransfer.CopyResult.NotCopied)
+        b.jobs.clear()
+        assertTrue(move.copy(hash, null, false, prepareManualLookup = { false })
+            is ClientJobTransfer.CopyResult.NotCopied)
+        var live = true
+        move.copy(hash, null, false, prepareManualLookup = { live = false; true }) { live }
+        assertEquals(0, b.adds)
+        b.onAdd = { assertTrue(reserved) }
+        assertTrue(move.copy(hash, null, false, prepareManualLookup = { reserved = it == hash; true })
+            is ClientJobTransfer.CopyResult.Copied)
+        assertEquals(1, b.adds)
+    }
+
     @Test fun verifiedCopyThenSessionOnlyRetirement() = runBlocking {
         val a = Fake("a", mutableSetOf(hash)); val b = Fake("b")
         val t = transfer(a, b)

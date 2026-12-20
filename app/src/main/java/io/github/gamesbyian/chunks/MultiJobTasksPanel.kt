@@ -242,7 +242,20 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
     task.milestones.filter { it.job == job.key }.forEach { step ->
         key(step.id) {
             Text((if (step.required) "Required" else "Optional") + " · " + step.title)
-            Text(if (step.done) "Marked done by you" else "Waiting for your confirmation")
+            Text(step.progress.label + if (step.changes.isEmpty() || step.done) "" else " · recorded by you")
+            var choosing by remember(step) { mutableStateOf(false) }
+            TextButton({ choosing = !choosing }, enabled = enabled) {
+                Text(if (choosing) "Cancel status change" else "Update milestone status…")
+            }
+            if (choosing) {
+                Text("Only marking a required step done counts toward this goal. Not applicable is for optional steps.")
+                for (state in ManualProgress.entries) {
+                    if (state == ManualProgress.DONE || state == step.progress || (step.required && state == ManualProgress.NA)) continue
+                    OutlinedButton({ replace(task.record(step, state, System.currentTimeMillis())) }, enabled = enabled) {
+                        Text(state.label)
+                    }
+                }
+            }
             TextButton({ replace(task.toggle(step, System.currentTimeMillis())) }, enabled = enabled) {
                 Text(if (step.done) "Reopen milestone" else "Mark milestone done myself")
             }
@@ -251,8 +264,8 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
             TextButton({ history = !history }) { Text(if (history) "Hide history" else "Milestone history") }
             if (history) {
                 Text("Created · ${Date(step.created)}. Up to 16 recent changes.")
-                step.changes.asReversed().forEach { (done, at) ->
-                    Text((if (done) "Marked done by you" else "Reopened by you") + " · " + Date(at))
+                step.changes.asReversed().forEach { (state, at) ->
+                    Text((if (state == ManualProgress.OPEN) "Reopened by you" else state.label) + " · " + Date(at))
                 }
             }
         }
@@ -330,7 +343,8 @@ private fun MilestoneEditor(task: MultiJobTask, step: ManualMilestone, enabled: 
     var required by remember(step) { mutableStateOf(step.required) }
     if (step.changes.isEmpty()) TaskField("Milestone", title) { title = it }
     else Text("The name stays with its history. For a different step, add a new milestone.")
-    FilterChip(required, { required = !required }, { Text("Required for this goal") })
+    if (step.progress == ManualProgress.NA) Text("Choose a different status before making this step required.")
+    else FilterChip(required, { required = !required }, { Text("Required for this goal") })
     OutlinedButton({ replace(task.revise(step, title, required)) }, enabled = enabled &&
         TransferOutcome.validGoal(title) && (title != step.title || required != step.required)) {
         Text("Save milestone and reopen goal")

@@ -53,6 +53,7 @@ internal class ClientJobTransfer(
         targetDirectory: String?,
         startOnTarget: Boolean,
         late: LateRoute? = null,
+        prepareManualLookup: suspend (String) -> Boolean = { true },
         recordMatch: suspend (LateRoute.Evidence) -> Boolean = { false },
         stillAuthorized: () -> Boolean = { true }
     ): CopyResult = attemptLock.withLock {
@@ -99,6 +100,7 @@ internal class ClientJobTransfer(
                     late != null && (!late.current() ||
                         (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
                             ?.stoppedRouteOwner(exact, late.registration, layout) != true) -> changed
+                    late == null && !prepareManualLookup(exact) -> "Could not preserve the automatic lookup exclusion"
                     late != null && !late.prepareLookup() -> "Could not preserve the automatic lookup exclusion"
                     late != null && (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
                         ?.stoppedRouteOwner(exact, late.registration, layout) != true -> changed

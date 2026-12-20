@@ -380,6 +380,48 @@ class ProwlarrConnectTest {
         assertEquals(2, http.seen.size)
     }
 
+    @Test fun savedRefreshRechecksItsLeaseBetweenRequestsAndCannotExpandTheRoster() {
+        val root = "https://prowlarr.example/base"
+        val gate = DiscoveryGate(Gate())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val first = ProwlarrClient(gate, prowlarr()).check(root, key) as ProwlarrCheck.Connected
+        assertEquals(ProwlarrCheck.Stopped, first.refresh { true })
+        first.saveSelected(store, setOf(1), 5L)
+        val roster = store.list()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.createContext("/") { exchange ->
+            exchange.use {
+                val path = it.requestURI.path
+                paths.add(path)
+                val body = (if (path.endsWith("/status")) status else indexers).toByteArray()
+                it.sendResponseHeaders(if (it.requestHeaders.getFirst("X-Api-Key") == key) 200 else 403, body.size.toLong())
+                it.responseBody.write(body)
+            }
+        }
+        server.start()
+        try {
+            val client = ProwlarrClient(gate, ServiceHttp { uri, headers ->
+                require(uri.host == "prowlarr.example")
+                val conn = URI("http://127.0.0.1:${server.address.port}${uri.path}").toURL().openConnection() as java.net.HttpURLConnection
+                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                try { conn.responseCode to conn.inputStream.use { it.readBytes() } } finally { conn.disconnect() }
+            })
+            val saved = client.checkSaved(requireNotNull(store.ticket(roster.single()))) as ProwlarrCheck.Connected
+            paths.clear()
+            val next = saved.refresh { true } as ProwlarrCheck.Connected
+            assertEquals(listOf("/base/api/v1/system/status", "/base/api/v1/indexer"), paths.toList())
+            assertEquals(roster, store.list())
+            paths.clear()
+            assertEquals(ProwlarrCheck.Stopped, next.refresh { paths.isEmpty() })
+            assertEquals(listOf("/base/api/v1/system/status"), paths.toList())
+            gate.setEnabled(false)
+            gate.setEnabled(true)
+            assertEquals(ProwlarrCheck.Stopped, next.refresh { true })
+            assertEquals(1, paths.size)
+        } finally { server.stop(0) }
+    }
+
     @Test fun theSavedSignInIsUsedOnlyAfterChoosingItAndImportStillNeedsApproval() {
         val root = "https://prowlarr.example/base"
         val gate = DiscoveryGate(Gate())
@@ -400,6 +442,8 @@ class ProwlarrConnectTest {
         waitText("Private Four")
         waitText("Saved with this sign-in")
         waitText("Available to add")
+        rule.onNodeWithText("Refresh this sign-in every 15 minutes").performClick()
+        waitText("Stop refreshing indexers")
         rule.onNodeWithTag("$PROWLARR_TAG.check").assertIsNotEnabled()
         rule.onNodeWithTag("$PROWLARR_TAG.add").assertIsNotEnabled()
         rule.onNodeWithTag("$PROWLARR_TAG.indexer.4").performClick()

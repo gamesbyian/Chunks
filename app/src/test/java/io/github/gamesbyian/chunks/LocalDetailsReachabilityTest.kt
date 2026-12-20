@@ -259,7 +259,7 @@ class LocalDetailsReachabilityTest {
         val port = Port(null, torrent)
         val shared = mutableListOf<Pair<String, ByteArray>>()
         rule.setContent { ChunksTheme {
-            LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, n, b -> shared += n to b }, magnetAction = { _, _, _ -> })
+            LocalDetailsMetainfoReview(exact, engine = { port }, copyOwner = DetailCopyOwner(exact) { true }, shareCopy = { _, n, b -> shared += n to b }, magnetAction = { _, _, _ -> })
         } }
         val full = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full"
         val confirm = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full_confirm"
@@ -279,6 +279,38 @@ class LocalDetailsReachabilityTest {
         assertEquals("chunks-$exact.torrent", shared.single().first)
         assertArrayEquals("the exact definition, unchanged", torrent, shared.single().second)
         assertEquals("shared from a fresh read", 2, port.metainfoReads.get())
+    }
+
+    @Test fun sensitiveMagnetUsesExactAddressesAndRefusesRotatedPasskeyEvenWithSameHash() {
+        val tracker = "https://tracker.example.org/SECRET99/announce"
+        val seed = "https://seed.example.org/path?a=1&b=2"
+        val bytes = ("d8:announce${tracker.length}:$tracker" +
+            "4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae" +
+            "8:url-listl${seed.length}:${seed}ee").toByteArray()
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(bytes).infoHashV1
+        var definition = bytes
+        val handed = mutableListOf<String>()
+        val tag = "fixture"
+        rule.setContent { ChunksTheme {
+            MetainfoReviewSection(exact, { definition }, true, "review", tag, null,
+                magnetAction = { _, link, _ -> handed += link }, copyOwner = DetailCopyOwner(exact) { true })
+        } }
+        rule.onNodeWithTag("review").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.full").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("$tag.full").performClick()
+        rule.onNodeWithText("web seed address on seed.example.org", substring = true).assertExists()
+        assertEquals(0, rule.onAllNodesWithText("SECRET99", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("$tag.address_magnet").performClick()
+        rule.waitUntil(5_000) { handed.isNotEmpty() }
+        val fields = handed.single().substringAfter('?').split('&').associate {
+            it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8")
+        }
+        assertEquals(mapOf("xt" to "urn:btih:$exact", "dn" to "Film", "tr" to tracker, "ws" to seed), fields)
+        rule.onNodeWithTag("$tag.full").performClick()
+        definition = bytes.decodeToString().replace("SECRET99", "SECRET00").toByteArray()
+        rule.onNodeWithTag("$tag.address_magnet").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("The definition or access changed", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, handed.size)
     }
 
     @Test fun aTrackerlessDefinitionOffersNoFullShare() {
