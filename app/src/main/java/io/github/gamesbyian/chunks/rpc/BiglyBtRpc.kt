@@ -540,11 +540,14 @@ internal class BiglyBtRpc(
          * so a verified Skip can be read back. Its wanted files must account for it.
          */
         private suspend fun priorityRoster(session: Session, row: Job): List<ClientFile> {
-            require(snapshot.permitsSelection(row))
-            fun same(now: Job?) = now != null &&
+            require(snapshot.permitsPriorities(row))
+            val mixed = row.splitPosition != null
+            fun same(now: Job?) = if (mixed) now == row else now != null &&
                 now.copy(selectedBytes = row.selectedBytes, selectedCompletedBytes = row.selectedCompletedBytes) == row
             require(same(confirm(session, row, selectionMayChange = true)))
             val first = fileFacts(session, row, FILES_TAG, priorities = true)
+            // Selected byte counts cannot reveal a skipped zero-length file.
+            if (mixed) require(first.all { it.wanted })
             require(first == fileFacts(session, row, FILES_READBACK_TAG, priorities = true))
             val now = confirm(session, row, selectionMayChange = true)
             require(same(now) && requireNotNull(now).selectedBytes == first.filter { it.wanted }.sumOf { it.sizeBytes })
@@ -565,6 +568,7 @@ internal class BiglyBtRpc(
                     val fresh = authenticate()
                     files = priorityRoster(fresh, row)
                     if (changes.isEmpty() || changes.keys.any { it !in files.indices } ||
+                        (row.splitPosition != null && ClientFilePriority.SKIP in changes.values) ||
                         files.all { (changes[it.index] ?: it.priority) == ClientFilePriority.SKIP } ||
                         // BiglyBT can move or rename skipped files (DND subfolder or prefix).
                         // Only files without reported bytes may become skipped.
