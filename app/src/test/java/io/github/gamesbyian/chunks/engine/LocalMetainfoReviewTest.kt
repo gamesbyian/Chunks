@@ -78,6 +78,19 @@ class LocalMetainfoReviewTest {
         val review = MetainfoReview.of(engine.exportTorrentFile(hash), hash)
         assertTrue(review is MetainfoReview.Reviewed)
         val p = (review as MetainfoReview.Reviewed).preview
+        val fresh = requireNotNull(engine.exportTorrentFile(hash))
+        val link = requireNotNull(review.sensitiveMagnet(fresh))
+        val params = link.substringAfter('?').split('&').groupBy({ it.substringBefore('=') },
+            { java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8") })
+        assertEquals(listOf("urn:btih:$hash"), params["xt"])
+        assertEquals(setOf("https://tracker.example.org/$passkey/announce",
+            "udp://backup.example.net:6969/announce?passkey=$passkey"), params["tr"]?.toSet())
+        assertEquals(listOf("https://seed.example.org/$passkey/payload/"), params["ws"])
+        assertFalse(requireNotNull(review.disclosure).contains(passkey))
+        val replaced = fresh.toString(Charsets.ISO_8859_1).replace(passkey, "0".repeat(passkey.length))
+            .toByteArray(Charsets.ISO_8859_1)
+        assertEquals(hash, TorrentMetainfoReader.preview(replaced).infoHashV1)
+        assertTrue(review.sensitiveMagnet(replaced) == null)
         assertTrue(p.isPrivate)
         assertEquals(2, p.fileCount)
         assertEquals(400L * 1024, p.sizeBytes)
