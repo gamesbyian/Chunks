@@ -177,6 +177,14 @@ internal object LocalWebDavDelivery {
         return publish(journal, source, to.owner, to, bytes, record.digest, false, ::active, true) {}
     }
 
+    internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,
+                                      to: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String,
+                                      current: () -> Boolean): Outcome {
+        if (bytes.size.toLong() != source.size || io.github.gamesbyian.chunks.storage.sha256(bytes) != digest)
+            return Outcome.Refused("Could not verify the received copy.")
+        return publish(journal, source, to.owner, to, bytes, digest, false, current, true) {}
+    }
+
     private fun publish(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
                         place: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String, includeName: Boolean,
                         current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {

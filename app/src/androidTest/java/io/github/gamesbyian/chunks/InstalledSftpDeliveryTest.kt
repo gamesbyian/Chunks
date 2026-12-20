@@ -495,6 +495,28 @@ class InstalledSftpDeliveryTest {
                 context.contentResolver.delete(copy.uri, null, null)
             }
             assertNull(SftpRetrieval.copy(context, refreshed, verified, password) { true })
+            val (mirror, requests) = installedDav(context, false, mirror = true)
+            fun relay(record: LocalWebDavReceiptJournal.Pending = verified) =
+                SftpRetrieval.relay(context, refreshed, record, password, mirror) { true }
+            assertTrue(relay(verified.copy(digest = "0".repeat(64))) is LocalWebDavDelivery.Outcome.Refused)
+            var checkpoint = 0L
+            assertThrows(IOException::class.java) {
+                SftpRetrieval.relay(context, refreshed, verified, password, mirror, { checkpoint = it }) { checkpoint == 0L }
+            }
+            assertTrue(checkpoint in 1L until bytes.size.toLong())
+            assertEquals(listOf("PROPFIND"), requests)
+            var firstOffset = 0L
+            val lost = SftpRetrieval.relay(context, refreshed, verified, password, mirror,
+                { if (firstOffset == 0L) firstOffset = it }) { true }
+            assertTrue(firstOffset > checkpoint)
+            assertTrue(lost is LocalWebDavDelivery.Outcome.Held)
+            assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
+            val pending = requireNotNull(LocalWebDavReceiptJournal(context).findPending(refreshed.source.scope, mirror.place.scope))
+            assertEquals(verified.digest, pending.digest)
+            assertTrue(LocalWebDavDelivery.checkPrior(context, refreshed.source, mirror.owner, mirror, pending) { true }
+                is LocalWebDavDelivery.Outcome.Verified)
+            assertTrue(relay() is LocalWebDavDelivery.Outcome.Refused)
+            assertEquals(listOf("PROPFIND", "PUT", "GET"), requests)
             assertArrayEquals(bytes, file.readBytes())
         }
         assertTrue(work.deleteRecursively())

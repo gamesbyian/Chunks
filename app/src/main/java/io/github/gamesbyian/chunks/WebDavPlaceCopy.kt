@@ -16,13 +16,23 @@ import kotlinx.coroutines.*
 @Composable
 internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDelivery.ReviewedPlace,
                              receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean) {
+    CopyToDav(source, "${from.place.collection} · ${from.place.principal}", receipt,
+        "Copy ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, active ->
+        LocalWebDavDelivery.relay(context, source, from, receipt, checked, active)
+    }
+}
+
+@Composable
+internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, receipt: LocalWebDavReceiptJournal.Pending,
+                       label: String, enabled: Boolean, current: () -> Boolean, previous: WebDavPlace? = null,
+                       relay: (android.content.Context, WebDavDelivery.ReviewedPlace, () -> Boolean) -> LocalWebDavDelivery.Outcome) {
     val context = LocalContext.current.applicationContext
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val button = Modifier.heightIn(min = 48.dp)
-    var open by remember(source, from, receipt, foreground, visibility) { mutableStateOf(false) }
+    var open by remember(source, origin, receipt, foreground, visibility) { mutableStateOf(false) }
     OutlinedButton({ if (current()) open = true }, button, enabled = enabled) {
-        Text("Copy ${receipt.name} to another WebDAV folder…")
+        Text(label)
     }
     if (!open) return
     val scope = rememberCoroutineScope()
@@ -41,7 +51,7 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
     fun submit() {
         if (busy || finished || !active() || checked !== destination) return
         val place = checked?.place ?: WebDavPlace.review(address, username, secret)
-        if (place == null || place.sameFolder(from.place)) {
+        if (place == null || (previous != null && place.sameFolder(previous))) {
             message = "Use a different HTTPS folder ending in / and enter its sign-in."
             return
         }
@@ -63,7 +73,7 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
                     finished = true
                     val result = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        LocalWebDavDelivery.relay(context, source, from, receipt, checked) {
+                        relay(context, checked) {
                             job.isActive && active() && destination === checked
                         }
                     }
@@ -82,10 +92,10 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
             } finally { busy = false }
         }
     }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Copy between WebDAV folders") },
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Copy to WebDAV") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("From ${from.place.collection} · ${from.place.principal}\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
+                Text("From $origin\n${receipt.name} · ${receipt.size} bytes\nSHA-256 ${receipt.digest}")
                 if (checked == null) {
                     Text("Checking sends this separate sign-in to the destination. No file is copied until you confirm.")
                     OutlinedTextField(address, { if (it.length <= 1400) address = it }, label = { Text("Destination HTTPS folder") },
