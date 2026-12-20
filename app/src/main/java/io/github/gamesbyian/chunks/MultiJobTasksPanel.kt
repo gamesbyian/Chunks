@@ -135,10 +135,13 @@ private fun TaskReadout(
     TaskField("Next step", next) { next = it }
     OutlinedButton(enabled = enabled && TransferOutcome.validGoal(next) && next != task.next,
         onClick = { replace(task.copy(next = next, marked = false)) }) { Text("Update next step and reopen") }
+    Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
+    if (!task.ready) Text("Finish required milestones before marking the goal done. Optional milestones can stay open.")
     task.jobs.forEachIndexed { index, job ->
         val row = job.live(sources)
         Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
             (row?.displayName ?: "Unavailable here. Reconnect or show all environments."))
+        key(job.key) { JobMilestones(task, job, index, enabled, replace) }
         job.verifiedAt?.let { Text("Engine reported data verified on ${Date(it)}") }
         if (row != null) {
             Text(when {
@@ -160,7 +163,7 @@ private fun TaskReadout(
     OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }) {
         Text("Record newly verified jobs")
     }
-    OutlinedButton(enabled = enabled, onClick = { replace(task.copy(marked = !task.marked)) }) {
+    OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }) {
         Text(if (task.marked) "Reopen task" else "Mark goal done myself")
     }
     if (remove) {
@@ -168,4 +171,42 @@ private fun TaskReadout(
         OutlinedButton(enabled = enabled, onClick = { replace(null) }) { Text("Forget task only") }
         TextButton(onClick = { remove = false }) { Text("Cancel") }
     } else TextButton(onClick = { remove = true }) { Text("Forget task…") }
+}
+
+@Composable
+private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled: Boolean,
+                          replace: (MultiJobTask?) -> Unit) {
+    task.milestones.filter { it.job == job.key }.forEach { step ->
+        key(step.id) {
+            Text((if (step.required) "Required" else "Optional") + " · " + step.title)
+            Text(if (step.done) "Marked done by you" else "Waiting for your confirmation")
+            TextButton({ replace(task.toggle(step, System.currentTimeMillis())) }, enabled = enabled) {
+                Text(if (step.done) "Reopen milestone" else "Mark milestone done myself")
+            }
+            var history by remember { mutableStateOf(false) }
+            TextButton({ history = !history }) { Text(if (history) "Hide history" else "Milestone history") }
+            if (history) {
+                Text("Created · ${Date(step.created)}. Up to 16 recent changes.")
+                step.changes.asReversed().forEach { (done, at) ->
+                    Text((if (done) "Marked done by you" else "Reopened by you") + " · " + Date(at))
+                }
+            }
+        }
+    }
+    if (task.milestones.size >= 32) return
+    var adding by remember { mutableStateOf(false) }
+    TextButton({ adding = !adding }) { Text(if (adding) "Cancel new milestone" else "Add milestone for job ${index + 1}") }
+    if (adding) {
+        var title by remember { mutableStateOf("") }
+        var required by remember { mutableStateOf(true) }
+        TaskField("What will you confirm?", title) { title = it }
+        FilterChip(required, { required = !required }, { Text("Required for this goal") })
+        Text("Only you can confirm this step. Chunks won’t claim another app completed it.")
+        OutlinedButton({
+            replace(task.add(ManualMilestone(job.key, title, required)))
+            adding = false
+        }, enabled = enabled && TransferOutcome.validGoal(title)) {
+            Text(if (required) "Add required step and reopen goal" else "Add optional step")
+        }
+    }
 }
