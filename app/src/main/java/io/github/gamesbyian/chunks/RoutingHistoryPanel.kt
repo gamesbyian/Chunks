@@ -30,6 +30,7 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
         RoutingHistory.Match.SUGGESTED -> "Accepted suggestion"
         RoutingHistory.Match.OVERRIDE -> "Chose another client"
         RoutingHistory.Match.MANUAL -> "Manual choice"
+        RoutingHistory.Match.AUTOMATIC -> "Automatic stopped copy"
     }
     val result = when (entry.copy) {
         RoutingHistory.Copy.REQUESTED -> "Request recorded, result unknown"
@@ -38,6 +39,19 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
         RoutingHistory.Copy.UNCONFIRMED -> "Copy unconfirmed"
     }
     Text("Last copy $direction ${other.label} · ${Date(entry.at)}\n$action · $result")
+    entry.evidence?.let { proof ->
+        val kind = io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(proof.kind)
+        Text("Metadata match · $kind · ${proof.confidence}% confidence")
+        Text("Policy revision ${proof.revision} · rule reference ${proof.ruleDigest.take(12)} · folder reference ${proof.placeDigest.take(12)}")
+    }
+    entry.alias?.let { carry ->
+        Text(when (carry) {
+            TransferAliasStore.MoveAliasCarry.COPIED -> "Display name copied"
+            TransferAliasStore.MoveAliasCarry.SOURCE_UNSET -> "No display name on the source"
+            TransferAliasStore.MoveAliasCarry.TARGET_ALREADY_SET -> "Existing destination display name kept"
+            TransferAliasStore.MoveAliasCarry.FAILED -> "Display name copy unconfirmed"
+        })
+    }
     if (entry.seen != RoutingHistory.Seen.UNCHECKED) {
         val state = when (entry.seen) {
             RoutingHistory.Seen.BOTH -> "Both clients reported this job"
