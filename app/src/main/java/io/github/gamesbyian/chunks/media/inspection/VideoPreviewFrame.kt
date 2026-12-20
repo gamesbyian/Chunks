@@ -35,7 +35,11 @@ object VideoPreviewFrame {
         else listOf(5_000L, 30_000L, 60_000L)
 
     fun generate(source: MediaByteSource, durationMs: Long?, allowed: () -> Boolean,
-                 grabber: FrameGrabber? = null): VideoPreview? {
+                 grabber: FrameGrabber? = null, requestedMs: Long? = null): VideoPreview? {
+        val candidates = if (requestedMs == null) times(durationMs).take(ATTEMPTS) else {
+            if (durationMs == null || requestedMs !in 0 until durationMs || requestedMs > Long.MAX_VALUE / 1000) return null
+            listOf(requestedMs)
+        }
         val grab = grabber ?: platform
         val budget = BudgetedMediaByteSource(source, MAX_READ_BYTES)
         var read = 0L
@@ -53,9 +57,11 @@ object VideoPreviewFrame {
             override fun close() = Unit
         }
         var fallback: VideoPreview? = null
-        for (atMs in times(durationMs).take(ATTEMPTS)) {
+        for (atMs in candidates) {
+            if (atMs > Long.MAX_VALUE / 1000) continue
             if (!allowed()) return null
             val frame = try { grab.grab(data, atMs * 1000) } catch (_: IOException) { null } ?: continue
+            if (!allowed()) return null
             val preview = VideoPreview(frame, atMs, read)
             if (informative(frame)) return preview
             if (fallback == null) fallback = preview
