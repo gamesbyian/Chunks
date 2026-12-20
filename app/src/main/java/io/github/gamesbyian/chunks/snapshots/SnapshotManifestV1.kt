@@ -32,9 +32,9 @@ internal object SnapshotManifestV1 {
 
     enum class Source(val wire: String) {
         LOCAL("local"), RTORRENT("rtorrent"), ARIA2("aria2"), BIGLYBT("biglybt"), QBITTORRENT("qbittorrent"),
-        TRANSMISSION("transmission"), DELUGE("deluge");
+        TRANSMISSION("transmission"), DELUGE("deluge"), BIGLYBT_MAGNET("biglybt-magnet");
 
-        val publicMagnetOnly get() = this == TRANSMISSION || this == DELUGE
+        val publicMagnetOnly get() = this == TRANSMISSION || this == DELUGE || this == BIGLYBT_MAGNET
 
         val inventoryOnly get() = this == ARIA2 || this == BIGLYBT
     }

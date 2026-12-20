@@ -15,7 +15,8 @@ class PublicTransferSnapshotTest {
     private val link = "$topic&dn=sample&tr=https%3A%2F%2Ftracker.invalid%2Fannounce"
 
     @Test fun publicFallbackRechecksBeforeSharingAndOpensOneAddDraft() = runBlocking {
-        for (source in listOf(SnapshotManifestV1.Source.TRANSMISSION, SnapshotManifestV1.Source.DELUGE)) {
+        for (source in listOf(SnapshotManifestV1.Source.TRANSMISSION, SnapshotManifestV1.Source.DELUGE,
+            SnapshotManifestV1.Source.BIGLYBT_MAGNET)) {
             suspend fun capture(uri: String) = publicTransferSnapshot(source, hash to job.name, Instant.EPOCH,
                 { assertEquals(hash, it); job }, { ClientAddSource.Magnet(uri) }, { true })
             val bytes = capture(link)
