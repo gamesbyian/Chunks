@@ -28,7 +28,8 @@ internal object LocalSwarmSourceStop {
         val limit = if (source) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         if (source && row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
             row.error != null || !row.metadataKnown || row.identityUnresolved || row.state != LocalTransferState.DOWNLOADING ||
-            row.wantedBytes !in 1L..limit.toLong() || row.doneBytes !in 1L until row.wantedBytes) return null
+            row.wantedBytes !in 1L..limit.toLong() || row.doneBytes !in 0L until row.wantedBytes ||
+            source && row.doneBytes == 0L) return null
         val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
         val inventory = engine.readVerifiedFileInventory(row.infoHash,
             if (source) StoppedPieceComparison.MAX_MEMBERS else 1) ?: return null
@@ -38,11 +39,13 @@ internal object LocalSwarmSourceStop {
         val bytes = engine.comparisonMetainfo(row.infoHash) ?: return null
         val have = engine.swarmSearchPieces(key.identity, row.nativeReviewToken, row.savePath) ?: return null
         // The checkpoint covers the whole source including padded members.
-        if (have.none { it } || have.all { it }) return null
+        if (have.all { it } || source && have.none { it }) return null
         val plans = if (files.size == 1) {
             val plan = StoppedPieceComparison.review(bytes, key.identity) ?: return null
             val file = files.single()
             if (plan.name != file.path || plan.size.toLong() != file.sizeBytes || plan.count != have.size) return null
+            if (!source && (file.doneBytes != row.doneBytes ||
+                    plan.missingBytes(have)?.toLong() != row.wantedBytes - row.doneBytes)) return null
             mapOf(file.path to plan)
         } else {
             if (!source) return null
@@ -77,7 +80,10 @@ internal object LocalSwarmSourceStop {
             if (first !in 0..(left.owner.have.size - donor.count)) return null
             val have = left.owner.have.subList(first, first + donor.count)
             val bits = destination.suggestedPieces(donor, have, right.owner.have)
-            if (bits.isEmpty) continue
+            // With no verified target bytes a single selectable member must cover
+            // everything. Never pause a job on a union of unselectable members.
+            if (bits.isEmpty || right.owner.have.none { it } &&
+                (donor.size > StoppedPieceComparison.LIMIT || bits.cardinality() != destination.count)) continue
             if (left.multiple) members += path
             matches.or(bits)
         }

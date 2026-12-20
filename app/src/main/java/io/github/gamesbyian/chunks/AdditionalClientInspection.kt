@@ -514,7 +514,7 @@ internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, to
 }
 
 @Composable
-internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job,
+internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, aliasScope: String,
     ownerCurrent: () -> Boolean) {
     val row = ClientInventoryReview.Row(job.name, "Reported BitTorrent info hash", job.reportedHash,
         job.totalBytes, readFiles = {
@@ -524,7 +524,7 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
-    io.github.gamesbyian.chunks.snapshots.BiglyPublicSnapshot(reports, job, ownerCurrent)
+    io.github.gamesbyian.chunks.snapshots.BiglyPublicSnapshot(reports, job, aliasScope, ownerCurrent)
     RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent) {
         val hash = job.catalogIdentity?.v1
         hash != null && job.reportedHash.equals(hash, true) && reports.refresh(job).catalogIdentity == job.catalogIdentity

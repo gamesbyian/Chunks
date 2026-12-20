@@ -80,6 +80,7 @@ internal fun CanonicalRemoteFilesControls(
 ) {
     val identityMatches = canonicalRemoteFilesIdentityMatches(remote, transfer, aliasScope, mainView)
     val permitted = !snapshotStale && identityMatches
+    if (identityMatches) RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
     var expanded by rememberSaveable(remote, aliasScope, transfer.hash) { mutableStateOf(false) }
     var refreshRevision by remember(remote, aliasScope, transfer.hash) { mutableIntStateOf(0) }
     // Keyed by exact identity: another account, job, name or Place never inherits this list.

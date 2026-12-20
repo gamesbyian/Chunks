@@ -38,6 +38,29 @@ class PublicTransferSnapshotTest {
         }
     }
 
+    @Test fun aliasRequiresSeparateReviewAndDoesNotChangeTheTrackerMagnet() = runBlocking {
+        for (source in SnapshotManifestV1.Source.entries.filter { it.publicMagnetOnly }) {
+            suspend fun capture(alias: String?) = publicTransferSnapshot(source, hash to job.name, Instant.EPOCH,
+                { job }, { ClientAddSource.Magnet(link) }, { true }, alias)
+            val bytes = capture("Personal label")
+            assertArrayEquals(bytes, capture("Personal label"))
+            assertFalse(bytes.contentEquals(capture(null)))
+            assertTrue(runCatching { capture(" bad ") }.isFailure)
+            val checked = SnapshotManifestV1.decode(bytes)
+            val item = checked.manifest.items.single()
+            assertNull(SnapshotAddDraft.Magnet.prepare(checked, item).alias)
+            val draft = SnapshotAddDraft.Magnet.prepare(checked, item, includeAlias = true)
+            assertEquals("Personal label", draft.alias)
+            assertEquals(link, draft.link)
+            assertEquals(hash, draft.hash)
+            val invalid = item.copy(settings = SnapshotManifestV1.Settings("Personal label",
+                listOf(SnapshotFilePriorities.Level.NORMAL)))
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotManifestV1.encode(checked.manifest.copy(items = listOf(invalid)), emptyMap())
+            }
+        }
+    }
+
     @Test fun staleSelectionAndReplacedOrPrivateSourceLeaveNoFile() = runBlocking {
         var reads = 0
         var fetches = 0
