@@ -513,6 +513,11 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { checkMember(file) }, modifier = button) { Text("Verify all bytes of ${file.path}") }
             }
+            if (inspect != null && file.pieceRanges != null) {
+                OutlinedButton(modifier = button, onClick = { inspect(file) }) {
+                    Text("Review media by piece · ${file.path}")
+                }
+            }
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
                 CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)

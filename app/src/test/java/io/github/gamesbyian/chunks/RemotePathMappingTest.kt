@@ -117,6 +117,56 @@ class RemotePathMappingTest {
         assertEquals(MappingCheck.Reason.HASH_DIFFERS, (verify(first) as MappingCheck.Refused).reason)
     }
 
+    @Test fun largeMediaReadsOnlyRequestedWholePiecesAndNeverReturnsSharedEdges() = runBlocking {
+        val device = temp.newFolder("large-video")
+        val folder = File(device, "Set").also { check(it.mkdir()) }
+        val lead = File(folder, "a.txt").also { it.writeText("first") }
+        val width = 1024 * 1024
+        val large = File(folder, "b.mp4")
+        java.io.RandomAccessFile(large, "rw").use {
+            it.setLength(RemotePathMapper.MAX_SAMPLE_BYTES + 321)
+            it.write(byteArrayOf(10, 11))
+            it.seek(width - lead.length() - 1)
+            it.write(byteArrayOf(12, 13))
+            it.seek(it.length() - 1)
+            it.write(14)
+        }
+        val tail = File(folder, "c.txt").also { it.writeText("last") }
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Set",
+            listOf(lead, large, tail).map { file ->
+                TorrentMetainfoBuilder.Entry(listOf(file.name), file.length()) { file.inputStream() }
+            }, pieceLength = width))
+        val base = FileMappedTree(device)
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        val sample = RemotePathMapper.check("/downloads", base, row, fx.torrent) as MappingCheck.Verified
+        val media = sample.files.single { it.node.name == "b.mp4" }
+        assertNull(media.payloadSha256)
+        val rule = RemotePathRule("/downloads", "content://fixture", RemotePathRule.Proof(fx.infoHashV1, 1, 3, 0))
+        var active = true
+        var requested = 0L
+        val tree = object : MappedTree by base {
+            override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+                requested += length
+                return base.open(file, offset, length)
+            }
+        }
+        suspend fun open() = requireNotNull(RemotePathMapper.inspectionRanges(rule, "/downloads", tree, media) { active })
+        val source = open()
+        assertEquals(0L, requested)
+        assertEquals(large.length(), source.size)
+        assertTrue(source.read(0, 2).contentEquals(byteArrayOf(10, 11)))
+        assertTrue(source.read(width - lead.length() - 1, 2).contentEquals(byteArrayOf(12, 13)))
+        assertEquals(2L * width, requested)
+        assertTrue(source.read(source.size - 1, 20).contentEquals(byteArrayOf(14)))
+        assertEquals(2L * width + lead.length() + 321 + tail.length(), requested)
+        tail.writeText("lost")
+        assertTrue(runCatching { open().read(source.size - 1, 20) }.exceptionOrNull() is java.io.IOException)
+        java.io.RandomAccessFile(large, "rw").use { it.seek(10L * width); it.write(1) }
+        assertTrue(runCatching { source.read(10L * width + 1, 1) }.exceptionOrNull() is java.io.IOException)
+        active = false
+        assertTrue(runCatching { source.read(0, 2) }.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test fun smallMemberOfLargeTorrentReadsOnlyItsCoveringPiece() = runBlocking {
         val device = temp.newFolder("large")
         val folder = File(device, "Set").also { check(it.mkdir()) }
