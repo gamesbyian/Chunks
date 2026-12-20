@@ -25,7 +25,7 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val format = when {
-        client is TransmissionClient && version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ->
+        client is TransmissionClient && version in TransmissionClient.stoppedRateVersions ->
             PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         client is DelugeClient && version == DELUGE_REVIEWED_QUEUE_VERSION ->
             PortableNativeSettings.Client.DELUGE_TRANSFER
@@ -34,7 +34,7 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
     val credentials = RemoteCredentialLock.capture()
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-    key(client, hash, profileId, generation, credentials, policy, lifecycle) {
+    key(client, version, hash, profileId, generation, credentials, policy, lifecycle) {
         val scope = rememberCoroutineScope()
         val latest by rememberUpdatedState(ownerCurrent)
         fun current() = latest() && RemoteCredentialLock.current(credentials) &&
@@ -52,7 +52,9 @@ internal fun StoppedTransferRatesPanel(client: TorrentClient, version: String?, 
                     try {
                         val result = withContext(RemoteWriteOwnerFence(::current)) {
                             when (client) {
-                                is TransmissionClient -> client.stoppedRates(hash)
+                                is TransmissionClient -> client.stoppedRates(hash).also {
+                                    require(it.transmissionVersion == version)
+                                }
                                 is DelugeClient -> client.stoppedRates(hash)
                                 else -> error("Unavailable client")
                             }

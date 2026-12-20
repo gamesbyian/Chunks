@@ -8,6 +8,26 @@ import org.junit.Test
 
 class DeliveryChecksumsTest {
     private val row = Pending("id", "source", "place", "example.bin", 5, "a".repeat(64), "validator")
+    @Test fun mappedAndWebDavChecksAgreeByExactLocalPathsDespiteGeneratedObjectNames() {
+        val receipts = listOf(row, row.copy(source = "other", name = "copy-2.bin", digest = "b".repeat(64)))
+        val plan = receipts.map { DeliveryFolderCheck.Plan(DeliveryFolderCheck.Member(it.source, it.size), it, null) }
+        val checked = List(2) { DeliveryFolderCheck.Result("Match", true) }
+        val paths = mapOf("other" to "Winter/雪.txt", "source" to "Winter/first file.txt")
+        val local = requireNotNull(checkedLocalPaths(plan, checked, paths))
+        val copied = requireNotNull(PayloadChecksums.export(local))
+        assertFalse(copied.contains("copy-2.bin"))
+        val mapped = receipts.reversed().map { saved ->
+            MappingCheck.Found(paths.getValue(saved.source), MappedTree.Node(saved.id, saved.name, false,
+                saved.size, "content://fixture/item", null), saved.digest)
+        }
+        assertEquals(copied, MappedChecksums.export(mapped.reversed()))
+        assertTrue(MappedChecksums.compare(mapped, copied).single().contains("2 of 2"))
+        assertNull(checkedLocalPaths(plan, checked.dropLast(1), paths))
+        assertNull(checkedLocalPaths(plan, checked, paths - "other"))
+        assertNull(checkedLocalPaths(plan, checked, paths + ("other" to paths.getValue("source"))))
+        assertNull(checkedLocalPaths(plan, checked, paths + ("other" to "../outside")))
+    }
+
     @Test fun folderRequiresAllShownFilesToMatchTheirOwnReceiptsInOnePlace() {
         val plan = (1..32).map {
             val saved = row.copy(source = "source$it", name = "file$it")

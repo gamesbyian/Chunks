@@ -14,6 +14,19 @@ class IdentifiedCollectionSuggestionTest {
         MediaCandidate(MediaMetadataCacheKey("p", "t", "1"), kind, title, creators = refs.map { it.name }, creatorRefs = refs,
             attribution = MediaAttribution(provider, "CC", null))
 
+    @Test fun offlineSeriesAndAuthorStayDistinctFromConfirmedCredits() {
+        val recognizer = io.github.gamesbyian.chunks.media.MediaRecognizer
+        val show = recognizer.recognize("Babylon.5.S02E07.Soul.Mates.1080p.WEB-DL.mkv")
+        assertEquals("Babylon 5", offlineCollectionChoice(show, emptyList())?.collection)
+        assertEquals("BABYLON 5", offlineCollectionChoice(show, listOf("BABYLON 5"))?.collection)
+        assertEquals("Frank Herbert", offlineCollectionChoice(recognizer.recognize("Frank Herbert - Dune (epub)"), emptyList())?.collection)
+        val issue = recognizer.recognize("Saga 054 (2018) (Digital) (cbz)")
+        assertNull(offlineCollectionChoice(issue, emptyList()))
+        assertEquals("SAGA", offlineCollectionChoice(issue, listOf("SAGA"))?.collection)
+        assertNull(offlineCollectionChoice(show.copy(kind = MediaKind.ADULT), listOf("Babylon 5")))
+        assertNull(offlineCollectionChoice(show.copy(ambiguities = setOf("multi-work-pack")), emptyList()))
+    }
+
     @Test fun confirmedIdentitySuggestsShowSeriesArtistOrAuthor() {
         assertEquals("Babylon 5", identifiedCollectionSuggestion(c(MediaKind.TV_EPISODE, "Babylon 5"))!!.collection)
         assertEquals("Confirmed identity: TV series from TVmaze.", identifiedCollectionSuggestion(c(MediaKind.TV_SEASON, "Babylon 5"))!!.evidence)

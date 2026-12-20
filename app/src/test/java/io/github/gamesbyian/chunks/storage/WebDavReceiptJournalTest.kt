@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -52,6 +53,13 @@ class WebDavReceiptJournalTest {
         assertEquals(2, reads.size)
         assertNull(checker.compare(page, { false }, { error("Local") }) { error("Remote") })
         assertNull(DeliveryFolderCheck(journal, "d".repeat(64)).compare(page, { true }, { error("Local") }) { error("Remote") })
+        val multiple = page[2]
+        val picked = multiple.choose(multiple.choices.last())
+        assertTrue(checker.unchanged(listOf(picked)))
+        assertFalse(checker.unchanged(listOf(picked.copy(receipt = page[0].receipt))))
+        assertFalse(checker.unchanged(listOf(picked.copy(choices = emptyList()))))
+        add(2, 7)
+        assertNull(checker.compare(listOf(picked), { true }, { error("Local") }) { error("Remote") })
         add(0, 6, false)
         assertNull(checker.compare(page, { true }, { error("Local") }) { error("Remote") })
     }

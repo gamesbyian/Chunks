@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaConfidence
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaRelationBridge
 import io.github.gamesbyian.chunks.model.MediaCreditRole
@@ -89,6 +90,25 @@ internal fun confirmedCollectionChoices(match: MediaCandidate?, registered: List
     }.distinctBy { it.collection.lowercase(java.util.Locale.ROOT) }
 }
 
+/** A name hint never confirms an identity. Weaker hints may only reuse an exact saved name. */
+internal fun offlineCollectionChoice(hint: io.github.gamesbyian.chunks.media.MediaRecognition?,
+                                     registered: List<String>): CollectionNameSuggestion? {
+    if (hint == null || hint.isSensitive || "multi-work-pack" in hint.ambiguities ||
+        "multiple-episode-markers" in hint.ambiguities) return null
+    val (candidate, evidence) = when {
+        hint.kind.isTv && hint.season != null -> hint.title to "TV series"
+        hint.kind == MediaKind.MUSIC_ALBUM -> hint.artist to "album artist"
+        hint.kind == MediaKind.BOOK || hint.kind == MediaKind.AUDIOBOOK -> hint.artist to "author"
+        hint.kind == MediaKind.COMIC && hint.issue != null -> hint.title to "comic series"
+        hint.kind == MediaKind.MAGAZINE && hint.issueDate != null -> hint.title to "periodical"
+        else -> return null
+    }
+    val clean = CollectionMembershipRules.cleanName(candidate ?: return null) ?: return null
+    val existing = registered.firstOrNull { it.equals(clean, ignoreCase = true) }
+    if (hint.confidence == MediaConfidence.NONE || (hint.confidence == MediaConfidence.LOW && existing == null)) return null
+    return CollectionNameSuggestion(existing ?: clean, "Possible $evidence from offline recognition. Check the name before saving.")
+}
+
 internal fun collectionNameSuggestions(originalName: String, rules: List<CollectionNameRegistry.NameRule>,
                                        registeredNames: List<String>,
                                        identified: CollectionNameSuggestion? = null): List<CollectionNameSuggestion> = buildList {
@@ -110,7 +130,8 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
                                           onUse: (String) -> Unit) {
     val media = io.github.gamesbyian.chunks.media.LocalTransferMediaController.current
     val assignment = media?.assignmentRevision?.collectAsState()?.value
-    var identified by remember(scope, owner.generation, mediaKey, media, assignment, membershipRevision) {
+    val evidenceRevision = media?.fileEvidenceRevision?.collectAsState()?.value
+    var identified by remember(scope, owner.generation, originalName, mediaKey, media, assignment, evidenceRevision, membershipRevision) {
         mutableStateOf(emptyList<CollectionNameSuggestion>())
     }
     val coroutine = rememberCoroutineScope()
@@ -125,12 +146,14 @@ internal fun CollectionSuggestionControls(scope: String, originalName: String, r
     var status by remember(scope, owner.generation) { mutableStateOf<String?>(null) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun allowed() = currentOwner.generation == owner.generation && currentOwner.current()
-    LaunchedEffect(opened, scope, membershipRevision, owner.generation, revision, mediaKey, media, assignment) {
+    LaunchedEffect(opened, scope, membershipRevision, owner.generation, revision, originalName, mediaKey, media, assignment, evidenceRevision) {
         if (opened && allowed()) {
             loading = true
             val saved = withContext(Dispatchers.IO) { registry.names(scope) to registry.nameRules(scope) }
             val fromIdentity = withContext(Dispatchers.IO) {
-                confirmedCollectionChoices(mediaKey?.let { media?.confirmedMatch(it) }, saved.first)
+                val match = mediaKey?.let { media?.confirmedMatch(it) }
+                if (match != null) confirmedCollectionChoices(match, saved.first)
+                else listOfNotNull(offlineCollectionChoice(mediaKey?.let { media?.collectionHint(it, originalName) }, saved.first))
             }
             if (allowed()) {
                 identified = fromIdentity

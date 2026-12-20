@@ -48,9 +48,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                     fun allowed() = job.isActive && !stopping && active()
                     val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), destination.place.scope)
                     val members = shown.map { DeliveryFolderCheck.Member(it.scope, it.size) }
-                    val rows = folder.plan(members)
+                    val rows = review ?: folder.plan(members)
                     if (review == null) rows to null else {
-                        check(rows == review)
+                        check(rows.map { it.member } == members)
                         val byScope = shown.associateBy { it.scope }
                         rows to folder.compare(rows, ::allowed, { member ->
                             val source = byScope.getValue(member.scope)
@@ -99,6 +99,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             else -> Unit
         }
         rows?.get(index)?.let { row ->
+            if (row.choices.isNotEmpty()) FolderVersions(row, !busy && !failed) { saved ->
+                if (!busy && active() && plan == rows) {
+                    results = null
+                    plan = rows.toMutableList().apply { set(index, row.choose(saved)) }
+                }
+            }
             row.receipt?.let { Text("Saved copy · ${it.name}") }
             (checked?.get(index)?.message ?: row.reason)?.let { Text(it) }
         }
@@ -116,11 +122,31 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         else -> {
             val eligible = rows.mapNotNull { it.receipt }
             if (checked != null) Text("${checked.count { it.matched }} of ${shown.size} files matched in the last check. No files changed by Chunks.", feedback)
-            if (checked != null && checked.all { it.matched }) FolderChecksumTools(rows, checked, ::active)
+            if (checked != null && checked.all { it.matched }) FolderChecksumTools(rows, checked,
+                shown.associate { it.scope to it.memberPath }, ::active)
             if (eligible.isNotEmpty()) {
                 Text("Verify Local bytes and read up to ${eligible.sumOf { it.size }} bytes from ${eligible.size} saved WebDAV copies. No uploads or replacements.")
                 OutlinedButton({ run(rows) }, button) { Text("Compare these files with WebDAV") }
             }
         }
     }
+}
+
+@Composable
+private fun FolderVersions(row: DeliveryFolderCheck.Plan, enabled: Boolean,
+                           select: (LocalWebDavReceiptJournal.Pending) -> Unit) {
+    var open by remember(row) { mutableStateOf(false) }
+    var start by remember(row) { mutableIntStateOf(0) }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton({ open = !open }, button, enabled = enabled) {
+        Text(if (open) "Hide saved copies" else "Choose from ${row.choices.size} saved copies")
+    }
+    if (!open) return
+    if (start > 0) OutlinedButton({ start -= 5 }, button, enabled = enabled) { Text("Previous copies") }
+    for (copy in row.choices.drop(start).take(5)) {
+        OutlinedButton({ open = false; select(copy) }, button, enabled = enabled) {
+            Text("Compare ${copy.name} · SHA-256 ${copy.digest}")
+        }
+    }
+    if (start + 5 < row.choices.size) OutlinedButton({ start += 5 }, button, enabled = enabled) { Text("More copies") }
 }

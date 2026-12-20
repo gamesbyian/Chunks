@@ -22,7 +22,7 @@ internal object LocalSwarmSourceStop {
         SAVED("Source stopped and saved. Refresh and search again to check its bytes. Resume the source manually.")
     }
 
-    private class Inventory(val owner: Owner, val plans: List<StoppedPieceComparison>, val multiple: Boolean)
+    private class Inventory(val owner: Owner, val plans: Map<String, StoppedPieceComparison>, val multiple: Boolean)
 
     private fun inspect(engine: LocalTorrentEngine, row: LocalTransferStatus, source: Boolean): Inventory? {
         if (row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
@@ -42,10 +42,12 @@ internal object LocalSwarmSourceStop {
             val plan = StoppedPieceComparison.review(bytes, key.identity) ?: return null
             val file = files.single()
             if (plan.name != file.path || plan.size.toLong() != file.sizeBytes || plan.count != have.size) return null
-            listOf(plan)
+            mapOf(file.path to plan)
         } else {
             if (!source) return null
-            StoppedPieceComparison.donors(bytes, key.identity, files)?.values?.toList() ?: return null
+            val job = LocalStoppedSwarmReview.Job(key, row.nativeReviewToken, row.savePath, row.name, row.wantedBytes)
+            val members = LocalStoppedSwarmReview.memberPlans(engine, bytes, job, files) ?: return null
+            members.mapKeys { it.key.path }.takeIf { it.size == members.size } ?: return null
         }
         return Inventory(Owner(key, row.nativeReviewToken, row.savePath, have), plans, files.size > 1)
     }
@@ -66,16 +68,16 @@ internal object LocalSwarmSourceStop {
         val row = engine.status(target.key.identity.legacyLocator())?.takeIf(target::matchesLocalLifecycle) ?: return null
         val left = inspect(engine, source, source = true) ?: return null
         val right = inspect(engine, row, source = false) ?: return null
-        val destination = right.plans.single()
+        val destination = right.plans.values.single()
         val members = mutableListOf<String>()
         val matches = java.util.BitSet()
-        for (donor in left.plans) {
+        for ((path, donor) in left.plans) {
             val first = donor.firstNativePiece
             if (first !in 0..(left.owner.have.size - donor.count)) return null
             val have = left.owner.have.subList(first, first + donor.count)
             val bits = destination.suggestedPieces(donor, have, right.owner.have)
             if (bits.isEmpty) continue
-            if (left.multiple) members += donor.name
+            if (left.multiple) members += path
             matches.or(bits)
         }
         if (matches.isEmpty) return null
