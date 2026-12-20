@@ -125,18 +125,19 @@ internal object LocalRenamedFileCheck {
             val source = LocalCrossSeedComparison.Source.capture(hash, status) ?: return null
             if (status.identityUnresolved || owner != null && (owner.token != status.nativeReviewToken ||
                     owner.place != status.savePath || !LocalFileRenamePlan.matches(port, hash, owner))) return null
+            val roster = port.files(hash)?.takeIf { it.size in 1..MAX_LAYOUT_FILES } ?: return null
+            val original = port.declaredRelinkRoster(source.owner(), roster) ?: return null
             val identity = status.verifiedV2Identity
             if (identity != null) {
                 if (withSibling) return emptyList()
-                val roster = port.files(hash)?.takeIf { it.size in 1..MAX_LAYOUT_FILES } ?: return null
                 val root = File(status.savePath)
                 val proof = LocalLibraryPieceProof.bind(port.comparisonMetainfo(hash) ?: return null,
-                    identity, root, roster) ?: return null
+                    identity, root, original) ?: return null
                 // BEP 52 aligns physical files. Hybrid v1 virtual padding is
                 // supplied by the verified definition, never another document.
-                val choices = roster.mapNotNull { file ->
-                    if (!file.wanted || file.sizeBytes !in 1..LocalPinnedPayloadRead.MAX_BYTES) return@mapNotNull null
-                    val declared = File(root, file.path)
+                val choices = roster.mapIndexedNotNull { position, file ->
+                    if (!file.wanted || file.sizeBytes !in 1..LocalPinnedPayloadRead.MAX_BYTES) return@mapIndexedNotNull null
+                    val declared = File(root, original[position].path)
                     val member = proof.member(declared) ?: return null
                     val first = member.offset / proof.pieceLength
                     val end = first + (member.length - 1) / proof.pieceLength + 1
@@ -151,18 +152,20 @@ internal object LocalRenamedFileCheck {
             val definition = port.metainfo(hash) ?: return null
             val preview = TorrentMetainfoReader.preview(definition)
             if (preview.infoHashV1 != hash || preview.fileCount !in 1..MAX_LAYOUT_FILES) return null
-            val native = port.files(hash) ?: return null
             val declared = members(preview).withIndex().filterNot { it.value.padding }
-            if (native.size != declared.size || native.zip(declared).any { (file, member) ->
+            if (original.size != declared.size || original.zip(declared).any { (file, member) ->
                     file.index != member.index || file.path != member.value.path ||
                         file.sizeBytes != member.value.sizeBytes
                 }) return null
             val digests = TorrentMetainfoReader.v1PieceHashes(definition)
-            val wanted = native.filter { it.wanted }.mapTo(HashSet()) { it.index }
+            val paths = roster.associate { it.index to it.path }
+            val wanted = roster.filter { it.wanted }.mapTo(HashSet()) { it.index }
             val fresh = port.status(hash)
             if (fresh?.stopped != true || !source.current(fresh)) return null
             windows(preview, withSibling).filter { it.index in wanted }.map { window ->
-                Review(hash, source, window, preview.files.isNotEmpty(), preview.pieceLength.toInt(),
+                val effective = window.copy(path = paths.getValue(window.index),
+                    siblings = window.siblings.map { it.copy(path = paths.getValue(it.index)) })
+                Review(hash, source, effective, preview.files.isNotEmpty(), preview.pieceLength.toInt(),
                     digests.copyOfRange(window.firstPiece * 20, window.endPiece * 20))
             }
         } catch (cancel: CancellationException) {

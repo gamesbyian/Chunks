@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.LocalRenamedFileCheck
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -86,6 +89,80 @@ class LocalFileRelinkEngineTest {
 
     private fun episodeIndex(device: LocalTorrentEngine, hash: String) =
         device.files(hash)!!.single { it.path == declared || it.path == renamed }.index
+
+    @Test fun secondReattachmentKeepsTheFirstReviewedSiblingAndRejectsItsReplacement() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val port = EngineLocalDetailsPort(device)
+        fun review() = requireNotNull(LocalRenamedFileCheck.capture(port, hash, withSibling = true))
+            .single { it.window.path == "Show/notes.txt" }
+        val stale = review()
+        val index = episodeIndex(device, hash)
+        fun attach(i: Int, path: String): LocalFileRelink {
+            val row = requireNotNull(device.status(hash))
+            return device.relinkFiles(hash, row.nativeReviewToken, row.savePath, mapOf(i to path), checked(f, i, path))
+        }
+        assertTrue((attach(index, renamed) as LocalFileRelink.Relinked).verified)
+        assertFalse(stale.current(port))
+        val second = review()
+        assertEquals(renamed, second.window.siblings.single().path)
+        val next = "Show/readme.txt"
+        Files.move(File(f.place, second.window.path).toPath(), File(f.place, next).toPath())
+        val original = File(f.place, renamed)
+        val held = File(f.place, "saved")
+        Files.move(original.toPath(), held.toPath())
+        original.writeBytes(f.episode)
+        assertEquals(null, LocalRenamedFileCheck.capture(port, hash, withSibling = true))
+        assertTrue(attach(second.window.index, next) is LocalFileRelink.Refused)
+        assertTrue(original.delete())
+        Files.move(held.toPath(), original.toPath())
+        val before = snapshot(f.place)
+        assertTrue((attach(review().window.index, next) as LocalFileRelink.Relinked).verified)
+        assertTrue(device.saveResumeDataFor(hash))
+        device.close()
+        engines.remove(device)
+        val cold = engine(state)
+        assertEquals(setOf(renamed, next), requireNotNull(cold.files(hash)).map { it.path }.toSet())
+        assertEquals(before, snapshot(f.place))
+        assertArrayEquals(f.notes, File(f.place, next).readBytes())
+        assertArrayEquals(f.episode, original.readBytes())
+        assertTrue(requireNotNull(cold.status(hash)).stopped)
+    }
+
+    @Test fun confirmedBep52MappingUsesDeclaredPieceRootsAndCurrentPathsForAnotherReview() {
+        for (pure in listOf(true, false)) {
+            val device = engine(temp.newFolder())
+            val place = temp.newFolder()
+            val folder = File(place, "set").apply { mkdir() }
+            val first = File(folder, "a.bin").apply { writeBytes(ByteArray(35001) { 3 }) }
+            File(folder, "b.bin").writeBytes(ByteArray(42000) { 4 })
+            val bytes = TorrentBuilder().path(folder).pieceSize(16384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val id = TorrentMetainfoReader.inspectV2(bytes).identity
+            val row = (device.addStoppedChecked(bytes, place, id) as LocalAddResult.AddedStopped).status
+            val hash = row.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, device.toggleReviewed(row).outcome)
+            wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+            val port = EngineLocalDetailsPort(device)
+            fun reviews() = requireNotNull(LocalRenamedFileCheck.capture(port, hash))
+            val old = reviews().single { it.window.path == "set/a.bin" }
+            val name = "set/moved.bin"
+            val moved = Files.move(first.toPath(), File(place, name).toPath())
+            val index = old.window.index
+            val result = device.relinkFiles(hash, row.nativeReviewToken, row.savePath,
+                mapOf(index to name), mapOf(index to requireNotNull(LocalBackingIdentity.of(moved))))
+            assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+            assertFalse(old.current(port))
+            val fresh = reviews()
+            assertEquals(setOf(name, "set/b.bin"), fresh.map { it.window.path }.toSet())
+            val mapped = fresh.single { it.window.index == index }
+            assertEquals(first, requireNotNull(mapped.bep52).second)
+            assertTrue(mapped.current(port))
+        }
+    }
 
     @Test fun reattachDeclaredNameAfterMappingKeepsBothIndependentCopiesAndProofCold() {
         val f = fixture()
