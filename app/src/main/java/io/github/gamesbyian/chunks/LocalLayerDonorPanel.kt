@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.LocalPendingDefinition
+
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +59,7 @@ internal fun LocalLayerDonorPanel(
 @Composable
 internal fun LocalLayerSourcePicker(
     engine: LocalTorrentEngine, row: LocalTransferStatus?, enabled: Boolean, busy: (Boolean) -> Unit,
+    pending: LocalPendingDefinition.Target? = null,
     action: @Composable (List<LocalStoppedSwarmReview.Sample>, Long, (String) -> Unit) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -91,7 +94,7 @@ internal fun LocalLayerSourcePicker(
             scope.launch {
                 try {
                     files = withContext(Dispatchers.IO) {
-                        LocalStoppedSwarmReview.layerSources(engine, row, digest) {
+                        LocalStoppedSwarmReview.layerSources(engine, row, digest, pending) {
                             isActive && LocalEngineHolder.current() === engine
                         }
                     }

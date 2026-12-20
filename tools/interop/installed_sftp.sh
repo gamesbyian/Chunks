@@ -97,6 +97,12 @@ local = bytes(i % 239 for i in range(131071))
 assert (root/'quota-final').read_bytes() == local
 print('OpenSSH recovered the quota-limited payload and retained the original stage and control')
 assert (root/'local-payload').read_bytes() == local
+dav, = (root/'dav').iterdir()
+assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'local-payload').read_bytes()
+requests = (root/'dav-requests').read_text().splitlines()
+assert requests == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
+                    'PROPFIND /collection/ -', f'GET /collection/{dav.name} -'], requests
+print('WebDAV matched all 131071 OpenSSH hybrid bytes with one conditional PUT and one GET across restart')
 assert (root/'local-partial').read_bytes() == local[:16384]
 print('Local hybrid delivery and retained prefix matched', hashlib.sha256(local).hexdigest())
 expected = bytes(i % 251 for i in range(131071))

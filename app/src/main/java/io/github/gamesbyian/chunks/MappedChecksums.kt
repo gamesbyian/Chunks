@@ -2,18 +2,33 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.LocalChecksumComparison.Algorithm
 import io.github.gamesbyian.chunks.LocalChecksumManifest.ReviewResult
+import io.github.gamesbyian.chunks.LocalChecksumComparison.Row
 
 /** One whole verified inventory. Never join by basename or open a path supplied in pasted text. */
 internal object MappedChecksums {
+    fun rows(files: List<MappingCheck.Found>): List<Row>? {
+        if (files.size !in 1..LocalChecksumManifest.MAX_ROWS) return null
+        return files.map { file ->
+            if (file.node.folder) return null
+            Row(file.path, file.payloadSha256 ?: return null)
+        }
+    }
+
+    fun export(files: List<MappingCheck.Found>) = rows(files)?.let { PayloadChecksums.export(it) }
+    fun compare(files: List<MappingCheck.Found>, input: String) =
+        rows(files)?.let { PayloadChecksums.compare(it, input) }.orEmpty()
+}
+
+internal object PayloadChecksums {
     const val LIMIT = 32768
     private val digest = Regex("[a-f0-9]{64}")
 
-    fun export(files: List<MappingCheck.Found>): String? {
+    fun export(files: List<Row>): String? {
         if (files.size !in 1..LocalChecksumManifest.MAX_ROWS) return null
         val result = StringBuilder()
         for (file in files) {
-            val hash = file.payloadSha256 ?: return null
-            if (file.node.folder || !digest.matches(hash) || result.length + 67 + file.path.length > LIMIT) return null
+            val hash = file.digest
+            if (!digest.matches(hash) || result.length + 67 + file.path.length > LIMIT) return null
             result.append(hash).append("  ").append(file.path).append('\n')
         }
         val text = result.toString()
@@ -24,7 +39,7 @@ internal object MappedChecksums {
 
     private fun parse(input: String) = LocalChecksumManifest.parse(input, Algorithm.SHA256, emptyList())
 
-    fun compare(files: List<MappingCheck.Found>, input: String): List<String> {
+    fun compare(files: List<Row>, input: String): List<String> {
         if (input.length > LIMIT) return listOf("Paste up to $LIMIT characters. Nothing was compared.")
         if (input.isBlank() || export(files) == null) return emptyList()
         val supplied = when (val result = parse(input)) {
@@ -32,7 +47,7 @@ internal object MappedChecksums {
             is ReviewResult.Ready -> result.plan.entries.associate { it.row.path to it.row.digest }
         }
         val missing = files.filter { it.path !in supplied }
-        val different = files.filter { it.path in supplied && !supplied[it.path].equals(it.payloadSha256, ignoreCase = true) }
+        val different = files.filter { it.path in supplied && !supplied[it.path].equals(it.digest, ignoreCase = true) }
         val matched = files.size - missing.size - different.size
         val extra = supplied.size - matched - different.size
         return buildList {

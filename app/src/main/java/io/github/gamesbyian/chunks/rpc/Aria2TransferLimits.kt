@@ -25,12 +25,16 @@ internal enum class Aria2TransferLimit(val key: String, val label: String, val m
     WEB_RETRY("Web seed retry delay", Aria2Limit.RETRY),
     WEB_CONNECT("Web seed connection timeout", Aria2Limit.CONNECT),
     WEB_TIMEOUT("Web seed response timeout", Aria2Limit.TIMEOUT),
+    WEB_SPLIT("Web seed connections per file", Aria2Limit.SPLIT),
+    WEB_HOST("Web seed connections per server", Aria2Limit.HOST),
+    WEB_MIN_SPLIT("Web seed minimum split size", Aria2Limit.MIN_SPLIT),
     // One-way, per-job only. An enabled reading (1) can never be a target.
     REMOVE_SKIPPED("bt-remove-unselected-file", "Removal of skipped files", 0L);
 
     constructor(label: String, option: Aria2Limit) : this(option.key, label, option.range.last, option)
 
-    val webSeed get() = this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
+    val webConnections get() = this == WEB_SPLIT || this == WEB_HOST || this == WEB_MIN_SPLIT
+    val webSeed get() = webConnections || this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
     val range get() = pausedOption?.range ?: 0L..maximum
     fun wire(value: Long): String {
         if (this == REMOVE_SKIPPED) {
@@ -94,8 +98,9 @@ internal class Aria2TransferLimits private constructor(
                         put(field, number(job, field.key, field.maximum))
                     }
                 }
-                val web = Aria2TransferLimit.entries.filter { it.webSeed }
-                if (!keys.containsAll(web)) web.forEach { remove(it) }
+                // A missing connection option must not hide a complete retry policy.
+                val groups = Aria2TransferLimit.entries.filter { it.webSeed }.groupBy { it.webConnections }
+                for (group in groups.values) if (!keys.containsAll(group)) group.forEach { remove(it) }
                 // Either seed condition can end seeding. Never edit one around a malformed companion.
                 val ratio = Aria2TransferLimit.SEED_RATIO
                 val time = Aria2TransferLimit.SEED_TIME

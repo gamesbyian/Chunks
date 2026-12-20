@@ -143,6 +143,7 @@ class InstalledSftpDeliveryTest {
             fun source() = requireNotNull(LocalWebDavDelivery.reviewSource(engine, requireNotNull(engine.exactStatus(identity))))
             val metered = SftpDelivery("sftp://127.0.0.1:42224/metered", "fixture", pin)
             val limited = LocalSftpDelivery.review(context, source(), metered)
+            checkHybridWebDav(context, source(), restarting)
             val quotaId = work.resolve("quota-id")
             if (!restarting) {
                 assertNull(limited.prior)
