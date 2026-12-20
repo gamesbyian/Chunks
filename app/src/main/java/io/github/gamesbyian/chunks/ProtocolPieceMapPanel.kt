@@ -113,9 +113,9 @@ internal fun ProtocolPieceMapPanel(
 }
 
 @Composable
-internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ownerCurrent: () -> Boolean) {
-    key(remote, exactHash) {
-        RemotePieceMapReport(PieceSource.RTORRENT, ownerCurrent) { remote.readPieceMap(exactHash) }
+internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, active: Boolean, ownerCurrent: () -> Boolean) {
+    key(remote, exactHash, active) {
+        RemotePieceMapReport(PieceSource.RTORRENT, ownerCurrent) { remote.readPieceMap(exactHash, active) }
     }
 }
 
@@ -129,7 +129,7 @@ private enum class PieceSource(
         "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client.",
         includesAvailability = true),
     RTORRENT("rTorrent", false,
-        "Piece states are unavailable. Use rTorrent 0.9.8 or 0.16.17 with a stopped v1 transfer with a completed data check.")
+        "Piece states are unavailable. Use rTorrent 0.9.8 or 0.16.17 with an open, checked v1 transfer. If progress changed during the read, try again.")
 }
 
 @Composable

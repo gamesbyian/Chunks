@@ -32,6 +32,21 @@ class RTorrentPieceStatesTest {
         }
     }
 
+    @Test fun activeMapsRequireTheSameLoadedAndRunningJobThroughout() {
+        for (build in RTorrentPieceStates.versions) withServer(version = build, state = 1L) { remote, seen ->
+            assertEquals(listOf(1, 0, 1), remote.readPieceMap(hash, active = true)?.ranges?.map { it.downloaded })
+            assertEquals(listOf("system.client_version", "system.multicall", "d.bitfield", "system.multicall",
+                "system.client_version"), seen.toList())
+            assertNull(remote.readPieceMap(hash))
+        }
+        var load = 1L
+        withServer(state = 1L, loaded = { load++ }) { remote, _ -> assertNull(remote.readPieceMap(hash, true)) }
+        withServer(state = 1L, loaded = { 0L }) { remote, _ -> assertNull(remote.readPieceMap(hash, true)) }
+        withServer(state = 1L, afterBitmap = "C0") { remote, _ -> assertNull(remote.readPieceMap(hash, true)) }
+        withServer(state = 1L, active = 0L) { remote, _ -> assertNull(remote.readPieceMap(hash, true)) }
+        withServer(state = 1L, checked = 0L) { remote, _ -> assertNull(remote.readPieceMap(hash, true)) }
+    }
+
     @Test fun anUncheckedJobCannotSupplyABitfieldAndChangedPositionsAreRefused() {
         withServer(checked = 0L) { remote, seen ->
             assertNull(remote.readPieceMap(hash))
@@ -108,6 +123,7 @@ class RTorrentPieceStatesTest {
     private fun withServer(
         traffic: List<Any>? = null,
         checked: Long = 1L,
+        state: Long = 0L, active: Long = state,
         afterBitmap: String = "A0",
         afterPlace: String = "/fixture",
         afterHash: String = hash,
@@ -146,17 +162,21 @@ class RTorrentPieceStatesTest {
                     val after = getters.lastOrNull() == "d.bitfield"
                     if (traffic != null) {
                         assertEquals(listOf("throttle.global_down.total", "throttle.global_up.total"), getters)
-                    } else if ("d.load_date" in getters) {
+                    } else if ("d.name" in getters) {
                         assertEquals(listOf("d.hash", "d.name", "d.directory", "d.size_bytes", "d.completed_bytes",
                             "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing", "d.is_meta",
                             "d.complete", "d.hashing_failed", "d.load_date") + limits.keys, getters)
-                    } else assertEquals(if (after) fields + "d.bitfield" else fields, getters)
+                    } else {
+                        val expected = if ("d.load_date" in getters) fields + "d.load_date" else fields
+                        assertEquals(if (after) expected + "d.bitfield" else expected, getters)
+                    }
                     if (traffic == null) assertTrue(request.contains(hash))
-                    val facts = listOf(if (after) afterHash else hash, 0L, 0L, 1L, checked, 0L, 0L,
+                    val facts = listOf(if (after) afterHash else hash, state, active, 1L, checked, 0L, 0L,
                         if (after) afterPlace else "/fixture", 3L, 2L)
-                    val values = traffic ?: if ("d.load_date" in getters) listOf(hash, "test", "/fixture", 90L, 60L,
+                    val mapRow = if ("d.load_date" in getters && "d.name" !in getters) facts + loaded() else facts
+                    val values = traffic ?: if ("d.name" in getters) listOf(hash, "test", "/fixture", 90L, 60L,
                         0L, 0L, open(), checkedFlag(), 0L, 0L, 0L, 0L, loaded()) + limits.values
-                    else if (after) facts + afterBitmap else facts
+                    else if (after) mapRow + afterBitmap else mapRow
                     values.joinToString("", "<value><array><data>", "</data></array></value>") {
                         "<value><array><data>${xmlValue(it)}</data></array></value>"
                     }

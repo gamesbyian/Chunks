@@ -1540,8 +1540,8 @@ internal fun CombinedTransfersScreen(
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient, copyOwner = copyOwner)
-                        if (!operationsStale && !boundRow.started && copyOwner != null) {
-                            RTorrentPieceMapPanel(boundRemote, boundRow.hash) { copyOwner.current() }
+                        if (!operationsStale && copyOwner != null) {
+                            RTorrentPieceMapPanel(boundRemote, boundRow.hash, boundRow.started) { copyOwner.current() }
                         }
                         // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
                         RemoteFilesOnThisDevice(boundRow.hash,
