@@ -7218,8 +7218,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion? {
         return try {
-            val target = fullDeleteTargets(review)?.targets?.singleOrNull() ?: return null
-            LocalVerifiedDeletion.check(this, review, target)
+            val targets = fullDeleteTargets(review)?.targets ?: return null
+            LocalVerifiedDeletion.check(this, review, targets)
         } catch (_: Exception) { null }
     }
 
@@ -7273,6 +7273,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return DeletePreparation.Blocked("Payload metadata unavailable") }
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
             return DeletePreparation.Blocked("Unsupported file count")
+        if (full != null && full.v1 == null && (0 until storage.numFiles()).any {
+                storage.padFileAt(it) && !LocalExclusiveRename.absent(File(expectedSavePath, storage.filePath(it)).toPath())
+            }) return DeletePreparation.Blocked("A virtual padding name is occupied or unavailable")
         val relatives = try {
             (0 until storage.numFiles()).asSequence().filterNot { storage.padFileAt(it) }
                 .map { storage.filePath(it) }.toList()

@@ -883,7 +883,7 @@ private fun VerifiedFileDeletionReview(
     var approval by remember { mutableStateOf<LocalVerifiedDeletion?>(null) }
     val checked = approval
     if (checked == null) {
-        Text("To delete data, stop the transfer and verify one original file up to 8 MiB. Shared or reattached files are excluded.")
+        Text("To delete data, stop the transfer and verify up to 32 original files totaling up to 8 MiB. Shared or reattached files are excluded.")
         OutlinedButton(enabled = !locked && !reading && shown.stopped, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             onClick = {
                 reading = true
@@ -901,7 +901,12 @@ private fun VerifiedFileDeletionReview(
         if (blocked) Text("Could not verify the file, its location and exclusive ownership. Nothing was deleted.")
         return
     }
-    Text("Permanently delete ${checked.scope.files.single().path} (${checked.scope.bytes} bytes) and remove this transfer? " +
+    val multiple = checked.scope.files.size > 1
+    if (multiple) {
+        Text("Permanently delete all ${checked.scope.files.size} files (${checked.scope.bytes} bytes) and remove this transfer? " +
+            "This includes matching files already here before Add. This cannot be undone. Space reclaimed is unknown.")
+        checked.scope.files.forEach { Text("${it.path} · ${it.bytes} bytes") }
+    } else Text("Permanently delete ${checked.scope.files.single().path} (${checked.scope.bytes} bytes) and remove this transfer? " +
         "This also deletes a matching file that was already here before Add. This cannot be undone. Space reclaimed is unknown.")
     OutlinedButton(enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA), onClick = {
@@ -913,10 +918,11 @@ private fun VerifiedFileDeletionReview(
                 val readback = awaitDeleteReadback(receipt)
                 if (readback == LocalDeleteDataReadback.ABSENT &&
                     runCatching { port.exactV2Status(identity) == null }.getOrDefault(false).not())
-                    "The file is absent. Transfer removal is unconfirmed. Refresh before any further action."
+                    if (multiple) "The files are absent. Transfer removal is unconfirmed. Refresh before any further action."
+                    else "The file is absent. Transfer removal is unconfirmed. Refresh before any further action."
                 else localDeleteDataFeedback(receipt, readback)
             }
-        }) { Text("Remove transfer and permanently delete file") }
+        }) { Text(if (multiple) "Remove transfer and permanently delete all listed files" else "Remove transfer and permanently delete file") }
 }
 
 internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): String =

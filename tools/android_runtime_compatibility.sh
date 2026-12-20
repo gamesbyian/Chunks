@@ -204,6 +204,8 @@ if [[ "$scope" == local-layout ]]; then
            'InstalledLocalFileReattachTest#renamedFolderChecksEveryPureV2FileAndRefusesAChangedLastMember'
            'InstalledLocalFileReattachTest#renamedFolderVerifiesBothHybridDigestFamiliesBeforeOneCommit'
            'InstalledLocalFileReattachTest#hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether'
+           'engine.LocalVerifiedDeletionInstrumentedTest#onlyTheReviewedSingleFileIsRemovedAfterFullNativeAndDiskChecks'
+           'engine.LocalVerifiedDeletionInstrumentedTest#verifyEveryMemberAgainBeforeDeletingAnEntirePureV2Set'
            'engine.LocalFullCapacityInstrumentedTest#reviewedRemovalRetainsBothV2AndHybridFilesBeforeStartingTheTarget'
            'engine.LocalFullCapacityInstrumentedTest#onlyTheConsentedHybridPayloadIsDeletedBeforeStartingTheTarget'
            'engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts'

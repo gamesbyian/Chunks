@@ -100,4 +100,58 @@ class LocalVerifiedDeletionInstrumentedTest {
             assertEquals("untouched", canary.readText())
         }
     }
+
+    @Test fun verifyEveryMemberAgainBeforeDeletingAnEntirePureV2Set() {
+        val place = temp.newFolder("group").canonicalFile
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val folder = File(place, "folder").apply { check(mkdir()) }
+        val a = File(folder, "a.bin").apply { writeBytes(kotlin.random.Random(55).nextBytes(32769)) }
+        val b = File(folder, "nested/b.bin").apply { check(parentFile!!.mkdir()) }
+        val bytes = kotlin.random.Random(72).nextBytes(49155)
+        b.writeBytes(bytes)
+        val meta = TorrentBuilder().path(folder).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val owner = TorrentMetainfoReader.inspectV2(meta).identity
+        val canary = File(place, "b.bin").apply { writeText("outside") }
+        val retained = File(place, "retained")
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val added = engine.addStoppedChecked(meta, place, owner) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckStopped(added.status.infoHash).outcome)
+            val row = requireNotNull(engine.exactStatus(owner))
+            val approval = requireNotNull(engine.reviewVerifiedDeletion(row))
+            assertEquals(listOf(a.path, b.path), approval.scope.files.map { it.path })
+            assertEquals(a.length() + b.length(), approval.scope.bytes)
+            fun refuse() {
+                assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeVerifiedPayload(row, approval).dispatch)
+                assertTrue(a.exists() && b.exists())
+                assertNotNull(engine.exactStatus(owner))
+            }
+            b.writeBytes(bytes.clone().apply { this[lastIndex]++ })
+            assertNull(engine.reviewVerifiedDeletion(row))
+            refuse()
+            b.writeBytes(bytes)
+            assertEquals(approval, engine.reviewVerifiedDeletion(row))
+            Files.move(b.toPath(), retained.toPath())
+            b.writeBytes(bytes)
+            refuse()
+            val fresh = requireNotNull(engine.reviewVerifiedDeletion(row))
+            val receipt = engine.removeVerifiedPayload(row, fresh)
+            assertEquals(LocalDeleteDataDispatch.REQUESTED, receipt.dispatch)
+            val end = System.nanoTime() + 15_000_000_000L
+            while (receipt.payloadReadback() == LocalDeleteDataReadback.UNAVAILABLE && System.nanoTime() < end)
+                Thread.sleep(50)
+            assertEquals(LocalDeleteDataReadback.ABSENT, receipt.payloadReadback())
+            assertEquals(1 to 0, engine.nativeDeletionAlertCounts())
+            assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeVerifiedPayload(row, fresh).dispatch)
+        }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertNull(engine.exactStatus(owner))
+            assertFalse(a.exists())
+            assertFalse(b.exists())
+            assertArrayEquals(bytes, retained.readBytes())
+            assertEquals("outside", canary.readText())
+        }
+    }
 }
