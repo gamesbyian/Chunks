@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalArchiveOutputManifestTest {
+    @Test fun separatePublicationSpaceCannotBeInferredFromPrivateStaging() {
+        val mib = 1L shl 20
+        assertFalse(LocalArchiveSpace.fits(1, null))
+        assertFalse(LocalArchiveSpace.fits(1, 64 * mib))
+        assertTrue(LocalArchiveSpace.fits(mib, 65 * mib))
+        assertFalse(LocalArchiveSpace.fits(Long.MAX_VALUE, Long.MAX_VALUE))
+        val small = LocalArchiveSpace.report(8, 20, 12, 100, 65 * mib)
+        assertTrue(small.contains("40 bytes before"))
+        val large = LocalArchiveSpace.report(129 * mib, 20, 12, 100, null)
+        assertTrue(large.contains("32 bytes before"))
+        assertTrue(large.contains("Downloads space unknown"))
+    }
+
     private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun row(path: String, bytes: ByteArray) = "${bytes.size}:$path:${hash(bytes)}\n"

@@ -263,6 +263,11 @@ internal fun LocalArchiveTransferActions(
     } else {
         Text("Save one file or all supported files to Downloads/Chunks Exports. Chunks checks the entire archive again, drops folders and adds a unique suffix.")
         val supported = choices.filter { OwnedMediaStoreDocumentPublication.zipMemberMime(it.requestedName) != null }
+        if (supported.isNotEmpty()) {
+            Text("For all supported files")
+            ArchiveSpaceReview(candidate.volumes.sumOf { it.file.sizeBytes }, choices.sumOf { it.member.size },
+                supported.sumOf { it.member.size })
+        }
         if (supported.size >= 2) {
             val label = if (supported.size == choices.size) "Extract all ${choices.size} files"
                 else "Extract all supported files · ${supported.size} of ${choices.size}"
