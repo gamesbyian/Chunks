@@ -430,6 +430,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
         return
     }
     Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
+    FolderNetworkReview(FolderTransferCost.from(rows.map { it.review.source.size to (it.verified != null) }, dav != null))
     Text("Each file uses this password for separate connections to the same account. New uploads require another sign-in for verification. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
     rows.forEachIndexed { index, it ->
         if (dav != null) Text("WebDAV · ${dav[index].receipt.name} · SHA-256 ${dav[index].receipt.digest}")
@@ -514,6 +515,7 @@ private fun SiblingApproval(rows: List<LocalSftpDelivery.Member>, busy: Boolean,
         return
     }
     Text("Destination · ${targets.first().review.destination.identity()}")
+    FolderNetworkReview(FolderTransferCost.from(targets.map { it.review.source.size to (it.verified != null) }, true))
     Text("Missing copies pass through private cache and are checked against Local. Existing destination files are read back. Each read, upload and verification can use a separate sign-in. Interrupted copies require individual review.")
     for ((source, target) in rows.zip(targets)) {
         Text("${source.review.source.memberPath} · ${source.review.source.size} bytes\n${source.name} → " +

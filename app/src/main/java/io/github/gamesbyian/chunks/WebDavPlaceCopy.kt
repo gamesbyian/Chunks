@@ -118,6 +118,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                 } else {
                     Text("To ${checked.place.collection} · ${checked.place.principal}")
                     if (batch.isNotEmpty()) {
+                        FolderNetworkReview()
                         Text(batch.joinToString("\n") { it.first.destinationPattern(false) })
                         Text("Check existing destination copies against saved digests and copy only missing files through this device. " +
                             "Up to ${3 * batch.sumOf { it.second.size }} bytes of file traffic. Stop at the first uncertain result. " +

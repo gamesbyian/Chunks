@@ -262,6 +262,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             val uploads = shown.filter { it.scope in displayed }
             if (uploads.isNotEmpty()) {
                 Text("Sync to ${destination.place.collection.toASCIIString()} · ${destination.place.principal}")
+                FolderNetworkReview(FolderTransferCost.from(uploads.map { it.size to false }, false))
                 Text(uploads.joinToString("\n") { "${it.memberPath} → ${it.destinationPattern(false)}" })
                 Text("Upload and read back up to ${uploads.sumOf { it.size }} bytes each way. " +
                     "Keep Local files and existing copies. Stop at the first unverified copy. " +
@@ -270,9 +271,10 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             }
             val eligible = rows.mapNotNull { it.receipt }
             if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
-                if (shown.size == sources.size) DavToSftpFolder(shown, destination, eligible, !busy) {
+                if (shown.map { it.file } == shown.first().inventory) DavToSftpFolder(shown, destination, eligible, !busy) {
                     !busy && plan === rows && enabledNow && active()
                 }
+                else Text("SFTP folder copy requires the complete inventory. Show all files or review individual copies.")
                 CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
                     "Sync ${eligible.size} saved copies to another WebDAV folder…", !busy, {
                         !busy && plan === rows && enabledNow && active()
