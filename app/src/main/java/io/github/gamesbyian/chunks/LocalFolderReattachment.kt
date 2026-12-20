@@ -51,7 +51,9 @@ internal object LocalFolderReattachment {
                 files.any { !it.path.startsWith("$old/") }) return null
             val place = Place.observe(File(owner.place)) ?: return null
             val folder = File(place.root, name)
-            if (place.root.path != owner.place || !LocalExclusiveRename.absent(File(place.root, old).toPath()) ||
+            // The approved Place can have an Android-managed ancestor alias. Place.current()
+            // rechecks both the supplied path and canonical root. Never allow aliases below it.
+            if (!LocalExclusiveRename.absent(File(place.root, old).toPath()) ||
                 folder.canonicalFile != folder) return null
             val directory = Place.observe(folder) ?: return null
             val paths = files.associate { it.index to "$name/${it.path.substringAfter('/')}" }

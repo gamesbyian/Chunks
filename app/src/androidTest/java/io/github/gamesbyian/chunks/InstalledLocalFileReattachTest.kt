@@ -64,7 +64,7 @@ class InstalledLocalFileReattachTest {
 
     private fun folderRecovery(kind: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val place = Files.createTempDirectory(context.filesDir.toPath(), "folder-review").toFile().canonicalFile
+        val place = Files.createTempDirectory(context.filesDir.toPath(), "folder-review").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "folder-state").toFile()
         val original = File(place, "series").apply { check(mkdir()) }
         val renamed = File(place, "renamed")
@@ -101,6 +101,27 @@ class InstalledLocalFileReattachTest {
             fun checkName(name: String) = LocalFolderReattachment.check(port, owner, name) { false }
             assertTrue(checkName("../renamed") == null)
             assertTrue(LocalFolderReattachment.check(port, owner.copy(token = "old"), renamed.name) { false } == null)
+            assertTrue(port.fileRenamePlaceProblem(owner.place) == null)
+            assertEquals(owner, LocalCrossSeedComparison.capture(port, hash)?.owner())
+            assertTrue(port.status(hash)?.stopped == true)
+            val saved = requireNotNull(port.comparisonMetainfo(hash))
+            val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(saved)
+            assertEquals(identity, preview.identity)
+            val roster = requireNotNull(port.files(hash))
+            assertEquals(12, roster.size)
+            assertTrue(roster.all { it.wanted && it.registration == owner && it.path.startsWith("series/") })
+            assertEquals(roster, port.declaredRelinkRoster(owner, roster))
+            val root = requireNotNull(LocalReattachmentBackingProof.Place.observe(place))
+            assertTrue(root.current())
+            assertTrue(io.github.gamesbyian.chunks.engine.LocalExclusiveRename.absent(original.toPath()))
+            val replacement = requireNotNull(LocalReattachmentBackingProof.Place.observe(renamed))
+            assertTrue(replacement.current())
+            for (item in roster) {
+                val path = "renamed/${item.path.substringAfter('/')}"
+                val pin = LocalPinnedReadIdentity.from(android.system.Os.lstat(File(root.root, path).path))
+                assertEquals(item.sizeBytes, pin.size)
+                assertTrue(LocalReattachmentBackingProof.stillCurrent(root, path, pin))
+            }
             val stale = requireNotNull(checkName(renamed.name))
             assertTrue(LocalFolderReattachment.apply(port, stale) { true } is LocalFileReattachment.Outcome.Refused)
             val last = File(renamed, "11.bin")
