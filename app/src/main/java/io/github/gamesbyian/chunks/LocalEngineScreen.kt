@@ -199,7 +199,8 @@ internal class PendingLocalAdd(
     /** The user's own Android document, when the bytes came from one (never a fetched URL). */
     val originalDocument: Uri? = null,
     val proposedFiles: LocalMagnetFiles? = null,
-    val watchedOrigin: WatchedOrigin? = null
+    val watchedOrigin: WatchedOrigin? = null,
+    val snapshotChoices: io.github.gamesbyian.chunks.snapshots.SnapshotAddChoices? = null
 ) {
     private val reviewedSourceSha256 =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -1741,7 +1742,7 @@ internal fun LocalEngineScreen(
                 start = UniversalAddToggle(startAfterAdd, sourceEnabled && !inventoryStale) { startAfterAdd = it },
                 files = { capabilities ->
                     if (capabilities.fileChoices && magnet.isBlank() && add != null && destination != null && declaredFiles != null && declaredFiles.size >= 2)
-                        AddFileChoice(declaredFiles, skippedFiles, fileChoiceOpen, localStorage = addStorage, filterLocalFiles = true,
+                        AddFileChoice(declaredFiles, skippedFiles, fileChoiceOpen, snapshotChoices = add.snapshotChoices, localStorage = addStorage, filterLocalFiles = true,
                             enabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
                             onExpanded = { fileChoiceOpen = it },
                             localOnlyNote = canReviewOnConnectedServer && onPrepareRemoteTorrent != null,
