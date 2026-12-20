@@ -292,6 +292,35 @@ class DiscoveryFeedTest {
                         reply: (URI) -> TorrentLinkHop) =
         DiscoveryFeedFetcher(gate, dns, TorrentLinkTransport { uri, _, _ -> requests += uri; reply(uri) }, { 1000L })
 
+    @Test fun immutableSnapshotIsCheckedBeforeParsingEvenWhenTheFeedRedirects() {
+        val gate = DiscoveryGate(MemoryGateStore())
+        assertTrue(gate.setEnabled(true))
+        val digest = io.github.gamesbyian.chunks.storage.sha256(atom.toByteArray())
+        val link = "https://feeds.example/chunks-$digest.atom"
+        val requests = mutableListOf<URI>()
+        var body = atom
+        var redirect: String? = null
+        val f = fetcher(gate, requests) {
+            val location = redirect
+            redirect = null
+            if (location != null) Hop(302, headers = mapOf("Location" to location)) else Hop(200, body.toByteArray())
+        }
+        assertTrue(f.refresh(link) is FeedFetch.Fetched)
+        body = atom.replace("Atom ISOs", "Revised")
+        val changed = FeedFetch.Refused(DiscoveryFeedFetcher.SNAPSHOT_CHANGED)
+        assertEquals(changed, f.refresh("$link?key=SECRET"))
+        assertEquals(changed, f.refresh(link.replace("chunks-", "%63hunks-")))
+        redirect = "/ordinary"
+        assertEquals(changed, f.refresh(link))
+        redirect = link
+        assertEquals(changed, f.refresh("https://feeds.example/latest"))
+        requests.clear()
+        redirect = "/chunks-${"f".repeat(64)}.atom"
+        assertEquals(changed, f.refresh(link))
+        assertEquals(1, requests.size)
+        assertTrue(f.refresh("https://feeds.example/latest") is FeedFetch.Fetched)
+    }
+
     @Test fun offMeansZeroRequestsAndOnReadsTheFeed() {
         val gate = DiscoveryGate(MemoryGateStore())
         val requests = mutableListOf<URI>()

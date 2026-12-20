@@ -9,6 +9,8 @@ import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.create.snapshotDigest
+import io.github.gamesbyian.chunks.storage.sha256
 import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
@@ -66,6 +68,7 @@ class DiscoveryFeedFetcher internal constructor(
         val headers = signIn?.let { mapOf(it.header()) }.orEmpty()
         fun expired() = signIn?.expiresAt?.let { clock() >= it } == true
         var uri: URI = start
+        var expectedSnapshot: String? = null
         // F06.08: an address with a query may carry a passkey or an indexer key, and a server's redirect often
         // keeps the query. Such a source is followed only within its own origin, never to another site.
         val keyed = start.rawQuery != null || signIn != null
@@ -79,6 +82,12 @@ class DiscoveryFeedFetcher internal constructor(
                 is TorrentLinkCheck.Problem -> return FeedFetch.Refused(
                     if (check.message == TorrentLinkCheck.PLAIN_HTTP) DOWNGRADE else feedProblem(check.message))
                 TorrentLinkCheck.NotALink -> return FeedFetch.Refused(UNEXPECTED)
+            }
+            // A redirect may introduce a Chunks snapshot but cannot remove or replace its digest.
+            val digest = snapshotDigest(hop.uri.path.orEmpty())
+            if (digest != null) {
+                if (expectedSnapshot != null && digest != expectedSnapshot) return FeedFetch.Refused(SNAPSHOT_CHANGED)
+                expectedSnapshot = digest
             }
             val host = hop.uri.host ?: return FeedFetch.Refused(UNEXPECTED)
             val addresses = try { resolve(host) } catch (_: UnknownHostException) {
@@ -105,6 +114,8 @@ class DiscoveryFeedFetcher internal constructor(
                         200 -> {
                             val bytes = read(response) ?: return FeedFetch.Refused(FeedParser.TOO_LARGE)
                             if (!current()) return FeedFetch.Stopped
+                            if (expectedSnapshot != null && sha256(bytes) != expectedSnapshot)
+                                return FeedFetch.Refused(SNAPSHOT_CHANGED)
                             return when (val parsed = FeedParser.parse(bytes)) {
                                 is FeedParse.Parsed -> FeedFetch.Fetched(parsed, clock())
                                 is FeedParse.Refused -> FeedFetch.Refused(parsed.message)
@@ -162,6 +173,7 @@ class DiscoveryFeedFetcher internal constructor(
     }
 
     companion object {
+        const val SNAPSHOT_CHANGED = "The feed does not match the Chunks snapshot link. Ask the publisher for a current link."
         const val NOT_HTTPS = "Chunks reads feeds over HTTPS only. Use the feed's https:// address."
         const val CREDENTIALS = "This feed address contains a username or password. Chunks does not send those."
         const val UNSUPPORTED = "This feed address cannot be used. Check that it is a complete https:// address."
