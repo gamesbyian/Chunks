@@ -16,14 +16,15 @@ internal object PortableQueueSettings {
     }
 
     fun fields(client: PortableNativeSettings.Client) = when (client) {
-        PortableNativeSettings.Client.TRANSMISSION_QUEUE -> listOf(QueueField.DOWNLOADS, QueueField.SEEDS, QueueField.EXEMPT_SLOW)
-        PortableNativeSettings.Client.QBITTORRENT_QUEUE -> QueueField.entries.toList()
+        PortableNativeSettings.Client.TRANSMISSION_QUEUE -> listOf(QueueField.DOWNLOADS, QueueField.SEEDS, QueueField.EXEMPT_SLOW, QueueField.STALLED_MINUTES)
+        PortableNativeSettings.Client.QBITTORRENT_QUEUE -> QueueField.entries - QueueField.STALLED_MINUTES
         PortableNativeSettings.Client.DELUGE_QUEUE -> listOf(QueueField.DOWNLOADS, QueueField.SEEDS, QueueField.TOTAL, QueueField.EXEMPT_SLOW)
-        PortableNativeSettings.Client.LOCAL_QUEUE -> QueueField.entries.filterNot { it.isSwitch }
+        PortableNativeSettings.Client.LOCAL_QUEUE -> QueueField.entries.filterNot { it.isSwitch || it == QueueField.STALLED_MINUTES }
         else -> emptyList()
     }
 
     fun capture(queue: NativeQueue): Map<String, Long> = buildMap {
+        if (queue.exemptSlow != null) queue.stalledMinutes?.let { put("stalled_minutes", it) }
         for (field in QueueField.entries) {
             ClientQueueEditor.switchOf(queue, field)?.let { put(field.name.lowercase(), if (it) 1L else 0L) }
             val limit = ClientQueueEditor.limitOf(queue, field) ?: continue
@@ -36,6 +37,7 @@ internal object PortableQueueSettings {
         val field = QueueField.entries.singleOrNull { it.name.lowercase() == key } ?: return null
         if (!ClientQueueEditor.present(queue, field)) return null
         val target = when {
+            field == QueueField.STALLED_MINUTES -> QueueTarget.Minutes(value)
             field.isSwitch -> if (value in 0L..1L) QueueTarget.Switch(value == 1L) else return null
             value == -1L -> QueueTarget.Unlimited
             else -> QueueTarget.Slots(value)

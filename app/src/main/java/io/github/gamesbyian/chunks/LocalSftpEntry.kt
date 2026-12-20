@@ -112,6 +112,9 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 members.orEmpty().forEach { item ->
                     OutlinedButton(onClick = { selected = item }) { Text(item.source.memberPath) }
                 }
+            } else if (!finished && review?.blocked == true) {
+                Text("${review.source.memberPath} · ${review.name}")
+                Text("Chunks cannot confirm it created the partial file for this selection. No password is needed. Check the destination separately or choose another folder. Chunks will leave these files untouched.")
             } else if (!finished && review != null) {
                 Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${review.name}")
                 Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")

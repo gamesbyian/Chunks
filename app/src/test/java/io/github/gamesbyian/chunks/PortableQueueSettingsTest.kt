@@ -24,14 +24,19 @@ class PortableQueueSettingsTest {
         assertEquals(QueueField.SEEDS to QueueTarget.Unlimited, PortableQueueSettings.review(queue, "seeds", -1))
     }
 
-    @Test fun onlyTheExemptionSwitchTravelsWithoutTheNativeStallInterval() {
+    @Test fun stalledIntervalTravelsSeparatelyAndRequiresTheDestinationSwitch() {
         val client = PortableNativeSettings.Client.TRANSMISSION_QUEUE
         val queue = NativeQueue(null, two, off, null, exemptSlow = true, stalledMinutes = 15)
         val values = PortableQueueSettings.capture(queue)
-        assertEquals(mapOf("downloads" to 2L, "seeds" to -1L, "exempt_slow" to 1L), values)
+        assertEquals(mapOf("downloads" to 2L, "seeds" to -1L, "exempt_slow" to 1L, "stalled_minutes" to 15L), values)
         val text = PortableNativeSettings.export(client, values)
         assertEquals(values, PortableNativeSettings.parse(client, text))
         assertNull(PortableNativeSettings.parse(client, text.replace("exempt_slow=1", "exempt_slow=2")))
+        assertNull(PortableNativeSettings.parse(client, text.replace("stalled_minutes=15", "stalled_minutes=0")))
+        assertNull(PortableQueueSettings.review(queue.copy(exemptSlow = null), "stalled_minutes", 30))
+        assertNull(PortableQueueSettings.review(queue, "stalled_minutes", -1))
+        assertEquals(QueueField.STALLED_MINUTES to QueueTarget.Minutes(30),
+            PortableQueueSettings.review(queue, "stalled_minutes", 30))
         assertEquals(QueueField.EXEMPT_SLOW to QueueTarget.Switch(false), PortableQueueSettings.review(queue, "exempt_slow", 0))
     }
 

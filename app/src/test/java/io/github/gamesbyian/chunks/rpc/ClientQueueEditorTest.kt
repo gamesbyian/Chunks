@@ -22,14 +22,14 @@ class ClientQueueEditorTest {
             val limit = when (target) {
                 QueueTarget.Unlimited -> NativeQueue.Limit(false, -1)
                 is QueueTarget.Slots -> NativeQueue.Limit(true, target.count)
-                is QueueTarget.Switch -> error("handled above")
+                is QueueTarget.Minutes, is QueueTarget.Switch -> error("handled above")
             }
             value = when (field) {
                 QueueField.DOWNLOADS -> value.copy(downloads = limit)
                 QueueField.SEEDS -> value.copy(seeds = limit)
                 QueueField.TOTAL -> value.copy(total = limit)
                 QueueField.CHECKING -> value.copy(checking = limit)
-                QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> error("handled above")
+                QueueField.STALLED_MINUTES, QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> error("handled above")
             }.let { sideEffect?.invoke(it) ?: it }
         }
         override suspend fun session() = error("unused")

@@ -148,6 +148,10 @@ class RealClientInteropTest {
             assertTrue(editor.apply(current, QueueField.CHECKING, QueueTarget.Unlimited) is SettingEditOutcome.Refused)
         }
         original.exemptSlow?.let { on ->
+            original.stalledMinutes?.let { minutes ->
+                current = set(current, QueueField.STALLED_MINUTES, QueueTarget.Minutes(if (minutes == 47L) 30 else 47))
+                current = set(current, QueueField.STALLED_MINUTES, QueueTarget.Minutes(minutes))
+            }
             current = set(current, QueueField.EXEMPT_SLOW, QueueTarget.Switch(!on))
             current = set(current, QueueField.EXEMPT_SLOW, QueueTarget.Switch(on))
         }
