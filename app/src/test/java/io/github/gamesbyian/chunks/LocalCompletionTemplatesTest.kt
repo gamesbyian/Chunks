@@ -20,6 +20,21 @@ class LocalCompletionTemplatesTest {
     private val file get() = File(context.noBackupFilesDir, "completion-templates.bin")
     private val rule = Rule("Secret file name", true, true, false, Rule.Match.NONE, 100, true)
 
+    @Test fun utcWindowSurvivesMixedTemplatesAndRejectsMalformedImport() {
+        val before = requireNotNull(store.save(context, emptyList(), rule))
+        val original = file.readBytes()
+        val timed = Rule(Rule.SUGGESTED_NAME, onError = true, hours = requireNotNull(CompletionHours.parse("21:30-06:00")),
+            minimumSelectedMiB = 1, maximumSelectedMiB = 2)
+        val both = requireNotNull(store.save(context, before, timed))
+        assertEquals(both, store.read(context))
+        val json = PortableCompletionTemplate.encode(timed)
+        assertEquals(timed, PortableCompletionTemplate.decode(json))
+        assertNull(PortableCompletionTemplate.decode(json.replace("21:30", "06:00")))
+        assertNull(PortableCompletionTemplate.decode(json.replace("21:30", "30:00")))
+        assertEquals(before, store.remove(context, both, both.last()))
+        assertArrayEquals(original, file.readBytes())
+    }
+
     @Test fun selectedSizePersistsWithoutExportingSelectionOrChangingOlderTemplates() {
         val first = requireNotNull(store.save(context, emptyList(), rule))
         val original = file.readBytes()

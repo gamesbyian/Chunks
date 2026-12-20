@@ -24,14 +24,16 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     var group by remember { mutableStateOf(base.match) }
     var battery by remember { mutableStateOf(base.minimumBatteryPercent?.toString().orEmpty()) }
     var sizeText by remember { mutableStateOf(base.minimumSelectedMiB?.toString().orEmpty()) }
+    var hoursText by remember { mutableStateOf(base.hours?.toString().orEmpty()) }
+    val hours = CompletionHours.parse(hoursText)
     var upperText by remember { mutableStateOf(base.maximumSelectedMiB?.toString().orEmpty()) }
     val upper = upperText.minimumSelectionMiB()
     val size = sizeText.minimumSelectionMiB()
     var offer by remember { mutableStateOf(base.offerHandoff) }
     val level = battery.toIntOrNull()?.takeIf { it in 1..100 }
     val validBattery = battery.isEmpty() || level != null
-    val valid = validBattery && validSelectionRange(sizeText, upperText)
-    val conditions = charging || unmetered || wifi || level != null || size != null || upper != null
+    val valid = (hoursText.isEmpty() || hours != null) && validBattery && validSelectionRange(sizeText, upperText)
+    val conditions = hours != null || charging || unmetered || wifi || level != null || size != null || upper != null
     val button = Modifier.heightIn(min = 48.dp)
     if (active != null) {
         Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
@@ -41,6 +43,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             wifi = preset.requireWifi
             unmetered = preset.requireUnmetered
             group = preset.match
+            hoursText = preset.hours?.toString().orEmpty()
             upperText = preset.maximumSelectedMiB?.toString().orEmpty()
             sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
             battery = preset.minimumBatteryPercent?.toString().orEmpty()
@@ -56,6 +59,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
         label = { Text("Minimum battery percent") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         supportingText = { Text("Enter 1 to 100 or leave blank.") })
+    CompletionHoursField(hoursText, enabled) { hoursText = it }
     SelectionSizeFields(sizeText, upperText, enabled, { sizeText = it }, { upperText = it })
     if (conditions) Rule.Match.entries.forEach { choice ->
         FilterChip(group == choice, { group = choice }, { Text(choice.label) }, modifier = button, enabled = enabled)
@@ -64,7 +68,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (offer) Text("A separate confirmation is required to send to an app or webhook.")
     if (valid) {
         val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
-            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError, minimumSelectedMiB = size, maximumSelectedMiB = upper)
+            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError, minimumSelectedMiB = size, maximumSelectedMiB = upper, hours = hours)
         Text(rule.templateDescription())
         if (test != null) OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
         if (conditions) CompletionScenario(rule, enabled)

@@ -24,7 +24,7 @@ internal fun CompletionScenario(rule: Rule, enabled: Boolean) {
         Text(if (open) "Close simulation" else "Try different device conditions")
     }
     if (!open) return
-    Text("Simulate the moment the selected files finish verification. These values are temporary. No action will run.")
+    Text("Simulate the moment Chunks observes the event. These values are temporary. No action will run.")
     var sample by remember { mutableStateOf(DeviceTransferConditions(null, null, null, null)) }
     var battery by remember { mutableStateOf("") }
     if (rule.requireCharging) ScenarioValue("Charging", sample.charging, enabled) {
@@ -55,7 +55,15 @@ internal fun CompletionScenario(rule: Rule, enabled: Boolean) {
             enabled = enabled, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         if (invalid) return
     }
-    val result = rule.evaluate(rule.checks(sample.copy(batteryPercent = percent), bytes))
+    var clock by remember { mutableStateOf("") }
+    val time = CompletionHours.time(clock)
+    if (rule.hours != null) {
+        val invalid = clock.isNotEmpty() && time == null
+        OutlinedTextField(clock, { clock = it.take(6) }, enabled = enabled, singleLine = true, isError = invalid,
+            label = { Text("Simulated UTC time") }, supportingText = { Text("Use HH:mm or leave blank for unknown.") })
+        if (invalid) return
+    }
+    val result = rule.evaluate(rule.checks(sample.copy(batteryPercent = percent, utcTime = time), bytes))
     Text(when (result) {
         true -> "Simulation · Conditions would allow the rule."
         false -> "Simulation · Conditions would block the rule."
