@@ -23,6 +23,7 @@ import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.Aria2TransferLimit
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.TransportFailure
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
@@ -169,8 +170,17 @@ class InstalledAria2QueueTest {
             val receipts = ProtocolOperationReceiptOwner()
             val key = ProtocolOperationReceiptOwner.Key("aria2-fixture", row.infoHash)
             var prior = first
-            for (field in io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.entries) {
-                val target = if (field == io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.PEERS) 42L else 65537L
+            val cleanup = Aria2TransferLimit.REMOVE_SKIPPED
+            check(first[cleanup] == 0L)
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { error("Unsafe cleanup") }) {
+                check(client.changeLimit(row.infoHash, first, cleanup, 1L) is ClientOperationOutcome.Refused)
+            }
+            for (field in Aria2TransferLimit.entries.filterNot { it == cleanup }) {
+                val target = when (field) {
+                    Aria2TransferLimit.PEERS -> 42L
+                    Aria2TransferLimit.TRACKER_CONNECT, Aria2TransferLimit.TRACKER_TIMEOUT -> 7L
+                    else -> 65537L
+                }
                 for (value in listOf(target, first[field])) {
                     val ticket = requireNotNull(receipts.begin(key, "fixture", ProtocolOperationKind.TRANSFER_LIMIT))
                     val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
