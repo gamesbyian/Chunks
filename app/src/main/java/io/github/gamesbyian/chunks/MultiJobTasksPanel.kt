@@ -155,11 +155,39 @@ private fun TaskReadout(
     Text("Manual milestones · ${task.milestones.count { it.done }} of ${task.milestones.size} marked by you")
     if (!task.ready) Text("Record required data receipts and finish required manual steps before marking the goal done.")
     Text("Changing a data requirement reopens the goal. A saved receipt counts even if the job later changes.")
-    task.jobs.forEachIndexed { index, job ->
+    val remaining = remember(task) { task.remainingIndices() }
+    var outstanding by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf((task.checkpoint?.job ?: 0) / 10) }
+    val indices = if (outstanding) remaining else task.jobs.indices.toList()
+    val last = (indices.size - 1).coerceAtLeast(0) / 10
+    val shown = page.coerceAtMost(last)
+    FilterChip(outstanding, { outstanding = !outstanding; page = 0 },
+        { Text("Only jobs with unfinished requirements (${remaining.size})") })
+    if (indices.isEmpty()) Text("All requirements met. Marking the goal done is still your choice.")
+    if (last > 0) {
+        Text("Page ${shown + 1} of ${last + 1} · ${indices.size} jobs")
+        Row {
+            TextButton({ page = shown - 1 }, enabled = shown > 0) { Text("Previous jobs") }
+            TextButton({ page = shown + 1 }, enabled = shown < last) { Text("Next jobs") }
+        }
+    }
+    task.checkpoint?.let { point ->
+        if (point.job !in indices.drop(shown * 10).take(10)) {
+            TextButton({ outstanding = false; page = point.job / 10 }) { Text("Return to saved position") }
+        }
+    }
+    for (index in indices.drop(shown * 10).take(10)) {
+        val job = task.jobs[index]
         val row = job.live(sources)
         Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
             (row?.displayName ?: "Unavailable here. Reconnect or show all environments."))
         key(job.key) {
+            if (!outstanding && task.jobs.size > 1) {
+                TaskPosition(index, task.jobs.size, enabled) { position ->
+                    replace(task.position(job, position))
+                    page = position / 10
+                }
+            }
             JobMilestones(task, job, index, enabled, replace)
             if (task.jobs.size > 1) {
                 var unlinking by remember(task) { mutableStateOf(false) }
@@ -196,7 +224,7 @@ private fun TaskReadout(
     }
     val updated = task.jobs.map { it.refresh(sources) }
     OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }) {
-        Text("Record newly verified jobs")
+        Text("Record newly verified jobs across all pages")
     }
     OutlinedButton(enabled = enabled && task.ready, onClick = { replace(task.copy(marked = !task.marked)) }) {
         Text(if (task.marked) "Reopen task" else "Mark goal done myself")
@@ -270,5 +298,23 @@ private fun TaskReceiptReview(task: MultiJobTask, store: MultiJobStore, current:
         Text("Includes job order, source types, times and manual counts. Leaves out names, accounts, identifiers and private text.")
         SelectableInformation(clipboard) { Text(text) }
         OutlinedButton({ clipboard.copy(text) }) { Text("Copy reviewed task receipts") }
+    }
+}
+
+@Composable
+private fun TaskPosition(index: Int, count: Int, enabled: Boolean, move: (Int) -> Unit) {
+    var editing by remember(index, count) { mutableStateOf(false) }
+    TextButton({ editing = !editing }, enabled = enabled) {
+        Text(if (editing) "Cancel position change" else "Change position in task…")
+    }
+    if (!editing) return
+    var text by remember { mutableStateOf((index + 1).toString()) }
+    OutlinedTextField(text, { if (it.length <= 3 && it.all(Char::isDigit)) text = it },
+        label = { Text("Position in task (1–$count)") }, singleLine = true, enabled = enabled)
+    Text("Only the task order changes. Saved steps and receipts follow this job. Transfer queues stay unchanged.")
+    val position = text.toIntOrNull() ?: 0
+    OutlinedButton({ editing = false; move(position - 1) },
+        enabled = enabled && position in 1..count && position != index + 1) {
+        Text("Move within task")
     }
 }

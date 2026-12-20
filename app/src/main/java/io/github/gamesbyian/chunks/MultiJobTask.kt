@@ -110,6 +110,24 @@ internal data class MultiJobTask(
             milestones = milestones.filterNot { it.job == job.key })
     }
 
+    /** Order changes never move a checkpoint to a different job or alter the transfer queue. */
+    fun position(job: TaskJob, index: Int): MultiJobTask {
+        require(!archived && job in jobs && index in jobs.indices)
+        val ordered = jobs.toMutableList()
+        ordered.remove(job)
+        ordered.add(index, job)
+        val point = checkpoint?.let { it.copy(job = ordered.indexOf(jobs[it.job])) }
+        return copy(jobs = ordered, checkpoint = point)
+    }
+
+    fun remainingIndices(): List<Int> {
+        val pending = milestones.filter { it.required && !it.done }.map { it.job }.toSet()
+        return jobs.indices.filter { index ->
+            val job = jobs[index]
+            job.key in pending || (job.requireData && job.verifiedAt == null)
+        }
+    }
+
     fun dataRequirement(job: TaskJob, requireData: Boolean): MultiJobTask {
         require(!archived && job in jobs)
         return copy(jobs = jobs.map { if (job == it) it.copy(requireData = requireData) else it }, marked = false)

@@ -15,6 +15,26 @@ class MultiJobTaskTest {
     }
     private val task = MultiJobTask("Check both copies", "Inspect files", jobs)
 
+    @Test fun orderingRetainsExactReceiptsAndReturnsToTheSameJobAcrossAccounts() {
+        val point = TaskCheckpoint(0, 1000, TaskCheckpoint.Phase.STOPPED, 100, null)
+        val firstJob = jobs.first().copy(verifiedAt = 5, requireData = true)
+        val secondJob = jobs.last().copy(requireData = true)
+        val step = ManualMilestone(firstJob.key, "Inspect", true)
+        val initial = task.copy(jobs = listOf(firstJob, secondJob), checkpoint = point).add(step)
+        val changed = initial.position(secondJob, 0)
+        assertEquals(listOf(0, 1), changed.remainingIndices())
+        assertEquals(point.copy(job = 1), changed.checkpoint)
+        assertEquals(initial, changed.position(firstJob, 0))
+        val finished = changed.toggle(step, step.created + 1)
+        assertEquals(listOf(0), finished.remainingIndices())
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        MultiJobStore(root).save(emptyList(), listOf(finished))
+        assertEquals(finished, MultiJobStore(root).read().single())
+        assertThrows(IllegalArgumentException::class.java) { changed.position(jobs.first(), 1) }
+        assertThrows(IllegalArgumentException::class.java) { changed.position(firstJob, 2) }
+        assertThrows(IllegalArgumentException::class.java) { changed.copy(archived = true).position(firstJob, 0) }
+    }
+
     @Test fun extendAndUnlinkWithoutTransferringEvidenceAcrossAccounts() {
         val owners = jobs.associate { it.key.environment to it.owner }
         val original = task.copy(jobs = listOf(jobs.first().copy(verifiedAt = 10)), marked = true)
