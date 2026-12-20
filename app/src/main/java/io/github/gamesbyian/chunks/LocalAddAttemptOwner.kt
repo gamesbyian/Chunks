@@ -60,10 +60,13 @@ internal class LocalAddAttemptOwner : ViewModel() {
             session.originalDocument.deleting || session.originalDocument.deletion != null
 
     fun stageSnapshotSource(source: SnapshotAddDraft): Boolean = when (source) {
-        is SnapshotAddDraft.Definition -> stageSnapshotSource(source.reviewed)
+        is SnapshotAddDraft.Definition -> stageSnapshotSource(source.reviewed).also { staged ->
+            if (staged) aliasDraft.value = source.alias.orEmpty()
+        }
         is SnapshotAddDraft.Magnet -> if (snapshotSlotOccupied()) false else {
             remoteSessions.clearPendingSourceSelection()
             sourceDraft.value = source.link
+            aliasDraft.value = source.alias.orEmpty()
             routingPersonChoiceFor.value = source.hash
             addDestination.value = UniversalAddRouteTarget.Local
             true
