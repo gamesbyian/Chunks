@@ -152,7 +152,10 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
             writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
-            directors.mapNotNull { ref("director", it) } + directorBridges + performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges
+            directors.mapNotNull { ref("director", it) } + directorBridges + performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges +
+            // An ambiguous or absent cross-provider identifier does not erase the actual P86/P175 credit.
+            namedComposers.mapNotNull { ref("score-credit", it) } +
+            namedPerformers.mapNotNull { ref("performance-credit", it) }
         val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(

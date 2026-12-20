@@ -93,6 +93,18 @@ object MediaRelationBridge {
             val linked = c.id.removePrefix("wikidata:").replace("-director:", ":director:")
             return@mapNotNull runCatching { MediaPersonCredit(linked, MediaCreditRole.DIRECTOR, c.name) }.getOrNull()
         }
+        if (m.ref.provider == "wikidata" && (m.kind == MediaKind.MOVIE || m.kind.isTv || m.kind == MediaKind.GAME)) {
+            val nativeRole = when (c.id.substringBeforeLast(':')) {
+                "wikidata:score-credit" -> MediaCreditRole.COMPOSER
+                "wikidata:performance-credit" -> MediaCreditRole.PERFORMER.takeUnless { m.kind == MediaKind.GAME }
+                else -> null
+            }
+            if (nativeRole != null) {
+                val q = c.id.substringAfterLast(':')
+                if (!q.matches(Regex("Q[1-9][0-9]{0,18}"))) return@mapNotNull null
+                return@mapNotNull MediaPersonCredit("wikidata:musician:$q", nativeRole, c.name)
+            }
+        }
         if (c.id.startsWith("wikidata:tmdb-composer:") && m.ref.provider == "wikidata" &&
             (m.kind == MediaKind.MOVIE || m.kind.isTv || m.kind == MediaKind.GAME))
             return@mapNotNull runCatching { MediaPersonCredit("tmdb:composer:" + c.id.removePrefix("wikidata:tmdb-composer:"),
