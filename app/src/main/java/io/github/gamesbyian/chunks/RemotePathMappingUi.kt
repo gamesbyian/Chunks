@@ -328,7 +328,7 @@ internal fun RemoteFilesOnThisDevice(
             if (binding != null && selected != null && copyOwner != null && selected in found) {
                 val (rule, directory) = binding
                 MappedMediaReview(selected, copyOwner, { reviewing = null }) { allowed ->
-                    RemotePathMapper.mediaSnapshot(rule, directory, treeFactory(context, rule.treeUri), selected) {
+                    RemotePathMapper.inspectionSnapshot(rule, directory, treeFactory(context, rule.treeUri), selected) {
                         allowed() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                     }
                 }
@@ -468,9 +468,9 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
                 CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
-                if (inspect != null && file.mediaEligible()) {
+                if (inspect != null && (file.mediaEligible() || file.textEligible())) {
                     OutlinedButton(modifier = button, onClick = { inspect(file) }) {
-                        Text("Review media · ${file.path}")
+                        Text(if (file.textEligible()) "Review text · ${file.path}" else "Review media · ${file.path}")
                     }
                 }
             }

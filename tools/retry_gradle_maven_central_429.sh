@@ -62,6 +62,14 @@ edcf2e52901e22c7a1bb65dd666b873c81257c6fa77fb847640a8442800dc838  roborazzi-1.77
 8274c333ef3d4f56ff3b597b541fcc02c4545b942f893b1a0d4bd7069a5d1ea6  roborazzi-1.77.0.aar
 PINS
   fi
+  if [[ ! -e "$work/roborazzi-core-android.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/roborazzi-core-android/1\.77\.0/roborazzi-core-android-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then
+    stage_fixture io.github.takahirom.roborazzi roborazzi-core-android 1.77.0 pom module aar <<'PINS' || :
+3101dbe7b363f1554cebacd5be94e9913ebd19ba9b0b8681b0f2a485165e2edc  roborazzi-core-android-1.77.0.pom
+a32fd134efd89b65fe9c3bd1b5f1a97f6fbe1095e1723a472a3e0cf91fd4dd7f  roborazzi-core-android-1.77.0.module
+1b39e025246120ca101c02664033243936d9f36114c519bee249505a243c76c7  roborazzi-core-android-1.77.0.aar
+PINS
+  fi
   if [[ ! -e "$work/kotlinx-coroutines-core-jvm.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1\.8\.1/kotlinx-coroutines-core-jvm-1\.8\.1\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     stage_fixture org.jetbrains.kotlinx kotlinx-coroutines-core-jvm 1.8.1 pom module jar <<'PINS' || :

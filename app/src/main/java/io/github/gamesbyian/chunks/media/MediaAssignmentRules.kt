@@ -20,7 +20,7 @@ data class MediaAssignmentRule(
     val posterUrl: String? = null,
     /** The user's chosen detail banner, applied only while it remains a valid banner for the target. */
     val bannerUrl: String? = null,
-    /** The user's square tile crop (-1/0/1), carried as chosen. */
+    /** The user's square tile crop (TileFocus), carried as chosen. */
     val squareCrop: Int? = null
 ) {
     fun matches(r: MediaRecognition): Boolean {
@@ -70,7 +70,7 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
                 val c = MediaCodec.candidate(j["c"]) ?: return@forEach
                 val r = MediaAssignmentRule(j["id"]!!.string!!, j["t"]!!.string!!, j["f"]!!.string!!, j["y"]?.int, c, j["at"]?.long ?: 0,
                     j["s"]?.int?.takeIf { it in 0..9999 }, j["p"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
-                    j["b"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 }, j["sc"]?.int?.takeIf { it in -1..1 })
+                    j["b"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 }, j["sc"]?.int?.takeIf(TileFocus::valid))
                 rules[r.id] = r
             }
         }

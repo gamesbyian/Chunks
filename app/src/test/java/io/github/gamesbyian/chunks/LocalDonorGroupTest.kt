@@ -431,7 +431,11 @@ class LocalDonorGroupTest {
         }
     }
 
-    @Test fun twoRunningPartialJobsRequireSeparateStopsAndFreshSourceProof() {
+    @Test fun twoRunningPartialJobsRequireSeparateStopsAndFreshSourceProof() = runningPair(true)
+
+    @Test fun matchingFilesWithOnlyTheSamePiecesCannotOfferSourceStop() = runningPair(false)
+
+    private fun runningPair(complementary: Boolean) {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("merge").canonicalFile
         val bytes = kotlin.random.Random(177).nextBytes(65536)
@@ -439,8 +443,8 @@ class LocalDonorGroupTest {
         val target = File(temp.newFolder("target"), "target.bin").apply { writeBytes(bytes) }
         val left = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
         val right = TorrentBuilder().path(target).pieceSize(32768).generate().entry().bencode()
-        val partial = bytes.copyOf().apply { fill(0, 32768) }
         val first = bytes.copyOf().apply { fill(0, 32768, size) }
+        val partial = if (complementary) bytes.copyOf().apply { fill(0, 0, 32768) } else first.copyOf()
         source.writeBytes(first)
         target.writeBytes(partial)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
@@ -460,11 +464,20 @@ class LocalDonorGroupTest {
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(seed.infoHash).outcome)
             val running = requireNotNull(engine.toggleReviewed(stopped).status)
             val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
-            fun preview() = requireNotNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
+            assertEquals(listOf(true, true, false, false),
+                engine.swarmSearchPieces(owner, seed.nativeReviewToken, seed.savePath))
+            assertEquals(listOf(!complementary, complementary),
+                engine.swarmSearchPieces(destination, stopped.nativeReviewToken, stopped.savePath))
+            if (!complementary) {
+                assertNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
+                assertFalse(requireNotNull(engine.exactStatus(owner)).stopped)
+                assertFalse(requireNotNull(engine.exactStatus(destination)).stopped)
+                return
+            }
             assertNull(LocalSwarmSourceStop.review(engine, active, hash.take(40)) { true })
             assertNull(LocalSwarmSourceStop.review(engine, active, hash) { false })
             assertNull(LocalSwarmSourceStop.review(engine, observation, hash) { true })
-            val review = preview()
+            val review = requireNotNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
             assertEquals(32768, review.possible)
             for (bad in listOf(review.copy(source = review.source.copy(token = "replacement")),
                 review.copy(target = review.target.copy(place = root.path)),

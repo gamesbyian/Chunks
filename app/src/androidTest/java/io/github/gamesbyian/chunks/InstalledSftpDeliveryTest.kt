@@ -135,7 +135,19 @@ class InstalledSftpDeliveryTest {
             val added = (engine.addStoppedChecked(torrent, dir, identity) as LocalAddResult.AddedStopped).status
             assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
             fun source() = requireNotNull(LocalWebDavDelivery.reviewSource(engine, requireNotNull(engine.exactStatus(identity))))
+            val metered = SftpDelivery("sftp://127.0.0.1:42224/metered", "fixture", pin)
+            val limited = LocalSftpDelivery.review(context, source(), metered)
+            val quotaId = work.resolve("quota-id")
             if (!restarting) {
+                assertNull(limited.prior)
+                assertThrows(IOException::class.java) {
+                    LocalSftpDelivery.send(context, limited, password) { true }
+                }
+                val held = LocalSftpDelivery.review(context, source(), metered)
+                assertEquals(limited.id, requireNotNull(held.prior).id)
+                assertFalse(held.blocked)
+                assertTrue(LocalSftpDelivery.history(context, held).isEmpty())
+                quotaId.writeText(limited.id)
                 val original = LocalSftpDelivery.review(context, source(), destination)
                 assertNull(original.prior)
                 var checks = 0
@@ -153,6 +165,11 @@ class InstalledSftpDeliveryTest {
                 witness.writeText("$process\n${original.id}")
                 return
             }
+            assertEquals(quotaId.readText(), requireNotNull(limited.prior).id)
+            assertFalse(limited.blocked)
+            assertTrue(LocalSftpDelivery.send(context, limited, password) { true })
+            assertEquals(limited.id, LocalSftpDelivery.history(context, limited).single().id)
+            assertNull(LocalSftpDelivery.review(context, source(), metered).prior)
             val killed = work.resolve("opened").readText()
             assertTrue(killed.isNotEmpty() && killed != process && killed != witness.readLines().first())
             val unknown = SftpDelivery("sftp://127.0.0.1:42224/delivery/unknown", "fixture", pin)

@@ -1262,7 +1262,7 @@ internal fun CombinedTransfersScreen(
                         OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT controls") }
                     } else {
-                        Text("All other reported jobs must be stopped. Files offers priority changes and Skip for files without reported bytes while stopped. Start needs positive queue limits and may allocate files and contact peers. A complete seed can upload to peers. BiglyBT may keep it waiting.")
+                        Text("All other reported jobs must be stopped. Where available, Files offers priority changes and Skip for files without reported bytes while stopped. Start needs positive queue limits and may allocate files and contact peers. A complete seed can upload to peers. BiglyBT may keep it waiting.")
                         val factory = remember(reports, job) {
                             { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
                         }
@@ -1274,7 +1274,7 @@ internal fun CombinedTransfersScreen(
                             onRefreshList = { protocolSources.reload(biglyRead.environment) },
                             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
                     }
-                } else Text("BiglyBT · Read-only transfer. Start and Stop require a confirmed queue with other jobs stopped. Complete seeds need all files selected and a queue of complete jobs.")
+                } else Text("BiglyBT · Read-only transfer. Start and Stop require a confirmed queue with other jobs stopped. Separate download and seed queues require all files selected and confirmed positions in each group.")
             }
         }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,

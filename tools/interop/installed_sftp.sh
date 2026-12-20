@@ -8,12 +8,19 @@ if [[ "$1" == start ]]; then
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 RUN apk add --no-cache openssh-server openssh-keygen && adduser -D fixture
 BUILD
-    docker run --rm -d --tmpfs /delivery:size=512k,mode=0700,uid=1000,gid=1000 \
+    # A Docker-managed tmpfs with a real per-UID hard limit, independent of filesystem space.
+    volume="$(docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
+        --opt o=size=4m,usrquota,usrquota_block_hardlimit=262144)"
+    printf '%s\n' "$volume" > "$dir/quota-volume"
+    trap 'docker volume rm "$volume" >/dev/null || true' ERR
+    docker run --rm -d --mount "type=volume,src=$volume,dst=/metered,volume-nocopy" --tmpfs /delivery:size=512k,mode=0700,uid=1000,gid=1000 \
         -p 127.0.0.1:42224:22 chunks-sftp-fixture sh -ec '
         umask 077
         head -c32 /dev/urandom | base64 > /run/pass
         echo "fixture:$(cat /run/pass)" | chpasswd
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
+        chown fixture /metered
+        chmod 0700 /metered
         mkdir -p /shared/child /delivery/unknown
         chown fixture /delivery/unknown
         chown fixture /shared/child
@@ -24,13 +31,29 @@ BUILD
           -o PasswordAuthentication=yes -o DisableForwarding=yes -o ForceCommand=internal-sftp \
           -o "Subsystem=sftp internal-sftp"' > "$dir/container"
     id="$(cat "$dir/container")"
-    trap 'docker stop --time 2 "$id" >/dev/null || true' ERR
+    trap 'docker stop --time 2 "$id" >/dev/null || true; docker volume rm "$volume" >/dev/null || true' ERR
     for attempt in {1..30}; do
         if docker exec "$id" test -s /run/host.pub; then break; fi
         sleep 0.2
     done
+    docker exec -u fixture "$id" sh -ec 'umask 077; dd if=/dev/zero of=/metered/reservation bs=1024 count=192 2>/dev/null'
     docker exec "$id" ssh-keygen -lf /run/host.pub | cut -d' ' -f2 > "$dir/login"
     docker exec "$id" cat /run/pass >> "$dir/login"
+elif [[ "$1" == release-quota ]]; then
+    id="$(cat "$dir/container")"
+    part="$(docker exec "$id" sh -ec 'ls /metered/.chunks-*.part')"
+    [[ "$part" =~ ^/metered/\.chunks-([0-9a-f]{32})\.part$ ]]
+    echo "${BASH_REMATCH[1]}" > "$dir/quota-id"
+    docker exec "$id" cat "$part" > "$dir/quota-before"
+    python3 -c 'import pathlib, sys; assert pathlib.Path(sys.argv[1]).read_bytes() == bytes(i % 239 for i in range(65536))' "$dir/quota-before"
+    # A second write by this account must fail with EDQUOT. Root can still allocate a block.
+    if docker exec -u fixture "$id" sh -c 'dd if=/dev/zero of=/metered/probe bs=4096 count=1' 2>"$dir/quota-error"; then
+        exit 1
+    fi
+    grep -Fiq 'quota exceeded' "$dir/quota-error"
+    docker exec "$id" sh -ec 'test ! -s /metered/probe; echo sentinel > /metered/control; test -s /metered/control'
+    docker exec -u fixture "$id" sh -ec 'test "$(wc -c < /metered/reservation)" -eq 196608; : > /metered/reservation'
+    echo "OpenSSH account quota interrupted the copy at 65536 bytes with filesystem space available"
 elif [[ "$1" == verify ]]; then
     id="$(cat "$dir/container")"
     docker exec "$id" sh -ec 'test -z "$(ls -A /shared/child)"'
@@ -40,6 +63,12 @@ elif [[ "$1" == verify ]]; then
         test "$(ls -A)" = "$part" && test -f "$part" && test ! -L "$part" && test ! -s "$part"
     '
     echo "Unacknowledged exclusive open left only the original empty stage"
+    quota_id="$(cat "$dir/quota-id")"
+    [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
+    docker exec "$id" cat "/metered/copy-$quota_id.bin" > "$dir/quota-final"
+    docker exec "$id" cat "/metered/.chunks-$quota_id.part" > "$dir/quota-after"
+    cmp "$dir/quota-before" "$dir/quota-after"
+    test "$(docker exec "$id" cat /metered/control)" = sentinel
     token=0123456789abcdef0123456789abcdef
     docker exec "$id" cat "/delivery/copy-$token.bin" > "$dir/payload"
     docker exec "$id" cat "/delivery/.chunks-$token.part" > "$dir/partial"
@@ -54,6 +83,8 @@ from pathlib import Path
 import hashlib, sys
 root = Path(sys.argv[1])
 local = bytes(i % 239 for i in range(131071))
+assert (root/'quota-final').read_bytes() == local
+print('OpenSSH recovered the quota-limited payload and retained the original stage and control')
 assert (root/'local-payload').read_bytes() == local
 assert (root/'local-partial').read_bytes() == local[:16384]
 print('Local hybrid delivery and retained prefix matched', hashlib.sha256(local).hexdigest())

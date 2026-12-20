@@ -383,6 +383,19 @@ internal class Aria2Rpc(
             }
         }
 
+        // This job option may differ from the daemon default. A skipped file can
+        // already exist on disk and aria2 can unlink it on completion.
+        private suspend fun requirePreservation(row: Torrent) {
+            val safe = try {
+                (result(Method.JOB_OPTIONS, row.gid) as? JSONObject)?.opt("bt-remove-unselected-file") == "false"
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                false
+            }
+            if (!safe) throw ClientRefusedException("Verify that removal of unselected files is off for this aria2 transfer")
+        }
+
         suspend fun select(
             row: Torrent, priorities: Map<Int, ClientFilePriority>, validateSnapshot: (List<ClientFile>) -> Boolean,
             beforeDispatch: suspend (List<ClientFile>) -> Unit = {}
@@ -395,6 +408,10 @@ internal class Aria2Rpc(
             if (wanted.isEmpty()) throw ClientRefusedException("Keep at least one file selected")
             val option = JSONObject().put("select-file", wanted.joinToString(",") { it.index.toString() })
             currentCoroutineContext().ensureActive()
+            if (wanted.size != files.size) {
+                requirePreservation(row)
+                if (sessionId() != session) throw ClientRefusedException("Review this aria2 registration again")
+            }
             beforeDispatch(files)
             RemoteWriteOwnerFence.check()
             if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
@@ -490,6 +507,7 @@ internal class Aria2Rpc(
             require(active.size == queue.activeCount && active.size == expectedActive.size &&
                 active == expectedActive.toSet())
             require(active.none { job -> queue.rows.any { it.gid == job.gid || it.torrent?.infoHash == job.infoHash } })
+            if (row.state == State.PAUSED && expected == State.PAUSED) requirePreservation(row)
             require(selectedStatus(row, keys).first == expected && sessionId() == session)
             Aria2Admission(this@RegistrationRead, row.gid, active, queue, limit.toInt(), held, detachSeeds).also {
                 if (row.state == State.WAITING) require(!it.startsNow)
@@ -580,6 +598,7 @@ internal class Aria2Rpc(
                 if (queue.rows.any { it.state != State.PAUSED } ||
                     (start && (queue.activeCount != 0 || queue.rows.singleOrNull { it.gid == row.gid }?.torrent?.infoHash != row.infoHash)))
                     throw ClientRefusedException("Review active transfers and queue admission first")
+                if (start) requirePreservation(row)
                 if (snapshot.torrents.none { it === row } || row.state != needed ||
                     selectedStatus(row, keys).first != needed || sessionId() != session)
                     throw ClientRefusedException("The reviewed aria2 registration changed")
@@ -1084,6 +1103,7 @@ internal class Aria2Rpc(
                 .put("rpc-save-upload-metadata", "false")
             if (skipped.isNotEmpty()) {
                 val wanted = expected.indices.filterNot(skipped::containsKey)
+                options.put("bt-remove-unselected-file", "false")
                 options.put("select-file", wanted.joinToString(",") { (it + 1).toString() })
             }
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)

@@ -13,7 +13,7 @@ internal enum class BiglyBtQueueMove(val method: String, val label: String) {
 
 /** One complete XMWebUI queue. Native identifiers are confined to this exact authenticated review. */
 @ConsistentCopyVisibility
-internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) {
+internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, val seedCount: Int? = null) {
     data class Row(val hash: String, val id: Long, val name: String, private val stopped: Boolean,
         val metadataComplete: Boolean, private val directory: String?, private val metainfo: String?,
         private val addedAt: Long?, private val downloaded: Long?, private val uploaded: Long?) {
@@ -37,22 +37,38 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) 
 
     val allStoppedAndKnown: Boolean get() = rows.isNotEmpty() && rows.all(Row::stoppedAndKnown)
 
+    // List positions are for paging. Only the native rank is sent to comparison and review.
+    private val downloads get() = rows.size - (seedCount ?: 0)
+    fun rank(position: Int) = if (position > downloads) position - downloads else position
+    fun positionLabel(position: Int) = when {
+        seedCount == null -> position.toString()
+        position > downloads -> "Seed ${rank(position)}"
+        else -> "Download $position"
+    }
+
+    fun selectedMatches(raw: JSONObject, row: Row): Boolean {
+        val position = rows.indexOf(row) + 1
+        if (position < 1 || readRow(raw, rows.size) != (rank(position) to row)) return false
+        return seedCount == null || isSeed(raw) == (position > downloads)
+    }
+
     fun targetPosition(position: Int, move: BiglyBtQueueMove): Int? {
         if (!allStoppedAndKnown || position !in 1..rows.size) return null
+        val group = if (position > downloads) downloads + 1..rows.size else 1..downloads
         val target = when (move) {
-            BiglyBtQueueMove.FRONT -> 1
+            BiglyBtQueueMove.FRONT -> group.first
             BiglyBtQueueMove.EARLIER -> position - 1
             BiglyBtQueueMove.LATER -> position + 1
-            BiglyBtQueueMove.BACK -> rows.size
+            BiglyBtQueueMove.BACK -> group.last
         }
-        return target.takeIf { it in 1..rows.size && it != position }
+        return target.takeIf { it in group && it != position }
     }
 
     fun move(row: Row, move: BiglyBtQueueMove): BiglyBtQueueRoster? {
         val position = rows.indexOf(row) + 1
         val target = targetPosition(position, move) ?: return null
         val reordered = rows.toMutableList().apply { add(target - 1, removeAt(position - 1)) }
-        return BiglyBtQueueRoster(reordered)
+        return BiglyBtQueueRoster(reordered, seedCount)
     }
 
     override fun toString() = "BiglyBT complete queue (redacted)"
@@ -76,6 +92,43 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) 
                 ordered[position - 1] = row
             }
             return BiglyBtQueueRoster(ordered.map { requireNotNull(it) })
+        }
+
+        /** Native ranks can repeat across seed and download queues. Never infer a move order across groups. */
+        fun forQueues(torrents: JSONArray, start: BiglyBtRpc.Snapshot?): BiglyBtQueueRoster {
+            val count = torrents.length()
+            require(count <= MAX_ROWS)
+            val positions = (0 until count).map { torrents.getJSONObject(it).exactFileInteger("queuePosition") }
+            if (positions.distinct().size == count && start == null) return read(torrents)
+            val expected = start?.jobs?.associateBy { it.nativeId }
+            if (expected != null) require(expected.size == count)
+            val ids = mutableSetOf<Long>()
+            val hashes = mutableSetOf<String>()
+            val seeds = sortedMapOf<Int, Row>()
+            val downloads = sortedMapOf<Int, Row>()
+            for (index in 0 until count) {
+                val raw = torrents.getJSONObject(index)
+                val (rank, row) = readRow(raw, count)
+                require(ids.add(row.id) && hashes.add(row.hash.lowercase(Locale.ROOT)))
+                val seed = isSeed(raw)
+                val group = if (seed) seeds else downloads
+                require(group.put(rank, row) == null)
+                if (expected != null) {
+                    val job = expected.getValue(row.id)
+                    require(rank == job.splitPosition && row.hash == job.reportedHash && job.totalBytes == raw.exactFileInteger("totalSize") &&
+                        job.wholeSeed == seed && row.stoppedAndKnown)
+                }
+            }
+            require(seeds.isNotEmpty() && downloads.isNotEmpty() &&
+                seeds.lastKey() == seeds.size && downloads.lastKey() == downloads.size)
+            return BiglyBtQueueRoster(downloads.values + seeds.values, seeds.size)
+        }
+
+        private fun isSeed(raw: JSONObject): Boolean {
+            val size = requireNotNull(raw.exactFileInteger("totalSize"))
+            val left = requireNotNull(raw.exactFileInteger("leftUntilDone"))
+            require(size > 0 && raw.exactFileInteger("sizeWhenDone") == size && left in 0L..size)
+            return left == 0L
         }
 
         fun readRow(row: JSONObject, rosterSize: Int): Pair<Int, Row> {

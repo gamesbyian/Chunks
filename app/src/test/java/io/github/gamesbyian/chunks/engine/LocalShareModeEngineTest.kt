@@ -138,6 +138,29 @@ class LocalShareModeEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(restored).outcome)
     }
 
+    @Test fun redirectedRecordDirectoryCannotHideAnInterruptedExitOnRestart() {
+        val state = temp.newFolder("state")
+        var engine = engine(state)
+        val row = added(engine)
+        val hash = row.infoHash
+        assertEquals(LocalShareModeOutcome.ENTERED, engine.enterShareMode(row))
+        handle(engine, hash).unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
+        val directory = File(state.parentFile, "state-share-mode")
+        val original = File(state.parentFile, "saved")
+        assertTrue(directory.renameTo(original))
+        val other = temp.newFolder("empty")
+        java.nio.file.Files.createSymbolicLink(directory.toPath(), other.toPath())
+        engine = restart(engine, state)
+        val held = requireNotNull(engine.status(hash))
+        assertFalse(requireNotNull(engine.shareMode(hash)).live)
+        assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(held).outcome)
+        assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(held))
+        assertTrue(other.listFiles()!!.isEmpty())
+        assertTrue(directory.delete())
+        assertTrue(original.renameTo(directory))
+        assertEquals(LocalShareModeOutcome.EXITED, engine.exitShareMode(held))
+    }
+
     @Test fun entryIsRefusedWhileRunningOrWithoutDurableState() {
         val memory = engine(null)
         val row = added(memory)
@@ -164,7 +187,8 @@ class LocalShareModeEngineTest {
         handle(engine, hash).unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
         // Rewrite the record as one left by an earlier registration (another added time).
         val file = File(state.parentFile, "state-share-mode/$hash.share")
-        val lines = file.readLines().toMutableList()
+        val lines = file.readLines().take(5).toMutableList()
+        lines[0] = "chunks-share-mode-2"
         lines[4] = "1"
         file.writeText(lines.joinToString("\n"))
         val status = engine.shareMode(hash)!!
@@ -172,6 +196,53 @@ class LocalShareModeEngineTest {
         assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(engine.status(hash)!!))
         assertEquals(LocalCommandOutcome.VERIFIED,
             engine.setFileWanted(hash, engine.files(hash)!!.first { it.index == 0 }, true))
+    }
+
+    @Test fun corruptOrRedirectedChoicesCannotRestorePrioritiesOrClearTheHold() {
+        val state = temp.newFolder("state")
+        val engine = engine(state)
+        val row = added(engine)
+        val hash = row.infoHash
+        val file = File(state.parentFile, "state-share-mode/$hash.share")
+        assertEquals(LocalShareModeOutcome.ENTERED, engine.enterShareMode(row))
+        val intact = file.readText()
+        val damaged = intact.lines().toMutableList().also { it[3] = "1,1,1" }.joinToString("\n")
+        assertTrue(intact != damaged)
+        file.writeText(damaged)
+        assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(row))
+        assertEquals(LocalShareModeOutcome.CHANGED, engine.clearUnrecordedShareMode(row))
+        assertEquals(damaged, file.readText())
+        assertTrue(file.delete())
+        val other = temp.newFile("other").apply { writeText(intact) }
+        java.nio.file.Files.createSymbolicLink(file.toPath(), other.toPath())
+        assertEquals(LocalShareModeOutcome.NO_RECORD, engine.exitShareMode(row))
+        assertEquals(LocalShareModeOutcome.CHANGED, engine.clearUnrecordedShareMode(row))
+        assertTrue(java.nio.file.Files.isSymbolicLink(file.toPath()))
+        assertTrue(file.delete())
+        file.writeText(intact)
+        assertEquals(LocalShareModeOutcome.EXITED, engine.exitShareMode(row))
+        assertEquals(intact, other.readText())
+    }
+
+    @Test fun validEarlierChoicesAreArchivedOnlyWhenTheNewRecordCanBeCreatedExclusively() {
+        val folder = temp.newFolder("records")
+        val store = LocalShareModeRecords(folder)
+        val key = "ab".repeat(20)
+        val original = LocalShareModeRecords.Record(io.github.gamesbyian.chunks.model.TorrentIdentity(key, null),
+            folder.path, listOf(4, 1), 100)
+        val next = original.copy(added = 101)
+        assertTrue(store.write(key, original))
+        val record = File(folder, "$key.share")
+        val contents = record.readText()
+        val occupied = File(folder, "$key.100.prior").apply { writeText("keep") }
+        assertFalse(store.write(key, next))
+        assertEquals("keep", occupied.readText())
+        assertEquals(contents, record.readText())
+        assertTrue(occupied.delete())
+        assertTrue(store.write(key, next))
+        assertEquals(contents, occupied.readText())
+        assertFalse(store.delete(key, original))
+        assertEquals(next, store.read(key))
     }
 
     @Test fun unrecordedShareModeCanBeTurnedOffWithoutInventingChoices() {
