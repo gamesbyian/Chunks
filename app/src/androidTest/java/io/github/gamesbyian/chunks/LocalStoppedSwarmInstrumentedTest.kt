@@ -273,7 +273,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     return
                 }
                 val selected = options.single { it.member?.path == memberPath }
-                assertTrue(options.any { it.member?.path == "set/a.bin" })
+                assertEquals(!mapped, options.any { it.member?.path == "set/a.bin" })
                 if (complete && !live) {
                     assertNull(LocalStoppedSwarmReview.review(engine, b, selected, { true }, fence) {})
                     source.writeBytes(bytes.copyOf().apply { this[lastIndex]++ })
