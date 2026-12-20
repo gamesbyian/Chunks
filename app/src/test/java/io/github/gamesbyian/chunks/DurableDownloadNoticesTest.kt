@@ -56,6 +56,29 @@ class DurableDownloadNoticesTest {
         assertTrue(store.read(context)!!.isEmpty())
     }
 
+    @Test fun pausedRuleRequiresFreshRunningEvidenceAndRejectsStaleCallbacks() {
+        enable()
+        val original = store.read(context)!!.single()
+        assertTrue(store.pause(context, original))
+        val paused = store.read(context)!!.single()
+        assertEquals(DurableDownloadNotices.State.PAUSED, paused.state)
+        store.observe(context, listOf(complete), { true }, { error("Paused") }, { null }) { _, _ -> error("Paused") }
+        val current = LocalCompletionObservation(downloading.copy(nativeReviewToken = "after"), listOf(0), false)
+        assertFalse(store.resume(context, paused, LocalCompletionObservation(complete, listOf(0), true)) { true })
+        assertFalse(store.resume(context, paused, LocalCompletionObservation(downloading, listOf(1), false)) { true })
+        assertFalse(store.resume(context, paused, current) { false })
+        assertTrue(store.resume(context, paused, current) { true })
+        assertFalse(store.pause(context, original))
+        assertFalse(store.resume(context, paused, current) { true })
+        var count = 0
+        repeat(2) {
+            store.observe(context, listOf(complete), { true }, {
+                LocalCompletionObservation(complete, listOf(0), true)
+            }, { null }) { _, _ -> count++; true }
+        }
+        assertEquals(1, count)
+    }
+
     @Test fun changedFilesCannotPost() {
         enable()
         store.observe(context, listOf(complete), { true }, {

@@ -333,6 +333,46 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         }
     }
 
+    @Test fun reviewedPlexBatchPreservesSeedingAndPairsSubtitle() {
+        val marker = "plex" + java.lang.Long.toHexString(System.nanoTime())
+        val stem = "$marker.Show.1x05.720p.HDTV"
+        val names = listOf("$stem.mkv", "$stem.srt")
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
+        withCompletedBatch(marker, names) { engine, status, _, payload ->
+            val before = ownRows(marker, includePending = true)
+            val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(
+                engine, status.infoHash, status.nativeReviewToken)).copy(plex = true)
+            val denied = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review, setOf(names.first())) { false }
+            assertEquals(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, denied.state)
+            assertEquals(before, ownRows(marker, includePending = true))
+            val result = AtomicReference<LocalMultiLibraryMediaStoreCopy.Result?>()
+            compose.setContent {
+                MaterialTheme {
+                    LocalLibraryCopyPanel(status, engineProvider = { engine }, onBatchResult = { result.set(it) })
+                }
+            }
+            compose.onNodeWithText("Copy multiple files to Downloads").performClick()
+            awaitReview()
+            compose.onNodeWithText("Use Plex names", substring = true).performClick()
+            compose.onNodeWithText("Copy as $marker.Show.s01e05.720p.HDTV.srt", substring = true).assertExists()
+            compose.onNodeWithText("Copy selected (2)").performClick()
+            compose.waitUntil(90_000) { result.get() != null }
+            val response = requireNotNull(result.get())
+            try {
+                assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
+                assertEquals(names.toSet(), response.published.map { it.originalName }.toSet())
+                val common = response.published.map { it.publishedName.substringBeforeLast('.') }.distinct().single()
+                assertTrue(common.startsWith("$marker.Show.s01e05.720p.HDTV-"))
+                response.published.forEach { row ->
+                    assertEquals(row.originalName.substringAfterLast('.'), row.publishedName.substringAfterLast('.'))
+                    payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
+                }
+            } finally {
+                response.published.forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
+            }
+        }
+    }
+
     @Test fun seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary() {
         val marker = "librarybatch" + java.lang.Long.toHexString(System.nanoTime())
         val names = listOf("a" + marker + ".bin", "b" + marker + ".txt")

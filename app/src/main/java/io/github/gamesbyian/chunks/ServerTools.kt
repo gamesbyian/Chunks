@@ -64,6 +64,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var monit by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf(MonitStatus.Check.Process) }
     var service by remember { mutableStateOf("") }
     val provider = if (monit) "Monit" else "WebDAV"
     var address by remember { mutableStateOf("") }
@@ -79,7 +80,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(label + (account?.let { " · Account $it" } ?: ""))
-                Text("Use a separate read-only provider login. Confirm the HTTPS address before sending credentials. Chunks does not save them. Host health and plan traffic are unknown. Service controls are unavailable.")
+                Text("Use a separate read-only provider login. Confirm the HTTPS address before sending credentials. Chunks does not save them. Plan traffic allowance is unknown. Service controls are unavailable.")
                 OutlinedButton(enabled = !busy, onClick = {
                     address = ""
                     username = ""
@@ -90,13 +91,22 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (monit) "Switch to WebDAV quota" else "Switch to Monit service status")
                 }
-                Text(if (monit) "Check one process on Monit 5.34.3. Use the monitor’s exact process name with letters, digits, underscores or hyphens. This does not verify the torrent account."
+                Text(if (monit) "Choose a check on Monit 5.34.3 and enter its exact name. This does not verify the torrent account."
                     else "Check a WebDAV folder. Its quota may differ from your plan.")
                 OutlinedTextField(address, { address = it.take(2048); password = ""; report = null }, enabled = !busy,
                     singleLine = true, label = { Text(if (monit) "Monit HTTPS root" else "HTTPS folder ending in /") },
                     modifier = Modifier.fillMaxWidth())
+                if (monit) MonitStatus.Check.entries.forEach { choice ->
+                    OutlinedButton(onClick = {
+                        kind = choice
+                        report = null
+                        service = ""
+                    }, enabled = !busy && choice != kind, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(if (choice == kind) "$choice · selected" else choice.name)
+                    }
+                }
                 if (monit) OutlinedTextField(service, { service = it.take(129); report = null }, enabled = !busy,
-                    singleLine = true, label = { Text("Monit process name") }, modifier = Modifier.fillMaxWidth())
+                    singleLine = true, label = { Text("Monit $kind name") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { username = it.take(128); password = ""; report = null }, enabled = !busy,
                     singleLine = true, label = { Text("$provider username") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(password, { password = it.take(512); report = null }, enabled = !busy,
@@ -110,6 +120,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                         val user = username
                         val process = service
                         val monitor = monit
+                        val check = kind
                         password = ""
                         busy = true
                         report = "Checking $provider…"
@@ -118,7 +129,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                                 val observation = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
                                     val valid = { job.isActive && active() }
-                                    if (monitor) MonitStatus().read(endpoint, process, user, secret, valid)
+                                    if (monitor) MonitStatus().read(endpoint, process, user, secret, check, valid)
                                     else {
                                         val place = requireNotNull(WebDavPlace.review(endpoint, user, secret))
                                         val quota = WebDavDelivery().quota(place, valid)
@@ -130,7 +141,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
-                                report = if (monitor) "Service status unknown. Check the Monit version, HTTPS root, exact process name and read-only login."
+                                report = if (monitor) "Service status unknown. Check the Monit version, HTTPS root, exact check name and read-only login."
                                     else "Could not confirm access to this folder. Check the address, connection and read permission. Quota unknown."
                             } finally {
                                 busy = false
@@ -139,7 +150,7 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                     }
                 }, enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty() &&
                     (!monit || service.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (monit) "Check Monit process" else "Check WebDAV quota")
+                    Text(if (monit) "Check Monit $kind" else "Check WebDAV quota")
                 }
                 report?.let { text ->
                     val clipboard = rememberInformationClipboard(text, sensitive = true) {

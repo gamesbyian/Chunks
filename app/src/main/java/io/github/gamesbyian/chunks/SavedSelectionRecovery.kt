@@ -27,11 +27,15 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var matches by remember { mutableStateOf(emptyList<LocalCompletionTemplates.Template>()) }
+    var paused by remember(key) { mutableStateOf(emptyList<DurableDownloadNotices.Entry>()) }
+    val revision by DurableDownloadNotices.revision.collectAsState()
     var available by remember { mutableStateOf(false) }
-    LaunchedEffect(key) {
+    LaunchedEffect(key, revision) {
+        paused = emptyList()
         available = withContext(Dispatchers.IO) {
             LocalCompletionNotices.activityVisible(context) &&
-                LocalCompletionTemplates.read(context)?.any { it.selection != null } == true
+                (LocalCompletionTemplates.read(context)?.any { it.selection != null } == true ||
+                    DurableDownloadNotices.read(context)?.any { it.state == DurableDownloadNotices.State.PAUSED } == true)
         }
     }
     if (!available) return
@@ -39,14 +43,16 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
-    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false) {
+    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false, resume: DurableDownloadNotices.Entry? = null) {
         if (busy || !active() || chosen != null && chosen !in matches) return
+        if (resume != null && resume !in paused) return
+        paused = emptyList()
         busy = true
         matches = emptyList()
         message = null
         scope.launch {
             try {
-                val (observation, rows) = withContext(Dispatchers.IO) {
+                val (observation, rows, stopped) = withContext(Dispatchers.IO) {
                     check(active())
                     val saved = checkNotNull(LocalCompletionTemplates.read(context))
                     val observed = checkNotNull(readSelection())
@@ -57,10 +63,22 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                     val selection = LocalCompletionTemplates.Selection(key, status.wantedBytes, observed.selectedFiles)
                     val exact = saved.filter { it.selection != null && it.accepts(selection) }
                     check(saved == LocalCompletionTemplates.read(context))
-                    observed to exact
+                    Triple(observed, exact, DurableDownloadNotices.read(context).orEmpty().filter {
+                        DurableDownloadNotices.matches(it, observed)
+                    })
                 }
                 if (!active()) return@launch
+                if (chosen == null && resume == null && !completed) paused = stopped
                 when {
+                    resume != null -> {
+                        val saved = resume in stopped && !completed && withContext(Dispatchers.IO) {
+                            DurableDownloadNotices.resume(context, resume, observation) {
+                                active() && LocalCompletionNotices.allowed(context)
+                            }
+                        }
+                        if (active()) message = if (saved) "Waiting for a new event. No past notification was replayed."
+                            else "Could not resume. Check permission, rule and selection again."
+                    }
                     chosen != null && chosen !in rows -> message = "The template or selected files changed. Check again."
                     rows.isEmpty() -> message = "No template matches this torrent, location and selected files."
                     completed -> {
@@ -94,6 +112,13 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
         Text(if (busy) "Checking saved rules…" else "Find rules saved for this selection")
     }
     message?.let { Text(it) }
+    paused.forEach { entry ->
+        Text(entry.rule.templateDescription())
+        Text("Only future observations count. This notice stays enabled across restarts and re-adds.")
+        OutlinedButton({ recover(null, resume = entry) }, button, enabled = enabled && !busy) {
+            Text("Resume notice ${entry.id.toString().take(8)}")
+        }
+    }
     matches.forEachIndexed { index, row ->
         Text(row.rule.templateDescription())
         if (!completed) OutlinedButton({ recover(row) }, button, enabled = enabled && !busy) {

@@ -21,6 +21,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                                 recovered: (List<LocalWebDavReceiptJournal.Pending>) -> Unit,
                                 current: () -> Boolean,
                                 delivered: (String, LocalWebDavDelivery.Outcome) -> Unit = { _, _ -> },
+                                selectionEnabled: Boolean = true,
                                 choose: (LocalWebDavDelivery.Source) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -163,6 +164,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     Text("Manual review through this device · ${shown.sumOf { it.size }} bytes shown. Find receipts to sync files without a saved copy.")
     Text("Files ${start + 1}–${start + shown.size} of ${sources.size}")
     if (start > 0) OutlinedButton({ start -= 5 }, button, enabled = !busy) { Text("Previous files") }
+    val displayedStart = start
+    val displayedAll = all
+    DeliverySelection(shown, selectionEnabled && !busy) { !busy && active() && displayedStart == start && displayedAll == all }
     val rows = plan
     val checked = results
     shown.forEachIndexed { index, source ->

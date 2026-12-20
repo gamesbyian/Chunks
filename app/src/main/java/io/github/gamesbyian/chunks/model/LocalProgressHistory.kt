@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.util.LinkedHashMap
 
 /**
@@ -42,11 +43,13 @@ internal class LocalProgressHistory(
                 uploadedBytes <= other.uploadedBytes
     }
 
+    private data class Scope(val identity: TorrentIdentity?, val registration: String, val place: String,
+        val wanted: Long, val phase: LocalTransferState, val waiting: String?)
+
     private class Window(
         var first: Point,
         var last: Point,
-        val identity: TorrentIdentity?,
-        val registration: String
+        val scope: Scope
     )
 
     private val history = LinkedHashMap<String, Window>(16, 0.75f, true)
@@ -69,7 +72,8 @@ internal class LocalProgressHistory(
         for (item in items) {
             val hash = item.infoHash
             if (!Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})").matches(hash) ||
-                item.doneBytes < 0 || item.payloadDownloadedBytes < 0 ||
+                item.identityUnresolved || item.verifiedV2Identity?.let { it.v2 == null || it.legacyLocator() != hash } == true ||
+                item.wantedBytes < 0 || item.doneBytes < 0 || item.payloadDownloadedBytes < 0 ||
                 item.payloadUploadedBytes < 0) {
                 history.remove(hash)
                 continue
@@ -77,9 +81,10 @@ internal class LocalProgressHistory(
             val next = Point(elapsedMs, item.doneBytes,
                 item.payloadDownloadedBytes, item.payloadUploadedBytes)
             val existing = history[hash]
-            if (existing == null || existing.identity != item.verifiedV2Identity ||
-                existing.registration != item.nativeReviewToken || !existing.last.precedes(next)) {
-                history[hash] = Window(next, next, item.verifiedV2Identity, item.nativeReviewToken)
+            val scope = Scope(item.verifiedV2Identity, item.nativeReviewToken, item.savePath,
+                item.wantedBytes, item.state, item.payloadWait())
+            if (existing == null || existing.scope != scope || !existing.last.precedes(next)) {
+                history[hash] = Window(next, next, scope)
                 continue
             }
             if (next.millis - existing.first.millis > horizonMs) {
@@ -109,4 +114,20 @@ internal class LocalProgressHistory(
         while (history.size > maxTracked) history.remove(history.keys.first())
         return result
     }
+}
+
+/** Describe current native evidence only. A flat counter alone does not identify a fault. */
+internal fun LocalTransferStatus.payloadWait(): String? = when {
+    error != null -> "Check the transfer error in Details."
+    selectionHeld -> "Waiting for file selection."
+    waitingForSlot -> "Waiting for an automatic queue slot."
+    stopped -> "The transfer is stopped."
+    stopsAfterCheck || state == LocalTransferState.CHECKING -> "Checking local files."
+    !metadataKnown || state == LocalTransferState.DOWNLOADING_METADATA -> "Waiting for torrent metadata."
+    uploadOnly -> "Upload-only mode prevents new download requests."
+    wantedBytes == 0L -> "No payload bytes selected."
+    state == LocalTransferState.FINISHED || state == LocalTransferState.SEEDING ||
+        doneBytes == wantedBytes -> "Selected files are complete."
+    state != LocalTransferState.DOWNLOADING -> "Download activity is unknown."
+    else -> null
 }

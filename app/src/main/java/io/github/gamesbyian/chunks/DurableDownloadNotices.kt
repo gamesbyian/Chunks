@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** Separately approved, one-shot count-only notices. No external action or recipient is restorable. */
 internal object DurableDownloadNotices {
     enum class State(val label: String) {
-        WAITING("Waiting"), CLAIMED("Posting uncertain · will not repeat"), POSTED("Notification submitted"),
+        WAITING("Waiting"), PAUSED("Paused by you"), CLAIMED("Posting uncertain · will not repeat"), POSTED("Notification submitted"),
         BLOCKED("Notification blocked"), CONDITIONS("Conditions unmet"), CHANGED("Selection changed"),
         FINISHED("Completed without a download error")
     }
@@ -83,12 +83,29 @@ internal object DurableDownloadNotices {
         if (rows.size >= LIMIT || template.selection == null || template.rule.offerHandoff ||
             !LocalCompletionWatches.canWatch(status) || observation.selectedFiles.isEmpty() ||
             !template.accepts(selected) || template !in LocalCompletionTemplates.read(context).orEmpty() ||
-            rows.any { it.state == State.WAITING && it.target == target(key, it.id) && it.rule.onError == template.rule.onError } ||
+            rows.any { it.state in setOf(State.WAITING, State.PAUSED) && it.target == target(key, it.id) && it.rule.onError == template.rule.onError } ||
             !current()) return false
         val id = UUID.randomUUID()
         return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
             State.WAITING, System.currentTimeMillis()))
     }
+
+    @Synchronized fun pause(context: Context, expected: Entry): Boolean =
+        expected.state == State.WAITING && transition(context, expected, State.PAUSED) != null
+
+    fun matches(entry: Entry, observation: LocalCompletionObservation): Boolean {
+        if (entry.state != State.PAUSED || observation.selectedFiles.isEmpty() ||
+            !LocalCompletionWatches.canWatch(observation.status)) return false
+        val key = LocalCompletionWatches.key(observation.status)
+        return target(key, entry.id) == entry.target &&
+            LocalCompletionTemplates.Selection(key, observation.status.wantedBytes, observation.selectedFiles)
+                .fingerprint(entry.id) == entry.selection
+    }
+
+    /** Never infer missed events. Resumption explicitly requires an in-progress observation. */
+    @Synchronized fun resume(context: Context, expected: Entry, observed: LocalCompletionObservation,
+                            current: () -> Boolean): Boolean =
+        matches(expected, observed) && current() && transition(context, expected, State.WAITING) != null
 
     @Synchronized fun remove(context: Context, expected: Entry): Boolean {
         val rows = read(context) ?: return false
@@ -99,7 +116,8 @@ internal object DurableDownloadNotices {
         val rows = read(context)?.toMutableList() ?: return null
         val index = rows.indexOf(expected)
         if (index < 0) return null
-        val changed = expected.copy(state = next, at = System.currentTimeMillis())
+        // Keep each revision distinct even on a coarse clock or after a wall-clock rollback.
+        val changed = expected.copy(state = next, at = maxOf(expected.at + 1, System.currentTimeMillis()))
         rows[index] = changed
         return changed.takeIf { save(context, rows) }
     }
