@@ -12,7 +12,11 @@ internal class SnapshotAddChoices private constructor(
 ) {
     class Choice(val skipped: Set<Int>, val priorities: Map<Int, ClientFilePriority>)
 
-    fun match(files: List<DeclaredAddFile>, supported: Collection<ClientFilePriority>): Choice? {
+    fun match(files: List<DeclaredAddFile>, supported: Collection<ClientFilePriority>): Choice? =
+        matchingLayout(files)?.takeIf { supported.containsAll(it.priorities.values) }
+
+    /** The layout can match even when the destination cannot store every saved priority. */
+    fun matchingLayout(files: List<DeclaredAddFile>): Choice? {
         if (files.size !in 2..AddFileChoices.MAX_LISTED || files.size != payload.size) return null
         val skipped = mutableSetOf<Int>()
         val priorities = mutableMapOf<Int, ClientFilePriority>()
@@ -28,7 +32,7 @@ internal class SnapshotAddChoices private constructor(
                 Level.LOW -> priorities[file.index] = ClientFilePriority.LOW
             }
         }
-        if (skipped.size == files.size || !supported.containsAll(priorities.values)) return null
+        if (skipped.size == files.size) return null
         return Choice(skipped, priorities)
     }
 
