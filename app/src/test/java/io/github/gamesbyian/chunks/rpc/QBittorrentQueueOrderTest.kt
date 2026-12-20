@@ -334,10 +334,10 @@ class QBittorrentQueueOrderTest {
     }
 
     @Test fun legacySeedForceRequiresTheSameVersionAndNeverAllowsRemoval(): Unit = runBlocking {
-        val initial = "[${seed(a)},${row(b, 1, "downloading")},${seed(c, "pausedUP")}]"
-        val forced = initial.replace("pausedUP", "forcedUP").let {
-            org.json.JSONArray(it).apply { getJSONObject(2).put("force_start", true) }.toString()
-        }
+        // The fixture has three upload slots. Fill all three before reviewing a fourth seed.
+        val active = "${seed(a)},${seed("d".repeat(40))},${seed("e".repeat(40))},${row(b, 1, "downloading")}"
+        val initial = "[$active,${seed(c, "pausedUP")}]"
+        val forced = "[$active,${seed(c, "forcedUP").put("force_start", true)}]"
         val wire = Wire(initial, initial, initial, initial, forced, forced, version = "v4.6.3")
         val client = client(wire)
         val plan = requireNotNull(client.reviewAdmission(c))
