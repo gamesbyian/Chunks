@@ -13,6 +13,11 @@ internal data class IndexerPage(val page: Int, val category: Int?) {
     val valid get() = page in 1..100 && (category == null || category in 1..99999)
     val description get() = "Requested page $page · 50 per indexer" + (category?.let { " · Category $it" } ?: "")
 
+    fun adjacent(step: Int): IndexerPage? {
+        if (!valid || (step != -1 && step != 1)) return null
+        return copy(page = page + step).takeIf { it.valid }
+    }
+
     fun request(source: FeedSubscription, words: String): String? {
         if (!valid || '?' in source.url || '#' in source.url) return null
         val plain = source.searchUrl(words) ?: return null
@@ -29,8 +34,9 @@ internal fun IndexerPageControls(words: String, sources: List<FeedSubscription>,
         Text(if (expanded) "Hide page and category" else "Request a specific page or category")
     }
     if (!expanded) return
-    var page by remember(words, sources) { mutableStateOf("1") }
-    var category by remember(words, sources) { mutableStateOf("") }
+    val active = DiscoveryResults.requestedPage.value.takeIf { DiscoveryResults.searchQuery.value == words.trim() }
+    var page by remember(words, sources, active) { mutableStateOf(active?.page?.toString() ?: "1") }
+    var category by remember(words, sources, active) { mutableStateOf(active?.category?.toString().orEmpty()) }
     Text("Send a page request and optional Torznab category to the selected indexers. Each may limit or ignore these options. This does not change scheduled checks.")
     OutlinedTextField(page, { page = it }, label = { Text("Page (1–100)") }, singleLine = true,
         isError = page.toIntOrNull() !in 1..100)
@@ -43,6 +49,15 @@ internal fun IndexerPageControls(words: String, sources: List<FeedSubscription>,
         Text("Select only indexers without existing URL parameters for a page request.")
     OutlinedButton({ if (available) run(requested) }, enabled = enabled && available, modifier = button) {
         Text(if (requested.valid) "Search page ${requested.page}" else "Search page")
+    }
+    if (available && active == requested && DiscoveryResults.searchStates.keys == sources.map { it.id }.toSet()) {
+        val ready = enabled && DiscoveryResults.searchStates.values.none { it === FeedRefreshState.Refreshing }
+        for (step in listOf(-1, 1)) {
+            val target = requested.adjacent(step) ?: continue
+            OutlinedButton({ run(target) }, enabled = ready, modifier = button) {
+                Text(if (step < 0) "Previous page · ${target.page}" else "Next page · ${target.page}")
+            }
+        }
     }
 }
 

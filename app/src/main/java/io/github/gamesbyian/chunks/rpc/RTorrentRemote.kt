@@ -1933,16 +1933,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return RTorrentTransferLimits(this, job, build, loaded, open, values).takeIf { it.valid() && version() == build }
     }
 
-    /** Read only the bitfield of an already checked, stopped v1 registration. */
-    internal suspend fun readPieceMap(hash: String): ReportedPieceMap? {
+    /** Observe a checked v1 registration without starting a check or changing its run state. */
+    internal suspend fun readPieceMap(hash: String, active: Boolean = false): ReportedPieceMap? {
         if (!Regex("[0-9a-fA-F]{40}").matches(hash)) return null
         val build = version()
         if (build !in RTorrentPieceStates.versions) return null
         val fields = listOf("d.hash", "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing",
-            "d.is_meta", "d.directory", "d.size_chunks", "d.completed_chunks")
+            "d.is_meta", "d.directory", "d.size_chunks", "d.completed_chunks") +
+            if (active) listOf("d.load_date") else emptyList()
         val before = pagedRows(listOf(hash), fields).single()
+        val running = if (active) 1L else 0L
         if (!(before[0] as? String).equals(hash, ignoreCase = true) ||
-            before.subList(1, 7) != listOf(0L, 0L, 1L, 1L, 0L, 0L)) return null
+            before.subList(1, 7) != listOf(running, running, 1L, 1L, 0L, 0L)) return null
+        if (active && (before[10] as? Long ?: 0L) <= 0L) return null
         val place = before[7] as? String ?: return null
         if (!place.startsWith("/") || place.length > 4096) return null
         val count = (before[8] as? Long)?.takeIf { it in 1L..ReportedPieceMap.MAX_PIECES.toLong() } ?: return null
