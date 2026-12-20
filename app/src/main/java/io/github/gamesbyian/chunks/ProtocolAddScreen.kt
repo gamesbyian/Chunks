@@ -589,7 +589,7 @@ internal fun ProtocolAddScreen(
         start = UniversalAddToggle(startState.value, !attempt.busy) { startState.value = it },
         files = { options ->
         if (layout != null && options.fileChoices) AddFileChoice(
-            files = layout, skipped = chosenSkips, expanded = fileChoiceOpen, snapshotChoices = torrent?.snapshotChoices, enabled = !attempt.busy,
+            files = layout, skipped = chosenSkips, expanded = fileChoiceOpen, snapshotSource = torrent, enabled = !attempt.busy,
             onExpanded = { fileChoiceOpen = it },
             // Only the levels this exact client stores (never a silent Low → Normal).
             priorityLevels = listOf(io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH,
