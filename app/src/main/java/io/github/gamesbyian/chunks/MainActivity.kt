@@ -2321,10 +2321,10 @@ internal fun ChunksApp(
                 readOnlySavedProfiles = savedProtocolProfiles,
                 connectedTransientProtocolProfile = transientReadOnlyProfile,
                 readOnlyConnectedProfileId = verifiedReadOnlyProfileId,
-                onViewReadOnlyProfile = view@{ profile ->
+                onViewReadOnlyProfile = view@{ profile, panel ->
                     if (profile.backend == RemoteBackendKind.BIGLYBT) {
                         if (!loading && savedProtocolProfiles.any { it == profile })
-                            inventoryAccount = BiglyAccount(profile.credentials, profile.label, saved = profile)
+                            inventoryAccount = BiglyAccount(profile.credentials, profile.label, saved = profile, initialPanel = panel)
                         return@view
                     }
                     // The immutable typed client ID selects only a read-only
