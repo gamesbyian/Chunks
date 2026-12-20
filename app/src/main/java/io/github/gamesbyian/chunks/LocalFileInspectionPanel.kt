@@ -41,6 +41,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 
 /** Explicit read only; no preview, native flush or file read is launched on composition. */
 @Composable
@@ -153,7 +157,7 @@ internal fun LocalFileInspectionPanel(
             enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) { Text(if (expanded) "Hide checksum inspection" else "Inspect checksums…") }
         if (!expanded) return@Column
-        Text("Independent SHA-256 and byte size. Reads the selected local file twice; this is not a new BitTorrent piece verification or a remote-storage check.",
+        Text("Independent SHA-256 and byte size. Reads the selected Local file twice. This does not recheck torrent pieces.",
             style = MaterialTheme.typography.bodySmall)
         notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val shown = review
@@ -270,6 +274,11 @@ internal fun LocalFileInspectionPanel(
                 checksums.forEach { (algorithm, digest) ->
                     SelectableDetailText(copyOwner, algorithm to digest) { Text(algorithm.label + ": " + digest) }
                 }
+                if (shown != null && result.file.sizeBytes in 1L..MAX_DAV_UPLOAD_BYTES.toLong()) {
+                    InspectDocumentCopy(shown, result, engineProvider, !busy, ::runRead,
+                        currentResult = { outcome === result && review === shown && shown.matchesOwner(expected) },
+                        progress = { progressFlow.value = it })
+                }
                 if (checksums.size > 1) {
                     checksums.keys.forEach { algorithm ->
                         OutlinedButton(onClick = { comparisonAlgorithm = algorithm; supplied = "" },
@@ -374,4 +383,48 @@ private fun ChecksumManifestReview(plan: LocalChecksumManifest.Plan, outcome: Lo
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Compare ${plan.eligibleCount} manifest files") }
         Text("${plan.totalBytes} bytes of eligible files, read twice.", style = MaterialTheme.typography.bodySmall)
     }
+}
+
+internal fun LocalFileInspection.Outcome.Observed.compareDocument(fresh: LocalFileInspection.Outcome, digest: String): String? {
+    if (fresh !is LocalFileInspection.Outcome.Observed || fresh.file != file || fresh.sha256 != sha256) return null
+    return if (sha256 == digest) "Document and Local SHA-256 match for ${file.path}. The two locations may refer to the same file."
+    else "Document and Local SHA-256 differ for ${file.path}. No files changed."
+}
+
+@Composable
+private fun InspectDocumentCopy(
+    shown: LocalFileInspection.Review, result: LocalFileInspection.Outcome.Observed,
+    engineProvider: () -> LocalDetailsPort?, enabled: Boolean, runRead: (suspend () -> Unit) -> Unit,
+    currentResult: () -> Boolean, progress: (Long) -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    var notice by remember(result) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val privacy = TransferPrivacyPolicyStore.revision
+    fun current() = currentResult() &&
+        privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED
+    ComparisonDocumentPicker(result, enabled, ::current,
+        "Read the chosen document once (${result.file.sizeBytes} bytes) and inspect ${result.file.path} again.",
+        "Compare document with Local") { uri ->
+        val foreground = TransferPrivacyRuntime.lifecycleRevision
+        val revision = LocalMutationFence.revision.snapshot()
+        progress(0)
+        notice = null
+        runRead {
+            val worker = currentCoroutineContext()[Job]
+            fun active() = worker?.isActive == true && current() &&
+                foreground == TransferPrivacyRuntime.lifecycleRevision && LocalMutationFence.revision.isCurrent(revision)
+            val report = withContext(Dispatchers.IO) {
+                val port = engineProvider()
+                if (!active() || port == null || port.checksumReview(shown.infoHash) != shown) return@withContext null
+                val digest = LocalChecksumManifestDocument.deliveryDigest(context, uri, result.file.sizeBytes, ::active)
+                if (!active() || digest == null) return@withContext null
+                val fresh = port.inspectChecksum(shown, result.file, { !active() }, false, progress)
+                if (!active() || engineProvider()?.checksumReview(shown.infoHash) != shown) null
+                else result.compareDocument(fresh, digest)
+            }
+            if (active()) notice = report ?: "Could not confirm both reads at the reviewed size. Check access and try again."
+        }
+    }
+    notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

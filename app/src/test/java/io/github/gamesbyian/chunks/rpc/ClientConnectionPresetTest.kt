@@ -19,7 +19,7 @@ class ClientConnectionPresetTest {
             val limit = when (target) {
                 is NetworkTarget.Count -> NativeNetwork.Limit(true, target.count)
                 NetworkTarget.Unlimited -> NativeNetwork.Limit(false, -1)
-                is NetworkTarget.Switch -> error("not a limit")
+                NetworkTarget.Inherit, is NetworkTarget.Switch -> error("not a preset limit")
             }
             value = when (field) {
                 NetworkField.PEERS_GLOBAL -> value.copy(peersGlobal = limit)
