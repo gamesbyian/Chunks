@@ -107,11 +107,12 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
             val earlier = history
             if (!finished && members == null) {
                 Text("Use a private OpenSSH folder (0700) reserved for Chunks. No other writer may change it. Obtain the host fingerprint from the administrator.")
-                OutlinedTextField(address, { address = it }, modifier = Modifier.testTag("sftp.address"), enabled = !busy, singleLine = true,
+                OutlinedTextField(address, { if (!busy && choices == null) address = it }, modifier = Modifier.testTag("sftp.address"), enabled = !busy, singleLine = true,
                     label = { Text("sftp://host:22/absolute/folder") })
-                OutlinedTextField(user, { user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
-                OutlinedTextField(pin, { pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
+                OutlinedTextField(user, { if (!busy && choices == null) user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
+                OutlinedTextField(pin, { if (!busy && choices == null) pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
                 OutlinedButton(enabled = !busy, onClick = {
+                    if (busy || choices != null || !current()) return@OutlinedButton
                     val place = runCatching { sftpDestination(address, user, pin, route) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
                     else if (from != null && !place.relayDestination()) status = "Use a lowercase host without a trailing dot, or a full decimal IPv4 address."
@@ -141,7 +142,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 }) { Text(if (from == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && rows != null) {
                 SftpFolderApproval(rows, "$user · $address\n$pin", busy, approve = { secret ->
-                    if (!busy && current() && rows === batch) {
+                    if (!busy && !finished && current() && rows === batch) {
                         busy = true
                         status = "Checking folder…"
                         scope.launch {
@@ -161,7 +162,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                             } finally { finished = true; busy = false }
                         }
                     }
-                }, back = { batch = null })
+                }, back = { if (!busy) batch = null })
             } else if (!finished && review == null) {
                 if (members != null && members.size > 1) OutlinedButton(enabled = !busy, onClick = {
                     if (!busy && current()) {
