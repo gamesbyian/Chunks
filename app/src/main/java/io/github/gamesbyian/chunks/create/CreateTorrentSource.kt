@@ -10,7 +10,27 @@ import android.provider.OpenableColumns
  * providers only (no storage permission, no path guessing). Listing is
  * read-only; bytes are read later, once, by [TorrentMetainfoBuilder].
  */
-internal class CreateTorrentSource(val name: String, val entries: List<TorrentMetainfoBuilder.Entry>) {
+internal class CreateTorrentSource private constructor(
+    val name: String, val catalog: List<TorrentMetainfoBuilder.Entry>, private val omitted: Set<Int>
+) {
+    constructor(name: String, entries: List<TorrentMetainfoBuilder.Entry>) : this(name, entries.toList(), emptySet())
+
+    // Positions in the provider listing, never a name search or a second folder scan.
+    val entries = catalog.filterIndexed { index, _ -> index !in omitted }
+    fun included(index: Int) = index in catalog.indices && index !in omitted
+
+    fun withFile(index: Int, include: Boolean): CreateTorrentSource {
+        require(index in catalog.indices)
+        if (included(index) == include) return this
+        require(include || entries.size > 1)
+        return CreateTorrentSource(name, catalog, if (include) omitted - index else omitted + index)
+    }
+
+    fun only(index: Int): CreateTorrentSource {
+        require(index in catalog.indices)
+        return CreateTorrentSource(name, catalog, catalog.indices.filterTo(mutableSetOf()) { it != index })
+    }
+
     val totalBytes: Long get() = entries.sumOf { it.sizeBytes }
 
     companion object {
