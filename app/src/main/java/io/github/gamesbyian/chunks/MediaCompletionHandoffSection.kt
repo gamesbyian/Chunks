@@ -142,12 +142,14 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var omitTime by remember(action) { mutableStateOf(false) }
+    var unsigned by remember(action, address, profile, key, clientRoot, label) { mutableStateOf(false) }
     val webhook = action.kind == null && !action.plex
-    val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() || !webhook && key.isNotBlank()) &&
+    val ready = !busy && address.isNotBlank() && (webhook && label.isNotBlank() && (key.isNotBlank() || unsigned) || !webhook && key.isNotBlank()) &&
         clientRoot.trim().startsWith("/") && MediaManagerImport.normalPath(clientRoot) != null &&
         (webhook || MediaManagerImport.normalPath(managerRoot) != null)
 
     fun submit() {
+        if (!ready) return
         val secret = key.trim()
         key = ""
         busy = true
@@ -200,6 +202,10 @@ private fun HandoffEditor(clients: List<HandoffClient>, close: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 SecurePasswordInput(key, { if (it.length <= 128) key = it },
                     label = if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key", enabled = !busy)
+                if (webhook && key.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(unsigned, { unsigned = it }, enabled = !busy)
+                    Text("Allow unsigned events for this receiver")
+                }
                 Text("Client", style = MaterialTheme.typography.titleSmall)
                 clients.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
