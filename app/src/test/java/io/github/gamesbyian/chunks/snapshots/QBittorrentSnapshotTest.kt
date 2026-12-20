@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.DeclaredAddFile
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.model.TorrentIdentity
@@ -68,6 +70,45 @@ class QBittorrentSnapshotTest {
         val collision = fresh.copy(omitted = listOf(SnapshotInventoryCaptureV1.Omitted(hash,
             SnapshotInventoryCaptureV1.OmissionReason.UNSUPPORTED_IDENTITY)))
         assertNull(SnapshotInventoryCaptureV1.selectedQBittorrent(collision, selected))
+    }
+
+    @Test fun exactChoicesReachAddAndLossyChoicesLeaveOnlyTheDefinition() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Pack", listOf("x", "y", "z").map {
+            TorrentMetainfoBuilder.Entry(listOf(it), 4) { "data".byteInputStream() }
+        })).torrent
+        val hash = TorrentMetainfoReader.preview(bytes).infoHashV1
+        val capture = SnapshotInventoryCaptureV1.qBittorrent(listOf(row(hash, "Pack")), Instant.EPOCH)
+        val files = listOf("x", "y", "z").mapIndexed { i, name ->
+            SnapshotFilePriorities.Observation(SnapshotFilePriorities.File(i, "Pack/$name", 4), listOf(1, 0, 6)[i])
+        }
+        suspend fun export(rows: List<SnapshotFilePriorities.Observation>) =
+            SnapshotManifestV1.decode(SnapshotRemoteMetainfoCaptureV1.collect(capture, { bytes },
+                settingsCapture = SnapshotSettingsCapture({ null }) { key ->
+                    assertEquals(hash, key)
+                    rows
+                }).archive)
+        val verified = export(files)
+        val choices = requireNotNull(SnapshotAddChoices.from(verified, hash, null, bytes))
+        val layout = files.map { DeclaredAddFile(it.file.index, it.file.path, it.file.sizeBytes) }
+        val match = requireNotNull(choices.match(layout, setOf(ClientFilePriority.HIGH)))
+        assertEquals(setOf(1), match.skipped)
+        assertEquals(mapOf(2 to ClientFilePriority.HIGH), match.priorities)
+        assertNull(choices.match(layout, emptySet()))
+        for (invalid in listOf(files.dropLast(1), files.reversed(),
+            files.take(2) + files.last().copy(priority = 7),
+            files.take(2) + files.last().copy(file = files.last().file.copy(path = "Pack/other")))) {
+            val omitted = export(invalid)
+            assertArrayEquals(bytes, omitted.metainfoByHash[hash])
+            assertNull(omitted.manifest.items.single().settings)
+        }
+        val item = verified.manifest.items.single()
+        for (settings in listOf(SnapshotManifestV1.Settings("alias", item.settings?.filePriorities),
+            SnapshotManifestV1.Settings(null, List(3) { SnapshotFilePriorities.Level.LOW }))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SnapshotManifestV1.encode(verified.manifest.copy(items = listOf(item.copy(settings = settings))),
+                    verified.metainfoByHash)
+            }
+        }
     }
 
     @Test fun originalsAreKeptOnlyWhenTheirV1HashAndNameMatch() = runBlocking {

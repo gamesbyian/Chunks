@@ -69,7 +69,17 @@ internal object SnapshotFilePriorities {
         if (!full && !relative) return null
         return observed.map { row ->
             Level.entries.singleOrNull {
-                row.priority == if (source == SnapshotManifestV1.Source.LOCAL) it.local else it.rTorrent
+                row.priority == when (source) {
+                    SnapshotManifestV1.Source.LOCAL -> it.local
+                    SnapshotManifestV1.Source.RTORRENT -> it.rTorrent
+                    SnapshotManifestV1.Source.QBITTORRENT -> when (it) {
+                        Level.SKIP -> 0
+                        Level.NORMAL -> 1
+                        Level.HIGH -> 6
+                        Level.LOW -> null
+                    }
+                    else -> null
+                }
             } ?: return null
         }
     }
