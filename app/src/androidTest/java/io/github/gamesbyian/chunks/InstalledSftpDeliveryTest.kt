@@ -633,6 +633,17 @@ class InstalledSftpDeliveryTest {
             assertTrue(reverseCopy())
             assertFalse(reverseCopy())
             assertEquals(listOf("PROPFIND", "PUT", "GET", "GET"), requests)
+            assertNull(SftpRetrieval.inspect(context, refreshed, verified.copy(digest = "f".repeat(64)), password) { true })
+            assertNull(SftpRetrieval.inspect(context, refreshed, verified, password) { false })
+            val overSsh = requireNotNull(verifiedMediaSnapshot(verified, { true }) {
+                SftpRetrieval.inspect(context, refreshed, verified, password) { true }
+            })
+            assertArrayEquals(bytes, overSsh.read(0, bytes.size))
+            val overDav = requireNotNull(verifiedMediaSnapshot(davRecord, { true }) {
+                mirror.owner.retrieve(mirror, davRecord.name, davRecord.size, davRecord.digest, davRecord.etag) { true }
+            })
+            assertArrayEquals(bytes, overDav.read(0, bytes.size))
+            assertEquals(listOf("PROPFIND", "PUT", "GET", "GET", "GET"), requests)
             val reverseReview = LocalSftpDelivery.review(context, refreshed.source, reverse)
             assertEquals(davRecord.digest, LocalSftpDelivery.history(context, reverseReview).single().digest)
             assertArrayEquals(bytes, file.readBytes())
