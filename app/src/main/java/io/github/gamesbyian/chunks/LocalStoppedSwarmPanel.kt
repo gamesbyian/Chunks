@@ -421,7 +421,8 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             history = withContext(Dispatchers.IO) {
                 try {
                     LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine,
-                        observation.key.identity, token, place) { candidate = it }
+                        observation.key.identity, token, place) { candidate = it } +
+                        LocalMemberRecovery.history(app.noBackupFilesDir.canonicalFile, engine, observation)
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
             }
@@ -725,6 +726,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     current: () -> Boolean) {
     val token = row.localRegistration ?: return
     val receipt = mergeReceipt(row.key, token)
+    val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val allowed by rememberUpdatedState(current)
     val touch = Modifier.heightIn(min = 48.dp)
@@ -761,8 +763,15 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     OutlinedButton({
         if (ready && allowed() && review === approved) {
             review = null
+            val progress = MergeProgress()
             LocalDetailsRuns.run(row.key.infoHash, receipt) {
-                LocalMemberRecovery.run(engine, approved) { !allowed() }.message
+                activeMerges[receipt] = progress
+                try {
+                    LocalMemberRecovery.run(engine, approved, app.noBackupFilesDir.canonicalFile,
+                        { progress.read = it }, { progress.switching = true }) {
+                        !allowed() || !progress.switching && progress.cancelled()
+                    }.message
+                } finally { activeMerges.remove(receipt) }
             }
         }
     }, touch, enabled = ready) { Text("Create copy and reattach this file") }

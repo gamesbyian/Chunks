@@ -871,6 +871,7 @@ class LocalDonorGroupTest {
         donor.writeBytes(partial)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"),
             fileRenameRoots = { listOf(root) })
+        val logs = temp.newFolder("logs").canonicalFile
         var mapped = ""
         LocalTorrentEngine(config).use { engine ->
             engine.start()
@@ -890,22 +891,22 @@ class LocalDonorGroupTest {
             val job = requireNotNull(LocalStoppedSwarmReview.job(from))
             fun checkFile() = requireNotNull(LocalMemberRecovery.check(engine, row, member, listOf(job)) { true })
             val stale = checkFile()
-            assertEquals(0L, LocalMemberRecovery.run(engine, stale) { true }.recovered)
+            assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { true }.recovered)
             assertFalse(stale.folder.exists())
             val held = File(folder, "held.bin")
             assertTrue(sibling.renameTo(held))
             sibling.writeBytes(other)
-            assertEquals(0L, LocalMemberRecovery.run(engine, stale) { false }.recovered)
+            assertEquals(0L, LocalMemberRecovery.run(engine, stale, logs) { false }.recovered)
             assertFalse(stale.folder.exists())
             val occupied = checkFile()
             assertTrue(occupied.folder.mkdir())
             occupied.copy.writeText("untouched")
-            assertEquals(0L, LocalMemberRecovery.run(engine, occupied) { false }.recovered)
+            assertEquals(0L, LocalMemberRecovery.run(engine, occupied, logs) { false }.recovered)
             assertEquals("untouched", occupied.copy.readText())
             val plan = checkFile()
-            val result = LocalMemberRecovery.run(engine, plan) { false }
+            val result = LocalMemberRecovery.run(engine, plan, logs) { false }
             assertEquals(result.message, 16384L, result.recovered)
-            assertEquals(0L, LocalMemberRecovery.run(engine, plan) { false }.recovered)
+            assertEquals(0L, LocalMemberRecovery.run(engine, plan, logs) { false }.recovered)
             mapped = plan.relative
             assertArrayEquals(bytes, plan.copy.readBytes())
             assertArrayEquals(other, held.readBytes())
@@ -918,6 +919,8 @@ class LocalDonorGroupTest {
             assertEquals(owner, cold.readVerifiedInfohashes(row.infoHash)?.identity)
             assertEquals(setOf(mapped, "set/other.bin"), cold.files(row.infoHash)?.map { it.path }?.toSet())
             assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
+            val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(row.infoHash)))
+            assertTrue(LocalMemberRecovery.history(logs, cold, observation).single().contains("16384 recovered bytes"))
             assertArrayEquals(bytes, File(root, mapped).readBytes())
             assertArrayEquals(other, sibling.readBytes())
             assertArrayEquals(gap, original.readBytes())
