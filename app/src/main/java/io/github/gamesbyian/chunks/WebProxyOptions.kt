@@ -22,7 +22,7 @@ internal fun WebProxyOptions() {
         "TLS or the SSH key pin still checks the host. No proxy sign-in or DNS lookup. Unlisted hosts and redirects are blocked.")
     Text("These settings do not cover peer traffic, browser handoffs or remote client control. " +
         "Changes apply to new requests. Reopen the affected screen or restart Chunks to refresh existing connections.")
-    Text("Prowlarr, public publishing, webhooks and Plex use the named group until you set their own proxy. Atom uploads to WebDAV always use WebDAV. Searches through imported indexers use Feeds and indexers.")
+    Text("Each override follows its named group until you set a separate proxy. Atom uploads to WebDAV always use WebDAV. Searches through imported indexers use Torznab searches. Prowlarr connection checks have a separate setting.")
     WebTraffic.entries.forEach { traffic -> key(traffic) { WebRouteEditor(traffic) } }
 }
 

@@ -79,9 +79,12 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
 }
 
 internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null) {
-    LINKS("Added links, .torrent retrieval and Monit"), DISCOVERY("Feeds and indexers"),
+    LINKS("Added links and manual .torrent retrieval"), DISCOVERY("Discovery feeds"),
     MEDIA("Artwork and title lookup"), MANAGERS("Media managers"),
     DELIVERY("WebDAV"), SFTP("OpenSSH file delivery"),
+    INDEXERS("Torznab searches, including imported Prowlarr indexers", DISCOVERY),
+    INTAKE("Automatic feed .torrent retrieval", LINKS),
+    MONIT("Monit server checks", LINKS),
     PROWLARR("Prowlarr connection and import", DISCOVERY),
     PUBLISHING("Public Atom checks and release publishing", DELIVERY),
     WEBHOOKS("Completion webhooks", DELIVERY),
