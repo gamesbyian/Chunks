@@ -30,9 +30,9 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
   [[ "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
   [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
   nonce="$(cat /proc/sys/kernel/random/uuid)"
-  active="$pkg.LocalStoppedSwarmInstrumentedTest#activeNativePieceDeath"
-  for family in 1 2 3; do
-    args=(-e class "$active" -e chunksActiveFamily "$family" -e chunksActiveRun "$nonce")
+  for family in V1 V2 Hybrid; do
+    active="$pkg.LocalStoppedSwarmInstrumentedTest#active${family}Death"
+    args=(-e class "$active" -e chunksActiveRun "$nonce")
     raw="$RUNNER_TEMP/active-death-$family.txt"
     status=0
     timeout 120 adb shell am instrument -w -r "${args[@]}" -e chunksActivePhase dispatch \
@@ -50,7 +50,7 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
     test "$status" -eq 0
     echo "Cold native recheck passed for family $family after interrupted dispatch"
   done
-  for method in activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart; do
+  for method in activeNativePeerContention activeNativePiecePause runningHybridStopsBeforeReconstructionAndSeedsAfterRestart; do
     active="$pkg.LocalStoppedSwarmInstrumentedTest#$method"
     raw="$RUNNER_TEMP/chunks-$method-status.txt"
     status=0

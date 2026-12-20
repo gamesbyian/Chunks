@@ -37,12 +37,14 @@ class LocalStoppedSwarmInstrumentedTest {
     }
 
     /** Only the manual emulator runner sets the disposable process and family arguments. */
-    @Test fun activeNativePieceDeath() {
+    @Test fun activeV1Death() = activeNativePieceDeath(1)
+    @Test fun activeV2Death() = activeNativePieceDeath(2)
+    @Test fun activeHybridDeath() = activeNativePieceDeath(3)
+
+    private fun activeNativePieceDeath(family: Int) {
         val args = InstrumentationRegistry.getArguments()
         val phase = args.getString("chunksActivePhase")
         org.junit.Assume.assumeTrue(phase == "dispatch" || phase == "recover")
-        val family = requireNotNull(args.getString("chunksActiveFamily")).toInt()
-        require(family in 1..3)
         val nonce = requireNotNull(args.getString("chunksActiveRun"))
         require(nonce.matches(Regex("[0-9a-f-]{36}")))
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
@@ -62,6 +64,16 @@ class LocalStoppedSwarmInstrumentedTest {
             io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(root, family, recovering = true)
             check(root.deleteRecursively())
         }
+    }
+
+    @Test fun activeNativePeerContention() {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
+        temp.create()
+        try {
+            for (family in 1..3) io.github.gamesbyian.chunks.engine.ActivePiecePauseFixture.exercise(
+                temp.newFolder(), family, contention = true)
+        } finally { temp.delete() }
     }
 
     @Test fun activeNativePiecePause() {
