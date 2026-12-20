@@ -47,6 +47,25 @@ class WeeklyTransferReviewTest {
         assertEquals(1, complete.matches(sample(start).copy(transfers = listOf(stopped.copy(progressPpm = 1_000_000))), start))
     }
 
+    @Test fun windowClosesEvenForFreshSamplesAndDecisionsSurviveEditsWithoutRelabelling() {
+        val due = rule.copy(lastMinute = 0)
+        val end = 4 * WeeklyTransferReview.DAY + 60_000
+        val fresh = snapshot.copy(observedAtEpochMillis = end - 1)
+        assertEquals(1, due.matches(fresh, end - 1))
+        assertNull(due.matches(fresh, end))
+        val old = (0L..15L).fold(due) { current, week -> current.decide(4 + 7 * week, week % 2 == 0L) }
+        val edited = old.copy(filter = UnifiedTransferFilter.COMPLETE)
+        assertTrue(WeeklyTransferReview.change(context, null, edited) { true })
+        val restored = requireNotNull(WeeklyTransferReview.read(context))
+        assertEquals(edited, restored)
+        assertEquals("00:00", restored.until)
+        assertEquals(14, restored.history.size)
+        assertFalse(restored.history.first().requested)
+        assertTrue(restored.history.last().requested)
+        assertTrue(restored.history.all { it.filter == UnifiedTransferFilter.STOPPED })
+        assertTrue(runCatching { restored.decide(restored.handled, true) }.isFailure)
+    }
+
     @Test fun migrateSingleDayAndEditPausedReviewWithoutLosingTodaysDismissal() {
         val store = WeeklyTransferReview
         val file = java.io.File(context.noBackupFilesDir, "weekly-transfer-review")
