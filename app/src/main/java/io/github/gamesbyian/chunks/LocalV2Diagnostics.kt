@@ -19,7 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>)
+internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>,
+    val counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters?)
 
 /** The native locator alone can alias a different v2 torrent. Discard the entire sample on replacement. */
 internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObservation): LocalV2Diagnostics? {
@@ -33,8 +34,9 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
     }
     val row = exact() ?: return null
     val trackers = trackerEntries(hash)
+    val counters = transferCounters(hash)
     val sections = buildList {
-        add("Transfer statistics" to localCounterLines(transferCounters(hash)))
+        add("Transfer statistics" to localCounterLines(counters))
         add("Peer discovery" to localDiscoveryLines(discovery(hash)))
         val incoming = reachability(hash)
         add("Incoming connections" to (incoming?.let(::localReachabilityLines)
@@ -47,7 +49,7 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
         add("Web seeds" to localWebSeedLines(webSeedView(hash)))
     }
     if (exact() == null) return null
-    return LocalV2Diagnostics(row, sections)
+    return LocalV2Diagnostics(row, sections, counters)
 }
 
 @Composable
@@ -81,9 +83,12 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
         if (owner != null) LocalCompletionNoticePanel(sample.row, owner.current()) {
             engine()?.observeCompletion(sample.row.infoHash, sample.row.nativeReviewToken)
         }
+        sample.counters?.let { CopyDetailValue(owner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
         sample.sections.forEach { (title, lines) ->
             Text(title, Modifier.semantics { heading() })
-            lines.forEach { Text(it) }
+            SelectableDetailText(owner, sample to title) {
+                androidx.compose.foundation.layout.Column { lines.forEach { Text(it) } }
+            }
         }
     }
 }
