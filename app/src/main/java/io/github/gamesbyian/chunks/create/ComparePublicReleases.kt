@@ -10,18 +10,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rememberInformationClipboard
 import kotlinx.coroutines.*
 
-/** Independently check the first public page for each selected account. No token or tag lookup. */
+/** Independently check one selected public page for each selected account. No token or tag lookup. */
 internal fun PublicReleaseListing.compareProfiles(entry: PublicShareManifest,
-    targets: Map<PublicPublisherProfile, String>, current: () -> Boolean): Map<PublicPublisherProfile, Result>? {
+    targets: Map<PublicPublisherProfile, String>, pages: Map<PublicPublisherProfile, Int> = emptyMap(),
+    current: () -> Boolean): Map<PublicPublisherProfile, Result>? {
     if (targets.size !in 2..4 || targets.keys.distinctBy { it.repository }.size != targets.size ||
+        pages.any { (profile, page) -> profile !in targets || page !in 1..100 } ||
         targets.values.any { !PublicReleaseListing.segment.matches(it) }) return null
     val results = linkedMapOf<PublicPublisherProfile, Result>()
     for ((profile, tag) in targets) {
         if (!current()) return null
         results[profile] = try {
-            inspect(profile.repository, profile.login, tag, entry, current = current)
+            inspect(profile.repository, profile.login, tag, entry, page = pages[profile] ?: 1, current = current)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -46,11 +49,13 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     }
     if (!open) return
     val scope = rememberCoroutineScope()
+    var pageText by remember(entry, saved, foreground) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
+    val readable = remember(entry) { PublicReleaseListing.topic(entry.title, PublicReleaseListing.body(entry)) == entry.magnet }
     var tags by remember(entry, saved, foreground) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
     var results by remember(entry, saved, foreground) { mutableStateOf<Map<PublicPublisherProfile, Result>?>(null) }
     var failed by remember(entry, saved, foreground) { mutableStateOf(false) }
     Text("Enter tags for two to four different repositories. Leave others blank. Each selected site sees your IP, " +
-        "repository and requests for its newest ten public releases and any matching detail. GitHub uses api.github.com. " +
+        "repository and requests for one selected page of ten public releases and any matching detail. GitHub uses api.github.com. " +
         "Chunks compares the tags and this draft on your device. No sign-in or publishing.")
     for (profile in saved) {
         val tag = tags[profile].orEmpty()
@@ -61,14 +66,42 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
             failed = false
         }, label = { Text("Tag for ${profile.repository}") }, singleLine = true, enabled = enabled && !busy,
             isError = tag.isNotEmpty() && !PublicReleaseListing.segment.matches(tag))
-        results?.get(profile)?.let { Text(it.description) }
+        if (tag.isNotEmpty()) {
+            val page = pageText[profile] ?: "1"
+            OutlinedTextField(page, { value ->
+                pageText = pageText + (profile to value)
+                results = null
+                failed = false
+            }, label = { Text("Release page for ${profile.label.ifEmpty { profile.repository }} (1–100)") },
+                enabled = enabled && !busy, singleLine = true, isError = page.toIntOrNull() !in 1..100)
+        }
+        results?.get(profile)?.let { outcome ->
+            Text(outcome.description)
+            if (readable && outcome == Result.MATCH) {
+                val url = "${profile.repository}/releases/tag/$tag"
+                val digest = remember(entry, url, profile.login) {
+                    PublicReleaseListing.revision(url, profile.login, entry.title, PublicReleaseListing.body(entry))
+                }
+                val clipboard = rememberInformationClipboard(url, sensitive = true) {
+                    available && latest() && open && !busy && tags[profile] == tag && results?.get(profile) == Result.MATCH &&
+                        foreground == TransferPrivacyRuntime.lifecycleRevision
+                }
+                Text(url)
+                OutlinedButton({ clipboard.copy(url) }, button, enabled = enabled && !busy) { Text("Copy checked URL for ${profile.repository}") }
+                Text("Release SHA-256 · $digest")
+                Text("Send separately to verify the release details. File bytes need a separate check.")
+                OutlinedButton({ clipboard.copy(digest) }, button, enabled = enabled && !busy) { Text("Copy release SHA-256 for ${profile.repository}") }
+            }
+        }
     }
     val chosen = tags
+    val pages = chosen.keys.associateWith { (pageText[it] ?: "1").toIntOrNull() ?: 0 }
+    val selectedPages = pageText
     val distinct = chosen.keys.distinctBy { it.repository }.size == chosen.size
     if (!distinct) Text("Choose just one author per repository.")
     if (failed) Text("The comparison stopped. Check your saved profiles before trying again.")
     OutlinedButton({
-        if (busy || !latest() || !open || chosen != tags) return@OutlinedButton
+        if (busy || !latest() || !open || chosen != tags || selectedPages != pageText) return@OutlinedButton
         busy = true
         results = null
         failed = false
@@ -76,20 +109,20 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
             try {
                 val checked = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
-                    fun active() = job.isActive && open && latest() && available && chosen == tags &&
+                    fun active() = job.isActive && open && latest() && available && chosen == tags && selectedPages == pageText &&
                         foreground == TransferPrivacyRuntime.lifecycleRevision
-                    PublicReleaseListing().compareProfiles(entry, chosen) {
+                    PublicReleaseListing().compareProfiles(entry, chosen, pages) {
                         active() && PublicPublisherProfiles.read(context) == saved && active()
                     }
                 }
-                if (open && latest() && chosen == tags) {
+                if (open && latest() && chosen == tags && selectedPages == pageText) {
                     results = checked
                     failed = checked == null
                 }
             } finally { busy = false }
         }
     }, button, enabled = enabled && !busy && distinct && chosen.size in 2..4 &&
-        chosen.values.all { PublicReleaseListing.segment.matches(it) }) {
+        pages.values.all { it in 1..100 } && chosen.values.all { PublicReleaseListing.segment.matches(it) }) {
         Text(if (busy) "Checking public listings…" else "Check ${chosen.size} repositories")
     }
 }

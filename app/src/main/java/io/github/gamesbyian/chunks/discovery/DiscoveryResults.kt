@@ -191,6 +191,7 @@ data class DiscoveryFilter(
         class Hdr(val wanted: Boolean, negated: Boolean) : Term(negated)
         class LanguageIs(val language: ReleaseTags.Language, negated: Boolean) : Term(negated)
         /** Published within [millis] of now, by the feed's own date. */
+        class Publication(val start: Long, val endExclusive: Long, val label: String, negated: Boolean) : Term(negated)
         class Age(val millis: Long, val text: String, negated: Boolean) : Term(negated)
         class Category(val value: String, negated: Boolean) : Term(negated)
         class Provider(val host: String, negated: Boolean) : Term(negated)
@@ -214,6 +215,7 @@ data class DiscoveryFilter(
             // Most titles name no language; that is unknown, not "not this language".
             is LanguageIs -> if (t.languages.isEmpty()) null else language in t.languages
             // A date in the future (clock skew) counts as just published.
+            is Publication -> publishedAtMillis?.let { it >= start && it < endExclusive }
             is Age -> if (publishedAtMillis == null || now == null) null else now - publishedAtMillis <= millis
             is Category -> entry?.let { item ->
                 val categories = item.categoryCodes + listOfNotNull(item.category)
@@ -238,6 +240,7 @@ data class DiscoveryFilter(
             is SourceIs -> "source ${source.label}"
             is Hdr -> if (wanted) "HDR" else "no HDR"
             is LanguageIs -> "language ${language.label}"
+            is Publication -> "published $label (UTC)"
             is Age -> "published in the last $text"
             is Category -> "category $value"
             is Provider -> "provider $host"
@@ -254,7 +257,7 @@ data class DiscoveryFilter(
             val holds = holds(t, title, entry, host, publishedAtMillis, now)
             return when {
                 !negated && holds == true -> null
-                !negated && holds == null && this is Age -> "the feed does not state when it was published"
+                !negated && holds == null && (this is Age || this is Publication) -> "the feed does not state when it was published"
                 !negated && holds == null && this is Provider -> "the provider is unknown"
                 !negated && holds == null && (this is Category || this is Size || this is Seeders) ->
                     "the listing does not state its ${attribute()}"
@@ -272,7 +275,7 @@ data class DiscoveryFilter(
             is SourceIs -> "source"
             is Hdr -> "HDR"
             is LanguageIs -> "language"
-            is Age -> "date"
+            is Age, is Publication -> "date"
             is Category -> "category"
             is Provider -> "provider"
             is Size -> "size"
@@ -323,6 +326,22 @@ data class DiscoveryFilter(
         private val countedRepetition = Regex("\\{[0-9]")
         private const val HOUR = 3_600_000L
 
+        // Keep the existing reserved key so saved literal title searches retain their meaning.
+        private val calendar = Regex("([0-9]{4}-[0-9]{2}-[0-9]{2})(?:[.][.]([0-9]{4}-[0-9]{2}-[0-9]{2}))?")
+
+        private fun publication(value: String, negated: Boolean): Term.Publication? {
+            val match = calendar.matchEntire(value) ?: return null
+            return try {
+                val first = java.time.LocalDate.parse(match.groupValues[1])
+                val last = match.groups[2]?.let { java.time.LocalDate.parse(it.value) } ?: first
+                if (first.year == 0 || last < first) return null
+                val label = if (last == first) "on $first" else "from $first through $last"
+                Term.Publication(first.toEpochDay() * 24 * HOUR, last.plusDays(1).toEpochDay() * 24 * HOUR, label, negated)
+            } catch (_: java.time.DateTimeException) {
+                null
+            }
+        }
+
         fun parse(text: String): DiscoveryFilter {
             val words = text.take(200).split(Regex("\\s+")).filter { it.isNotEmpty() }
             val include = ArrayList<String>(); val exclude = ArrayList<String>()
@@ -355,7 +374,7 @@ data class DiscoveryFilter(
                 val n = m.groupValues[1].toLong()
                 val (unit, name) = when (m.groupValues[2]) { "h" -> HOUR to "hour"; "d" -> 24 * HOUR to "day"; else -> 168 * HOUR to "week" }
                 (n * unit).takeIf { it <= 366 * 24 * HOUR }?.let { Term.Age(it, if (n == 1L) name else "$n ${name}s", negated) }
-            }
+            } ?: publication(value, negated)
             "lang" -> ReleaseTags.Language.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
                 ?.let { Term.LanguageIs(it, negated) }
             "hdr" -> when (value) { "yes", "on" -> Term.Hdr(true, negated); "no", "off" -> Term.Hdr(false, negated); else -> null }

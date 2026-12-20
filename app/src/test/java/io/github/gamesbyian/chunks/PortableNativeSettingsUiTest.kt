@@ -116,6 +116,26 @@ class PortableNativeSettingsUiTest {
         assertEquals(listOf(true), writes)
     }
 
+    @Test fun savedEdgePreferenceRequiresReviewAndCannotBeUsedOnBigly() {
+        val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
+        val writes = mutableListOf<Boolean>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SequentialPreferenceForm(client, client, false, { true }, firstLast = true) { writes.add(it) }
+            }
+        } }
+        rule.onNodeWithText("Copy or compare first and last piece priority").performScrollTo().performClick()
+        val report = PortableNativeSettings.export(client, mapOf("first-last" to 1L))
+        assertTrue(PortableNativeSettings.parse(PortableNativeSettings.Client.BIGLYBT_TRANSFER, report) == null)
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(report)
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved First and last piece priority: On").performScrollTo().performClick()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Turn on first and last piece priority").performScrollTo().performClick()
+        assertEquals(listOf(true), writes)
+    }
+
     @Test fun stoppedTransferRestoreCanChangeDormantValueWithoutEnablingIt() {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)

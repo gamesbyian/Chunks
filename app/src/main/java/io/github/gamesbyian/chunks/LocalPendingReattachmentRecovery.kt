@@ -91,6 +91,11 @@ internal fun LocalPendingReattachmentRecovery(owner: io.github.gamesbyian.chunks
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(PENDING_REATTACHMENT_TAG)) {
         pending?.let { state ->
+            if (!state.canRestore) {
+                Text("The previous layout is no longer retained. Put the original checked file back at its reviewed path, then use Recheck files. A replacement with the same contents cannot take its place. Start stays blocked until the check succeeds.",
+                    style = MaterialTheme.typography.bodySmall)
+                return@let
+            }
             Text(if (state.unresolved) "A reattached file is no longer the file that was checked. Nothing is read or " +
                     "started. Restore the previous file layout, or remove the transfer and keep its files."
                 else "A reattachment is waiting for Recheck files to confirm it. Start stays refused until then, " +
