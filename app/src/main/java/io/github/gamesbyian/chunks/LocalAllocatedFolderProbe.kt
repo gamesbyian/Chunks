@@ -34,25 +34,25 @@ internal object LocalAllocatedFolderProbe {
     const val MAX_ENTRIES = 50_000
     private const val MAX_DEPTH = 32
     /** Never traverses symlinks or leaves the supplied directory. */
-    fun measure(folder: File?, maxEntries: Int = MAX_ENTRIES): LocalAllocatedInventory {
+    fun measure(folder: File?, maxEntries: Int = MAX_ENTRIES): LocalAllocatedInventory =
+        measureRoots(listOfNotNull(folder), maxEntries)
+
+    /** One entry budget and one device/inode ledger across all disjoint roots. */
+    fun measureRoots(folders: List<File>, maxEntries: Int = MAX_ENTRIES): LocalAllocatedInventory {
         require(maxEntries > 0)
         val empty = LocalAllocatedInventory(null, null, 0, 0, false, false)
-        if (folder == null) return empty
-        val root = folder.toPath()
-        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return empty
-        val rootDevice = try {
-            val stat = Os.lstat(root.toString())
-            if (!OsConstants.S_ISDIR(stat.st_mode)) return empty
-            stat.st_dev
-        } catch (_: Exception) {
-            return empty
-        }
-
+        if (folders.isEmpty()) return empty
+        if (folders.any { !Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) return empty
         var count = 0
         var paths = 0
         var complete = true
         val accounting = LocalInodeAccounting()
-        try {
+        fun scan(folder: File) {
+            val root = folder.toPath()
+            require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
+            val initial = Os.lstat(root.toString())
+            require(OsConstants.S_ISDIR(initial.st_mode))
+            val rootDevice = initial.st_dev
             Files.walkFileTree(root, emptySet<FileVisitOption>(), MAX_DEPTH,
                 object : SimpleFileVisitor<Path>() {
                     override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
@@ -121,9 +121,16 @@ internal object LocalAllocatedFolderProbe {
                         return FileVisitResult.CONTINUE
                     }
                 })
-        } catch (_: IOException) {
-            complete = false
-        } catch (_: SecurityException) {
+            val after = Os.lstat(root.toString())
+            if (after.st_dev != rootDevice || after.st_ino != initial.st_ino || !OsConstants.S_ISDIR(after.st_mode))
+                complete = false
+        }
+        try {
+            for (folder in folders) {
+                if (count >= maxEntries) { complete = false; break }
+                scan(folder)
+            }
+        } catch (_: Exception) {
             complete = false
         }
         // st_nlink may also include links OUTSIDE this folder. Those blocks
