@@ -138,11 +138,21 @@ internal fun LocalCompletionTemplatePicker(
                             Text("Current preview")
                             Text(draft.templateDescription())
                             when {
-                                saved.any { it.rule == draft } -> Text("Already saved.")
+                                saved.any { it.rule == draft && it.selection == null } -> Text("Already saved.")
+                                saved.any { it.rule == draft } -> Text("These settings are saved for specific selections.")
                                 saved.size >= LocalCompletionTemplates.LIMIT -> Text("Delete a template to save another.")
                                 else -> OutlinedButton(enabled = !busy, onClick = {
                                     submit("Template saved.") { LocalCompletionTemplates.save(context, saved, draft) }
                                 }) { Text("Save as template") }
+                            }
+                            if (selection != null && saved.size < LocalCompletionTemplates.LIMIT &&
+                                !LocalCompletionTemplates.bound(saved, draft, selection)) {
+                                Text("Keep a fingerprint of this torrent, location and wanted files on this device. Other saved templates stay unchanged.")
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    submit("Selection saved. Reopen the download to review and enable after restart.") {
+                                        LocalCompletionTemplates.saveSelection(context, saved, draft, selection)
+                                    }
+                                }) { Text("Save a template for this selection") }
                             }
                         }
                         if (applyDraft == null && saved.size < LocalCompletionTemplates.LIMIT) {
@@ -192,12 +202,13 @@ internal fun LocalCompletionTemplatePicker(
                                     matches -> "This torrent, location and wanted files match the saved selection."
                                     else -> "This preview differs from the saved selection."
                                 })
-                                if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                if (applyDraft == null && saved.none { it.selection == null && it.rule == row.rule }) OutlinedButton(enabled = !busy, onClick = {
                                     submit("Restriction removed. No rule enabled.") {
                                         LocalCompletionTemplates.restrict(context, saved, row, null)
                                     }
                                 }) { Text("Allow template ${index + 1} with any selection") }
-                            } else if (selection != null && row.rule.onError == onError) {
+                            } else if (selection != null && row.rule.onError == onError &&
+                                !LocalCompletionTemplates.bound(saved, row.rule, selection)) {
                                 Text("Save a fingerprint of this torrent, location and wanted files for later review. This does not resume or enable a rule.")
                                 OutlinedButton(enabled = !busy, onClick = {
                                     submit("Selection saved. Reopen the same download to review after restart.") {
