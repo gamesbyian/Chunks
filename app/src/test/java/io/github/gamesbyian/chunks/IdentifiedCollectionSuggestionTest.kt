@@ -47,6 +47,21 @@ class IdentifiedCollectionSuggestionTest {
         assertNull(identifiedCollectionSuggestion(c(MediaKind.TV_SERIES, "a".repeat(81))))
     }
 
+    @Test fun namedScreenCreditsPreserveRolesAndRegisteredSpellingWithoutPromotingTopics() {
+        val film = c(MediaKind.MOVIE, "Film", listOf(
+            MediaCreatorRef("wikidata:topic:Q23", "History"),
+            MediaCreatorRef("wikidata:writer:Q13", "Person"),
+            MediaCreatorRef("wikidata:cast:Q13", "Person"),
+            MediaCreatorRef("wikidata:cast:Q15", "Guest"),
+            MediaCreatorRef("wikidata:tmdb-cast:41", "Guest")
+        ), "Wikidata").copy(ref = MediaMetadataCacheKey("wikidata", "movie", "Q12"))
+        val choices = confirmedCollectionChoices(film, listOf("GUEST"))
+        assertEquals(listOf("GUEST", "Person"), choices.map { it.collection })
+        assertEquals("Confirmed writer, cast from Wikidata.", choices.last().evidence)
+        assertEquals(emptyList<String>(), confirmedCollectionChoices(film.copy(kind = MediaKind.BOOK), emptyList()).map { it.collection })
+        assertEquals("History", confirmedCollectionChoices(film, listOf("History")).last().collection)
+    }
+
     @Test fun identitySuggestionLeadsAndDuplicatesCollapse() {
         val id = identifiedCollectionSuggestion(c(MediaKind.TV_EPISODE, "Babylon 5"))
         val all = collectionNameSuggestions("Babylon.5.S02E07.mkv", emptyList(), emptyList(), id)
