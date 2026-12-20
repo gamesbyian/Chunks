@@ -51,6 +51,21 @@ class WebDavReceiptJournalTest {
         val reopened = DeliveryFolderCheck(LocalWebDavReceiptJournal(root), place)
         assertEquals(listOf(false, true, true, true), reopened.plan(members).map { it.pending != null })
         assertNull(reopened.recover(plan, { true }, { error("Local") }) { error("Remote") })
+        val mixed = reopened.plan(members)
+        requests.clear()
+        val denied = requireNotNull(reopened.recoverSelection(mixed, true, { true }, { digest }) {
+            requests += it.name
+            Readback.DENIED
+        })
+        assertEquals(listOf("clip-1.bin"), requests)
+        assertTrue(denied.none { it.matched })
+        assertEquals(mixed, reopened.afterRecovery(mixed, denied))
+        val savedOnly = requireNotNull(reopened.recover(mixed, { true }, { digest }) {
+            check(it.name != "clip-1.bin")
+            Readback.MATCH
+        })
+        assertEquals(listOf(false, true, true, true), savedOnly.map { it.matched })
+        assertNull(reopened.afterRecovery(mixed, denied))
     }
 
     @Test fun folderChecksUniqueReceiptsOnlyAndHoldsPendingOrAmbiguousFiles() {
