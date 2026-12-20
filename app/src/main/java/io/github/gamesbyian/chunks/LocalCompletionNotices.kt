@@ -93,9 +93,11 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val match: Match = Match.ALL,
         val minimumBatteryPercent: Int? = null,
         val offerHandoff: Boolean = false,
-        val onError: Boolean = false
+        val onError: Boolean = false,
+        val minimumSelectedMiB: Int? = null
     ) {
         init {
+            require(minimumSelectedMiB == null || minimumSelectedMiB > 0)
             require(!onError || !offerHandoff)
             require(validName(name) && (match == Match.ALL || hasConditions) &&
                 (minimumBatteryPercent == null || minimumBatteryPercent in 1..100))
@@ -103,14 +105,20 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
         enum class Match(val label: String) { ALL("All conditions"), ANY("Any condition"), NONE("No conditions match") }
         private val hasConditions get() = requireCharging || requireUnmetered || requireWifi ||
-            minimumBatteryPercent != null
+            minimumBatteryPercent != null || minimumSelectedMiB != null
 
-        fun permits(readConditions: () -> DeviceTransferConditions): Boolean =
-            !hasConditions || evaluate(checks(readConditions())) == true
+        fun permits(selectedBytes: Long? = null, readConditions: () -> DeviceTransferConditions): Boolean =
+            !hasConditions || evaluate(checks(readConditions(), selectedBytes)) == true
 
-        data class Check(val label: String, val confirmed: Boolean?, val observedValue: String? = null)
+        data class Check(val label: String, val confirmed: Boolean?, val observedValue: String? = null,
+                         val unknown: String = "Android status unknown")
 
-        fun checks(observed: DeviceTransferConditions): List<Check> = buildList {
+        fun checks(observed: DeviceTransferConditions, selectedBytes: Long? = null): List<Check> = buildList {
+            minimumSelectedMiB?.let { minimum ->
+                val bytes = selectedBytes?.takeIf { it >= 0 }
+                add(Check("Selected files total at least $minimum MiB", bytes?.let { it >= minimum * 1048576L },
+                    bytes?.let { "$it bytes" }, "Selection unavailable"))
+            }
             if (requireCharging) add(Check("Charging", observed.charging))
             if (requireUnmetered) add(Check("Unmetered connection", observed.unmetered))
             if (requireWifi) add(Check("Wi-Fi", observed.wifi))
@@ -143,7 +151,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 val status = when (result.confirmed) {
                     true -> "confirmed now"
                     false -> "unmet now"
-                    null -> "Android status unknown"
+                    null -> result.unknown
                 }
                 listOfNotNull(result.label, status, result.observedValue).joinToString(" · ")
             }
@@ -359,7 +367,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                         Outcome.FILES_CHANGED
                     watch.rule.onError && !nativeFailure(current.status) -> Outcome.FAILURE_UNVERIFIED
                     !watch.rule.onError && (!completed(current.status) || !current.verifiedFilesComplete) -> continue
-                    !watch.rule.permits(readConditions) ->
+                    !watch.rule.permits(current.status.wantedBytes, readConditions) ->
                         if (watch.rule.onError) Outcome.FAILURE_CONDITION_UNMET else Outcome.CONDITION_UNMET
                     else -> {
                         val awaitingDelivery = watch.copy(outcome = if (watch.rule.onError)
@@ -725,11 +733,13 @@ internal fun LocalCompletionNoticePanel(
     var requireWifi by remember(view) { mutableStateOf(false) }
     var batteryText by remember(view) { mutableStateOf("") }
     val battery = batteryText.toIntOrNull()?.takeIf { it in 1..100 }
-    val batteryValid = batteryText.isEmpty() || battery != null
+    var sizeText by remember(view) { mutableStateOf("") }
+    val size = sizeText.minimumSelectionMiB()
+    val valid = (sizeText.isEmpty() || size != null) && (batteryText.isEmpty() || battery != null)
     var match by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.Match.ALL) }
-    val selected = requireCharging || requireUnmetered || requireWifi || battery != null
+    val selected = requireCharging || requireUnmetered || requireWifi || battery != null || size != null
     val effectiveMatch = if (selected) match else LocalCompletionWatches.Rule.Match.ALL
-    var checkedConditions by remember(view, review, requireCharging, requireUnmetered, requireWifi, batteryText, effectiveMatch) {
+    var checkedConditions by remember(view, review, requireCharging, requireUnmetered, requireWifi, batteryText, sizeText, effectiveMatch) {
         mutableStateOf<List<String>?>(null)
     }
     var blocked by remember(view) { mutableStateOf(false) }
@@ -765,7 +775,7 @@ internal fun LocalCompletionNoticePanel(
                             val selection = if (authorized) readSelection() else null
                             val checks = if (checkOnly && selection != null && rule != null &&
                                 LocalCompletionWatches.key(selection.status) == key && CompletionReview.from(selection) == enable)
-                                rule.checks(readDeviceConditions(context)) else emptyList()
+                                rule.checks(readDeviceConditions(context), selection.status.wantedBytes) else emptyList()
                             Triple(authorized, selection, checks)
                         }
                         notice = when {
@@ -856,10 +866,11 @@ internal fun LocalCompletionNoticePanel(
                 }
                 OutlinedTextField(value = batteryText, onValueChange = {
                     if (it.length <= 3 && it.all { digit -> digit in '0'..'9' }) batteryText = it
-                }, enabled = !pending, singleLine = true, isError = !batteryValid,
+                }, enabled = !pending, singleLine = true, isError = batteryText.isNotEmpty() && battery == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     label = { Text("Minimum battery percent") },
-                    supportingText = { Text(if (batteryValid) "Leave blank for any battery level." else "Enter 1 to 100.") })
+                    supportingText = { Text(if (batteryText.isEmpty() || battery != null) "Leave blank for any battery level." else "Enter 1 to 100.") })
+                SelectionSizeField(sizeText, !pending) { sizeText = it }
                 if (selected) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LocalCompletionWatches.Rule.Match.entries.forEach { choice ->
@@ -896,10 +907,10 @@ internal fun LocalCompletionNoticePanel(
                 if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app or an HTTPS webhook and confirm one send. Offers expire when Chunks restarts or history is cleared.")
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
-                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff, onError)
+                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff, onError, size)
                 if (collection.isEmpty() && !webhookMode) androidx.compose.runtime.key(view, openReview, onError) {
                     LocalCompletionTemplatePicker(!pending,
-                        if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null,
+                        if (valid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null,
                         onError = onError,
                         selection = remember(key, openReview) {
                             LocalCompletionTemplates.Selection(key, openReview.wantedBytes, openReview.selectedFiles)
@@ -908,6 +919,7 @@ internal fun LocalCompletionNoticePanel(
                         requireCharging = preset.requireCharging
                         requireUnmetered = preset.requireUnmetered
                         requireWifi = preset.requireWifi
+                        sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
                         batteryText = preset.minimumBatteryPercent?.toString().orEmpty()
                         match = preset.match
                         offerHandoff = preset.offerHandoff
@@ -915,7 +927,7 @@ internal fun LocalCompletionNoticePanel(
                         notice = "Template applied to this preview. No notice was scheduled."
                     }
                 }
-                OutlinedButton(enabled = !pending && batteryValid, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                OutlinedButton(enabled = !pending && valid, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                     checkSelection(openReview, ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME), checkOnly = true)
                 }) { Text("Check current rule conditions") }
                 checkedConditions?.let { lines ->
@@ -925,7 +937,7 @@ internal fun LocalCompletionNoticePanel(
                     }
                     SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
                 }
-                OutlinedButton(enabled = !pending && batteryValid && validCollection && LocalCompletionWatches.Rule.validName(label) &&
+                OutlinedButton(enabled = !pending && valid && validCollection && LocalCompletionWatches.Rule.validName(label) &&
                     (!webhookMode || webhookAction != null),
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
@@ -946,6 +958,7 @@ internal fun LocalCompletionNoticePanel(
                         requireCharging = false
                         requireUnmetered = false
                         requireWifi = false
+                        sizeText = ""
                         batteryText = ""
                         match = LocalCompletionWatches.Rule.Match.ALL
                         notice = null

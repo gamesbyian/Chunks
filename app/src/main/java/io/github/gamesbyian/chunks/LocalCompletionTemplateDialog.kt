@@ -81,7 +81,7 @@ internal fun LocalCompletionTemplatePicker(
                 val (result, report) = withContext(Dispatchers.IO) {
                     val fresh = operation()
                     val report = if (test != null && fresh != null) {
-                        test.conditionReport(test.checks(DeviceTransferConditions.read(context))).joinToString("\n")
+                        test.conditionReport(test.checks(DeviceTransferConditions.read(context), selection?.bytes)).joinToString("\n")
                     } else null
                     fresh to report
                 }
