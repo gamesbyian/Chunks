@@ -299,12 +299,13 @@ class PortableSetupTest {
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.review"))
         rule.onNodeWithTag("chunks.connections.portable_setup.review").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.use"))
-        rule.onNodeWithTag("chunks.connections.portable_setup.use").performClick()
+        rule.onNodeWithTag("chunks.connections.portable_setup.use").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         rule.waitForIdle()
         assertEquals(RemoteBackendKind.TRANSMISSION, kind)
         assertEquals("https://box.example.com/transmission/rpc", endpointSeen)
         assertEquals("Box", nameSeen)
-        rule.onNodeWithText("Transmission RPC URL").assertExists()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Transmission RPC URL"))
+        rule.onNodeWithText("Transmission RPC URL").assertIsDisplayed()
         assertEquals("nothing connects or signs in by itself", 0, attempts)
     }
 }
