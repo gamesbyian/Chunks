@@ -39,7 +39,7 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
     fun active() = latest && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
-    fun recover(chosen: LocalCompletionTemplates.Template?) {
+    fun recover(chosen: LocalCompletionTemplates.Template?, durable: Boolean = false) {
         if (busy || !active() || chosen != null && chosen !in matches) return
         busy = true
         matches = emptyList()
@@ -67,6 +67,15 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
                         message = "Selected files verified complete now. This cannot confirm when they finished or whether a notice was delivered. Nothing was replayed."
                         matches = rows
                     }
+                    chosen != null && durable -> {
+                        val saved = withContext(Dispatchers.IO) {
+                            DurableDownloadNotices.enable(context, chosen, observation) {
+                                active() && LocalCompletionNotices.allowed(context)
+                            }
+                        }
+                        if (active()) message = if (saved) "One notice saved across restarts. Manage it in Automation."
+                            else "Could not save. Check notification permission and existing notices in Automation."
+                    }
                     chosen != null && LocalCompletionNotices.allowed(context) -> apply(chosen.rule, observation)
                     chosen != null -> message = "Check notification permission before restoring this rule."
                     else -> {
@@ -89,6 +98,14 @@ internal fun SavedSelectionRecovery(key: LocalCompletionWatches.Key, completed: 
         Text(row.rule.templateDescription())
         if (!completed) OutlinedButton({ recover(row) }, button, enabled = enabled && !busy) {
             Text("Review matching rule ${index + 1}")
+        }
+        if (!completed && !row.rule.offerHandoff) {
+            Text("Save an independent one-time notice for this torrent, folder and file selection. " +
+                "It waits across restarts and re-adds until the Local service observes the event. " +
+                "Changing the template will not change this notice. Cancel it in Automation.")
+            OutlinedButton({ recover(row, durable = true) }, button, enabled = enabled && !busy) {
+                Text("Enable notice ${index + 1} across restarts")
+            }
         }
     }
 }

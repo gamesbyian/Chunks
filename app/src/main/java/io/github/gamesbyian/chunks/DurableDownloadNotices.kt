@@ -1,0 +1,141 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.util.AtomicFile
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.storage.sha256
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Separately approved, one-shot count-only notices. No external action or recipient is restorable. */
+internal object DurableDownloadNotices {
+    enum class State(val label: String) {
+        WAITING("Waiting"), CLAIMED("Posting uncertain · will not repeat"), POSTED("Notification submitted"),
+        BLOCKED("Notification blocked"), CONDITIONS("Conditions unmet"), CHANGED("Selection changed"),
+        FINISHED("Completed without a download error")
+    }
+    data class Entry(val id: UUID, val target: String, val selection: String,
+                     val rule: LocalCompletionWatches.Rule, val state: State, val at: Long)
+
+    val revision = MutableStateFlow(0L)
+    private const val LIMIT = 32
+    private const val FORMAT = 1
+    private val digest = Regex("[0-9a-f]{64}")
+    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "download-notices.bin"))
+    private fun target(key: LocalCompletionWatches.Key, id: UUID) =
+        sha256("$id:${key.topics?.encode() ?: key.hash}:${key.place}".toByteArray())
+
+    @Synchronized fun read(context: Context): List<Entry>? = try {
+        val storage = file(context)
+        if (!storage.baseFile.exists() && !File(storage.baseFile.path + ".bak").exists()) emptyList()
+        else DataInputStream(storage.openRead()).use { input ->
+            require(input.readInt() == FORMAT)
+            val count = input.readInt().also { require(it in 0..LIMIT) }
+            List(count) {
+                val id = UUID(input.readLong(), input.readLong())
+                val target = input.readUTF().also { require(digest.matches(it)) }
+                val selection = input.readUTF().also { require(digest.matches(it)) }
+                val rule = requireNotNull(PortableCompletionTemplate.decode(input.readUTF()))
+                require(!rule.offerHandoff)
+                Entry(id, target, selection, rule, State.valueOf(input.readUTF()), input.readLong())
+            }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
+        }
+    } catch (_: Exception) { null }
+
+    private fun save(context: Context, rows: List<Entry>): Boolean {
+        val storage = file(context)
+        return try {
+            val stream = storage.startWrite()
+            try {
+                val out = DataOutputStream(stream)
+                out.writeInt(FORMAT)
+                out.writeInt(rows.size)
+                for (item in rows) {
+                    out.writeLong(item.id.mostSignificantBits)
+                    out.writeLong(item.id.leastSignificantBits)
+                    out.writeUTF(item.target)
+                    out.writeUTF(item.selection)
+                    out.writeUTF(PortableCompletionTemplate.encode(item.rule))
+                    out.writeUTF(item.state.name)
+                    out.writeLong(item.at)
+                }
+                out.flush()
+                stream.fd.sync()
+                storage.finishWrite(stream)
+            } catch (failure: Exception) {
+                storage.failWrite(stream)
+                throw failure
+            }
+            revision.value++
+            read(context) == rows
+        } catch (_: Exception) { false }
+    }
+
+    @Synchronized fun enable(context: Context, template: LocalCompletionTemplates.Template,
+                             observation: LocalCompletionObservation, current: () -> Boolean): Boolean {
+        val rows = read(context) ?: return false
+        val status = observation.status
+        val key = LocalCompletionWatches.key(status)
+        val selected = LocalCompletionTemplates.Selection(key, status.wantedBytes, observation.selectedFiles)
+        if (rows.size >= LIMIT || template.selection == null || template.rule.offerHandoff ||
+            !LocalCompletionWatches.canWatch(status) || observation.selectedFiles.isEmpty() ||
+            !template.accepts(selected) || template !in LocalCompletionTemplates.read(context).orEmpty() ||
+            rows.any { it.state == State.WAITING && it.target == target(key, it.id) && it.rule.onError == template.rule.onError } ||
+            !current()) return false
+        val id = UUID.randomUUID()
+        return save(context, rows + Entry(id, target(key, id), selected.fingerprint(id), template.rule,
+            State.WAITING, System.currentTimeMillis()))
+    }
+
+    @Synchronized fun remove(context: Context, expected: Entry): Boolean {
+        val rows = read(context) ?: return false
+        return expected in rows && save(context, rows - expected)
+    }
+
+    @Synchronized private fun transition(context: Context, expected: Entry, next: State): Entry? {
+        val rows = read(context)?.toMutableList() ?: return null
+        val index = rows.indexOf(expected)
+        if (index < 0) return null
+        val changed = expected.copy(state = next, at = System.currentTimeMillis())
+        rows[index] = changed
+        return changed.takeIf { save(context, rows) }
+    }
+
+    fun observe(context: Context, rows: List<LocalTransferStatus>, current: () -> Boolean,
+                completion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?,
+                failure: (LocalCompletionWatches.Key) -> LocalCompletionObservation?,
+                post: (Int, Boolean) -> Boolean) {
+        for (entry in read(context).orEmpty()) {
+            if (entry.state != State.WAITING || !current()) continue
+            val error = entry.rule.onError
+            val row = rows.singleOrNull {
+                (LocalCompletionWatches.completed(it) || (error && LocalCompletionWatches.nativeFailure(it))) &&
+                    target(LocalCompletionWatches.key(it), entry.id) == entry.target
+            } ?: continue
+            val key = LocalCompletionWatches.key(row)
+            if (key.generation.isBlank()) continue
+            val failed = error && LocalCompletionWatches.nativeFailure(row)
+            val observed = (if (failed) failure(key) else completion(key)) ?: continue
+            val status = observed.status
+            if (!current() || LocalCompletionWatches.key(status) != key || observed.selectedFiles.isEmpty()) continue
+            if (failed && !LocalCompletionWatches.nativeFailure(status)) continue
+            if (!failed && (!LocalCompletionWatches.completed(status) || !observed.verifiedFilesComplete)) continue
+            val selection = LocalCompletionTemplates.Selection(key, status.wantedBytes, observed.selectedFiles)
+            val next = when {
+                selection.fingerprint(entry.id) != entry.selection -> State.CHANGED
+                error && !failed -> State.FINISHED
+                !entry.rule.permits(status.wantedBytes) { DeviceTransferConditions.read(context) } -> State.CONDITIONS
+                else -> State.CLAIMED
+            }
+            if (!current()) return
+            val claimed = transition(context, entry, next) ?: continue
+            if (next == State.CLAIMED) {
+                val posted = current() && post(1, error)
+                transition(context, claimed, if (posted) State.POSTED else State.BLOCKED)
+            }
+        }
+    }
+}
