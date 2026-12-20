@@ -5880,7 +5880,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!saved) return LocalShareModeOutcome.UNCERTAIN
         synchronized(this) {
             if (!registrationStillStopped(reviewed) || handles[key] !== handle ||
-                currentShareRecord(key, handle) != record || !records.delete(key)) return LocalShareModeOutcome.UNCERTAIN
+                currentShareRecord(key, handle) != record || !records.delete(key, record)) return LocalShareModeOutcome.UNCERTAIN
             shareRecovery.remove(key)
         }
         return LocalShareModeOutcome.EXITED
@@ -5912,11 +5912,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             !it.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()
         }
         if (!saved) return LocalShareModeOutcome.UNCERTAIN
-        // A stale record from an earlier registration no longer applies to anything.
-        synchronized(this) {
-            shareModeRecords?.takeIf { key in it.keys() && it.read(key) != null && currentShareRecord(key, handle) == null }
-                ?.delete(key)
-        }
+        // Keep older registrations intact. The next explicit entry can archive a valid stale record.
         return LocalShareModeOutcome.CLEARED
     }
 
