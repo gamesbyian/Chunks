@@ -68,6 +68,7 @@ internal fun confirmedCollectionChoices(match: MediaCandidate?, registered: List
         val credits = MediaRelationBridge.credits(match).mapNotNull { credit ->
             val clean = CollectionMembershipRules.cleanName(credit.displayName) ?: return@mapNotNull null
             val role = when (credit.role) {
+                MediaCreditRole.COMPOSER -> "composer"
                 MediaCreditRole.ACTOR -> "cast"
                 MediaCreditRole.WRITER -> if (match.kind in setOf(MediaKind.BOOK, MediaKind.AUDIOBOOK)) "author" else "writer"
                 MediaCreditRole.PERFORMER -> if (match.kind == MediaKind.MUSIC_ALBUM) "album artist" else "performer"
