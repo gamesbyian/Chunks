@@ -315,13 +315,16 @@ class CompletionHandoffTest {
         }
     }
 
-    @Test fun aStandingWebhookAnnouncesEachCompletionOnceWithoutTransferDetails() {
+    @Test fun aStandingWebhookAnnouncesEachCompletionOnceWithoutTransferDetails() = standingHook(false)
+    @Test fun omittedTimeSurvivesUncertainReceiptsAndReopening() = standingHook(true)
+
+    private fun standingHook(omit: Boolean) {
         val receiver = Receiver()
         var dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
         val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ dns }, receiver)
         val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
         val hook = CompletionHandoff.Rule("hook-1", "client-1", "binding-1", null, review.uri.toString(), "/srv/dl", "",
-            label = review.label, pins = review.pins.map { it.hostAddress!! })
+            label = review.label, pins = review.pins.map { it.hostAddress!! }, omitTime = omit)
         assertTrue(store.remove(rule.id))
         assertTrue(store.add(hook, "s3cret!"))
         val runner = CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
@@ -333,7 +336,7 @@ class CompletionHandoffTest {
         client.put(3, dir = "/elsewhere")
         assertEquals(1, run(client))
         val body = JSONObject(receiver.bodies.single())
-        assertEquals(setOf("event", "time", "id"), body.keys().asSequence().toSet())
+        assertEquals(if (omit) setOf("event", "id") else setOf("event", "time", "id"), body.keys().asSequence().toSet())
         assertEquals("remote_transfer_complete", body.getString("event"))
         assertEquals(CompletionHandoff.eventId("hook-1", hash(2)), body.getString("id"))
         assertFalse(receiver.bodies.single().contains(hash(2)) || receiver.bodies.single().contains("Show"))
@@ -355,6 +358,8 @@ class CompletionHandoffTest {
         for (n in listOf(2, 4, 5)) {
             val record = store.journal().single { it.hash == hash(n) }
             val sent = JSONObject(receiver.bodies[listOf(2, 4, 5).indexOf(n)]).getString("id")
+            assertEquals(omit, record.omitTime)
+            assertEquals(receiver.bodies[listOf(2, 4, 5).indexOf(n)], record.copy(atMillis = 42L).reservedBody())
             assertEquals(sent, record.receiverEvent(setOf(hook.id)))
             assertEquals(if (n == 4) null else sent, record.receiverEvent(emptySet()))
             assertNull(record.copy(state = State.UNMAPPED).receiverEvent(setOf(hook.id)))
