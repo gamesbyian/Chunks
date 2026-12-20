@@ -48,7 +48,8 @@ internal class RemoteAdmission private constructor(
     private val categoryFull = if (target.seed) seeds.toLong() == maxSeeds else downloads.toLong() == maxDownloads
     // Registration removal needs independent evidence even when a Stop can release the same slot.
     val legacyQB = version == QBittorrentClient.LEGACY_TRANSFER_VERSION
-    val stopOnly = legacyQB || version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
+    val stopOnly = legacyQB || version == DELUGE_STOP_ONLY_VERSION ||
+        version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
         version == QBittorrentClient.NON_REMOVAL_ADMISSION_VERSION
     val ready = countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&
         (if (target.seed) maxSeeds else maxDownloads) > 0 && (categoryFull || active.size.toLong() == total) &&
@@ -65,6 +66,8 @@ internal class RemoteAdmission private constructor(
         (qualifiedQB || deluge && jobs.last() === target)
     val canWait = (rankedStart || queuedDownload) &&
         active.all { it.seed != target.seed || it.key.priority < target.key.priority }
+
+    fun onDelugeBuild(build: String?) = deluge && build in delugeAdmissionVersions && version == build
 
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
 
@@ -123,7 +126,8 @@ internal class RemoteAdmission private constructor(
     companion object {
         /** Deluge 2.2.0 gives finished seeds no rank. Other positions are zero based. */
         fun deluge(owner: DelugeClient, generation: Any, hash: String, limits: NativeQueue,
-            countsSlow: Boolean, roster: org.json.JSONObject): RemoteAdmission {
+            countsSlow: Boolean, roster: org.json.JSONObject, version: String): RemoteAdmission {
+            require(version in delugeAdmissionVersions)
             require(limits.total != null && limits.queueing == null && limits.checking == null)
             require(roster.length() in 1..ReviewedQueueRoster.MAX_DELUGE_ROWS)
             val jobs = roster.keys().asSequence().map { id ->
@@ -158,7 +162,7 @@ internal class RemoteAdmission private constructor(
                     "Up ${rate("upload_payload_rate")} B/s · Ratio $ratio")
             }.sortedWith(compareBy<Job> { it.key.priority }.thenBy { it.hash }).toList()
             jobs.filterNot { it.seed }.forEachIndexed { i, row -> require(row.key.priority == i + 1L) }
-            return RemoteAdmission(owner, generation, limits, countsSlow, jobs, jobs.single { it.hash == hash })
+            return RemoteAdmission(owner, generation, limits, countsSlow, jobs, jobs.single { it.hash == hash }, version = version)
         }
 
         fun transmission(owner: TransmissionClient, generation: Any, hash: String, limits: NativeQueue,

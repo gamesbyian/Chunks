@@ -20,12 +20,24 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     target: UnifiedTransferObservation, source: LocalStoppedSwarmReview.Job,
     match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean
 ): LocalSwarmHandoff {
+    if (source != match.source) return LocalSwarmHandoff.REFUSED
+    return stopForSwarmReview(target, listOf(match), current)
+}
+
+internal fun LocalTorrentEngine.stopForSwarmReview(
+    target: UnifiedTransferObservation, selected: List<LocalStoppedSwarmReview.Suggestion>, current: () -> Boolean
+): LocalSwarmHandoff {
     val refused = LocalSwarmHandoff.REFUSED
-    val proof = match.stopEvidence ?: return refused
-    if (match.source != source || match.bytes <= 0) return refused
-    val matchedBytes = match.bytes.toLong()
+    if (selected.size !in 1..LocalStoppedSwarmReview.MAX_BYTE_CHECKS) return refused
+    val sources = selected.map { it.source }
+    val proofs = selected.map { it.stopEvidence ?: return refused }
+    if (sources.distinctBy { it.key }.size != sources.size || selected.any { it.bytes <= 0 } ||
+        sources.sumOf { it.readSize } > StoppedPieceComparison.LIMIT ||
+        sources.size > 1 && (sources.any { it.seeding } || selected.any { it.additional <= 0 })) return refused
+    fun stillEligible() = sources.all { it in LocalStoppedSwarmReview.choices(this, it.copy(member = null)) }
+    val matchedBytes = if (selected.size == 1) selected.single().bytes.toLong() else selected.sumOf { it.additional.toLong() }
     val uncertain = LocalSwarmHandoff.UNCERTAIN
-    if (!current() || target.started != true || target.key == source.key || target.localIdentityUnresolved ||
+    if (!current() || target.started != true || sources.any { target.key == it.key } || target.localIdentityUnresolved ||
         (target.sizeBytes ?: 0L) !in 1L..StoppedPieceComparison.LIMIT.toLong()) return refused
     val hash = target.key.identity.legacyLocator()
     fun eligible(row: LocalTransferStatus) = target.matchesLocalLifecycle(row) &&
@@ -35,10 +47,11 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     val roster = readVerifiedFileInventory(hash, 1) ?: return refused
     val file = roster.files.singleOrNull() ?: return refused
     if (!eligible(roster.status) || !file.wanted || file.sizeBytes != target.sizeBytes ||
-        source !in LocalStoppedSwarmReview.choices(this, source.copy(member = null))) return refused
+        !stillEligible()) return refused
     val plan = StoppedPieceComparison.review(comparisonMetainfo(hash) ?: return refused, target.key.identity)
         ?: return refused
     if (plan.name != file.path || plan.size.toLong() != file.sizeBytes) return refused
+    if (proofs.size > 1 && !proofs.first().covers(plan, proofs)) return refused
     if (roster.status.doneBytes == 0L) {
         val disk = LocalFileDiskCheck.check(java.io.File(roster.status.savePath), listOf(file))
             .results.singleOrNull() ?: return refused
@@ -46,7 +59,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
                 LocalFileDiskCheck.Status.PARTIAL)) return refused
     }
     val paused = pauseIfMatching(roster.status) {
-        eligible(it) && current() && proof.current(this, it, source) && current()
+        eligible(it) && current() && proofs.indices.all { index -> proofs[index].current(this, it, sources[index]) } && current()
     }
     if (paused.outcome == LocalCommandOutcome.REFUSED) return refused
     val row = paused.status
@@ -61,6 +74,6 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     if (pieces.none { it } && matchedBytes != row.wantedBytes) return stopped
     if (!checkpointStoppedSwarm(row, pieces)) return uncertain
     return if (registrationStillStopped(row) && current() &&
-        source in LocalStoppedSwarmReview.choices(this, source.copy(member = null))) LocalSwarmHandoff.READY
+        stillEligible()) LocalSwarmHandoff.READY
     else stopped
 }
