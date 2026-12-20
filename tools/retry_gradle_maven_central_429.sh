@@ -62,6 +62,14 @@ edcf2e52901e22c7a1bb65dd666b873c81257c6fa77fb847640a8442800dc838  roborazzi-1.77
 8274c333ef3d4f56ff3b597b541fcc02c4545b942f893b1a0d4bd7069a5d1ea6  roborazzi-1.77.0.aar
 PINS
   fi
+  if [[ ! -e "$work/kotlinx-coroutines-core-jvm.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1\.8\.1/kotlinx-coroutines-core-jvm-1\.8\.1\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+    stage_fixture org.jetbrains.kotlinx kotlinx-coroutines-core-jvm 1.8.1 pom module jar <<'PINS' || :
+47c6a50b14151e8faf7f350a95235c37d12abc38bfb055b668974293172daf2c  kotlinx-coroutines-core-jvm-1.8.1.pom
+09b81c9d11c2deebf133ad87b707927c1f04099cb611ef008c7725b3eb308329  kotlinx-coroutines-core-jvm-1.8.1.module
+f3d4f5de1c391bbcc20f3b3435ccbac013521e76b6902d7d59635ec15c1f797e  kotlinx-coroutines-core-jvm-1.8.1.jar
+PINS
+  fi
   echo "::warning::Maven Central rate-limited the Android dependency download. Retrying the same Gradle build in $delay seconds."
   sleep "$delay"
 done
