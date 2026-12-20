@@ -186,7 +186,7 @@ internal class DelugeClientCore(
             if ("core.remove_torrent" in methods) { add(ClientCapability.REMOVE); add(ClientCapability.REMOVE_WITH_DATA) }
             if ("core.move_storage" in methods) add(ClientCapability.SET_LOCATION)
             if ("core.force_recheck" in methods) add(ClientCapability.RECHECK)
-            add(ClientCapability.EXPORT_JOB)
+            if ("core.get_magnet_uri" in methods) add(ClientCapability.EXPORT_JOB)
         }
         val levels = if (legacyPriorities)
             setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL, ClientFilePriority.HIGH)
@@ -197,13 +197,25 @@ internal class DelugeClientCore(
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         connect()
-        val row = call("core.get_torrent_status", JSONArray().put(exact)
-            .put(JSONArray(listOf("name", "trackers", "private")))) as? JSONObject ?: return null
-        if ((row.opt("private") as? Boolean) != false) return null
-        val trackers = row.optJSONArray("trackers")?.let { list ->
-            (0 until list.length()).mapNotNull { list.optJSONObject(it)?.opt("url") as? String }
-        }.orEmpty()
-        return ClientMagnets.build(exact, row.optString("name"), trackers)
+        if ("core.get_magnet_uri" !in daemonMethods.orEmpty()) return null
+        // A list locator can be a truncated v2 digest, and private is false before metadata.
+        // Never turn either observation alone into a transferable public v1 magnet.
+        suspend fun read(): Pair<Long, ClientAddSource.Magnet>? {
+            val row = readFileRow(exact, listOf("hash", "num_pieces", "time_added", "name", "trackers", "private"),
+                searchBounded = true)
+            if (row.opt("hash") != exact || row.opt("private") != false ||
+                (row.exactFileInteger("num_pieces") ?: 0L) <= 0L) return null
+            val added = row.exactFileInteger("time_added")?.takeIf { it > 0 } ?: return null
+            val trackers = row.optJSONArray("trackers")?.let { list ->
+                (0 until list.length()).mapNotNull { list.optJSONObject(it)?.opt("url") as? String }
+            }.orEmpty()
+            return added to ClientMagnets.build(exact, row.optString("name"), trackers)
+        }
+        val before = read() ?: return null
+        val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as? String ?: return null
+        if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
+        val after = read() ?: return null
+        return before.second.takeIf { before.first == after.first && it.uri == after.second.uri }
     }
 
     override suspend fun torrents(): List<ClientTorrent> = status(JSONObject())
