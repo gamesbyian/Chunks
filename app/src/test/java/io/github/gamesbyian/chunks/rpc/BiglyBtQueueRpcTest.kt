@@ -17,6 +17,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BiglyBtQueueRpcTest {
+    @Test fun liveConnectedCountsMayChangeWithoutChangingRegistration() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val env = io.github.gamesbyian.chunks.model.EnvironmentId("bigly-test")
+        var read = 0
+        fixture.alterSibling = { row ->
+            val seeds = read++ % 2
+            row.put("status", 4).put("status.biglybt", 50)
+                .put("peersConnected", 1).put("seeders", seeds).put("leechers", 1 - seeds)
+        }
+        val rows = io.github.gamesbyian.chunks.model.RemoteProtocolObservations.bigly(env, rpc.transfers())
+        val active = rows.single { it.originalName == "Synthetic B" }
+        assertEquals(1, active.peers)
+        assertEquals(1, active.swarm?.connectedSeeds)
+        assertTrue(active.swarm?.trackerReportedSeeds == null && rows.filterNot { it === active }.all { it.swarm == null })
+        for (bad in listOf(-1, 1, "0", 0.5, JSONObject.NULL)) {
+            fixture.alterSibling = { row ->
+                row.put("status", 4).put("status.biglybt", 50)
+                    .put("peersConnected", 0).put("seeders", bad).put("leechers", 0)
+            }
+            assertTrue(rpc.transfers().swarms.isEmpty())
+        }
+        fixture.alterSibling = { row ->
+            row.put("peersConnected", 0).put("seeders", 0).put("leechers", 0)
+        }
+        assertTrue(rpc.transfers().swarms.isEmpty())
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun exactRosterAndExactSelectedRegistrationGateOneWriteAndFullReadback() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()

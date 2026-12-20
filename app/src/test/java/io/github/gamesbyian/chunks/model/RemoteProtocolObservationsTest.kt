@@ -92,6 +92,18 @@ class RemoteProtocolObservationsTest {
             transmission(transmissionRow(status = 1))).single().started)
     }
 
+    @Test fun peerColumnsUseConnectedCountsOnlyAndPreserveUnknown() {
+        for (value in listOf(null, 0, 3)) {
+            val swarm = SwarmHealthFacts.remote("fixture", value, null, 45, 12, null)
+            assertEquals(value, RemoteProtocolObservations.transmission(envT,
+                transmission(transmissionRow().copy(swarm = swarm))).single().peers)
+            assertEquals(value, RemoteProtocolObservations.qbittorrent(envQ,
+                qb(qbRow().copy(swarm = swarm))).single().peers)
+            assertEquals(value, RemoteProtocolObservations.deluge(envD,
+                deluge(delugeRow().copy(swarm = swarm))).single().peers)
+        }
+    }
+
     @Test fun absentCountersRemainUnknownInsteadOfMeasuredZero() {
         val q = RemoteProtocolObservations.qbittorrent(envQ,
             qb(qbRow(done = null, state = "metaDL"))).single()
