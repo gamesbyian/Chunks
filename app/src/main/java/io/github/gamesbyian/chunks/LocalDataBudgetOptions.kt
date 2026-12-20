@@ -101,6 +101,7 @@ internal object LocalDataBudgetText {
         if (!settings.enabled) return null
         return buildList {
             add("Local monthly data usage")
+            if (usage.incomplete) add("Incomplete period · some payload readings were unavailable")
             add("Recorded payload · ${usage.usedBytes} bytes")
             add("Monthly limit · ${settings.limitBytes} bytes")
             add("Scope · " + if (settings.meteredOnly) "Android metered and unknown-metering readings" else "All networks")
@@ -178,6 +179,9 @@ internal fun LocalDataBudgetOptions(
             "after the monthly reset. Turning this on starts a new count.",
             style = MaterialTheme.typography.bodySmall)
         if (current != null && settings.enabled) {
+            if (current.usage?.incomplete == true)
+                Text("Some payload readings were unavailable. This period’s total may be low. Counting resumes from the next valid reading.")
+            Text("Download and upload counters reset separately. A lower counter contributes its new value. Readings can lag behind traffic.")
             val networkLabel = if (settings.meteredOnly) "Mobile and other metered data" else "All networks"
             val confirmed = buildList {
                 add("Monthly data limit · ${settings.limitBytes} B")
