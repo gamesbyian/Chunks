@@ -1230,8 +1230,8 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
         style = MaterialTheme.typography.bodySmall)
     Text("If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. " +
         "That preference can remain even if Add is unconfirmed. Copying never turns lookup on. " +
-        "After confirmation Chunks also carries an imported image or category tile to an unassigned destination. " +
-        "Provider images and identification stay separate.",
+        "After confirmation Chunks carries supported title choices, imported images and category tiles to an unassigned destination. " +
+        "These stay in Chunks. Automatic matches, provider links and provider images stay separate.",
         style = MaterialTheme.typography.bodySmall)
     routingSuggestion?.let { (id, why) ->
         moveTargets.firstOrNull { it.id == id }?.let { target ->
@@ -1266,10 +1266,12 @@ private suspend fun copiedJobArt(context: android.content.Context, hash: String,
         CarriedArt.UNCONFIRMED
     }
     return when (result) {
+        CarriedArt.MATCH -> "Chosen title and identity copied."
+        CarriedArt.MATCH_WITH_IMPORT -> "Chosen title and identity copied. Imported image linked."
         CarriedArt.IMPORT -> "Imported image linked."
         CarriedArt.CATEGORY -> "Category tile copied."
         CarriedArt.ALREADY_SET -> "Destination artwork settings kept."
-        CarriedArt.UNCONFIRMED -> "Artwork copy unconfirmed."
+        CarriedArt.UNCONFIRMED -> "Artwork or identification copy unconfirmed."
         CarriedArt.NONE -> null
     }
 }
