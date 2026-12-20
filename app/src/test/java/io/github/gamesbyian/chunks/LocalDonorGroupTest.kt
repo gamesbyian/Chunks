@@ -613,15 +613,19 @@ class LocalDonorGroupTest {
     @Test fun runningEmptyHybridRefusesMixedChecksThenStopsAndRequiresNewGroupApproval() =
         recoverGroup(true, running = true)
 
-    private fun recoverGroup(empty: Boolean, running: Boolean = false) {
+    @Test fun partialGroupKeepsTheGapUnverifiedAcrossInterruptedCheckpointAndColdReview() =
+        recoverGroup(false, gap = 16384)
+
+    private fun recoverGroup(empty: Boolean, running: Boolean = false, gap: Int = 0) {
         DesktopLibtorrent.ensureLoaded()
-        val bytes = kotlin.random.Random(88).nextBytes(65536)
+        val bytes = kotlin.random.Random(88).nextBytes(65536 + gap)
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
         val engine = LocalTorrentEngine(config)
         val storage = temp.newFolder("private").canonicalFile
         val operation = LocalStoppedReconstruction.newId()
         val destination = LocalStoppedReconstruction.destination(storage, operation)
         val needed = if (empty) bytes.size else 49152
+        val staged = bytes.copyOf().apply { fill(0, needed, needed + gap) }
         lateinit var owner: io.github.gamesbyian.chunks.model.TorrentIdentity
         lateinit var donors: List<io.github.gamesbyian.chunks.model.TorrentIdentity>
         engine.use {
@@ -644,7 +648,7 @@ class LocalDonorGroupTest {
             }
             val (left, a) = register("left", 0, 32768, 1)
             val (right, b) = register("right", 16384, needed, 2)
-            val (initial, c) = register("target", needed, 65536, 3)
+            val (initial, c) = register("target", needed + gap, bytes.size, 3)
             val (_, duplicate) = register("duplicate", 0, 32768, 1)
             val duplicateBytes = duplicate.readBytes()
             val originals = listOf(a, b, c).map { file -> file.readBytes() }
@@ -684,11 +688,11 @@ class LocalDonorGroupTest {
             assertNull(checkGroup(first, first))
             assertNull(checkGroup(first, second.copy(token = "old")))
             val partial = requireNotNull(checkGroup(first)).single().coverage
-            assertEquals(needed, partial.missing)
-            assertEquals(listOf(2..(needed / 16384 - 1)), partial.gaps)
+            assertEquals(needed + gap, partial.missing)
+            assertEquals(listOf(2..((needed + gap) / 16384 - 1)), partial.gaps)
             val combined = requireNotNull(checkGroup(first, second))
             assertEquals(needed, combined.first().coverage.matched)
-            assertTrue(combined.first().coverage.gaps.isEmpty())
+            assertEquals(if (gap == 0) emptyList<IntRange>() else listOf(3..3), combined.first().coverage.gaps)
             assertEquals(listOf(32768, needed - 16384).sorted(), combined.map { it.bytes }.sorted())
             assertEquals(needed, combined.sumOf { it.additional })
             listOf(a, b, c).forEachIndexed { i, file -> assertArrayEquals(originals[i], file.readBytes()) }
@@ -699,9 +703,10 @@ class LocalDonorGroupTest {
             assertNull(review(first, second.copy(token = "stale")))
             if (empty) assertFalse(requireNotNull(review(first)).recoverable)
             val approved = requireNotNull(review(first, second))
-            assertTrue(approved.completeTarget)
+            assertEquals(gap == 0, approved.completeTarget)
+            assertEquals(gap, approved.remaining)
             assertEquals(needed, approved.evidence.compatible)
-            assertArrayEquals(bytes, LocalStoppedSwarmReview.prepare(engine, approved, { false }) {})
+            assertArrayEquals(staged, LocalStoppedSwarmReview.prepare(engine, approved, { false }) {})
             b.writeBytes(ByteArray(bytes.size))
             assertNull(checkGroup(first, second))
             assertArrayEquals(originals.last(), c.readBytes())
@@ -722,11 +727,24 @@ class LocalDonorGroupTest {
             val row = requireNotNull(cold.exactStatus(owner))
             assertTrue(row.stopped)
             assertEquals(destination.path, row.savePath)
-            assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
-            assertArrayEquals(bytes, File(destination, "target.bin").readBytes())
+            assertEquals((bytes.size - gap).toLong(), cold.recheckRegistration(row).status?.doneBytes)
+            assertArrayEquals(staged, File(destination, "target.bin").readBytes())
             val history = LocalStoppedReconstruction.history(storage, cold, owner, row.nativeReviewToken).single()
             donors.forEach { donor -> assertTrue(history.contains(donor.v2 ?: requireNotNull(donor.v1))) }
             assertTrue(history.contains("$needed recovered bytes"))
+            if (gap > 0) {
+                assertFalse(requireNotNull(cold.hasVerifiedPiece(row.infoHash, 3)))
+                val log = File(storage, "stopped-merge-receipts/$operation.log")
+                assertTrue(log.readText().startsWith("G2 "))
+                log.writeText(log.readText().removeSuffix("VERIFIED\n"))
+                var proposal: LocalStoppedReconstruction.Interrupted? = null
+                LocalStoppedReconstruction.history(storage, cold, owner, row.nativeReviewToken) { proposal = it }
+                val checkpoint = requireNotNull(proposal)
+                assertTrue(LocalStoppedReconstruction.checkpoint(storage, cold, checkpoint) { false })
+                assertFalse(LocalStoppedReconstruction.checkpoint(storage, cold, checkpoint) { false })
+                assertFalse(requireNotNull(cold.hasVerifiedPiece(row.infoHash, 3)))
+                assertArrayEquals(staged, File(destination, "target.bin").readBytes())
+            }
         }
     }
 

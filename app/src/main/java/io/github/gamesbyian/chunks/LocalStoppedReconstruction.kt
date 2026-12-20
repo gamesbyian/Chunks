@@ -259,6 +259,7 @@ internal object LocalStoppedReconstruction {
                 val details = "$sources $receipt ${review.evidence.compatible} ${bytes.size} $pins"
                 val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
                 journal.append(when {
+                    review.donors.size > 1 && !review.completeTarget -> "G2 $details $bitmap ${review.remaining}"
                     review.donors.size > 1 -> "G1 $details"
                     review.completeTarget -> "V1 $details"
                     else -> "R2 $details $bitmap ${review.remaining}"

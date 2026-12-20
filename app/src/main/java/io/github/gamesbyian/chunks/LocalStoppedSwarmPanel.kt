@@ -196,8 +196,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
                             if (current()) {
                                 approval = result
-                                message = if (result == null) "Could not confirm complete coverage. Check the sources and destination again."
-                                    else "All missing pieces verified across the selected files. No bytes copied yet."
+                                message = if (result == null) "Could not confirm a safe recovery. Check the sources and destination again."
+                                    else "Verified ${result.evidence.compatible} missing bytes across the selected files. No bytes copied yet."
                             }
                         } finally { work = null }
                     }
@@ -602,20 +602,21 @@ private fun SourceByteChecks(
         }
     }
     report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    val fullGroup = report != null && selected == null && verified.size > 1 &&
+    val usefulGroup = report != null && selected == null && verified.size > 1 &&
         verified.keys.none { it.seeding } &&
-        verified.values.all { it.additional > 0 && it.coverage.matched == it.coverage.missing } &&
+        verified.values.all { it.additional > 0 } &&
         verified.keys.distinctBy { it.key }.size == verified.size &&
         verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT
+    val fullGroup = usefulGroup && verified.values.all { it.coverage.matched == it.coverage.missing }
     if (stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
         val checked = verified.values.toList()
         Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
             "Together these files cover every missing piece. Stop and save this download only. Refresh and select the files again before copying. Resume manually.")
         OutlinedButton({ if (allowed()) stop(checked) }, touch) { Text("Stop destination for group comparison") }
     }
-    if (chooseGroup != null && fullGroup) {
+    if (chooseGroup != null && usefulGroup && (fullGroup || (observation.completedPayloadBytes ?: 0L) > 0)) {
         val sources = verified.keys.toList()
-        Text("Read these ${sources.size} files and the stopped destination twice to confirm full coverage. Overlapping pieces count once.")
+        Text("Read these ${sources.size} files and the stopped destination twice to verify the recoverable ranges. Overlapping pieces count once.")
         OutlinedButton({
             if (allowed()) chooseGroup(sources)
         }, touch) { Text("Check sources together with destination") }

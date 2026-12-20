@@ -24,7 +24,7 @@ internal class LocalStoppedMergeReceipt private constructor(
         private val v1 = Regex("[0-9a-f]{40}")
 
         fun parse(lines: List<String>): LocalStoppedMergeReceipt? {
-            if (lines.size !in 1..3 || lines.first().length > 1024) return null
+            if (lines.size !in 1..3 || lines.first().length > (if (lines.first().startsWith("G2 ")) 1360 else 1024)) return null
             val stage = when (lines.drop(1)) {
                 emptyList<String>() -> Stage.STAGED_INTENT
                 listOf("SWITCH") -> Stage.SWITCH
@@ -33,8 +33,10 @@ internal class LocalStoppedMergeReceipt private constructor(
                 else -> return null
             }
             val fields = lines.first().split(' ')
-            val partial = fields.size == 8 && fields[0] == "R2"
-            val group = fields.size == 6 && fields[0] == "G1"
+            // G2 also holds up to four full donor identities and a 512-bit map.
+            val partialGroup = fields.size == 8 && fields[0] == "G2"
+            val partial = partialGroup || fields.size == 8 && fields[0] == "R2"
+            val group = partialGroup || fields.size == 6 && fields[0] == "G1"
             if (!partial && !group && !(fields.size == 6 && fields[0] == "V1")) return null
             val sources = fields[1].split('/').map { TorrentIdentity.decode(it) ?: return null }
             if (group && sources.size !in 2..LocalStoppedSwarmReview.MAX_BYTE_CHECKS ||

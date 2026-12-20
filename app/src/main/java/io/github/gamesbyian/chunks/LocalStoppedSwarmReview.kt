@@ -643,7 +643,7 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Use the first reviewed match for each piece, including its own shifted offset.
-     * Groups require full coverage and every selected file must contribute. */
+     * Every file must contribute. A target without verified pieces needs full coverage. */
     private fun combine(donors: List<Contribution>, target: Sample): StoppedPieceComparison.Evidence? {
         val first = donors.first().evidence
         if (donors.size == 1) return first
@@ -656,8 +656,11 @@ internal object LocalStoppedSwarmReview {
             }
             if (pieces.size == before) return null
         }
-        if (target.have.indices.any { target.have[it] == (it in pieces) }) return null
-        return first.copy(compatible = first.missing, pieces = pieces.toList(), shiftedOffsets = shifted)
+        if (pieces.any { it !in target.have.indices || target.have[it] }) return null
+        val after = target.have.mapIndexed { index, present -> present || index in pieces }
+        val remaining = target.plan.missingBytes(after) ?: return null
+        return first.copy(compatible = first.missing - remaining, pieces = pieces.toList(), shiftedOffsets = shifted)
+            .takeIf { it.recoverable }
     }
 
     fun check(engine: LocalTorrentEngine, source: Job, target: Job, current: () -> Boolean,
