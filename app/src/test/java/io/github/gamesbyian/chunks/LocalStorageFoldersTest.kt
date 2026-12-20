@@ -31,6 +31,34 @@ class LocalStorageFoldersTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun volumeIdentityCombinesDisjointRootsWithoutInheritingFolderOrOtherVolumeLimits() {
+        val first = temp.newFolder()
+        val second = temp.newFolder()
+        val other = temp.newFolder()
+        val nested = first.resolve("child").apply { check(mkdir()) }
+        val a = java.util.UUID.randomUUID()
+        val b = java.util.UUID.randomUUID()
+        val roots = listOf(nested, second, first, other, first)
+        val group = requireNotNull(LocalVolumeFolders.select(nested, roots) { if (it == other) b else a })
+        assertEquals(a, group.id)
+        assertEquals(setOf(first, second), group.roots.toSet())
+        assertEquals(2, group.roots.size)
+        assertNull(LocalVolumeFolders.select(first, roots) { null })
+        assertNull(LocalVolumeFolders.select(first, listOf(other)) { a })
+        val store = LocalCapPreferenceStore(rule.activity)
+        assertTrue(store.set(first, 1000))
+        assertTrue(store.setVolume(a, 100))
+        val reopened = LocalCapPreferenceStore(rule.activity)
+        assertEquals(100L, reopened.volume(a))
+        assertNull(reopened.volume(b))
+        assertNotNull(reopened.observeVolume(a, 100, 85, 50))
+        assertNull(store.observeVolume(a, 100, 85, 50))
+        assertTrue(store.setVolume(a, null))
+        assertNull(reopened.volume(a))
+        assertNull(reopened.observeVolume(a, 100, 98, 10))
+        assertEquals(1000L, reopened.get(first))
+    }
+
     @Test fun noProbesOrCreationAndNoLinkedFolderCap() {
         val first = temp.newFolder("one")
         val second = temp.newFolder("two")

@@ -27,7 +27,12 @@ internal class LocalCapPreferenceStore(context: Context) {
     }
 
     fun get(root: File?): Long? {
-        val id = root?.let(::key) ?: return null
+        return readCap(root?.let(::key) ?: return null)
+    }
+
+    fun volume(id: java.util.UUID) = readCap("volume_$id")
+
+    private fun readCap(id: String): Long? {
         val raw = try { preferences.getLong("cap_" + id, 0L) }
             catch (_: ClassCastException) { 0L }
         return raw.takeIf { it > 0L }
@@ -35,8 +40,13 @@ internal class LocalCapPreferenceStore(context: Context) {
 
     /** Commit failure must be shown as a failed setting save. */
     fun set(root: File?, bytes: Long?): Boolean {
+        return saveCap(root?.let(::key) ?: return false, bytes)
+    }
+
+    fun setVolume(id: java.util.UUID, bytes: Long?) = saveCap("volume_$id", bytes)
+
+    private fun saveCap(id: String, bytes: Long?): Boolean {
         if (bytes != null && bytes <= 0L) return false
-        val id = root?.let(::key) ?: return false
         val edit = preferences.edit()
         if (bytes == null) edit.remove("cap_" + id)
         else edit.putLong("cap_" + id, bytes)
@@ -46,8 +56,14 @@ internal class LocalCapPreferenceStore(context: Context) {
 
     /** Only call after a COMPLETE measured scan. No automatic alerts are posted. */
     fun observe(root: File?, capBytes: Long?, usedBytes: Long, freeBytes: Long?): StorageWarning? {
-        if (capBytes == null || usedBytes < 0L) return null
-        val id = root?.let(::key) ?: return null
+        return observeCap(root?.let(::key) ?: return null, capBytes, usedBytes, freeBytes)
+    }
+
+    fun observeVolume(id: java.util.UUID, cap: Long?, used: Long, free: Long?) =
+        observeCap("volume_$id", cap, used, free)
+
+    private fun observeCap(id: String, capBytes: Long?, usedBytes: Long, freeBytes: Long?): StorageWarning? {
+        if (capBytes == null || usedBytes < 0L || readCap(id) != capBytes) return null
         val old = preferences.getString("latch_" + id, null)?.let {
             runCatching { StorageWarning.valueOf(it) }.getOrNull()
         } ?: StorageWarning.NONE
