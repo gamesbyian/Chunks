@@ -53,7 +53,10 @@ class InstalledLocalFileReattachTest {
     @Test fun pureV2ReattachmentRequiresMerkleProofAndColdReadback() = exercise(v2Only = true)
     @Test fun hybridReattachmentRequiresBothHashesAndColdReadback() = exercise(null)
 
-    @Test fun hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether() {
+    @Test fun hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether() = batch(false)
+    @Test fun v1SharedBoundaryReattachesBothEqualLengthFilesInReversePickerOrder() = batch(true)
+
+    private fun batch(v1: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
         val place = Files.createTempDirectory(base.toPath(), "reattach-group").toFile()
@@ -62,8 +65,9 @@ class InstalledLocalFileReattachTest {
         val payloads = List(2) { Random(74 + it).nextBytes(49153) }
         val old = payloads.mapIndexed { i, bytes -> File(folder, "$i.bin").apply { writeBytes(bytes) } }
         val next = old.indices.map { File(folder, "episode-$it.bin") }
-        val definition = TorrentBuilder().path(folder).pieceSize(16384).generate().entry().bencode()
-        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(definition).identity
+        val definition = TorrentBuilder().path(folder).pieceSize(16384)
+            .apply { if (v1) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(definition).identity
         val hash = identity.legacyLocator()
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
         val readback = LocalFixtureReadback(rule)
@@ -76,11 +80,11 @@ class InstalledLocalFileReattachTest {
         val grants = next.reversed().map { DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
             "root/${it.relativeTo(base).invariantSeparatorsPath}") }
         fun verify(engine: LocalTorrentEngine) {
-            val row = requireNotNull(engine.exactStatus(identity))
+            val row = requireNotNull(if (v1) engine.exactStatus(hash) else engine.exactStatus(identity))
             assertTrue(row.stopped)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
             assertEquals(1_000_000, engine.status(hash)?.progressPpm)
-            assertEquals(next.map { "series/${it.name}" }, engine.files(hash)?.map { it.path })
+            assertEquals(next.map { "series/${it.name}" }.sorted(), engine.files(hash)?.map { it.path }?.sorted())
             old.forEachIndexed { i, file ->
                 assertEquals("bystander-$i", file.readText())
                 assertArrayEquals(payloads[i], next[i].readBytes())
@@ -90,7 +94,9 @@ class InstalledLocalFileReattachTest {
         var failure: Throwable? = null
         try {
             device.start()
-            assertTrue(device.addStoppedChecked(definition, place, identity) is LocalAddResult.AddedStopped)
+            val added = if (v1) device.addStoppedChecked(definition, place)
+                else device.addStoppedChecked(definition, place, identity)
+            assertTrue(added is LocalAddResult.AddedStopped)
             assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
             val deadline = System.nanoTime() + 30_000_000_000L
             while (device.status(hash)?.state != LocalTransferState.SEEDING) {
@@ -106,10 +112,14 @@ class InstalledLocalFileReattachTest {
             val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
             val port = EngineLocalDetailsPort(device)
             val stale = requireNotNull(LocalSelectedFileSearch.check(context.contentResolver, grants, owner, { port }) { false }?.together)
+            if (v1) {
+                assertTrue(stale.all { it.review.window.siblings.size == 1 })
+                assertFalse(LocalFileReattachment.coversSiblings(stale.take(1)))
+            }
             next.first().writeBytes(ByteArray(payloads.first().size))
             assertTrue(LocalFileReattachment.reattachAll(context.contentResolver, stale, { port }) is LocalFileReattachment.Outcome.Refused)
             assertEquals(row.nativeReviewToken, device.status(hash)?.nativeReviewToken)
-            assertEquals(old.map { "series/${it.name}" }, device.files(hash)?.map { it.path })
+            assertEquals(old.map { "series/${it.name}" }.sorted(), device.files(hash)?.map { it.path }?.sorted())
             next.first().writeBytes(payloads.first())
             rule.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides activity) {
@@ -134,9 +144,12 @@ class InstalledLocalFileReattachTest {
             next.forEach { rule.onNodeWithText("Use · series/${it.name}", substring = true).assertExists() }
             readback.expectAfterDispatch(device, hash)
             rule.onNodeWithText("Use these files").performClick()
-            rule.waitUntil(150_000) {
-                rule.onAllNodesWithText("Reattached. ", substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
+            fun outcome() = rule.onAllNodesWithTag(RENAMED_FILE_MESSAGE_TAG).fetchSemanticsNodes()
+                .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
+                ?.takeUnless { it.startsWith("Reattaching") }
+            rule.waitUntil(150_000) { outcome() != null }
+            val terminal = requireNotNull(outcome())
+            assertTrue(terminal, terminal.contains("All 2 mapped files verified"))
             readback.accept(device, hash)
             verify(device)
         } catch (error: Throwable) {
