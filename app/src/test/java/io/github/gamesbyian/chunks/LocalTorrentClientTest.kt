@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.rpc.LateRoute
+import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
+import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -337,6 +340,51 @@ class LocalTorrentClientTest {
             // The seeder's own copy is a different client's data: untouched.
             for ((path, bytes) in p.files) assertArrayEquals(bytes, File(seeder.place, "swarm/$path").readBytes())
         }
+    }
+
+    @Test fun lateRouteUsesOnlyApprovedStoppedDefinitionAndNeverReplays() = runBlocking {
+        val source = device(name = "late-source")
+        val target = device(name = "late-target")
+        val seeder = device(name = "late-seed")
+        val payload = ByteArray(1024) { it.toByte() }
+        val piece = java.security.MessageDigest.getInstance("SHA-1").digest(payload)
+        val bytes = "d4:infod6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:".toByteArray() +
+            piece + "ee".toByteArray()
+        File(seeder.place, "song.mp3").writeBytes(payload)
+        val seed = seeder.engine.addStopped(bytes, seeder.place) as LocalAddResult.AddedStopped
+        val hash = seed.status.infoHash
+        seeder.engine.resume(hash)
+        waitFor { seeder.client.torrent(hash)?.runState == ClientRunState.SEEDING }
+        val magnet = "magnet:?xt=urn:btih:$hash&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce"
+        val pending = source.engine.addMagnet(magnet, source.place,
+            listOf(java.net.InetSocketAddress("127.0.0.1", seeder.engine.listenPort()))) as LocalAddResult.FetchingMetadata
+        val owner = requireNotNull(LocalTorrentClient.torrentOf(pending.status).localRegistration)
+        val rule = SmartRoutingPreview.Rule("test", 0, SmartRoutingPreview.Kind.MUSIC, 90, "other")
+        val policy = SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true, rules = listOf(rule)))
+        fun grant(ok: Boolean = true, selected: SmartRoutingPreview.Rule = rule, token: String = owner.token) =
+            LateRoute(hash, owner.copy(token = token), "other", target.place.path,
+                policy.copy(policy = policy.policy.copy(rules = listOf(selected)))) { ok }
+        val once = grant()
+        waitFor { source.engine.status(hash)?.let { it.metadataKnown && it.stopped } == true }
+        source.observe()
+        target.observe()
+        assertTrue(source.client.stoppedRouteOwner(hash, owner))
+        assertEquals(0L, source.engine.status(hash)?.payloadDownloadedBytes)
+        val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local", "other")
+        suspend fun copy(approval: LateRoute, start: Boolean = false) =
+            move.copy(hash, target.place.path, start, late = approval)
+        for (result in listOf(copy(grant(false)), copy(grant(), true), copy(grant(token = "replaced")),
+                copy(grant(selected = rule.copy(kind = SmartRoutingPreview.Kind.TV))))) {
+            assertTrue("$result", result is ClientJobTransfer.CopyResult.Refused)
+        }
+        assertNull(target.client.torrent(hash))
+        val result = copy(once)
+        assertTrue("$result", result is ClientJobTransfer.CopyResult.Copied)
+        assertEquals(ClientRunState.STOPPED, target.client.torrent(hash)?.runState)
+        val exported = target.client.transferSource(hash) as ClientAddSource.TorrentFile
+        assertEquals(0, exported.preview.trackerCount)
+        assertTrue(copy(once) is ClientJobTransfer.CopyResult.Refused)
+        assertEquals(owner, source.client.torrent(hash)?.localRegistration)
     }
 
     @Test fun aStillFetchingMagnetJobMovesAsLibtorrentsOwnMagnetWithTheExactIdentity() = runBlocking {
