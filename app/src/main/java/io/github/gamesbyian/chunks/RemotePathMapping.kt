@@ -103,7 +103,8 @@ internal sealed interface MappingCheck {
     data class Refused(val reason: Reason, val detail: String? = null) : MappingCheck
 
     /** One file of the transfer, where it was found on this device. */
-    data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null) {
+    data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null,
+                     val ranges: MappedMediaRanges? = null) {
         fun textEligible() = payloadSha256 != null && !node.folder &&
             (node.size ?: 0L) in 1L..LocalFileInspection.MAX_PREVIEW_BYTES.toLong() &&
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in
@@ -333,6 +334,7 @@ internal object RemotePathMapper {
             val readStart = maxOf(start, from)
             var left = minOf(position, end) - readStart
             val capture = !file.padding && (selected == null || file.path == selected.path)
+            val ranges = if (capture && left > SNAPSHOT_BYTES) MappedMediaRanges() else null
             if (capture && left != file.sizeBytes) throw IOException("Incomplete member")
             val stream = if (file.padding || left == 0L) null else tree.open(requireNotNull(nodes[index]), readStart - start, left)
             stream.use { input ->
@@ -345,6 +347,7 @@ internal object RemotePathMapper {
                     if (count !in 1..requested) throw IOException("Short or stalled document")
                     sha.update(buffer, 0, count)
                     if (capture) member.update(buffer, 0, count)
+                    ranges?.append(buffer, count, left == count.toLong())
                     remaining -= count
                     left -= count
                     if (remaining == 0L && !finishPiece()) return null
@@ -352,7 +355,7 @@ internal object RemotePathMapper {
             }
             if (capture) {
                 val digest = member.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                checked += MappingCheck.Found(file.path, requireNotNull(nodes[index]), digest)
+                checked += MappingCheck.Found(file.path, requireNotNull(nodes[index]), digest, ranges)
             }
         }
         return checked.takeIf { (remaining == pieceLength || finishPiece()) && offset == digests.size }
@@ -464,6 +467,12 @@ internal object RemotePathMapper {
             }
             return bytes.copyOfRange(start, start + count)
         }
+    }
+
+    suspend fun inspectionRanges(rule: RemotePathRule, directory: String, tree: MappedTree, file: MappingCheck.Found,
+                                 current: () -> Boolean): MediaByteSource? {
+        if (!file.mediaEligible() || file.ranges == null || !sameNode(rule, directory, tree, file, current)) return null
+        return file.ranges.open(tree, file.node, current)
     }
 
     /** Only the declared payload range of a fully checked member. Never use a sampled file as evidence. */

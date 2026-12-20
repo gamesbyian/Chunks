@@ -368,6 +368,42 @@ class RemotePathMappingTest {
         assertTrue(".pad" !in tree.opened)
     }
 
+    @Test fun verifiedMediaSeeksAcrossBlocksAndRejectsChangedShortOrRevokedReads() = runBlocking {
+        val dir = temp.newFolder("ranges")
+        val data = bytes(RemotePathMapper.SNAPSHOT_BYTES + 123)
+        val layout = mapOf("one.txt" to bytes(93), "two.mp4" to data)
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Album",
+            layout.map { (path, b) -> TorrentMetainfoBuilder.Entry(listOf(path), b.size.toLong()) { b.inputStream() } },
+            pieceLength = 16384))
+        write(dir, "Album", layout)
+        val tree = FileMappedTree(dir)
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        val rule = RemotePathRule("/downloads", "content://fixture", RemotePathRule.Proof(fx.infoHashV1, 1, 2, 0))
+        val sample = RemotePathMapper.check("/downloads", tree, row, fx.torrent) as MappingCheck.Verified
+        val selected = sample.files.single { it.path.endsWith("two.mp4") }
+        assertNull(RemotePathMapper.inspectionRanges(rule, "/downloads", tree, selected) { true })
+        val full = RemotePathMapper.check("/downloads", tree, row, fx.torrent, selected = selected) as MappingCheck.Verified
+        var active = true
+        tree.opened.clear()
+        val media = requireNotNull(RemotePathMapper.inspectionRanges(rule, "/downloads", tree, full.files.single()) { active })
+        assertTrue(tree.opened.isEmpty())
+        val middle = 4 * 1024 * 1024 - 8
+        val expected = data.copyOfRange(middle, middle + 16)
+        assertTrue(media.read(middle.toLong(), 16).contentEquals(expected))
+        assertTrue(media.read(middle.toLong(), 16).contentEquals(expected))
+        assertEquals(2, tree.opened.size)
+        assertTrue(media.read(media.size - 5, 10).contentEquals(data.takeLast(5).toByteArray()))
+        assertTrue(media.read(media.size, 1).isEmpty())
+        val path = File(dir, "Album/two.mp4")
+        data[0] = data[0].inc()
+        path.writeBytes(data)
+        assertTrue(runCatching { media.read(1, 1) }.exceptionOrNull() is java.io.IOException)
+        path.writeBytes(byteArrayOf())
+        assertTrue(runCatching { media.read(300000, 1) }.exceptionOrNull() is java.io.IOException)
+        active = false
+        assertTrue(runCatching { media.read(middle.toLong(), 1) }.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test fun largeInspectionMatchesMiddleBytesAndParsesAnAbsoluteTailWithoutSplicing() = runBlocking {
         val dir = temp.newFolder("windows")
         val file = File(dir, "video.mp4")

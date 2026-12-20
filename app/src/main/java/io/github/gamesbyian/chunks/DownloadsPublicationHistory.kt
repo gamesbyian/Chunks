@@ -287,8 +287,10 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                     scope.launch {
                                         try {
                                             val result = withContext(Dispatchers.IO) {
-                                                OwnedMediaStoreCopyRemoval.remove(context, target,
-                                                    DownloadsPublicationHistory.localSavePaths())
+                                                val paths = DownloadsPublicationHistory.localSavePaths()
+                                                val before = DownloadsSpaceChange.sample()
+                                                val removed = OwnedMediaStoreCopyRemoval.remove(context, target, paths)
+                                                DownloadsSpaceChange.report(removed, before, DownloadsSpaceChange.sample())
                                             }
                                             removalReview = null
                                             if (owner.current()) removalResult = row.operationId to result

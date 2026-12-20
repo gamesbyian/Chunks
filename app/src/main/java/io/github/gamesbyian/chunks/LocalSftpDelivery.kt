@@ -9,10 +9,13 @@ import org.json.JSONObject
 
 /** Separate namespace and one foreground writer. Only an acknowledged EXCL open permits resume. */
 internal object LocalSftpDelivery {
-    private const val CREATED = "\"sftp-exclusive-create\""
+    private val created = Regex("\"sftp-exclusive-create-([1-9][0-9]{0,9})\"")
+
+    private fun owner(row: LocalWebDavReceiptJournal.Pending) =
+        created.matchEntire(row.etag.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
 
     internal fun resumable(prior: LocalWebDavReceiptJournal.Pending, size: Long) =
-        prior.etag == CREATED && prior.name == "copy-${prior.id}.bin" && prior.size == size
+        owner(prior) != null && prior.name == "copy-${prior.id}.bin" && prior.size == size
 
     class Review(
         val source: LocalWebDavDelivery.Source,
@@ -39,7 +42,7 @@ internal object LocalSftpDelivery {
         val result = mutableListOf<String>()
         repeat(SftpDelivery.MAX_ATTEMPTS) { index ->
             val row = receipts.findPending(attemptScope(prior, index), prior.place) ?: return result
-            if (row.etag != CREATED || row.name != "resume-${row.id}.part" || row.digest != prior.digest ||
+            if (row.etag != prior.etag || row.name != "resume-${row.id}.part" || row.digest != prior.digest ||
                 row.size != prior.size || row.id in result) return null
             result += row.id
         }
@@ -63,7 +66,7 @@ internal object LocalSftpDelivery {
         if (!current() || record !in history(context, review)) return false
         val payload = LocalWebDavDelivery.read(source, current) ?: return false
         if (payload.sha256 != record.digest || !current()) return false
-        return review.destination.readBack(password, record.id, payload.captured) {
+        return review.destination.forOwner(checkNotNull(owner(record))).readBack(password, record.id, payload.captured) {
             current() && LocalWebDavDelivery.matches(source) && current()
         } && current() && record in history(context, review) && current()
     }
@@ -79,7 +82,7 @@ internal object LocalSftpDelivery {
         if (review.blocked || !sameReview()) return null
         val payload = LocalWebDavDelivery.read(source, current) ?: return null
         if (payload.sha256 != prior.digest || !sameReview()) return null
-        return review.destination.progress(password, prior.id, payload.captured, stages.toTypedArray()) {
+        return review.destination.forOwner(checkNotNull(owner(prior))).progress(password, prior.id, payload.captured, stages.toTypedArray()) {
             current() && LocalWebDavDelivery.matches(source) && current()
         }.takeIf { sameReview() }
     }
@@ -98,14 +101,16 @@ internal object LocalSftpDelivery {
         if (!unchanged()) return false
         val payload = LocalWebDavDelivery.read(source, current) ?: return false
         if (payload.sha256 != prior.digest || !unchanged()) return false
-        val verified = review.destination.readBack(password, prior.id, payload.captured) {
+        val verified = review.destination.forOwner(checkNotNull(owner(prior))).readBack(password, prior.id, payload.captured) {
             current() && LocalWebDavDelivery.matches(source) && current()
         }
         return verified && unchanged() && LocalWebDavDelivery.matches(source) && current() && receipts.confirm(prior)
     }
 
     @Synchronized
-    fun send(context: Context, review: Review, password: String, current: () -> Boolean): Boolean {
+    fun send(context: Context, review: Review, password: String, soleWriter: Boolean,
+             current: () -> Boolean): Boolean {
+        if (!soleWriter) return false
         val source = review.source
         val destination = review.destination
         val place = scope(destination)
@@ -116,7 +121,7 @@ internal object LocalSftpDelivery {
         if (prior != null && attempts(context, prior) != stages) return false
         val payload = LocalWebDavDelivery.read(source, current) ?: return false
         if (prior != null && (prior.name != review.name || prior.size != source.size ||
-                prior.digest != payload.sha256 || prior.etag != CREATED)) return false
+                prior.digest != payload.sha256 || owner(prior) == null)) return false
 
         var handle: ExclusiveFsyncJournal? = null
         val receipt = object : SftpDelivery.Receipt {
@@ -147,14 +152,15 @@ internal object LocalSftpDelivery {
                 }
             }
 
-            override fun resumeCreated() = created()
+            override fun resumeCreated(uid: Int) = created(uid)
 
-            override fun created() {
-                checkNotNull(handle).append(JSONObject().put("etag", CREATED).toString())
+            override fun created(uid: Int) {
+                checkNotNull(handle).append(JSONObject().put("etag", "\"sftp-exclusive-create-$uid\"").toString())
             }
         }
         try {
-            val verified = destination.deliver(password, review.id, payload.captured, prior != null,
+            val endpoint = if (prior == null) destination else destination.forOwner(checkNotNull(owner(prior)))
+            val verified = endpoint.deliver(password, review.id, payload.captured, prior != null,
                 { current() && LocalWebDavDelivery.matches(source) && current() }, receipt)
             if (!verified || !current()) return false
             if (prior != null) return receipts.confirm(prior)

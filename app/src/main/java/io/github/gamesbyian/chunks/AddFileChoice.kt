@@ -221,27 +221,49 @@ internal fun AddFileChoice(
         if (snapshotChoices != null) {
             val suggestion = remember(snapshotChoices, files) { snapshotChoices.matchingLayout(files) }
             if (suggestion == null) Text("The saved file choices don’t match this layout. Choose files here.")
-            else if (!priorityLevels.containsAll(suggestion.priorities.values)) {
-                val changed = skipped != suggestion.skipped
-                Text("This client can’t use all saved priorities. Restore only which files to download " +
-                    "across the whole torrent (${suggestion.skipped.size} skipped). " +
-                    "Kept files retain their draft priorities. Newly selected files use Normal.")
-                OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                    query = ""
-                    onSkippedChange(suggestion.skipped)
-                }) { Text(if (changed) "Use saved selection only" else "File selection matches snapshot") }
-            } else {
-                val changed = skipped != suggestion.skipped || priorities != suggestion.priorities
-                Text("Snapshot · ${suggestion.skipped.size} skipped · ${suggestion.priorities.size} with Low or High priority. " +
-                    "Using these choices replaces the file selection and priorities for the whole draft.")
-                OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                    query = ""
-                    onSkippedChange(suggestion.skipped)
-                    for (index in priorities.keys + suggestion.priorities.keys) {
-                        if (index !in suggestion.skipped && priorities[index] != suggestion.priorities[index])
-                            onPriorityChange(index, suggestion.priorities[index])
+            else {
+                val supported = suggestion.priorities.filterValues { it in priorityLevels }
+                val partial = supported.size != suggestion.priorities.size
+                if (partial) {
+                    val changed = skipped != suggestion.skipped
+                    Text("This client can’t use all saved priorities. Restore only which files to download " +
+                        "across the whole torrent (${suggestion.skipped.size} skipped). " +
+                        "Kept files retain their draft priorities. Newly selected files use Normal.")
+                    OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                        query = ""
+                        onSkippedChange(suggestion.skipped)
+                    }) { Text(if (changed) "Use saved selection only" else "File selection matches snapshot") }
+                }
+                if (!partial || supported.isNotEmpty()) {
+                    val changed = skipped != suggestion.skipped || priorities != supported
+                    if (partial) {
+                        val levels = suggestion.priorities.values.groupingBy { it }.eachCount()
+                        Text("Or replace the entire draft selection and priorities. " +
+                            levels.entries.joinToString(". ") { (level, count) ->
+                                val label = AddFileChoices.priorityLabel(level)
+                                if (level in priorityLevels) "Keep $label on $count"
+                                else "Change $label to Normal on $count"
+                            } + ". All other wanted files use Normal.")
+                    } else {
+                        Text("Snapshot · ${suggestion.skipped.size} skipped · ${supported.size} with Low or High priority. " +
+                            "Using these choices replaces the file selection and priorities for the whole draft.")
                     }
-                }) { Text(if (changed) "Use saved file choices" else "File choices match snapshot") }
+                    OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                        query = ""
+                        onSkippedChange(suggestion.skipped)
+                        for (index in priorities.keys + supported.keys) {
+                            if (index !in suggestion.skipped && priorities[index] != supported[index])
+                                onPriorityChange(index, supported[index])
+                        }
+                    }) {
+                        Text(when {
+                            partial && changed -> "Use saved selection and supported priorities"
+                            partial -> "Supported choices match"
+                            changed -> "Use saved file choices"
+                            else -> "File choices match snapshot"
+                        })
+                    }
+                }
             }
         }
         Text("Untick files you do not want. Shared pieces can still save parts of a skipped file. Review your choices later in Details.",

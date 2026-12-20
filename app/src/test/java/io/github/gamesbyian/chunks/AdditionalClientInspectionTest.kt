@@ -26,6 +26,41 @@ import org.robolectric.annotation.Config
 class AdditionalClientInspectionTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun pathAndWantedFiltersResetThePageAndCopyOnlyVisibleFileFacts() {
+        val files = (1..6).map { index ->
+            ClientInventoryReview.FileFact("Pack/$index.bin", 100, if (index == 6) 20L else 100L,
+                index != 5, io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH)
+        }
+        rule.setContent {
+            ChunksTheme {
+                AdditionalClientInspection { _, _ ->
+                    ClientInventoryReview("Fixture", listOf(ClientInventoryReview.Row(
+                        "Pack", "Reported hash", "a".repeat(40), 600L, readFiles = { files })))
+                }
+            }
+        }
+        rule.onNodeWithText("Inspect an additional client").performClick()
+        rule.onNodeWithText("HTTPS RPC address").performScrollTo().performTextInput("https://example.invalid/transmission/rpc")
+        rule.onNodeWithText("WebUI username").performScrollTo().performTextInput("fixture")
+        rule.onNodeWithText("WebUI password").performScrollTo().performTextInput("disposable-secret")
+        rule.onNodeWithText("Read inventory").performClick()
+        awaitText("Read files for Pack")
+        rule.onNodeWithText("Read files for Pack").performScrollTo().performClick()
+        awaitText("Next files")
+        rule.onNodeWithText("Next files").performScrollTo().performClick()
+        rule.onNodeWithText("Search reported paths").performScrollTo().performTextInput("PACK/6")
+        rule.onNodeWithText("Skipped").performScrollTo().performClick()
+        rule.onNodeWithText("No matching files").assertExists()
+        rule.onNodeWithText("Copy displayed file facts").assertDoesNotExist()
+        rule.onNodeWithText("Incomplete wanted").performScrollTo().performClick()
+        rule.onNodeWithText("Copy displayed file facts").performScrollTo().performClick()
+        rule.runOnIdle {
+            val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+            assertEquals("Pack/6.bin\n20 of 100 bytes reported · Wanted · High priority",
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+    }
+
     @Test fun selectingAClientDoesNotReadAndExplicitInspectionCopiesTheCurrentReportedHash() {
         val calls = mutableListOf<Pair<InspectableRemoteClient, RemoteCredentials>>()
         val hash = "a".repeat(40)

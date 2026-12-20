@@ -92,7 +92,7 @@ internal class Aria2Rpc(
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
-        STATUS("tellStatus"), FILES("getFiles"), QUEUE_MOVE("changePosition")
+        PEERS("getPeers"), STATUS("tellStatus"), FILES("getFiles"), QUEUE_MOVE("changePosition")
     }
 
     suspend fun inspect(): Snapshot = withTimeout(40_000) {
@@ -380,6 +380,19 @@ internal class Aria2Rpc(
         }
 
         suspend fun files(row: Torrent) = bound(row) { inspectFiles(row) }
+        // aria2 1.37.0 gatherPeer reports active peers only, with port zero for incoming peers.
+        suspend fun peers(row: Torrent) = bound(row) {
+            suspend fun confirm() {
+                if (row.state != State.ACTIVE || row.metadataPending ||
+                    selectedStatus(row, keys).first != State.ACTIVE) throw IOException("Refresh the active aria2 job")
+            }
+            confirm()
+            val peers = result(Method.PEERS, row.gid) as? JSONArray ?: throw IOException("Missing aria2 peers")
+            val summary = peerActivity(peers)
+            confirm()
+            summary
+        }
+
         suspend fun pieces(row: Torrent) = bound(row) { inspectPieces(row) }
 
         suspend fun selection(row: Torrent): List<ClientFile> = bound(row) {
@@ -1427,6 +1440,35 @@ internal class Aria2Rpc(
         return Torrent(gid, hash, name, directory, state, seeder, total, completed, row.exactCounter("uploadLength"),
             row.exactCounter("downloadSpeed"), row.exactCounter("uploadSpeed"),
             ruleHosts = ReportedRuleHosts.aria(row.optJSONObject("bittorrent")?.optJSONArray("announceList")))
+    }
+
+    data class PeerActivity(val connected: Int, val seeds: Int, val incoming: Int,
+                            val sendingToUs: Int, val receivingFromUs: Int, val chokingUs: Int, val chokedByUs: Int)
+
+    private fun peerActivity(peers: JSONArray): PeerActivity {
+        fun JSONObject.flag(name: String) = when (opt(name)) {
+            "true" -> 1
+            "false" -> 0
+            else -> throw IOException("Invalid peer flag")
+        }
+        var seeds = 0
+        var incoming = 0
+        var sending = 0
+        var receiving = 0
+        var choking = 0
+        var choked = 0
+        for (index in 0 until peers.length()) {
+            val peer = peers.optJSONObject(index) ?: throw IOException("Invalid peer")
+            val port = peer.exactCounter("port")
+            if (port > 65535) throw IOException("Invalid peer port")
+            if (port == 0L) incoming++
+            seeds += peer.flag("seeder")
+            choking += peer.flag("peerChoking")
+            choked += peer.flag("amChoking")
+            if (peer.exactCounter("downloadSpeed") > 0) sending++
+            if (peer.exactCounter("uploadSpeed") > 0) receiving++
+        }
+        return PeerActivity(peers.length(), seeds, incoming, sending, receiving, choking, choked)
     }
 
     private fun JSONObject.exactCounter(field: String): Long =

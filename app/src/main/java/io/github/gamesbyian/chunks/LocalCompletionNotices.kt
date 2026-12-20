@@ -447,7 +447,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 status.state == LocalTransferState.DOWNLOADING && !status.stopped && !status.stopsAfterCheck &&
                 status.error == null && status.wantedBytes > 0 && status.doneBytes in 0 until status.wantedBytes
 
-        private fun nativeFailure(status: LocalTransferStatus): Boolean =
+        internal fun nativeFailure(status: LocalTransferStatus): Boolean =
             identified(status) && status.metadataKnown && !status.stopsAfterCheck &&
                 status.retryableError && !status.error.isNullOrBlank()
 
@@ -604,6 +604,11 @@ internal object LocalCompletionNotices {
                     context.getSystemService(NotificationManager::class.java).notify(if (failure) ERROR_NOTICE_ID else NOTICE_ID, notification)
                 }
             } catch (_: RuntimeException) { false }
+        }
+        try {
+            DurableDownloadNotices.observe(context, rows, engineCurrent, readCompletion, readFailure, ::post)
+        } catch (_: Exception) {
+            // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }
         val placements = mutableListOf<LocalCompletionWatches.Placement>()
         val webhooks = mutableListOf<LocalCompletionWatches.WebhookDelivery>()

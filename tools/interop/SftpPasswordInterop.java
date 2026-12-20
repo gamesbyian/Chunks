@@ -31,9 +31,9 @@ public final class SftpPasswordInterop {
         for (int i = 0; i < PAYLOAD.length; i++) PAYLOAD[i] = (byte) (i * 31);
         if (!client.deliver(password, ID, PAYLOAD, false, () -> true, new SftpDelivery.Receipt() {
             public void beforeCreate() {}
-            public void created() {}
+            public void created(int uid) {}
             public void beforeResume(String attempt) { throw new AssertionError(); }
-            public void resumeCreated() { throw new AssertionError(); }
+            public void resumeCreated(int uid) { throw new AssertionError(); }
         })) throw new AssertionError("No delivery");
         refused(endpoint("SHA256:" + (pin.charAt(7) == 'A' ? "B" : "A") + pin.substring(8)), password, true);
         refused(client, password + "invalid", true);
