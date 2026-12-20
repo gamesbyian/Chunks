@@ -13,6 +13,19 @@ class BitCometInventoryTest {
         "<task_list><total_task_num>$count</total_task_num><running_task_num>1</running_task_num>$body</task_list>"
     private fun parse(value: String) = BitCometInventory.parse(value.toByteArray())
 
+    @Test fun optionalTrafficAndProgressAreIndependentAndNeverDefaultToZero() {
+        fun withCounters(bytes: String, progress: String) = parse(xml(task.replace("</task>",
+            "<bytes_downloaded>$bytes</bytes_downloaded><progress_permillage>$progress</progress_permillage></task>")))
+            .tasks.single()
+        assertNull(parse(xml()).tasks.single().progressPermille)
+        assertNull(parse(xml()).tasks.single().downloadedBytes)
+        assertEquals(0, withCounters("0", "0").progressPermille)
+        assertEquals(345, withCounters("9223372036854775808", "345").progressPermille)
+        assertEquals(32768L, withCounters("32768", "1001").downloadedBytes)
+        assertNull(withCounters("12", "1001").progressPermille)
+        assertNull(withCounters("-1", "1000").downloadedBytes)
+    }
+
     @Test fun exactReportedTaskAndNoOtherDetails() {
         val result = parse(xml(task + "<task><type>HTTP</type><id>1001</id></task>", 2))
         assertEquals(1, result.others)

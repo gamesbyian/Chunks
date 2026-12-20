@@ -1,0 +1,139 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.os.storage.StorageManager
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LocalCapInput
+import io.github.gamesbyian.chunks.model.StorageBudget
+import io.github.gamesbyian.chunks.model.StorageBudgetAdvisor
+import io.github.gamesbyian.chunks.model.StorageWarning
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Only existing, accessible Local download Places on the selected allocation volume. */
+internal data class LocalVolumeFolders(val id: UUID, val roots: List<File>) {
+    companion object {
+        fun select(selected: File, roots: List<File>, volume: (File) -> UUID?): LocalVolumeFolders? {
+            if (selected !in roots) return null
+            val id = volume(selected) ?: return null
+            val members = roots.filter { volume(it) == id }.distinct().sortedBy { it.path.length }
+            if (selected !in members) return null
+            val disjoint = members.filter { candidate ->
+                members.none { it != candidate && candidate.toPath().startsWith(it.toPath()) }
+            }
+            return LocalVolumeFolders(id, disjoint)
+        }
+
+        fun read(context: Context, selected: File): LocalVolumeFolders? {
+            val manager = context.getSystemService(StorageManager::class.java) ?: return null
+            return select(selected, LocalDownloadPlaces.storageFolders(context).map { it.root }) { file ->
+                try { manager.getUuidForPath(file) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
+            }
+        }
+    }
+}
+
+private data class VolumeReading(val folders: LocalVolumeFolders, val cap: Long?, val report: String)
+
+private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
+    val folders = LocalVolumeFolders.read(context, selected) ?: return null
+    val measured = LocalAllocatedFolderProbe.measureRoots(folders.roots)
+    val free = LocalVolumeSpace.read(selected)?.available
+    if (folders != LocalVolumeFolders.read(context, selected)) return null
+    val store = LocalCapPreferenceStore(context)
+    val cap = store.volume(folders.id)
+    val used = measured.allocatedBytes.takeIf { measured.complete }
+    val assessment = StorageBudgetAdvisor.assess(StorageBudget(folders.id.toString(), cap, used, free))
+    val notice = used?.let { store.observeVolume(folders.id, cap, it, free) }
+    val report = buildList {
+        add("Download folders on this volume")
+        folders.roots.forEach { add(it.path) }
+        add(if (cap == null) "No volume warning limit" else "Volume warning limit · $cap bytes")
+        add(free?.let { "Available · $it bytes" } ?: "Available space unknown")
+        if (used == null) add("Incomplete scan. Combined usage and remaining limit unknown.")
+        else {
+            add("Allocated · $used bytes across ${measured.uniqueInodes} files")
+            measured.logicalBytes?.let { add("Logical size · $it bytes") }
+            assessment.remainingWithinCapBytes?.let { add("Remaining within limit · $it bytes") }
+            assessment.estimatedHeadroomBytes?.let { add("Estimated headroom · $it bytes") }
+        }
+        when (assessment.warning) {
+            StorageWarning.SEVENTY -> add("At least 70% of the volume limit used")
+            StorageWarning.EIGHTY_FIVE -> add("At least 85% of the volume limit used")
+            StorageWarning.NINETY_FIVE -> add("At least 95% of the volume limit used")
+            StorageWarning.OVER_CAP -> add("Volume limit reached")
+            else -> Unit
+        }
+        if (notice != null) add("New warning level reached")
+    }.joinToString("\n")
+    return VolumeReading(folders, cap, report)
+}
+
+@Composable
+internal fun LocalVolumeLimit(selected: File, refresh: Int) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val touch = Modifier.heightIn(min = 48.dp)
+    var request by remember(selected, refresh) { mutableIntStateOf(0) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    OutlinedButton({ request++ }, touch, enabled = !saving) {
+        Text(if (request == 0) "Review combined volume limit" else "Refresh combined volume usage")
+    }
+    if (request == 0) return
+    Text("Counts allocated blocks in the listed download folders only. Shared files count once by device and inode. Other storage, including caches and separate exports, is outside this estimate. Warnings appear on review. Nothing is paused or deleted.")
+    var result by remember(request) { mutableStateOf<VolumeReading?>(null) }
+    var loading by remember(request) { mutableStateOf(true) }
+    LaunchedEffect(request) {
+        result = withContext(Dispatchers.IO) {
+            try { readVolumeLimit(context, selected) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
+        }
+        loading = false
+    }
+    if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val reading = result
+    if (reading == null) {
+        Text(if (loading) "Checking volume…" else "Could not confirm this volume and its folders.")
+        return
+    }
+    val clipboard = rememberInformationClipboard(reading, sensitive = true) { result === reading && !saving }
+    SelectableInformation(clipboard) { Text(reading.report) }
+    var draft by remember(reading) { mutableStateOf(reading.cap?.let(LocalCapInput::formatGiB).orEmpty()) }
+    OutlinedTextField(draft, { draft = it }, enabled = !saving, singleLine = true,
+        label = { Text("Combined volume warning limit (GiB)") })
+    fun save(bytes: Long?) {
+        if (saving || result !== reading) return
+        saving = true
+        scope.launch {
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val store = LocalCapPreferenceStore(context)
+                        val id = reading.folders.id
+                        LocalVolumeFolders.read(context, selected) == reading.folders &&
+                            store.volume(id) == reading.cap && store.setVolume(id, bytes)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { false }
+                }
+                message = if (!ok) "Could not confirm the change. Review the volume again."
+                    else if (bytes == null) "Volume limit cleared." else "Volume limit saved."
+                request++
+            } finally { saving = false }
+        }
+    }
+    val candidate = LocalCapInput.parseGiB(draft)
+    OutlinedButton({ candidate?.let { save(it) } }, touch, enabled = !saving && candidate != null) {
+        Text("Save combined volume limit")
+    }
+    if (reading.cap != null) OutlinedButton({ save(null) }, touch, enabled = !saving) { Text("Clear volume limit") }
+}

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.create
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
@@ -15,8 +16,8 @@ import org.json.JSONObject
 
 /** Public releases on root-hosted Gitea or GitHub.com. No write token or authenticated fallback. */
 internal class PublicReleaseListing(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
 ) {
     enum class Result(val description: String) {
         INVALID("Check the public repository URL, login, tag and page."),

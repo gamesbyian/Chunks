@@ -26,6 +26,30 @@ import org.robolectric.annotation.Config
 class AdditionalClientInspectionTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun searchFindsALaterInventoryPageAndRetainsExactReportedHashForCopy() {
+        val rows = (1..13).map { index ->
+            ClientInventoryReview.Row("Transfer $index", "Hash", index.toString(16).padStart(40, '0'),
+                310L, activity = "Reported progress $index.5%")
+        }
+        val inventory = ClientInventoryReview("Fixture", rows)
+        rule.setContent {
+            ChunksTheme {
+                AdditionalClientInspectionDialog(load = { _, _ -> error("No new connection") },
+                    initial = inventory, connectedNotice = "Connected fixture", close = {})
+            }
+        }
+        rule.onNodeWithText("Copy reported hash for Transfer 13").assertDoesNotExist()
+        rule.onNodeWithText("Find by name or reported hash").performScrollTo().performTextInput("0000D")
+        rule.onNodeWithText("Reported progress 13.5%").assertExists()
+        rule.onNodeWithText("Copy reported hash for Transfer 13").performScrollTo().performClick()
+        rule.runOnIdle {
+            val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+            assertEquals(rows.last().reportedHash, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+        rule.onNodeWithText("Clear inventory search").performScrollTo().performClick()
+        rule.onNodeWithText("Copy reported hash for Transfer 13").assertDoesNotExist()
+    }
+
     @Test fun pathAndWantedFiltersResetThePageAndCopyOnlyVisibleFileFacts() {
         val files = (1..6).map { index ->
             ClientInventoryReview.FileFact("Pack/$index.bin", 100, if (index == 6) 20L else 100L,

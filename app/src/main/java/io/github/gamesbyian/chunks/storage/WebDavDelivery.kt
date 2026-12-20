@@ -5,6 +5,7 @@ import android.util.Xml
 import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.ByteArrayOutputStream
@@ -46,8 +47,8 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
 }
 
 internal class WebDavDelivery(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
 ) {
     class ReviewedPlace internal constructor(internal val place: WebDavPlace, internal val owner: WebDavDelivery)
 

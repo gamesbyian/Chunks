@@ -45,7 +45,7 @@ class FinishOrderReviewTest {
         rule.runOnIdle { assertNull(confirmed) }
         click("Start Finish in Order")
         rule.runOnIdle { assertEquals(listOf(12) + (0..11), confirmed) }
-        click("Reset file order")
+        click("Reset order edits")
         rule.onNodeWithText("1. Disc 0/song.flac").assertExists()
     }
 }

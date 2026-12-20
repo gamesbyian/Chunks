@@ -131,17 +131,30 @@ internal fun ProtocolAbsentReceiptsCard(
     }
     val shownResults = results.filterKeys(resultVisible)
     if (pending.isEmpty() && shownResults.isEmpty()) return
+    val accounts = sources.associateBy { it.profileId }
+    val visibleIds = accounts.keys + shownResults.keys.map { it.profileId }
+    fun account(id: String): String {
+        if (id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) return "This device"
+        val label = accounts[id]?.label ?: "Remote client"
+        val reference = protocolAccountReference(id) ?: return label
+        val ambiguous = visibleIds.any { it != id && protocolAccountReference(it) == reference }
+        return "$label · Account ${if (ambiguous) id else reference}"
+    }
     Card(Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPTS)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Earlier requests need checking", style = MaterialTheme.typography.titleMedium,
+            Text(if (pending.isEmpty()) "Earlier request results" else "Earlier requests need checking", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
-            Text("These transfers are no longer listed on their client. A read-only check confirms " +
-                "what remains; nothing is retried.", style = MaterialTheme.typography.bodySmall)
+            if (pending.isNotEmpty()) Text("These transfers are no longer listed on their client. A read-only check confirms " +
+                "what remains without retrying the request.", style = MaterialTheme.typography.bodySmall)
             for ((source, receipt) in pending) {
                 val key = receipt.ticket.key
-                val shortHash = key.hash.take(8)
-                Text(source.label + " · transfer " + shortHash + "…: " + receipt.description(),
-                    style = MaterialTheme.typography.bodyMedium)
+                val client = account(key.profileId)
+                val clipboard = rememberInformationClipboard(receipt.ticket, sensitive = true) {
+                    source.isOwnerCurrent() && resultVisible(key) && owner.receipt(key)?.ticket === receipt.ticket
+                }
+                SelectableInformation(clipboard) {
+                    Text("$client\n${key.hash}\n${receipt.description()}", style = MaterialTheme.typography.bodyMedium)
+                }
                 OutlinedButton(
                     onClick = {
                         if (busy[key] == true) return@OutlinedButton
@@ -175,14 +188,19 @@ internal fun ProtocolAbsentReceiptsCard(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_CHECK + "." + key.hash)
                         .semantics {
-                            contentDescription = "Check transfer $shortHash on ${source.label} without changing it"
+                            contentDescription = "Check transfer ${key.hash} on $client without changing it"
                         }
                 ) { Text("Check without changing it") }
             }
             for ((key, text) in shownResults) {
-                Text(text, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + key.hash)
-                        .semantics { liveRegion = LiveRegionMode.Polite })
+                val clipboard = rememberInformationClipboard(key to text, sensitive = true) {
+                    resultVisible(key) && results[key] == text
+                }
+                SelectableInformation(clipboard) {
+                    Text("${account(key.profileId)}\n${key.hash}\n$text", style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + key.hash)
+                            .semantics { liveRegion = LiveRegionMode.Polite })
+                }
             }
         }
     }

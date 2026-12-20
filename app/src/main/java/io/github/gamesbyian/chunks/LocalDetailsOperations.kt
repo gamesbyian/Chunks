@@ -578,7 +578,7 @@ internal fun LocalDetailsOperations(
             }
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
-                LocalDetailsCounters(infoHash, engine, reviewedRegistration)
+                LocalDetailsCounters(infoHash, engine, reviewedRegistration, if (locked) null else copyOwner)
                 LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
             }
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)

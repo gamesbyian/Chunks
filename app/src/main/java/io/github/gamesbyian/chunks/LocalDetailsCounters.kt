@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -33,10 +32,11 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPort?,
-                                  expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null) {
+                                  expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
+                                  copyOwner: DetailCopyOwner? = null) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
-    var view by remember(infoHash) { mutableStateOf<LocalTransferCounters?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
+    var view by remember(infoHash, expanded, refresh) { mutableStateOf<LocalTransferCounters?>(null) }
     LaunchedEffect(infoHash, expanded, refresh) {
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
@@ -53,11 +53,13 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
     }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SelectionContainer {
+        val lines = localCounterLines(view)
+        SelectableDetailText(copyOwner, lines) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (line in localCounterLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
+                for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)
             }
         }
+        view?.let { CopyDetailValue(copyOwner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH)
         ) { Text("Refresh statistics") }
@@ -97,4 +99,19 @@ internal fun localTrafficRatio(sent: Long, received: Long): String {
     val ratio = sent.toBigDecimal().divide(received.toBigDecimal(), 3, java.math.RoundingMode.HALF_UP)
     val label = if (sent > 0 && ratio.signum() == 0) "less than 0.001" else ratio.toPlainString()
     return "All-time payload ratio · $label sent per byte received. Local file recovery adds no network traffic."
+}
+
+internal fun exactTransferStatistics(sample: LocalTransferCounters): String = with(sample) {
+    fun seconds(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it seconds" } ?: "unavailable"
+    listOf(
+        "Since last start · received $sinceReceived bytes · payload $sincePayloadReceived bytes · overhead $sinceReceivedOverhead bytes",
+        "Since last start · sent $sinceSent bytes · payload $sincePayloadSent bytes · overhead $sinceSentOverhead bytes",
+        "Failed piece checks · $failedBytes bytes",
+        "Redundant data · $redundantBytes bytes",
+        "All-time payload received · $allTimePayloadReceived bytes",
+        "All-time payload sent · $allTimePayloadSent bytes",
+        "Active · ${seconds(activeSeconds)}",
+        "Selected files complete · ${seconds(finishedSeconds)}",
+        "Seeding · ${seconds(seedingSeconds)}"
+    ).joinToString("\n")
 }

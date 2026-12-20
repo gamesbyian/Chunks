@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.create
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.discovery.FeedParse
@@ -13,8 +14,8 @@ import java.net.InetAddress
 
 /** Anonymous readback only. Never send the local feed, its digest or saved sign-ins. */
 internal class HostedAtom(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
 ) {
     sealed interface Check {
         data object Exact : Check

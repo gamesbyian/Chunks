@@ -148,6 +148,7 @@ done
         for group, name, version in (("org/robolectric", "robolectric", "4.17"),
                                      ("org/robolectric", "shadows-framework", "4.17"),
                                      ("org/robolectric", "junit", "4.17"),
+                                     ("org/robolectric", "resources", "4.17"),
                                      ("com/dropbox/differ", "differ-jvm", "0.3.0")):
             for variant in (version, version + ".1"):
                 with self.subTest(name=name, version=variant):
@@ -163,9 +164,9 @@ done
             "io/github/takahirom/roborazzi/roborazzi/1.77.0/roborazzi-1.77.0.aar")
         result, calls = self.invoke(20, failure, simulate_valid_pins=True)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(21, calls.count("mirror"))
-        self.assertEqual(7, calls[-1].count("--init-script"))
-        for name in ("roborazzi", "roborazzi-core-android", "roborazzi-compose", "differ-jvm", "robolectric", "shadows-framework", "junit"):
+        self.assertEqual(24, calls.count("mirror"))
+        self.assertEqual(8, calls[-1].count("--init-script"))
+        for name in ("roborazzi", "roborazzi-core-android", "roborazzi-compose", "differ-jvm", "robolectric", "shadows-framework", "junit", "resources"):
             self.assertIn(f"/{name}.gradle", calls[-1])
 
     def test_only_pinned_error_prone_annotations_after_parent_verification(self):
