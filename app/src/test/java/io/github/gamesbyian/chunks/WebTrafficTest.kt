@@ -43,7 +43,8 @@ class WebTrafficTest {
         WebTraffic.initialize(app)
         val parent = "127.0.0.1:1081\nfirst.example=93.184.216.34"
         val own = "127.0.0.1:1082\nsecond.example=93.184.216.35"
-        for (group in listOf(WebTraffic.PROWLARR, WebTraffic.PUBLISHING, WebTraffic.WEBHOOKS, WebTraffic.PLEX,
+        for (group in listOf(WebTraffic.WATCH_FEEDS, WebTraffic.WATCH_INDEXERS, WebTraffic.INTAKE_FEEDS,
+                WebTraffic.HOSTED_ATOM, WebTraffic.PROWLARR, WebTraffic.PUBLISHING, WebTraffic.WEBHOOKS, WebTraffic.PLEX,
                 WebTraffic.INDEXERS, WebTraffic.INTAKE, WebTraffic.MONIT, WebTraffic.SONARR, WebTraffic.RADARR, WebTraffic.ARTWORK)) {
             val base = requireNotNull(group.parent)
             val before = group.lease()
@@ -87,6 +88,31 @@ class WebTrafficTest {
                 assertTrue(fetcher.refresh(url, requireNotNull(gate.begin()), sub) is FeedFetch.Refused)
             }
         } finally { assertTrue(WebTraffic.DISCOVERY.save(feed, "")) }
+    }
+
+    @Test fun scheduledSourcesAndAnonymousAtomUseSeparateProductionRoutes() {
+        val gate = DiscoveryGate(object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings) = true
+        })
+        val feed = "https://index.example/feed.atom"
+        deniedTunnel(WebTraffic.WATCH_FEEDS) {
+            assertTrue(DiscoveryFeedFetcher.watch(gate).refresh(feed) is FeedFetch.Refused)
+        }
+        deniedTunnel(WebTraffic.INTAKE_FEEDS) {
+            assertTrue(DiscoveryFeedFetcher.intake(gate).refresh(feed) is FeedFetch.Refused)
+        }
+        deniedTunnel(WebTraffic.WATCH_INDEXERS) {
+            val sub = FeedSubscription("index", "Index", "https://index.example/api", 1L,
+                FeedSubscription.Kind.TORZNAB, "fixture-secret")
+            assertTrue(DiscoveryFeedFetcher.watch(gate).refresh(requireNotNull(sub.searchUrl("sample")),
+                requireNotNull(gate.begin()), sub) is FeedFetch.Refused)
+        }
+        deniedTunnel(WebTraffic.HOSTED_ATOM) {
+            assertThrows(java.io.IOException::class.java) {
+                io.github.gamesbyian.chunks.create.HostedAtom().inspect(feed, byteArrayOf(1)) { true }
+            }
+        }
     }
 
     @Test fun automaticIntakeAndMonitUseTheirOwnTunnelsEvenWhenLinksAreDirect() {

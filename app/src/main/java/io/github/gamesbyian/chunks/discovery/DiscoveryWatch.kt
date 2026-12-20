@@ -504,7 +504,7 @@ internal object DiscoveryWatch {
 
     /** One background pass with production dependencies; returns the number of new matching items. */
     fun runOnce(context: Context, cancelled: () -> Boolean = { false }, now: Long = System.currentTimeMillis(),
-        fetcher: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
+        fetcher: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher.watch(it) },
         subscriptions: (() -> List<FeedSubscription>)? = null,
         savedFilters: () -> List<String> = { DiscoverySavedFilterStore(context).list() },
         notifier: (Int) -> Unit = { notify(context, it) },
