@@ -220,6 +220,18 @@ class ArtworkRepository(
         }
     }
 
+    /** A memory hit alone cannot establish that another assignment can retain an import. */
+    internal fun verifiedImport(c: ArtworkCandidate): ArtworkLoadResult.Loaded? = synchronized(mutationLock) {
+        if (c.provider != io.github.gamesbyian.chunks.media.LOCAL_PROVIDER || c.role != ArtworkRole.SQUARE)
+            return@synchronized null
+        val k = key(c, ArtworkRole.SQUARE)
+        val bytes = importedDisk.get(k) ?: return@synchronized null
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).take(20).joinToString("") { "%02x".format(it) }
+        if (c.url != "local:$digest" || !importedDisk.isPinned(k)) return@synchronized null
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@synchronized null
+        ArtworkLoadResult.Loaded(bitmap, c, true)
+    }
+
     fun loadOne(c: ArtworkCandidate, role: ArtworkRole, allowNetwork: Boolean, requestAllowed: () -> Boolean = { true }): ArtworkLoadResult {
         val local = c.provider == io.github.gamesbyian.chunks.media.LOCAL_PROVIDER
         val k = key(c, if (local) ArtworkRole.SQUARE else role)

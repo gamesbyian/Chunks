@@ -442,6 +442,43 @@ class TransferMediaControllerTest {
         assertEquals(LOCAL_PROVIDER, restored.artworkSource!!.provider)
     }
 
+    @Test fun verifiedJobPresentationCopyRetainsImportedImageWithoutSharingLookupConsent() {
+        val c = controller()
+        c.observe(local, name)
+        val target = c.observe(server, name)
+        c.importUserImage(local, png(Color.GREEN))
+        fun carry(current: Boolean) = kotlinx.coroutines.runBlocking { c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { current } }
+        assertEquals(TransferMediaController.CarriedArt.UNCONFIRMED, carry(false))
+        assertNull(target.value.assignment)
+        assertEquals(TransferMediaController.CarriedArt.IMPORT, carry(true))
+        // The persistent import is a quality-88 JPEG. Compare every decoded pixel with a cold source read.
+        val durable = controller().observe(local, name).value
+        assertEquals(durable.artworkSource, target.value.artworkSource)
+        assertTrue(durable.artwork!!.sameAs(target.value.artwork!!))
+        assertNull(target.value.assignment?.match)
+        c.removeUserImage(local)
+        assertNotNull(controller().observe(server, name).value.artwork)
+        c.useCategoryArt(local, MediaKind.DOCUMENT)
+        assertEquals(TransferMediaController.CarriedArt.ALREADY_SET, carry(true))
+        c.reset(server)
+        assertEquals(TransferMediaController.CarriedArt.CATEGORY, carry(true))
+        assertEquals(MediaKind.DOCUMENT, controller().observe(server, name).value.displayKind)
+        assertTrue(http.requests.isEmpty())
+    }
+
+    @Test fun missingDurableImportCannotBeLinkedFromMemoryWithoutTargetObserver() {
+        val c = controller()
+        c.observe(local, name)
+        c.importUserImage(local, png(Color.GREEN))
+        ArtworkDiskCache(File(dir, "art")).clear()
+        val outcome = kotlinx.coroutines.runBlocking {
+            c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { true }
+        }
+        assertEquals(TransferMediaController.CarriedArt.UNCONFIRMED, outcome)
+        assertNull(controller().observe(server, name).value.assignment)
+        assertTrue(http.requests.isEmpty())
+    }
+
     @Test fun sharedImportIsKeptUntilTheLastReferenceIsRemoved() {
         val c = controller()
         val f1 = c.observe(local, name); val f2 = c.observe(server, name)
@@ -1635,6 +1672,21 @@ class TransferMediaControllerTest {
         assertTrue(http.requests.isEmpty())
         controller().observe(server, name)
         assertTrue(http.requests.isNotEmpty())
+    }
+
+    @Test fun manualCopyCarriesOnlyExclusionFromTheExactServerBeforeLocalObservation() {
+        val hash = "a".repeat(40)
+        val c = controller()
+        assertTrue(c.setAutomaticLookupEnabled(server, false))
+        assertTrue(c.prepareJobCopy(hash, "rtorrent:seedbox-1", "local"))
+        assertTrue(c.observe(local, name).value.automaticLookupEnabled)
+        assertTrue(c.prepareJobCopy(hash, "rtorrent:seedbox-2", "local"))
+        assertFalse(c.observe(local, name).value.automaticLookupEnabled)
+        assertTrue(c.setAutomaticLookupEnabled(server, true))
+        assertTrue(c.prepareJobCopy(hash, "rtorrent:seedbox-2", "local"))
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
+        controller().observe(local, name)
+        assertTrue(http.requests.isEmpty())
     }
 
     @Test fun lateCopyPersistsOnlyExclusionBeforeObservationAndDoesNotLiftPriorOptOut() {
