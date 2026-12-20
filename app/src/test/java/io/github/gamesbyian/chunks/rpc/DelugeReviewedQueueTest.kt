@@ -64,16 +64,20 @@ class DelugeReviewedQueueTest {
                 "web.get_host_status" -> result("""["$daemon","Connected","2.2.0"]""")
                 "daemon.get_method_list" -> result("""["core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom",
                     "core.get_config_values","core.set_config","core.resume_torrents","core.pause_torrents","core.remove_torrent"]""")
-                "core.set_config" -> {
+                "core.set_config" -> if (args.getJSONObject(0).has("dont_count_slow_torrents")) {
+                    val change = args.getJSONObject(0)
+                    assertEquals(1, change.length())
+                    exempt = change.get("dont_count_slow_torrents") as Boolean
+                    writes += method to exempt.toString()
+                    result("true")
+                } else {
                     seedingWrites++
                     DelugeReadOnlyRpc.Response(200,
                         """{"id":$id,"error":{"code":1,"message":"Not authenticated"},"result":null}""")
                 }
                 "core.get_config_values" -> if (args.getJSONArray(0).opt(0) == "stop_seed_at_ratio")
                     result("""{"stop_seed_at_ratio":false,"stop_seed_ratio":2,"remove_seed_at_ratio":false}""")
-                else if (args.getJSONArray(0).length() == 1)
-                    result("""{"dont_count_slow_torrents":$exempt}""")
-                else result("""{"max_active_downloading":$limit,"max_active_seeding":1,"max_active_limit":2}""")
+                else result("""{"max_active_downloading":$limit,"max_active_seeding":1,"max_active_limit":2,"dont_count_slow_torrents":$exempt}""")
                 "core.remove_torrent" -> {
                     assertEquals(false, args.get(1))
                     writes += method to args.getString(0)
@@ -138,6 +142,16 @@ class DelugeReviewedQueueTest {
                 else -> error("Unexpected Deluge method $method")
             }
         }
+    }
+
+    @Test fun slowExemptionUsesOneBooleanOnTheSelectedDaemon() = runBlocking {
+        val wire = Wire()
+        val c = client(wire)
+        val before = requireNotNull(c.nativeQueue())
+        assertEquals(false, before.exemptSlow)
+        val change = ClientQueueEditor(c, 1, 0).apply(before, QueueField.EXEMPT_SLOW, QueueTarget.Switch(true))
+        assertTrue(change is SettingEditOutcome.Verified)
+        assertEquals(listOf("core.set_config" to "true"), wire.writes)
     }
 
     private fun client(wire: Wire) = DelugeClient(RemoteCredentials("https://deluge.invalid/json", "", "fixture"),

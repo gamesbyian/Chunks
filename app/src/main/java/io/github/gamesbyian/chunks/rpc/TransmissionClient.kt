@@ -278,7 +278,7 @@ internal class TransmissionClient(
     /** Download and seed queues: each has its own switch and keeps its size while off. */
     override suspend fun nativeQueue(): NativeQueue? {
         val fields = JSONArray(listOf("download-queue-enabled", "download-queue-size",
-            "seed-queue-enabled", "seed-queue-size"))
+            "seed-queue-enabled", "seed-queue-size", "queue-stalled-enabled", "queue-stalled-minutes"))
         val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
         return queueLimits(args)
     }
@@ -289,7 +289,9 @@ internal class TransmissionClient(
             val size = exactWireInteger(args.opt("$prefix-size"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
             return NativeQueue.Limit(enabled, size)
         }
-        return NativeQueue(null, limit("download-queue") ?: return null, limit("seed-queue") ?: return null, null)
+        val minutes = args.exactFileInteger("queue-stalled-minutes")?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+        return NativeQueue(null, limit("download-queue") ?: return null, limit("seed-queue") ?: return null, null,
+            exemptSlow = minutes?.let { args.opt("queue-stalled-enabled") as? Boolean }, stalledMinutes = minutes)
     }
 
     private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean): RemoteAdmission? {
@@ -346,6 +348,12 @@ internal class TransmissionClient(
         val (prefix, current) = when (field) {
             QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
+            QueueField.EXEMPT_SLOW -> {
+                if (reviewed.exemptSlow == null || reviewed.stalledMinutes == null || target !is QueueTarget.Switch)
+                    throw ClientRefusedException("Review the stalled queue interval first")
+                call("session-set", JSONObject().put("queue-stalled-enabled", target.on), mutating = true, allowNegotiation = false)
+                return
+            }
             QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
             QueueField.QUEUEING -> throw ClientRefusedException("Transmission has no single queueing switch")
             QueueField.CHECKING -> throw ClientRefusedException("Transmission has no checking limit")

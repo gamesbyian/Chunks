@@ -9,6 +9,16 @@ internal data class TransmissionQueueActivity private constructor(private val ro
     private data class Row(val id: Long, val hash: String, val position: Int, val status: Int, val name: String)
 
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
+        if (field == QueueField.EXEMPT_SLOW) {
+            if (reviewed.exemptSlow == null || reviewed.stalledMinutes == null || target !is QueueTarget.Switch) return null
+            val involved = rows.filter { it.status in 3..6 }
+            return buildList {
+                add("Stalled interval · ${reviewed.stalledMinutes} minutes")
+                add("Waiting or active downloads and seeds · ${involved.size}")
+                involved.take(8).forEach { add("Queue position ${it.position + 1} · ${it.name}") }
+                if (involved.size > 8) add("Showing 8 of ${involved.size} jobs in native queue order.")
+            }
+        }
         val mode = when (field) {
             QueueField.DOWNLOADS -> "download" to 3
             QueueField.SEEDS -> "seeding" to 5

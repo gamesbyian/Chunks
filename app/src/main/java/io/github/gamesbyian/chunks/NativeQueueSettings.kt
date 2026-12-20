@@ -159,11 +159,11 @@ private fun QueueEditReview(
     var draft by remember(field) { mutableStateOf("") }
     var target by remember(field, imported) { mutableStateOf(imported) }
     val chosen = target
-    val switch = if (field == QueueField.QUEUEING) reviewed.queueing else null
+    val switch = ClientQueueEditor.switchOf(reviewed, field)
     if (chosen == null && switch != null) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { target = QueueTarget.Switch(!switch) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (switch) "Review turning queueing off" else "Review turning queueing on")
+                Text("Review turning ${queueFieldName(field)} ${if (switch) "off" else "on"}")
             }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
@@ -192,7 +192,10 @@ private fun QueueEditReview(
         val value = when (chosen) {
             QueueTarget.Unlimited -> "unlimited"
             is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
-            is QueueTarget.Switch -> if (chosen.on) "on (the active limits above apply)"
+            is QueueTarget.Switch -> if (field == QueueField.EXEMPT_SLOW) {
+                if (chosen.on) "on (slow transfers may free slots for waiting jobs)"
+                else "off (slow transfers count against limits and may delay other jobs)"
+            } else if (chosen.on) "on (the active limits above apply)"
                 else "off (download and seed queues will no longer limit activity)"
         }
         if (reviewed.localActivity != null) {
@@ -251,6 +254,8 @@ internal fun queueLines(queue: NativeQueue): List<String> = buildList {
     add(line("Active downloads", queue.downloads))
     add(line("Active seeds", queue.seeds))
     queue.total?.let { add(line("All active transfers", it)) }
+    queue.exemptSlow?.let { add("Slow transfer exemption · " + (if (it) "On" else "Off")) }
+    queue.stalledMinutes?.let { add("Stalled interval · $it minutes") }
     queue.checking?.let { add(line("Checking at once", it)) }
 }
 
@@ -259,6 +264,7 @@ internal fun queueFieldName(field: QueueField): String = when (field) {
     QueueField.SEEDS -> "active seed limit"
     QueueField.TOTAL -> "overall active limit"
     QueueField.QUEUEING -> "queueing"
+    QueueField.EXEMPT_SLOW -> "slow transfer exemption"
     QueueField.CHECKING -> "checking limit"
 }
 

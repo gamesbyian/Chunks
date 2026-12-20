@@ -122,7 +122,7 @@ internal class LocalTorrentClient(
             QueueField.SEEDS -> LocalSlot.SEEDS
             QueueField.TOTAL -> LocalSlot.OVERALL
             QueueField.CHECKING -> LocalSlot.CHECKING
-            QueueField.QUEUEING -> throw ClientRefusedException("No Local master switch")
+            QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> throw ClientRefusedException("Use Local queue settings")
         }
         val count = when (target) {
             QueueTarget.Unlimited -> -1

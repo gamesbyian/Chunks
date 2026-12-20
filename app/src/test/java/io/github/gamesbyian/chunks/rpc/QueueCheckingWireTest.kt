@@ -38,6 +38,20 @@ class QueueCheckingWireTest {
     private fun queue() = JSONObject().put("queueing_enabled", true).put("max_active_downloads", 3)
         .put("max_active_uploads", 3).put("max_active_torrents", 5)
 
+    @Test fun slowExemptionUsesOnlyTheReportedBoolean(): Unit = runBlocking {
+        val key = "dont_count_slow_torrents"
+        val wire = Wire(queue().put(key, "true"))
+        val c = client(wire)
+        val editor = ClientQueueEditor(c, 1, 0)
+        val field = QueueField.EXEMPT_SLOW
+        assertTrue(editor.apply(requireNotNull(c.nativeQueue()), field, QueueTarget.Switch(true)) is SettingEditOutcome.Refused)
+        wire.preferences.put(key, false)
+        val before = requireNotNull(c.nativeQueue())
+        assertEquals(false, before.exemptSlow)
+        c.setNativeQueue(before, field, QueueTarget.Switch(true))
+        assertEquals(listOf("json={\"dont_count_slow_torrents\":true}"), wire.writes)
+    }
+
     @Test fun theCheckingLimitIsReadOnlyWhereTheDaemonReportsIt(): Unit = runBlocking {
         assertNull(requireNotNull(client(Wire(queue())).nativeQueue()).checking)
         assertEquals(NativeQueue.Limit(true, 1),

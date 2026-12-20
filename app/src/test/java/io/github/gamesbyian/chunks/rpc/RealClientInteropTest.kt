@@ -147,6 +147,10 @@ class RealClientInteropTest {
             current = set(current, QueueField.CHECKING, QueueTarget.Slots(checking.slots.coerceAtLeast(1) + 1))
             assertTrue(editor.apply(current, QueueField.CHECKING, QueueTarget.Unlimited) is SettingEditOutcome.Refused)
         }
+        original.exemptSlow?.let { on ->
+            current = set(current, QueueField.EXEMPT_SLOW, QueueTarget.Switch(!on))
+            current = set(current, QueueField.EXEMPT_SLOW, QueueTarget.Switch(on))
+        }
         original.queueing?.let { on ->
             current = set(current, QueueField.QUEUEING, QueueTarget.Switch(!on))
             current = set(current, QueueField.QUEUEING, QueueTarget.Switch(on))

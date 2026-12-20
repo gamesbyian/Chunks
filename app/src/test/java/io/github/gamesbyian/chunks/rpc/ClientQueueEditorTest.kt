@@ -16,7 +16,7 @@ class ClientQueueEditorTest {
         override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
             writes += field to target
             if (target is QueueTarget.Switch) {
-                value = value.copy(queueing = target.on).let { sideEffect?.invoke(it) ?: it }
+                value = (if (field == QueueField.EXEMPT_SLOW) value.copy(exemptSlow = target.on) else value.copy(queueing = target.on)).let { sideEffect?.invoke(it) ?: it }
                 return
             }
             val limit = when (target) {
@@ -29,7 +29,7 @@ class ClientQueueEditorTest {
                 QueueField.SEEDS -> value.copy(seeds = limit)
                 QueueField.TOTAL -> value.copy(total = limit)
                 QueueField.CHECKING -> value.copy(checking = limit)
-                QueueField.QUEUEING -> error("handled above")
+                QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> error("handled above")
             }.let { sideEffect?.invoke(it) ?: it }
         }
         override suspend fun session() = error("unused")
@@ -42,6 +42,22 @@ class ClientQueueEditorTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
         override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    @Test fun exemptionRequiresFreshIntervalAndAnIndependentSwitch() = runBlocking {
+        val field = QueueField.EXEMPT_SLOW
+        val before = transmission.copy(exemptSlow = false, stalledMinutes = 30L)
+        val daemon = Daemon(before)
+        val editor = ClientQueueEditor(daemon, 1, 0)
+        val on = QueueTarget.Switch(true)
+        assertTrue(editor.apply(transmission, field, on) is SettingEditOutcome.Refused)
+        assertTrue(editor.apply(before, field, QueueTarget.Slots(1)) is SettingEditOutcome.Refused)
+        daemon.value = before.copy(stalledMinutes = 15L)
+        assertTrue(editor.apply(before, field, on) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(daemon.writes.isEmpty())
+        assertTrue(editor.apply(daemon.value, field, on) is SettingEditOutcome.Verified)
+        assertEquals(before.copy(exemptSlow = true, stalledMinutes = 15L), daemon.value)
+        assertFalse(ClientQueueEditor.unchangedExcept(before, daemon.value, field))
     }
 
     @Test fun representabilityFollowsEachClientsQueueShape() {

@@ -45,9 +45,9 @@ internal data class QBittorrentQueueActivity private constructor(private val row
 
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         if (reviewed.queueing == null || ClientQueueEditor.representable(reviewed, field, target) != null) return null
-        val enabled = (target as? QueueTarget.Switch)?.on ?: reviewed.queueing
+        val enabled = if (field == QueueField.QUEUEING) (target as QueueTarget.Switch).on else reviewed.queueing
         val relevant = rows.filter { it.group.field == field ||
-            (field == QueueField.QUEUEING || field == QueueField.TOTAL) && it.group != Group.STOPPED }
+            (field.isSwitch || field == QueueField.TOTAL) && it.group != Group.STOPPED }
         return buildList {
             add("Observed on qBittorrent · ${rows.size} transfers")
             for (group in Group.entries) {
