@@ -1402,6 +1402,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Verify the complete app-private resume inventory before starting JNI.
         // A failed File.listFiles() must never masquerade as zero saved jobs.
         val resumeFiles = config.stateDirectory?.let(LocalResumeDirectoryInventory::prepare)
+        shareRecovery.clear()
+        shareModeRecords?.let { records ->
+            for (key in records.keys()) shareRecovery[key] = records.read(key)?.added ?: 0L
+        }
         val store = if (resumeFiles != null) LocalResumeStore.open(
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
@@ -2597,6 +2601,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // status() caches metadata for 500 ms. Query the same fresh native
         // flags as snapshot(), including persisted upload-only on restart.
         val state = handle.status(TorrentHandle.QUERY_NAME)
+        if (state.flags().and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()) {
+            val record = currentShareRecord(key, handle)
+            val owner = sourceRegistration(key, handle)?.native
+            if (record == null || owner == null || record.identity != owner.identity || record.place != owner.place ||
+                record.priorities.size != handle.torrentFile()?.files()?.numFiles())
+                throw StartHeld("Share mode has no matching saved file choices. Review Share mode before starting.")
+        } else if (shareRecoveryPending(key, state)) {
+            throw StartHeld("Restore the saved Share mode file choices before starting.")
+        }
         // A stopped restored job does not inherit in-process Add claims.
         // Recheck and reacquire on every Start, including after permissions
         // or the selected destination changed since the previous session.
@@ -5703,6 +5716,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return if (durable) LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
     }
 
+    // Registration stamps only. Inventory polling must never open a record. Zero means
+    // a record was present but unreadable, so completion cannot be established.
+    private val shareRecovery = ConcurrentHashMap<String, Long>()
+    private fun shareRecoveryPending(key: String, status: TorrentStatus) =
+        shareRecovery[key]?.let { it == 0L || it == status.addedTime() } == true
+
     /** O217: original file choices recorded before share mode; null without an engine state directory. */
     private val shareModeRecords: LocalShareModeRecords? = config.stateDirectory?.let {
         LocalShareModeRecords(File(it.parentFile ?: it, it.name + "-share-mode"))
@@ -5760,7 +5779,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val added = handle.status(TorrentHandle.QUERY_NAME).addedTime()
                 if (added <= 0L) return LocalShareModeOutcome.CHANGED
                 val record = LocalShareModeRecords.Record(owner.native.identity, owner.native.place, priorities, added)
-                if (!records.write(key, record)) return LocalShareModeOutcome.UNAVAILABLE
+                if (!records.write(key, record)) {
+                    if (key in records.keys()) shareRecovery[key] = records.read(key)?.added ?: 0L
+                    return LocalShareModeOutcome.UNAVAILABLE
+                }
+                shareRecovery[key] = added
                 handle.setFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
             }
         } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
@@ -5809,7 +5832,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 restored(params.filePriorities()?.map { it.swig().toInt() })
         }
         if (!saved) return LocalShareModeOutcome.UNCERTAIN
-        return if (records.delete(key)) LocalShareModeOutcome.EXITED else LocalShareModeOutcome.UNCERTAIN
+        synchronized(this) {
+            if (!registrationStillStopped(reviewed) || handles[key] !== handle ||
+                currentShareRecord(key, handle) != record || !records.delete(key)) return LocalShareModeOutcome.UNCERTAIN
+            shareRecovery.remove(key)
+        }
+        return LocalShareModeOutcome.EXITED
     }
 
     /**
@@ -8431,7 +8459,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
         val observed = if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
-        val completionHold = LocalCompletionEvidence.hold(status)
+        val completionHold = LocalCompletionEvidence.hold(status) ?: if (shareRecoveryPending(hash, status))
+            "Share mode recovery is pending. Check the recorded file choices before starting." else null
         return LocalTransferStatus(
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },

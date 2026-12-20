@@ -78,7 +78,7 @@ internal class TransmissionClient(
             NativeBandwidth.Limit(args.opt("speed-limit-down-enabled") as? Boolean ?: return null, download),
             NativeBandwidth.Limit(args.opt("speed-limit-up-enabled") as? Boolean ?: return null, upload),
             NativeBandwidth.Alternate(args.opt("alt-speed-enabled") as? Boolean ?: return null, altDownload, altUpload),
-            step
+            step, canStoreDisabledRate = true
         )
     }
 
@@ -96,6 +96,11 @@ internal class TransmissionClient(
                 val prefix = if (field == BandwidthField.DOWNLOAD) "speed-limit-down" else "speed-limit-up"
                 val current = if (field == BandwidthField.DOWNLOAD) reviewed.download else reviewed.upload
                 when (target) {
+                    is BandwidthTarget.Stored -> {
+                        if (ClientBandwidthEditor.representable(reviewed, field, target) != null)
+                            throw ClientRefusedException("The saved rate cannot be changed while enabled or unsupported")
+                        args.put(prefix, target.bytesPerSecond / step)
+                    }
                     BandwidthTarget.Unlimited -> args.put("$prefix-enabled", false)
                     is BandwidthTarget.Limit -> {
                         args.put(prefix, units(target.bytesPerSecond))

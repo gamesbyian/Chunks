@@ -31,7 +31,12 @@ exit "$RETRY_TEST_SECOND_STATUS"
             sleep.write_text("""#!/usr/bin/env bash
 printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
 """)
-            for executable in (gradle, sleep):
+            curl = root / "curl"
+            curl.write_text("""#!/usr/bin/env bash
+echo 'mirror' >> "$RETRY_TEST_CALLS"
+printf 'wrong bytes' > "${!#}"
+""")
+            for executable in (gradle, sleep, curl):
                 executable.chmod(0o700)
             calls = root / "calls"
             env = dict(
@@ -71,6 +76,17 @@ printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
         # A verified shared artifact remains the first choice; never build it again.
         self.assertNotIn('run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest',
                          workflow)
+
+    def test_json_fallback_scopes_version_and_rejects_unverified_bytes(self):
+        for version in ("20240303", "20240304"):
+            failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+                                            f"org/json/json/{version}/json-{version}.pom")
+            result, calls = self.invoke(20, failure, 21)
+            self.assertEqual(21, result.returncode)
+            build = "gradle " + " ".join(TASKS)
+            attempted = ["mirror", "mirror"] if version == "20240303" else []
+            self.assertEqual([build, *attempted, "sleep 30", build], calls)
+            self.assertNotIn("Using verified", result.stdout)
 
     def test_persistent_rate_limit_backs_off_a_bounded_number_of_times(self):
         result, calls = self.invoke(22, MAVEN_FAILURE, always=True)

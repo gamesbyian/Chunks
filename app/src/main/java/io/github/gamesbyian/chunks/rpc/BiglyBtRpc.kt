@@ -53,7 +53,8 @@ internal class BiglyBtRpc(
         val nativeState: Int? = null,
         val forced: Boolean? = null,
         val ruleHosts: List<String>? = null,
-        val sequential: Boolean? = null
+        val sequential: Boolean? = null,
+        val bothRateLimitsOff: Boolean = false
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -117,7 +118,8 @@ internal class BiglyBtRpc(
     }
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
-        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced", "sequential")
+        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced", "sequential",
+            "speedLimitDownload", "speedLimitUpload")
             else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
@@ -153,6 +155,10 @@ internal class BiglyBtRpc(
                 catalogIdentity = identity,
                 ruleHosts = identity?.let { ReportedRuleHosts.bigly(row.getString("magnetLink")) },
                 nativeState = if (catalog) row.exactFileInteger("status.biglybt")?.takeIf { it in 0..255 }?.toInt() else null,
+                // XMWebUI 1.3.3 clears BOTH rates during unrelated torrent-set edits.
+                // Read native bytes/s, since the Transmission-compatible fields round.
+                bothRateLimitsOff = catalog && row.exactFileInteger("speedLimitDownload") == 0L &&
+                    row.exactFileInteger("speedLimitUpload") == 0L,
                 sequential = if (catalog) row.opt("sequential") as? Boolean else null,
                 forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }

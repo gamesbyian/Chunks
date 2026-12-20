@@ -85,6 +85,7 @@ internal class RTorrentClientAdapter(
             else -> throw ClientRefusedException("rTorrent has no alternative limits")
         }
         val kib = when (target) {
+            is BandwidthTarget.Stored -> throw ClientRefusedException("No separate saved rate")
             BandwidthTarget.Unlimited -> 0L
             is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }?.div(1024L)
                 ?: throw ClientRefusedException("rTorrent limits are set in whole KiB/s")

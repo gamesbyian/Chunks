@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.PendingLocalAdd
+import io.github.gamesbyian.chunks.LocalAddAvailability
+import io.github.gamesbyian.chunks.MagnetDraftCheck
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
 import android.content.ContentResolver
 import android.net.Uri
@@ -40,6 +43,31 @@ import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 
+/** Source only. No account, location, original-document permission or command. */
+internal sealed interface SnapshotAddDraft {
+    class Definition(val reviewed: PendingLocalAdd) : SnapshotAddDraft
+    class Magnet private constructor(val hash: String, val link: String) : SnapshotAddDraft {
+        override fun toString() = "Snapshot magnet (redacted)"
+
+        companion object {
+            fun prepare(source: SnapshotManifestV1.Verified, item: SnapshotManifestV1.Item): Magnet {
+                require(item.recovery == SnapshotManifestV1.Recovery.MAGNET &&
+                    source.manifest.items.singleOrNull { it.infoHashV1 == item.infoHashV1 } === item)
+                val link = requireNotNull(item.magnet)
+                // This archive row attests to one v1 topic only. Never expand its identity,
+                // file selection or retrieval sources from extra magnet parameters.
+                require(link.substringAfter('?').split('&').all {
+                    it.substringBefore('=').lowercase() in setOf("xt", "dn", "tr") && '=' in it
+                })
+                val parsed = LocalAddAvailability.pendingDraft(link) as? MagnetDraftCheck.Valid
+                require(parsed != null && parsed.infoHash == item.infoHashV1 &&
+                    TorrentMagnetTopics.parse(link).btmh == null)
+                return Magnet(parsed.infoHash, link)
+            }
+        }
+    }
+}
+
 /** Bounded Android document reader. Never creates files or contacts any torrent engine. */
 internal object SnapshotDocumentReaderV1 {
     private const val MAX_BYTES = 64 * 1024 * 1024
@@ -76,7 +104,7 @@ internal object SnapshotDocumentReaderV1 {
  * does NOT authorize duplicate-target decisions or any restore.
  */
 @Composable
-internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolean, onBack: () -> Unit) {
+internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -90,7 +118,8 @@ internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolea
     val guard = rememberGuardedSettingApply(inspected ?: Unit) { true }
     val latest = androidx.compose.runtime.rememberUpdatedState(onReview)
     fun reviewDefinition(source: SnapshotManifestV1.Verified, hash: String,
-                         row: SnapshotManifestV1.Bep52Inventory? = null) {
+                         row: SnapshotManifestV1.Bep52Inventory? = null,
+                         fallback: SnapshotManifestV1.Item? = null) {
         val witness = guard.capture()
         if (busy || savingTorrent || inspected !== source || !witness.current()) return
         val selection = Triple(search, pageIndex, recoveryFilter)
@@ -99,8 +128,13 @@ internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolea
         scope.launch {
             try {
                 val draft = withContext(Dispatchers.Default) {
-                    val (preview, bytes) = source.addSource(hash, row)
-                    PendingLocalAdd(preview, bytes)
+                    if (fallback != null) {
+                        require(row == null && hash == fallback.infoHashV1)
+                        SnapshotAddDraft.Magnet.prepare(source, fallback)
+                    } else {
+                        val (preview, bytes) = source.addSource(hash, row)
+                        SnapshotAddDraft.Definition(PendingLocalAdd(preview, bytes))
+                    }
                 }
                 if (inspected !== source || !witness.current() || selection != Triple(search, pageIndex, recoveryFilter))
                     saveNotice = "The selection changed. Review the definition again."
@@ -109,7 +143,8 @@ internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolea
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                saveNotice = "Could not verify the original definition again."
+                saveNotice = if (fallback == null) "Could not verify the original definition again."
+                    else "Review requires a single matching v1 magnet with only an optional name and trackers."
             } finally { savingTorrent = false }
         }
     }
@@ -222,6 +257,10 @@ internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolea
                     "Choose a client, folder and Start option there. Adding to a remote client sends it the definition. " +
                     "Saved settings, aliases, file choices and paths stay in the snapshot.")
             }
+            if (items.any { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
+                Text("Review magnet in Add opens one link on this device. Trackers can contain private keys. " +
+                    "Adding it can contact trackers and peers to discover metadata. Choose the client and folder, " +
+                    "then confirm separately. Saved paths and file choices stay in the backup.")
             saveNotice?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
@@ -261,6 +300,13 @@ internal fun SnapshotDocumentInspectScreen(onReview: (PendingLocalAdd) -> Boolea
             result.items.forEach { item ->
                 Text(item.originalName + "\n" + item.infoHashV1 + " · " +
                     item.recovery.wire, style = MaterialTheme.typography.bodySmall)
+                if (item.recovery == SnapshotManifestV1.Recovery.MAGNET) {
+                    OutlinedButton(
+                        onClick = { reviewDefinition(checked, item.infoHashV1, fallback = item) },
+                        enabled = !busy && !savingTorrent,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text("Review magnet in Add") }
+                }
                 if (item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
                     SnapshotAddButton(!busy && !savingTorrent) { reviewDefinition(checked, item.infoHashV1) }
                     OutlinedButton(

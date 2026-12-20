@@ -33,6 +33,9 @@ internal class BiglyBtLifecycleClient(
         reports.change(target, started)
     }
 
+    fun rateLimitsBlockSelection(hash: String) = this.hash == hash &&
+        target.lifecycleState == ClientRunState.STOPPED && !target.bothRateLimitsOff
+
     fun sequential(hash: String): Boolean? = target.sequential.takeIf {
         this.hash == hash && reports.snapshot.permitsSelection(target) && reports.snapshot.permitsLifecycle(target)
     }
@@ -83,7 +86,7 @@ internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boole
 
 /** Wanted files and priorities of one stopped job, even when its selected files are complete. */
 internal fun BiglyBtRpc.Snapshot.permitsSelection(target: BiglyBtRpc.Job): Boolean =
-    settledRoster(target) && target.lifecycleState == ClientRunState.STOPPED &&
+    target.bothRateLimitsOff && settledRoster(target) && target.lifecycleState == ClientRunState.STOPPED &&
         target.selectedBytes?.let { it in 0..(target.totalBytes ?: -1) } == true
 
 private fun BiglyBtRpc.Snapshot.settledRoster(target: BiglyBtRpc.Job) =
