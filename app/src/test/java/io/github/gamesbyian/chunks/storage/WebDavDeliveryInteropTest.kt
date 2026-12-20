@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
+import io.github.gamesbyian.chunks.DeliveryFolderCheck
+import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.create.AtomDelivery
@@ -93,6 +95,23 @@ class WebDavDeliveryInteropTest {
         assertArrayEquals(expected, Files.readAllBytes(source))
         assertEquals(listOf("PROPFIND", "PROPFIND", "PUT", "GET", "PUT"), requests)
 
+        val secondName = "verified-folder.bin"
+        val second = ByteArray(524291) { (it % 251).toByte() }
+        val other = Path.of(root).resolve(secondName)
+        val secondTag = requireNotNull(delivery.create(review, secondName, second) { true })
+        assertArrayEquals(second, Files.readAllBytes(other))
+        fun compare() = listOf(
+            delivery.readback(review, name, expected.size.toLong(), sha256(expected), tag) { true },
+            delivery.readback(review, secondName, second.size.toLong(), sha256(second), secondTag) { true })
+        requests.clear()
+        assertEquals(listOf(WebDavDelivery.Readback.MATCH, WebDavDelivery.Readback.MATCH), compare())
+        Files.write(other, byteArrayOf(42))
+        assertEquals(listOf(WebDavDelivery.Readback.MATCH, WebDavDelivery.Readback.VERSION), compare())
+        assertEquals(List(4) { "GET" }, requests)
+        assertArrayEquals(byteArrayOf(42), Files.readAllBytes(other))
+        assertArrayEquals(expected, Files.readAllBytes(destination))
+        assertArrayEquals(expected, Files.readAllBytes(source))
+
         val store = PublicShareCollectionStore(object : PublicShareCollectionStore.Storage {
             var saved: String? = null
             override fun read() = saved
@@ -184,5 +203,67 @@ class WebDavDeliveryInteropTest {
         } finally {
             server.stop(0)
         }
+    }
+}
+
+/** Host JVM journal path. A second, independent HTTP reader checks a real provider without Android OS shadows. */
+class WebDavFolderInteropTest {
+    @Test fun reopenedFolderReadsOnlyMatchingLocalReceipts() {
+        val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
+        val key = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
+        assumeTrue("Only with the disposable WebDAV process", root.isNotEmpty() && key.isNotEmpty())
+        val journal = Files.createTempDirectory("folder-receipts")
+        val place = sha256("loopback collection".encodeToByteArray())
+        val payloads = listOf("first", "second").map { it.encodeToByteArray() }
+        val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+        val auth = "Basic " + java.util.Base64.getEncoder().encodeToString("fixture:$key".encodeToByteArray())
+        val names = mutableListOf<String>()
+        fun read(name: String, tag: String?): HttpResponse<ByteArray> {
+            require(name in setOf("check-0.bin", "check-1.bin"))
+            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:20896/collection/$name"))
+                .timeout(Duration.ofSeconds(5)).header("Authorization", auth)
+            if (tag != null) request.header("If-Match", tag)
+            names += name
+            return http.send(request.GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+        }
+        val members = payloads.mapIndexed { index, bytes ->
+            val name = "check-$index.bin"
+            val scope = sha256(name.encodeToByteArray())
+            val size = bytes.size.toLong()
+            val intent = LocalWebDavReceiptJournal.Intent(scope, place, name, size, sha256(bytes))
+            val log = LocalWebDavReceiptJournal(journal)
+            requireNotNull(log.tryBegin((index + 1).toString().repeat(32), intent)).use {
+                Files.write(Path.of(root).resolve(name), bytes, java.nio.file.StandardOpenOption.CREATE_NEW)
+                val response = read(name, null)
+                assertEquals(200, response.statusCode())
+                assertArrayEquals(bytes, response.body())
+                it.append(org.json.JSONObject().put("etag", response.headers().firstValue("ETag").get()).toString())
+                it.append(LocalWebDavReceiptJournal.CONFIRMED)
+            }
+            DeliveryFolderCheck.Member(scope, size)
+        }
+        val folder = DeliveryFolderCheck(LocalWebDavReceiptJournal(journal), place)
+        val rows = folder.plan(members)
+        fun compare() = requireNotNull(folder.compare(rows, { true }, { member ->
+            sha256(payloads[members.indexOf(member)])
+        }) { receipt ->
+            val response = read(receipt.name, requireNotNull(receipt.etag))
+            when (response.statusCode()) {
+                412 -> WebDavDelivery.Readback.VERSION
+                200 -> {
+                    assertEquals(receipt.etag, response.headers().firstValue("ETag").get())
+                    assertEquals(receipt.digest, sha256(response.body()))
+                    WebDavDelivery.Readback.MATCH
+                }
+                else -> error("Unexpected response")
+            }
+        })
+        names.clear()
+        assertEquals(listOf(true, true), compare().map { it.matched })
+        val changed = Path.of(root).resolve("check-1.bin")
+        Files.write(changed, byteArrayOf(42))
+        assertEquals(listOf(true, false), compare().map { it.matched })
+        assertEquals(listOf("check-0.bin", "check-1.bin", "check-0.bin", "check-1.bin"), names)
+        assertArrayEquals(byteArrayOf(42), Files.readAllBytes(changed))
     }
 }
