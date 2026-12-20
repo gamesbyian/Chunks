@@ -62,4 +62,5 @@ internal fun LocalPeerTuning.changesTo(proposed: LocalPeerTuning) = LocalTuningC
     field(SettingsRegistry.dscp) { dscp }
     field(SettingsRegistry.dhtBytes) { dhtBytes }
     field(SettingsRegistry.countOverhead) { countOverhead }
+    field(SettingsRegistry.limitLan) { limitLan }
 }.report()

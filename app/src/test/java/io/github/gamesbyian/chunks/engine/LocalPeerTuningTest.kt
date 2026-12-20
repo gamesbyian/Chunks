@@ -75,7 +75,7 @@ class LocalPeerTuningTest {
             incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
             handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10,
             minimumKiB = 4, maximumKiB = 16, bufferFactor = 1, reconnectSeconds = 10, failureLimit = 1,
-            portFirst = 1024, portLast = 1039, dscp = 0, dhtBytes = 1024, countOverhead = false),
+            portFirst = 1024, portLast = 1039, dscp = 0, dhtBytes = 1024, countOverhead = false, limitLan = true),
             LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60, knownPeers = 10000, pausedPeers = 3000,
             incomingRequests = 4000, outgoingRequests = 1000, pieceSeconds = 120, requestSeconds = 180,
             handshakeSeconds = 60, inactiveSeconds = 1800, unchokeSeconds = 120, optimisticSeconds = 180,

@@ -170,6 +170,7 @@ b64() { printf '%s' "$1" | base64 -w 0; }
 declare -A local_observation_cases=()
 if [[ "$scope" == local-observations || "$scope" == local-observations-and-e1 || "$scope" == local-observations-e1-and-archives ]]; then
     observation_cases=(
+        'engine.LocalPeerClassInstrumentedTest#peerClassesReadBackAcrossRestartsIndependentlyOfBans'
         'InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary'
         'InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses'
         'InstalledNativeControlsTest#reviewsTrackerPolicyAndVerifiesAnonymousUploadOnlyAndSuperSeeding'
