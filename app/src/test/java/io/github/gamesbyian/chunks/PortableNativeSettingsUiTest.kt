@@ -38,6 +38,54 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+    @Test fun biglyPickerRequiresSeparateConnectAndDiscardsResultsAfterSwitch() {
+        val owner = mutableStateOf("first")
+        val network = PortableNativeSettings.Client.BIGLYBT
+        val report = PortableNativeSettings.export(network, mapOf("active-queue-size" to 70L))
+        val reviews = mutableListOf<BiglyAccount.Panel>()
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        val uri = android.net.Uri.parse("content://fixture/settings.txt")
+        shadowOf(resolver).registerInputStream(uri, report.byteInputStream())
+        var request = -1
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                    input: I, options: ActivityOptionsCompat?) { request = requestCode }
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        BiglyReportImport(owner.value, true) { reviews.add(it) }
+                    }
+                }
+            }
+        }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun finishPicker() = rule.runOnIdle {
+            check(request >= 0)
+            registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK,
+                android.content.Intent().setData(uri))
+        }
+
+        val connect = "Connect and compare BiglyBT settings"
+        click("Open report · BiglyBT")
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onBackground() }
+        rule.runOnIdle { io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onForeground() }
+        finishPicker()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(connect).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(reviews.isEmpty())
+        click(connect)
+        assertEquals(mapOf("active-queue-size" to 70L), (reviews.single() as BiglyAccount.Panel.Compare).report)
+        rule.onNodeWithText(connect).assertDoesNotExist()
+        click("Open report · BiglyBT")
+        rule.runOnIdle { owner.value = "other" }
+        finishPicker()
+        rule.onNodeWithText(connect).assertDoesNotExist()
+        assertEquals(1, reviews.size)
+    }
+
     @Test fun individualReportReturnsToAnExplicitReviewAndNeverChangesOwners() {
         val owner = mutableStateOf("first")
         val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK

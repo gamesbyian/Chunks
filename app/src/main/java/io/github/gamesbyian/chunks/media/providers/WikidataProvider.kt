@@ -107,11 +107,12 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             items("P921").take(2) else emptyList()
         val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
         // P175 explicitly credits a performer. Cast membership alone implies no music credit.
+        val directors = if (film) items("P57").take(3) else emptyList()
         val performers = if (film || candidate.kind.isTv) items("P175").take(4) else emptyList()
         val composers = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME)
             items("P86").take(3) else emptyList()
         // Subjects first: the labels request (12 ids) and the stored credits are both bounded; cast comes last.
-        val ids = (subjects + writers + listOfNotNull(series) + performers + composers + cast).distinct()
+        val ids = (subjects + writers + listOfNotNull(series) + directors + performers + composers + cast).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
@@ -121,7 +122,13 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         val bridgedCast = cast.take(4).filter { it in names }
         val namedPerformers = performers.filter { it in names }
         val namedComposers = composers.filter { it in names }
-        val people = peopleIds(bridgedWriters + bridgedCast + namedPerformers + namedComposers, http)
+        val namedDirectors = directors.filter { it in names }
+        val people = peopleIds(bridgedWriters + namedDirectors + bridgedCast + namedPerformers + namedComposers, http)
+        val directorBridges = namedDirectors.flatMap { q ->
+            val ids = people?.get(q) ?: PersonIds()
+            listOfNotNull(ids.tmdb?.let { MediaCreatorRef.of("wikidata:tmdb-director:$it", names[q]) },
+                ids.tvmaze?.let { MediaCreatorRef.of("wikidata:tvmaze-director:$it", names[q]) })
+        }
         val composerRefs = namedComposers.mapNotNull { q ->
             people?.get(q)?.artist?.let { MediaCreatorRef.of("wikidata:composer:$it", names[q]) }
         }
@@ -143,7 +150,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
             writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
-            performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges
+            directors.mapNotNull { ref("director", it) } + directorBridges + performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges
         val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(

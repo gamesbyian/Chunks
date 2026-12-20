@@ -4,7 +4,7 @@ import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal.Pending
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import java.io.IOException
 
-/** One explicit, read-only comparison of a page or the whole eligible folder. Multiple versions require choosing one exact receipt. */
+/** One explicit review of a page or the whole eligible folder. Multiple versions require choosing one exact receipt. */
 internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJournal, private val place: String) {
     data class Member(val scope: String, val size: Long)
     data class Plan(val member: Member, val receipt: Pending?, val reason: String?,
@@ -46,28 +46,51 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
 
     /** Confirm only the exact outstanding intents from this review. Prior successes survive a stop. */
     fun recover(reviewed: List<Plan>, current: () -> Boolean, localDigest: (Member) -> String?,
-                read: (Pending) -> Readback): List<Result>? {
+                read: (Pending) -> Readback): List<Result>? = recoverSelection(reviewed, false, current, localDigest, read)
+
+    fun recoverSelection(reviewed: List<Plan>, includeSaved: Boolean, current: () -> Boolean,
+                         localDigest: (Member) -> String?, read: (Pending) -> Readback): List<Result>? {
         if (!current() || !unchanged(reviewed)) return null
         var stopped = false
         return reviewed.map { row ->
             if (!current()) return null
-            val prior = row.pending ?: return@map Result("No pending copy selected.")
+            val prior = row.pending ?: row.receipt?.takeIf { includeSaved }
+                ?: return@map Result(row.reason ?: "No pending copy selected.")
             if (stopped) return@map Result(Readback.NOT_CHECKED.description)
             if (!unchanged(listOf(row)) || !current()) return null
             val digest = localDigest(row.member)
             if (digest != prior.digest) {
                 stopped = digest == null
-                return@map Result("Local bytes could not be matched. Delivery still pending.")
+                return@map Result("Local bytes could not be matched. WebDAV not checked.")
             }
             if (!current() || !unchanged(listOf(row)) || !current()) return null
             val remote = try { read(prior) } catch (_: IOException) { Readback.UNKNOWN }
             if (!current()) return null
             stopped = remote == Readback.DENIED || remote == Readback.UNKNOWN
-            if (remote != Readback.MATCH) Result("Still pending · " + remote.description)
+            if (row.pending == null) {
+                if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", true)
+                else Result("WebDAV · " + remote.description)
+            } else if (remote != Readback.MATCH) Result("Still pending · " + remote.description)
             else {
                 if (!journal.confirm(prior)) return null
-                Result("Confirmed saved delivery · ${prior.name}", recovered = prior)
+                Result("Confirmed saved delivery · ${prior.name}", matched = true, recovered = prior)
             }
+        }
+    }
+
+    /** Keep only exact checked versions when the journal now includes newly confirmed copies. */
+    fun afterRecovery(reviewed: List<Plan>, results: List<Result>): List<Plan>? {
+        if (reviewed.size != results.size) return null
+        val fresh = plan(reviewed.map { it.member })
+        return fresh.mapIndexed { index, row ->
+            val before = reviewed[index]
+            val recovered = results[index].recovered
+            if (recovered != null && (recovered != before.pending || !results[index].matched)) return null
+            val selected = recovered ?: before.receipt
+            val next = if (selected != null && selected in row.choices) row.choose(selected) else row
+            if (recovered == null && next != before) return null
+            if (results[index].matched && (selected == null || next.receipt != selected)) return null
+            next
         }
     }
 

@@ -81,7 +81,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
                 val franchise = json["belongs_to_collection"]?.let { col ->
                     col["id"]?.long?.let { MediaCreatorRef.of("tmdb:collection:$it", col["name"]?.string) } }
                 val credits = json["credits"]
-                val credited = withXrefs(if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits)),
+                val credited = withXrefs(if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits) + directors(credits)),
                     json["imdb_id"]?.string, null)
                 franchise?.let { credited.copy(franchise = it) } ?: credited
             } ?: candidate
@@ -148,11 +148,15 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return if (add.isEmpty()) c else c.copy(crossReferences = (c.crossReferences + add).distinct())
     }
 
-    private fun withCredits(c: MediaCandidate, cast: List<MediaCreatorRef>, writers: List<MediaCreatorRef>) =
-        if (cast.isEmpty() && writers.isEmpty()) c else c.copy(creatorRefs = (c.creatorRefs + writers + cast).distinctBy { it.id })
+    private fun withCredits(c: MediaCandidate, cast: List<MediaCreatorRef>, crew: List<MediaCreatorRef>) =
+        if (cast.isEmpty() && crew.isEmpty()) c else c.copy(creatorRefs = (c.creatorRefs + crew + cast).distinctBy { it.id })
 
     private fun cast(json: Json) = json["cast"]?.array.orEmpty().sortedBy { it["order"]?.long ?: Long.MAX_VALUE }.take(6)
         .mapNotNull { c -> c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }.distinctBy { it.id }
+
+    private fun directors(json: Json) = json["crew"]?.array.orEmpty().filter { it["job"]?.string == "Director" }
+        .mapNotNull { c -> c["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tmdb:director:$it", c["name"]?.string) } }
+        .distinctBy { it.id }.take(3)
 
     private fun writers(json: Json) = json["crew"]?.array.orEmpty().filter { c ->
         c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
@@ -164,7 +168,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return c.copy(kind = MediaKind.TV_EPISODE, season = json["season_number"]?.int ?: season,
             episode = json["episode_number"]?.int ?: episode, episodeTitle = name,
             overview = ProviderHttp.plain(json["overview"]?.string)?.takeIf { it.isNotBlank() } ?: c.overview,
-            creatorRefs = (writers(json) + c.creatorRefs).distinctBy { it.id },
+            creatorRefs = (writers(json) + directors(json) + c.creatorRefs).distinctBy { it.id },
             artwork = c.artwork.filter { it.role != ArtworkRole.BANNER } + listOfNotNull(still) +
                 c.artwork.filter { it.role == ArtworkRole.BANNER })
     }

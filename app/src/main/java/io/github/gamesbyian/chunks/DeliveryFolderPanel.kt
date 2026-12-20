@@ -37,7 +37,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     val button = Modifier.heightIn(min = 48.dp)
     fun active() = current() && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
-    fun run(review: List<DeliveryFolderCheck.Plan>?, recover: Boolean = false) {
+    fun run(review: List<DeliveryFolderCheck.Plan>?, recover: Boolean = false, includeSaved: Boolean = false) {
         if (busy || !active() || review !== plan) return
         recovering = recover
         busy = true
@@ -68,12 +68,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                             return if (unchanged()) result else WebDavDelivery.Readback.UNKNOWN
                         }
                         if (recover) {
-                            val result = folder.recover(rows, ::allowed, ::local, ::remote)
-                            folder.plan(members) to result
+                            val result = folder.recoverSelection(rows, includeSaved, ::allowed, ::local, ::remote)
+                            if (result != null && allowed()) folder.afterRecovery(rows, result) to result else null to null
                         } else rows to folder.compare(rows, ::allowed, ::local, ::remote)
                     }
                 }
-                if (!stopping && active() && (review == null || checked != null)) {
+                if (rows != null && !stopping && active() && (review == null || checked != null)) {
                     plan = rows
                     results = checked
                     if (review == null) {
@@ -148,6 +148,13 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             if (pending.isNotEmpty()) {
                 Text("Check Local files and read up to ${pending.sumOf { it.size }} bytes from ${pending.size} pending WebDAV copies. Only matching receipts are confirmed. No uploads or replacements.")
                 OutlinedButton({ run(rows, recover = true) }, button) { Text("Check and confirm pending deliveries") }
+            }
+            if (pending.isNotEmpty() && eligible.isNotEmpty()) {
+                val selected = pending + eligible
+                Text("Or check both groups together. Read up to ${selected.sumOf { it.size }} bytes from ${selected.size} copies. Confirm only matching pending receipts.")
+                OutlinedButton({ run(rows, recover = true, includeSaved = true) }, button) {
+                    Text("Compare saved copies and confirm pending deliveries")
+                }
             }
             if (checked != null && recovering) Text("${checked.count { it.recovered != null }} deliveries confirmed in this check.", feedback)
             if (checked != null && !recovering) Text("${checked.count { it.matched }} of ${shown.size} files matched in the last check. No files changed by Chunks.", feedback)

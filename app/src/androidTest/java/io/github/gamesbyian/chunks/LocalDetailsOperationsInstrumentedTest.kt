@@ -506,20 +506,23 @@ class LocalDetailsOperationsInstrumentedTest {
     @Test fun hybridToReorderedV1UsesEntireEqualLengthMemberSignatures() =
         renamedCopy(hybrid = true, v1Candidate = true)
 
-    private fun renamedCopy(hybrid: Boolean, mapped: Boolean = false, v1Candidate: Boolean = false) {
+    @Test fun hybridToReorderedV1PreservesExplicitPaddingWithoutCopyingIt() =
+        renamedCopy(hybrid = true, v1Candidate = true, padded = true)
+
+    private fun renamedCopy(hybrid: Boolean, mapped: Boolean = false, v1Candidate: Boolean = false, padded: Boolean = false) {
         val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
         val to = java.nio.file.Files.createTempDirectory(root.toPath(), "renamed-candidate-").toFile()
         try {
             assertTrue(to.canonicalFile == to)
-            checkRenamedCopy(to, hybrid, mapped, v1Candidate)
+            checkRenamedCopy(to, hybrid, mapped, v1Candidate, padded)
         } finally {
             assertTrue("Retire only the renamed copy fixture", to.deleteRecursively())
         }
     }
 
-    private fun checkRenamedCopy(to: File, hybrid: Boolean, mapped: Boolean, v1Candidate: Boolean) {
+    private fun checkRenamedCopy(to: File, hybrid: Boolean, mapped: Boolean, v1Candidate: Boolean, padded: Boolean) {
         val dir = File(work.canonicalFile, "season").apply { check(mkdir()) }
-        val a = ByteArray(if (v1Candidate) 32768 else 50_001).also { Random(613).nextBytes(it) }
+        val a = ByteArray(if (padded) 24576 else if (v1Candidate) 32768 else 50_001).also { Random(613).nextBytes(it) }
         val b = ByteArray(if (v1Candidate) 32768 else 70_003).also { Random(617).nextBytes(it) }
         if (v1Candidate) a.copyInto(b, 0, 0, 16384)
         File(dir, "a.bin").writeBytes(a)
@@ -534,12 +537,13 @@ class LocalDetailsOperationsInstrumentedTest {
         val sourceIdentity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
         val candidateBytes = if (!v1Candidate) definition(other, 32_768) else {
             val rows = "d6:lengthi32768e4:pathl9:first.binee" +
-                "d6:lengthi32768e4:pathl6:nested8:last.binee"
+                "d6:lengthi${a.size}e4:pathl6:nested8:last.binee" +
+                (if (padded) "d4:attr1:p6:lengthi8192e4:pathl4:.pad4:8192ee" else "")
             fun signatures(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-1").run {
                 digest(data.copyOfRange(0, 16384)) + digest(data.copyOfRange(16384, 32768))
             }
             ("d4:infod5:filesl" + rows + "e4:name7:renamed12:piece lengthi16384e6:pieces80:").toByteArray() +
-                signatures(b) + signatures(a) + "ee".toByteArray()
+                signatures(b) + signatures(a.copyOf(32768)) + "ee".toByteArray()
         }
         val candidate = SharedTorrentDocument.comparisonStream(candidateBytes.inputStream())
         val identity = candidate.preview.identity
@@ -575,6 +579,7 @@ class LocalDetailsOperationsInstrumentedTest {
             if (v1Candidate) {
                 assertEquals(LocalCrossSeedComparison.Result.REARRANGED_LAYOUT, report.result)
                 assertNull(identity.v2)
+                if (padded) assertEquals(listOf(1, 0, null), ticket.candidateSourceOrdinals)
                 val duplicate = candidateBytes.copyOf()
                 candidateBytes.copyInto(duplicate, duplicate.size - 42, duplicate.size - 82, duplicate.size - 42)
                 val ambiguous = SharedTorrentDocument.comparisonStream(duplicate.inputStream())
@@ -609,6 +614,7 @@ class LocalDetailsOperationsInstrumentedTest {
             assertFalse(File(to, "renamed").exists())
             File(dir, "b.bin").writeBytes(b)
             assertEquals("VERIFIED", copy().name)
+            if (padded) assertFalse(File(to, "renamed/.pad").exists())
             assertArrayEquals(b, File(to, "renamed/first.bin").readBytes())
             assertArrayEquals(a, File(to, "renamed/nested/last.bin").readBytes())
             assertFalse(File(to, "season").exists())

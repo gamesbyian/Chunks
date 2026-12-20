@@ -46,6 +46,13 @@ class DiscoveryFeedTest {
         val source = FeedSubscription("source", "Indexer", "https://p.example/1/api", 0,
             FeedSubscription.Kind.TORZNAB, "k/+ey")
         val page = IndexerPage(100, 8000)
+        assertNull(page.adjacent(1))
+        assertNull(page.adjacent(-2))
+        assertNull(IndexerPage(1, null).adjacent(-1))
+        assertNull(IndexerPage(0, null).adjacent(1))
+        assertEquals(page, page.adjacent(-1)?.adjacent(1))
+        assertEquals(source.searchUrl("q") + "&limit=50&offset=50&cat=8000",
+            IndexerPage(1, 8000).adjacent(1)?.request(source, "q"))
         assertEquals("https://p.example/1/api?t=search&q=a%26cat%3D2&apikey=k%2F%2Bey&limit=50&offset=4950&cat=8000",
             page.request(source, "a&cat=2"))
         assertEquals(source.searchUrl("q") + "&limit=50&offset=0", IndexerPage(1, null).request(source, "q"))

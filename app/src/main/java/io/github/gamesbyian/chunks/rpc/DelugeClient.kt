@@ -850,7 +850,6 @@ internal class DelugeClientCore(
         if (!exactDaemonIsCurrent() || "core.get_magnet_uri" !in daemonMethods.orEmpty()) return null
         val before = DelugePieceStates.read(readFileRow(exact, DelugePieceStates.fields, searchBounded = true), exact)
             ?: return null
-        if (sessionVersion != DelugePieceStates.VERSION && before.state != "Paused") return null
         val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as? String ?: return null
         if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
         val report = readFileRow(exact, DelugePieceStates.fields + listOf("pieces", "total_done"), searchBounded = true)
