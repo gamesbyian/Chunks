@@ -160,7 +160,7 @@ internal object FeedAutoIntake {
 
         /** Null when any stored rule cannot be read. */
         fun rulesOrNull(): Map<String, Rule>? = synchronized(LOCK) {
-            if (rulesUncertain) return@synchronized null
+            if (recoveryRules != null) return@synchronized null
             try {
                 val json = JSONObject(prefs.getString(K_RULES, "{}") ?: "{}")
                 json.keys().asSequence().toList().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
@@ -197,7 +197,7 @@ internal object FeedAutoIntake {
                 if (feedId !in all && all.size >= MAX_RULES) return@synchronized false
                 all[feedId] = rule.copy(baseline = null, nextDueMillis = 0, failures = 0)
             }
-            writeRules(all) && rules()[feedId] == all[feedId]
+            writeRules(all, all - feedId) && rules()[feedId] == all[feedId]
         }
 
         /** Saves the outcome of a check only if the rule was not edited or removed meanwhile. */
@@ -205,7 +205,7 @@ internal object FeedAutoIntake {
             val all = rulesOrNull()?.toMutableMap() ?: return@synchronized false
             if (all[expected.feedId] != expected) return@synchronized false
             all[expected.feedId] = next
-            writeRules(all)
+            writeRules(all, all + (expected.feedId to expected))
         }
 
         /** True when this feed item was ever sent, and also whenever the store cannot be read. */
@@ -273,23 +273,26 @@ internal object FeedAutoIntake {
          * the feed as it is and adds nothing already listed. Unreadable rules are removed.
          */
         fun reset(): Boolean = synchronized(LOCK) {
+            recoveryRules?.let { return@synchronized writeRules(it, it) }
             val rules = rulesOrNull()?.mapValues { it.value.copy(baseline = null, nextDueMillis = 0, failures = 0) }.orEmpty()
-            write { putString(K_JOURNAL, "[]").putString(K_SENT, "{}") } && writeRules(rules)
+            write { putString(K_JOURNAL, "[]").putString(K_SENT, "{}") } && writeRules(rules, rules)
         }
 
         private fun write(block: android.content.SharedPreferences.Editor.() -> android.content.SharedPreferences.Editor) =
             try { prefs.edit().block().commit() } catch (_: RuntimeException) { false }
 
-        private fun writeRules(all: Map<String, Rule>) = try {
-            val json = JSONObject()
-            all.forEach { (id, r) -> json.put(id, encodeRule(r)) }
-            // A failed commit may still replace the process cache, which a later journal
-            // commit could flush. Remove all grants before releasing LOCK and require reset.
-            val saved = write { putString(K_RULES, json.toString()) }
-            rulesUncertain = !saved
-            if (!saved) write { remove(K_RULES) }
-            saved
-        } catch (_: RuntimeException) { false }
+        private fun writeRules(all: Map<String, Rule>, fallback: Map<String, Rule>): Boolean {
+            // Failed commits can still change the cache. Replace it under LOCK before another
+            // journal write could flush that grant. Schedule failures keep the previous baseline.
+            fun persist(values: Map<String, Rule>): Boolean = try {
+                val json = JSONObject()
+                values.forEach { (id, r) -> json.put(id, encodeRule(r)) }
+                write { putString(K_RULES, json.toString()) }
+            } catch (_: RuntimeException) { false }
+            val saved = persist(all)
+            recoveryRules = if (saved || persist(fallback)) null else fallback
+            return saved
+        }
 
         private fun encodeJournal(records: List<Record>): String {
             val json = JSONArray()
@@ -344,7 +347,7 @@ internal object FeedAutoIntake {
 
         private companion object {
             val LOCK = Any()
-            var rulesUncertain = false
+            var recoveryRules: Map<String, Rule>? = null
             const val K_RULES = "rules"
             const val K_JOURNAL = "journal"
             const val K_SENT = "sent"
