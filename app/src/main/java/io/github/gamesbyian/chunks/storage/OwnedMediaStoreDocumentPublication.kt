@@ -270,7 +270,7 @@ internal object OwnedMediaStoreDocumentPublication {
         cancelled: () -> Boolean = { false },
         stage: (Stage) -> Unit = {},
         maxBytes: Long = MAX_BYTES.toLong(),
-        libraryGroup: UUID? = null
+        libraryGroup: UUID? = null, subtitleTag: String = ""
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(validPublication(requestedName, mime, publishedName = false) &&
@@ -280,10 +280,16 @@ internal object OwnedMediaStoreDocumentPublication {
         if (cancelled()) throw IOException("Export was cancelled before creation")
         val root = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val extension = requestedName.substringAfterLast('.')
-        val stem = requestedName.substringBeforeLast('.').take(140)
+        val requestedStem = requestedName.substringBeforeLast('.')
+        if (subtitleTag.isNotEmpty()) {
+            require(libraryGroup != null && extension in setOf("srt", "vtt") &&
+                subtitleTag.matches(Regex("[.][a-z]{2,3}([.](forced|sdh))?")) &&
+                requestedStem.endsWith(subtitleTag) && requestedStem.removeSuffix(subtitleTag).length in 1..140)
+        }
+        val stem = requestedStem.removeSuffix(subtitleTag).take(140)
         // Even simultaneous same-title publishes request distinct names.
         val unique = "${stem}-" + (libraryGroup ?: UUID.randomUUID()).toString().replace("-", "") +
-            "." + extension
+            subtitleTag + "." + extension
         val relative = Environment.DIRECTORY_DOWNLOADS + "/" + EXPORT_FOLDER + "/"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, unique)

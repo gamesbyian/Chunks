@@ -336,7 +336,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
     @Test fun reviewedPlexBatchPreservesSeedingAndPairsSubtitle() {
         val marker = "plex" + java.lang.Long.toHexString(System.nanoTime())
         val stem = "$marker.Show.1x05.720p.HDTV"
-        val names = listOf("$stem.mkv", "$stem.srt")
+        val names = listOf("$stem.mkv", "$stem.srt", "$stem.eng.forced.srt")
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, names + "$stem.en.extra.srt"))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, names + "$stem.en.srt", names + "$stem.en.mkv"))
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
         withCompletedBatch(marker, names) { engine, status, _, payload ->
             val before = ownRows(marker, includePending = true)
@@ -355,14 +357,17 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             awaitReview()
             compose.onNodeWithText("Use Plex names", substring = true).performClick()
             compose.onNodeWithText("Copy as $marker.Show.s01e05.720p.HDTV.srt", substring = true).assertExists()
-            compose.onNodeWithText("Copy selected (2)").performClick()
+            compose.onNodeWithText("Copy selected (3)").performClick()
             compose.waitUntil(90_000) { result.get() != null }
             val response = requireNotNull(result.get())
             try {
                 assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
                 assertEquals(names.toSet(), response.published.map { it.originalName }.toSet())
-                val common = response.published.map { it.publishedName.substringBeforeLast('.') }.distinct().single()
+                val common = response.published.map { it.publishedName.substringBeforeLast('.').removeSuffix(".eng.forced") }.distinct().single()
                 assertTrue(common.startsWith("$marker.Show.s01e05.720p.HDTV-"))
+                assertEquals("$common.eng.forced.srt", response.published.single {
+                    it.originalName.endsWith(".eng.forced.srt")
+                }.publishedName)
                 response.published.forEach { row ->
                     assertEquals(row.originalName.substringAfterLast('.'), row.publishedName.substringAfterLast('.'))
                     payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))

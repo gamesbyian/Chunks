@@ -323,7 +323,7 @@ private fun BatchDownloadsDialog(
     val shownSkipped = skipped
     val count = review.source.files.size - shownSkipped.size
     val proposed = remember(review, shownSkipped) {
-        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.sourceRoot.name, review.source.files.map { it.outputPath }.filterNot { it in shownSkipped })
+        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.sourceRoot.name, review.source.files.map { it.outputPath }.filterNot { it in shownSkipped }, review.source.files.map { it.outputPath })
     }
     var plex by remember(review, shownSkipped) { mutableStateOf(false) }
     val shownPlex = plex
@@ -337,6 +337,7 @@ private fun BatchDownloadsDialog(
                     Text("All copies go into one folder. Subfolders are omitted. Review each source path and proposed name below.")
                 }
                 if (proposed != null) {
+                    Text("Subtitle tags such as .en and .eng.forced follow the shared suffix.")
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .toggleable(shownPlex, role = Role.Checkbox) { plex = it },
                         verticalAlignment = Alignment.CenterVertically) {
