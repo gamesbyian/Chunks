@@ -21,7 +21,7 @@ internal class BiglyBtLifecycleClient(
             add(ClientFilePriority.LOW)
             add(ClientFilePriority.NORMAL)
             add(ClientFilePriority.HIGH)
-            if (reports.snapshot.permitsSelection(target)) add(ClientFilePriority.SKIP)
+            if (target.splitPosition == null) add(ClientFilePriority.SKIP)
         })
 
     override suspend fun torrent(hash: String): ClientTorrent? {
