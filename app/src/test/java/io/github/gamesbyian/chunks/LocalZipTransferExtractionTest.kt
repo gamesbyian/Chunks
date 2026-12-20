@@ -66,6 +66,18 @@ class LocalZipTransferExtractionTest {
             catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.reason == "Review was cancelled." })
     }
 
+    @Test fun forecastIncludesTemporaryCopiesOnlyForTheDiskStageAndKeepsUnknownSpaceUnknown() {
+        val mib = 1L shl 20
+        val room = 100 * mib to 400 * mib
+        val zip = LocalZipTransferExtraction
+        assertTrue(zip.forecast(10 * mib, 27 * mib, room).contains("Temporary storage could exceed"))
+        assertTrue(zip.forecast(129 * mib, 27 * mib, room).contains("${9 * mib} bytes."))
+        assertTrue(zip.forecast(128 * mib, 37 * mib, room).contains("may not fit"))
+        assertTrue(zip.forecast(128 * mib, 37 * mib, null).contains("free space unknown"))
+        assertFalse(zip.fits(1, Long.MIN_VALUE, 400 * mib))
+        assertFalse(zip.fits(1, 100 * mib, 0))
+    }
+
     @Test fun freeSpaceKeepsAPlatformLikeReserve() {
         val mib = 1L shl 20
         assertTrue(LocalZipTransferExtraction.fits(36 * mib, 100 * mib, 400 * mib))

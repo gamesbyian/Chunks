@@ -161,6 +161,11 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
         "under each file's own name; folders inside the ZIP are not recreated and the ZIP is kept.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (supported.isNotEmpty()) {
+        val forecast by androidx.compose.runtime.produceState<String?>(null, verified, outcome) {
+            val room = kotlinx.coroutines.withContext(Dispatchers.IO) { LocalZipTransferExtraction.downloadsSpace() }
+            value = LocalZipTransferExtraction.forecast(verified.file.sizeBytes, supported.sumOf { it.size }, room)
+        }
+        Text(forecast ?: "Checking Downloads space…", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.save-all"),
             onClick = { save(supported.map { it.path }.toSet()) }) {
             Text(if (supported.size == members.size) "Extract all ${members.size} files"
