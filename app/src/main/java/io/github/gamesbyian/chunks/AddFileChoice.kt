@@ -174,7 +174,7 @@ internal fun AddFileChoice(
     onPriorityChange: (Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority?) -> Unit = { _, _ -> },
     localStorage: LocalAddStoragePreflight? = null,
     filterLocalFiles: Boolean = false,
-    snapshotChoices: io.github.gamesbyian.chunks.snapshots.SnapshotAddChoices? = null,
+    snapshotSource: PendingLocalAdd? = null,
     onSkippedChange: (Set<Int>) -> Unit
 ) {
     val selection = androidx.compose.runtime.remember(files, skipped) { AddFileChoices.selection(files, skipped) }
@@ -215,6 +215,9 @@ internal fun AddFileChoice(
             return@Column
         }
         var query by remember(files) { mutableStateOf("") }
+        val snapshotChoices = snapshotSource?.let {
+            it.snapshotChoices ?: io.github.gamesbyian.chunks.snapshots.SnapshotChoiceImport(it, enabled)
+        }
         if (snapshotChoices != null) {
             val suggestion = remember(snapshotChoices, files) { snapshotChoices.matchingLayout(files) }
             if (suggestion == null) Text("The saved file choices don’t match this layout. Choose files here.")
