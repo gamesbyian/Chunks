@@ -3220,6 +3220,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             competingBackingProblem(key, selected.keys, layerTarget) == null
     }
 
+    /** No registration, including the reviewed one, may already claim this new name. */
+    @Synchronized
+    internal fun availableMemberCopy(root: File, path: String): Boolean {
+        if (fileRenamePlaceProblem(root.path) != null || !LocalExclusiveRename.absent(File(root, path).toPath()))
+            return false
+        val keys = LocalPayloadCollisionSurvey.ownershipKeys(root, listOf(path)) ?: return false
+        return !checkedPayloadReservations.claimedByOthers("", keys) && competingBackingProblem("", keys) == null
+    }
+
     /** Only an independent, full-length copy with the reviewed piece map can become backing. Neither original is a deletion candidate. */
     internal fun switchToReconstruction(
         source: LocalTransferStatus, target: LocalTransferStatus, folder: File, name: String,

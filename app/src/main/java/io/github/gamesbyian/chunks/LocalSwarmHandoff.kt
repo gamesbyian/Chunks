@@ -37,21 +37,38 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     fun stillEligible() = sources.all { it in LocalStoppedSwarmReview.choices(this, it.copy(member = null)) }
     val matchedBytes = if (selected.size == 1) selected.single().bytes.toLong() else selected.sumOf { it.additional.toLong() }
     val uncertain = LocalSwarmHandoff.UNCERTAIN
+    val member = proofs.first().member
+    val limit = if (member == null) StoppedPieceComparison.LIMIT else StoppedPieceComparison.SEARCH_LIMIT
     if (!current() || target.started != true || sources.any { target.key == it.key } || target.localIdentityUnresolved ||
-        (target.sizeBytes ?: 0L) !in 1L..StoppedPieceComparison.LIMIT.toLong()) return refused
+        (target.sizeBytes ?: 0L) !in 1L..limit.toLong()) return refused
     val hash = target.key.identity.legacyLocator()
     fun eligible(row: LocalTransferStatus) = target.matchesLocalLifecycle(row) &&
         row.state == LocalTransferState.DOWNLOADING && row.error == null && !row.stopsAfterCheck &&
         !row.waitingForSlot && row.wantedBytes == target.sizeBytes && row.doneBytes in 0L until row.wantedBytes &&
         (row.doneBytes > 0L || matchedBytes == row.wantedBytes)
-    val roster = readVerifiedFileInventory(hash, 1) ?: return refused
-    val file = roster.files.singleOrNull() ?: return refused
-    if (!eligible(roster.status) || !file.wanted || file.sizeBytes != target.sizeBytes ||
-        !stillEligible()) return refused
-    val plan = StoppedPieceComparison.review(comparisonMetainfo(hash) ?: return refused, target.key.identity)
+    val roster = readVerifiedFileInventory(hash, if (member == null) 1 else StoppedPieceComparison.MAX_MEMBERS)
         ?: return refused
-    if (plan.name != file.path || plan.size.toLong() != file.sizeBytes) return refused
-    if (proofs.size > 1 && !proofs.first().covers(plan, proofs)) return refused
+    if (!eligible(roster.status) || !stillEligible()) return refused
+    val definition = comparisonMetainfo(hash) ?: return refused
+    val file = member ?: roster.files.singleOrNull() ?: return refused
+    if (!file.wanted || file.sizeBytes !in 1L..StoppedPieceComparison.LIMIT.toLong()) return refused
+    val plan = if (member == null) {
+        if (file.sizeBytes != target.sizeBytes) return refused
+        StoppedPieceComparison.review(definition, target.key.identity)?.takeIf { it.name == file.path }
+    } else {
+        val owner = member.registration ?: return refused
+        if (!member.belongsTo(target) || member !in roster.files || fileRenamePlaceProblem(owner.place) != null ||
+            roster.files.any { !it.wanted || it != member && it.doneBytes != it.sizeBytes } ||
+            roster.files.sumOf { it.sizeBytes } != target.sizeBytes ||
+            declaredRelinkRoster(owner, roster.files) != roster.files) return refused
+        val disk = LocalFileDiskCheck.check(java.io.File(owner.place), roster.files).results
+        if (disk.size != roster.files.size || disk.any { it.status != LocalFileDiskCheck.Status.PRESENT &&
+                it.status != LocalFileDiskCheck.Status.PARTIAL }) return refused
+        StoppedPieceComparison.donors(definition, target.key.identity, roster.files,
+            metadataOnly = true, destination = true)?.get(member)
+    } ?: return refused
+    if (plan.size.toLong() != file.sizeBytes ||
+        (member != null || proofs.size > 1) && !proofs.first().covers(plan, proofs)) return refused
     if (roster.status.doneBytes == 0L) {
         val disk = LocalFileDiskCheck.check(java.io.File(roster.status.savePath), listOf(file))
             .results.singleOrNull() ?: return refused
@@ -68,9 +85,12 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     // Even a last-moment completion or changed donor must not lose the requested Stop.
     if (!saveReviewedStop(row)) return uncertain
     val stopped = LocalSwarmHandoff.STOPPED
-    val job = LocalStoppedSwarmReview.job(row) ?: return stopped
-    val pieces = swarmSearchPieces(job.key.identity, job.token, job.place) ?: return stopped
-    if (pieces.size != plan.count || pieces.all { it }) return stopped
+    val pieces = swarmSearchPieces(target.key.identity, row.nativeReviewToken, row.savePath) ?: return stopped
+    if (pieces.all { it } || member == null && (LocalStoppedSwarmReview.job(row) == null || pieces.size != plan.count))
+        return stopped
+    if (member != null && (plan.firstNativePiece !in 0..(pieces.size - plan.count) ||
+        pieces.indices.any { it !in plan.firstNativePiece until plan.firstNativePiece + plan.count && !pieces[it] }))
+        return stopped
     if (pieces.none { it } && matchedBytes != row.wantedBytes) return stopped
     if (!checkpointStoppedSwarm(row, pieces)) return uncertain
     return if (registrationStillStopped(row) && current() &&
