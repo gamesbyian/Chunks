@@ -539,7 +539,7 @@ internal class DelugeClientCore(
         if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
         val keys = listOf("listen_ports", "enc_in_policy", "dht", "utpex", "lsd", "upnp",
             "max_connections_global", "max_connections_per_torrent",
-            "max_upload_slots_global", "max_upload_slots_per_torrent")
+            "max_upload_slots_global", "max_upload_slots_per_torrent", "max_connections_per_second")
         val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
         if (result.length() != keys.size) return null
         fun flag(key: String) = result.opt(key) as? Boolean
@@ -560,7 +560,8 @@ internal class DelugeClientCore(
             peers("max_connections_global") ?: return null, peers("max_connections_per_torrent") ?: return null,
             unlimitedPeersExpressible = true,
             uploadSlotsGlobal = peers("max_upload_slots_global") ?: return null,
-            uploadSlotsPerTorrent = peers("max_upload_slots_per_torrent") ?: return null)
+            uploadSlotsPerTorrent = peers("max_upload_slots_per_torrent") ?: return null,
+            attemptsPerSecond = peers("max_connections_per_second")?.takeIf { it.count in 1L..100L })
     }
 
     /**
@@ -604,6 +605,8 @@ internal class DelugeClientCore(
 
     /** One `core.set_config` of exactly one network key. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        if (field == NetworkField.ATTEMPTS_PER_SECOND && ClientNetworkEditor.representable(reviewed, field, target) != null)
+            throw ClientRefusedException("Unsupported connection attempt rate")
         val key = when (field) {
             NetworkField.DHT -> "dht"
             NetworkField.PEX -> "utpex"
@@ -613,6 +616,7 @@ internal class DelugeClientCore(
             NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
+            NetworkField.ATTEMPTS_PER_SECOND -> "max_connections_per_second"
             NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_upload_slots_global"
             NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "max_upload_slots_per_torrent"
         }

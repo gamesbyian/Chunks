@@ -17,7 +17,8 @@ internal object PortableNetworkSettings {
     }
 
     private val peers = listOf(NetworkField.PEERS_GLOBAL, NetworkField.PEERS_PER_TORRENT)
-    private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT)
+    private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT,
+        NetworkField.ATTEMPTS_PER_SECOND)
     fun fields(client: Client) = when (client) {
         Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT, NetworkField.NORMAL_MINIMUM,
             NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT, NetworkField.SEED_PEERS, NetworkField.SEED_MINIMUM,

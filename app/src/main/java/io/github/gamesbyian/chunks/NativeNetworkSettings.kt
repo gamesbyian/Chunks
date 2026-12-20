@@ -256,6 +256,8 @@ private fun NetworkEditReview(
                 Text("Choose 1 to ${minOf(cap, seed ?: cap, ClientNetworkEditor.MAX_PEERS)} peers." +
                     if (reviewed.seedInheritsMinimum) " Seeds also inherit this minimum." else "")
             }
+            if (field == NetworkField.ATTEMPTS_PER_SECOND)
+                Text("Choose 1 to 100 outgoing peer connection attempts per second. Higher rates can strain a router.")
             if (field.slotMinimum) {
                 val maximum = if (field == NetworkField.MIN_UPLOAD_SLOTS) reviewed.uploadSlotsPerTorrent
                     else reviewed.downloadSlotsPerTorrent
@@ -272,7 +274,7 @@ private fun NetworkEditReview(
                 if (field.canInherit) OutlinedButton(
                     enabled = ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Inherit) == null, onClick = { target = NetworkTarget.Inherit },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text(if (field == NetworkField.SEED_MINIMUM) "Review using normal minimum" else "Review using normal limit") }
-                if (reviewed.unlimitedPeersExpressible) OutlinedButton(onClick = { target = NetworkTarget.Unlimited },
+                if (reviewed.unlimitedPeersExpressible && field != NetworkField.ATTEMPTS_PER_SECOND) OutlinedButton(onClick = { target = NetworkTarget.Unlimited },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
                 OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
             }
@@ -403,6 +405,7 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PORT_FORWARDING -> "Automatic port forwarding"
     NetworkField.PEERS_GLOBAL -> "Peer connections, all transfers"
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
+    NetworkField.ATTEMPTS_PER_SECOND -> "Outgoing peer connection attempts per second"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
     NetworkField.NORMAL_MINIMUM -> "Minimum peers per transfer"
@@ -422,6 +425,7 @@ internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PORT_FORWARDING -> "automatic port forwarding"
     NetworkField.PEERS_GLOBAL -> "overall peer limit"
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
+    NetworkField.ATTEMPTS_PER_SECOND -> "outgoing peer connection attempts per second"
     NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
     NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
     NetworkField.NORMAL_MINIMUM -> "minimum peers per transfer"
