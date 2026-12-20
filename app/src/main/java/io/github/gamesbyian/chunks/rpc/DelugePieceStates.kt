@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import org.json.JSONObject
 
-/** Deluge 2.2.0 distinguishes peer availability from checked pieces. A seed can omit its piece report. */
+/** Deluge 2.1.2.dev0 and 2.2.0 distinguish peer availability from checked pieces. A seed can omit its piece report. */
 internal object DelugePieceStates {
     const val VERSION = "2.2.0"
     val versions = setOf(VERSION, "2.1.2.dev0")
