@@ -125,12 +125,18 @@ class PublicReleaseListingTest {
         assertFalse(received.accepts(PublicReleaseListing.revision("$url.2", "me", entry.title, PublicReleaseListing.body(entry))))
         assertEquals(original, PublicReleaseListing.revision(url, "me", entry.title,
             PublicReleaseListing.body(entry).replace("\n", "\r\n")))
-        fun outcome() = gh.inspect(github, "me", "v1", entry, 3) { true }
+        var preview: PublicReleaseListing.Received? = null
+        fun outcome(): Result {
+            preview = null
+            return gh.inspect(github, "me", "v1", entry, 3, onPublic = { preview = it }) { true }
+        }
         release.put("name", "Other")
         assertEquals(Result.UNCONFIRMED, outcome())
+        assertNull(preview)
         detail = release.toString()
         assertEquals(Result.TITLE, outcome())
         val revised = requireNotNull(gh.receive(url, "me") { true })
+        assertEquals(revised.revision, preview?.revision)
         assertEquals(received.magnet, revised.magnet)
         assertFalse(revised.accepts(original))
         assertEquals("Summary", received.description)
@@ -149,7 +155,12 @@ class PublicReleaseListingTest {
         val replacement = requireNotNull(updated(body.replace(entry.magnet, "magnet:?xt=urn:btih:" + "a".repeat(40))))
         assertTrue(replacement.changesSince(received).contains("torrent topics changed"))
         assertFalse(replacement.accepts(original))
+        assertEquals(Result.BODY, outcome())
+        assertEquals(replacement.magnet, preview?.magnet)
+        assertEquals(replacement.revision, preview?.revision)
         assertNull(updated(body.replace("Summary", "spoof\u202E")))
+        assertEquals(Result.BODY, outcome())
+        assertNull(preview)
         assertNull(updated(body.replace("Summary", "spoof\uDB40\uDC01")))
         release.put("name", "Other")
         release.put("body", "Other")

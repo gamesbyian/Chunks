@@ -33,7 +33,7 @@ internal class PublicReleaseListing(
     }
 
     fun inspect(repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int = 1, checkMissingTag: Boolean = false,
-                onRelease: (Long) -> Unit = {}, current: () -> Boolean): Result {
+                onRelease: (Long) -> Unit = {}, onPublic: ((Received) -> Unit)? = null, current: () -> Boolean): Result {
         val uri = repository(repo) ?: return Result.INVALID
         if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Result.INVALID
         if (!current()) return Result.UNCONFIRMED
@@ -64,6 +64,10 @@ internal class PublicReleaseListing(
             item.opt("name") != detail.opt("name") || item.opt("body") != detail.opt("body")) return Result.UNCONFIRMED
         val title = detail.opt("name") as? String ?: return Result.UNCONFIRMED
         val description = detail.opt("body") as? String ?: return Result.UNCONFIRMED
+        if (onPublic != null) content(title, description)?.let { (magnet, text) ->
+            if (!current()) return Result.UNCONFIRMED
+            onPublic(Received(title, magnet, revision("$repo/releases/tag/$tag", author, title, description), text))
+        }
         onRelease(id)
         val sameBody = description.replace("\r\n", "\n") == body(entry)
         return when {
