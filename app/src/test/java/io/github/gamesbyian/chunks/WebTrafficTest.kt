@@ -92,6 +92,59 @@ class WebTrafficTest {
         } finally { assertTrue(WebTraffic.DISCOVERY.save(feed, "")) }
     }
 
+    @Test fun twoDiscoveryHostsAtOneAddressUseDifferentTunnelsAndNeverFallBack() {
+        val gate = DiscoveryGate(object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings) = true
+        })
+        val group = WebTraffic.DISCOVERY
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        java.net.ServerSocket(0, 2, loopback).use { first ->
+            java.net.ServerSocket(0, 2, loopback).use { second ->
+                val config = "127.0.0.1:${first.localPort}\nfeed.example=93.184.216.34\n" +
+                    "index.example=93.184.216.34 via 127.0.0.1:${second.localPort}"
+                assertThrows(IllegalArgumentException::class.java) { WebTraffic.MEDIA.parse(config) }
+                assertThrows(IllegalArgumentException::class.java) { group.parse(config + " via 127.0.0.1:80") }
+                assertEquals("SOCKS5", group.parse(config.replace(" via ", " via socks5://")).forHost("index.example").protocol)
+                assertTrue(group.save("", config))
+                try {
+                    val fetcher = DiscoveryFeedFetcher(gate)
+                    for ((host, server) in listOf("feed.example" to first, "index.example" to second)) {
+                        server.soTimeout = 5000
+                        val witness = java.util.concurrent.FutureTask {
+                            server.accept().use { socket ->
+                                socket.soTimeout = 5000
+                                val reader = socket.getInputStream().bufferedReader()
+                                val request = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                                socket.getOutputStream().write("HTTP/1.1 407 Denied\r\n\r\n".toByteArray())
+                                request
+                            }
+                        }
+                        Thread(witness).start()
+                        assertTrue(fetcher.refresh("https://$host/rss?token=fixture") is FeedFetch.Refused)
+                        assertEquals(listOf("CONNECT 93.184.216.34:443 HTTP/1.1", "Host: 93.184.216.34:443"),
+                            witness.get(6, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    val accepted = java.util.concurrent.FutureTask {
+                        second.accept().use { socket ->
+                            socket.soTimeout = 5000
+                            val reader = socket.getInputStream().bufferedReader()
+                            val request = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                            socket.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".toByteArray())
+                            request
+                        }
+                    }
+                    Thread(accepted).start()
+                    requireNotNull(WebTraffic.WATCH_FEEDS.lease().route()).forHost("INDEX.example").probe()
+                    assertEquals("CONNECT 93.184.216.34:443 HTTP/1.1", accepted.get(6, java.util.concurrent.TimeUnit.SECONDS).first())
+                    first.soTimeout = 300
+                    assertThrows(java.net.SocketTimeoutException::class.java) { first.accept().close() }
+                } finally { assertTrue(group.save(config, "")) }
+            }
+        }
+    }
+
     @Test fun scheduledSourcesAndAnonymousAtomUseSeparateProductionRoutes() {
         val gate = DiscoveryGate(object : DiscoveryGate.Store {
             override fun read() = DiscoveryGate.Settings(enabled = true)

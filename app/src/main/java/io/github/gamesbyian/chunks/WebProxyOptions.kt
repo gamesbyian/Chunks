@@ -51,6 +51,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
         busy -> "Checking…"
         current == null -> "Settings unavailable"
         current.isEmpty() -> traffic.parent?.let { "Uses ${it.label}" } ?: "Default route"
+        " via " in current -> "Per-host proxies required"
         current.startsWith("socks5://") -> "SOCKS5 required"
         else -> "HTTP CONNECT required"
     })
@@ -74,7 +75,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     }
     val reviewed = lease
     if (!busy && !editing && current.isNotEmpty() && reviewed != null && reviewed.current() &&
-        remember(current) { runCatching { WebProxyRoute.parse(current) }.isSuccess }) {
+        remember(current) { runCatching { traffic.parse(current) }.isSuccess }) {
         val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
         val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
             !busy && !editing && lease === reviewed && reviewed.current() && current == saved &&
@@ -85,6 +86,9 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     if (editing) {
         val port = if (traffic == WebTraffic.SFTP) 22 else 443
         Text("First line · IPv4:port for HTTP CONNECT or socks5://127.0.0.1:1080 for SOCKS5 with your own address and port. Then one host=public IPv4 per line. Do not enter passwords or tokens.")
+        if (traffic.supportsHostRoutes) Text("To use a different proxy for one host, append via and its endpoint on that line. " +
+            "For example, index.example=93.184.216.34 via socks5://127.0.0.1:1080. " +
+            "Each listed host uses its own route, including on redirects. The test uses the first host’s route.")
         OutlinedTextField(draft, { draft = it.take(8193) }, enabled = !busy, minLines = 3,
             label = { Text(traffic.label) }, placeholder = { Text("127.0.0.1:8080\nfeeds.example.org=93.184.216.34") })
         OutlinedButton({
@@ -93,7 +97,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
             scope.launch {
                 val accepted = withContext(Dispatchers.IO) {
                     try {
-                        WebProxyRoute.parse(tested).probe(port)
+                        traffic.parse(tested).probe(port)
                         true
                     } catch (_: java.io.IOException) { false }
                       catch (_: IllegalArgumentException) { false }
