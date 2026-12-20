@@ -154,6 +154,22 @@ class MultiJobTaskTest {
         MultiJobStore(root).save(emptyList(), listOf(marked))
         val restored = MultiJobStore(root).read().single()
         assertEquals(marked, restored)
+        val corrected = restored.revise(optional, "Check cover", true)
+        assertFalse(corrected.marked)
+        assertFalse(corrected.ready)
+        assertEquals(optional.id, corrected.milestones.last().id)
+        assertThrows(IllegalArgumentException::class.java) { corrected.forget(optional) }
+        val confirmed = restored.milestones.first()
+        assertThrows(IllegalArgumentException::class.java) { restored.revise(confirmed, "Other work", true) }
+        assertThrows(IllegalArgumentException::class.java) { restored.copy(archived = true).forget(confirmed) }
+        val waived = restored.revise(confirmed, confirmed.title, false)
+        assertEquals(confirmed.changes, waived.milestones.first().changes)
+        val remaining = restored.forget(confirmed)
+        assertEquals(listOf(optional), remaining.milestones)
+        assertEquals(restored.jobs, remaining.jobs)
+        assertFalse(remaining.marked)
+        MultiJobStore(root).save(listOf(restored), listOf(corrected))
+        assertEquals(corrected, MultiJobStore(root).read().single())
         val reopened = restored.toggle(restored.milestones.first(), 122)
         assertFalse(reopened.marked)
         assertEquals(listOf(true to 123L, false to 122L), reopened.milestones.first().changes)

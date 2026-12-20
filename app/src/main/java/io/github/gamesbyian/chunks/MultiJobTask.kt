@@ -151,6 +151,19 @@ internal data class MultiJobTask(
         return copy(milestones = milestones + step, marked = marked && !step.required)
     }
 
+    fun revise(expected: ManualMilestone, title: String, required: Boolean): MultiJobTask {
+        require(!archived && expected in milestones)
+        require(title == expected.title || expected.changes.isEmpty())
+        val updated = expected.copy(title = title, required = required)
+        require(updated != expected)
+        return copy(marked = false, milestones = milestones.map { if (it == expected) updated else it })
+    }
+
+    fun forget(expected: ManualMilestone): MultiJobTask {
+        require(!archived && expected in milestones)
+        return copy(marked = false, milestones = milestones - expected)
+    }
+
     fun toggle(expected: ManualMilestone, time: Long): MultiJobTask {
         require(!archived && expected in milestones)
         val change = expected.copy(changes = (expected.changes + (!expected.done to time)).takeLast(16))

@@ -246,6 +246,7 @@ private fun JobMilestones(task: MultiJobTask, job: TaskJob, index: Int, enabled:
             TextButton({ replace(task.toggle(step, System.currentTimeMillis())) }, enabled = enabled) {
                 Text(if (step.done) "Reopen milestone" else "Mark milestone done myself")
             }
+            MilestoneEditor(task, step, enabled, replace)
             var history by remember { mutableStateOf(false) }
             TextButton({ history = !history }) { Text(if (history) "Hide history" else "Milestone history") }
             if (history) {
@@ -316,5 +317,28 @@ private fun TaskPosition(index: Int, count: Int, enabled: Boolean, move: (Int) -
     OutlinedButton({ editing = false; move(position - 1) },
         enabled = enabled && position in 1..count && position != index + 1) {
         Text("Move within task")
+    }
+}
+
+@Composable
+private fun MilestoneEditor(task: MultiJobTask, step: ManualMilestone, enabled: Boolean,
+                            replace: (MultiJobTask?) -> Unit) {
+    var editing by remember(step) { mutableStateOf(false) }
+    TextButton({ editing = !editing }) { Text(if (editing) "Cancel milestone edit" else "Edit milestone…") }
+    if (!editing) return
+    var title by remember(step) { mutableStateOf(step.title) }
+    var required by remember(step) { mutableStateOf(step.required) }
+    if (step.changes.isEmpty()) TaskField("Milestone", title) { title = it }
+    else Text("The name stays with its history. For a different step, add a new milestone.")
+    FilterChip(required, { required = !required }, { Text("Required for this goal") })
+    OutlinedButton({ replace(task.revise(step, title, required)) }, enabled = enabled &&
+        TransferOutcome.validGoal(title) && (title != step.title || required != step.required)) {
+        Text("Save milestone and reopen goal")
+    }
+    var forgetting by remember(step) { mutableStateOf(false) }
+    TextButton({ forgetting = !forgetting }) { Text(if (forgetting) "Keep milestone" else "Forget milestone…") }
+    if (forgetting) {
+        Text("Forget “${step.title}” and its history permanently? The goal will reopen. Jobs, data receipts and files stay unchanged.")
+        OutlinedButton({ replace(task.forget(step)) }, enabled = enabled) { Text("Forget this milestone and its history") }
     }
 }
