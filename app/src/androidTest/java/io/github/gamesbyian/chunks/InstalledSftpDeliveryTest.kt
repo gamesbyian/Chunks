@@ -72,6 +72,8 @@ class InstalledSftpDeliveryTest {
         assertTrue(delivery.deliver(password, id, bytes, true, { true }, receipt))
         assertThrows(IOException::class.java) { delivery.readBack(password, id, altered) { true } }
         assertTrue(delivery.readBack(password, id, bytes) { true })
+        assertTrue(delivery.progress(password, id, bytes, emptyArray()) { true }.published)
+        assertThrows(IOException::class.java) { delivery.progress(password, id, altered, emptyArray()) { true } }
     }
 
     private companion object {
@@ -194,6 +196,7 @@ class InstalledSftpDeliveryTest {
             assertNull(pending.etag)
             assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pending.id)
             assertEquals(sha256(bytes), pending.digest)
+            assertNull(LocalSftpDelivery.progress(context, blocked, password) { true })
             assertFalse(LocalSftpDelivery.send(context, blocked, password) { true })
             assertEquals(pending, LocalSftpDelivery.review(context, source(), unknown).prior)
             val recovery = LocalSftpDelivery.review(context, source(), destination)
@@ -216,6 +219,12 @@ class InstalledSftpDeliveryTest {
             chooseFile()
             ui.onNodeWithText("Check and resume").assertIsNotEnabled()
             type("password", password)
+            tap("Check progress without uploading")
+            waitText("Partial file matches · 32768 of 131071 bytes. No upload.")
+            assertEquals(recovery.prior, journal.findPending(recovery.source.scope, place))
+            assertEquals(recovery.attempts, LocalSftpDelivery.attempts(context, requireNotNull(recovery.prior)))
+            ui.onNodeWithText("Check and resume").assertIsNotEnabled()
+            type("password", password)
             tap("Check and resume")
             val confirmed = "Verified destination bytes · copy-$expectedId.bin"
             waitText(confirmed)
@@ -230,6 +239,7 @@ class InstalledSftpDeliveryTest {
             waitText(confirmed)
             ui.onNodeWithText("Close").performClick()
             ui.waitForIdle()
+            assertNull(LocalSftpDelivery.progress(context, recovery, password) { true })
             assertFalse(LocalSftpDelivery.send(context, recovery, password) { true })
             assertNull(journal.findPending(recovery.source.scope, place))
             val verified = journal.verified(recovery.source.scope, place).single()
