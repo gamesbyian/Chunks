@@ -251,6 +251,11 @@ class InstalledSftpDeliveryTest {
                 "https://DAV.interop.example:443/%63ollection/", "receiver", "separate"))
             assertTrue(destination.place.sameFolder(alias))
             val (mirror, requests) = installedDav(context, false, mirror = true)
+            val escaped = requireNotNull(io.github.gamesbyian.chunks.storage.WebDavPlace.review(
+                mirror.place.collection.toString().replace("/mirror/", "/%6Dirror/"), mirror.place.principal, "fixture"))
+            assertTrue(escaped.sameFolder(mirror.place))
+            assertFalse(escaped.relayDestination())
+            assertTrue(mirror.place.relayDestination())
             fun relay(saved: LocalWebDavReceiptJournal.Pending = confirmed, allowed: Boolean = true) =
                 LocalWebDavDelivery.relay(context, member, destination, saved, mirror) { allowed }
             assertTrue(LocalWebDavDelivery.relay(context, member, destination, confirmed, destination) { true }

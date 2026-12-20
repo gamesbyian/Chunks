@@ -53,8 +53,8 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     fun submit() {
         if (busy || finished || !active() || checked !== destination) return
         val place = checked?.place ?: WebDavPlace.review(address, username, secret)
-        if (place == null || (previous != null && place.sameFolder(previous))) {
-            message = "Use a different HTTPS folder ending in / and enter its sign-in."
+        if (place == null || !place.relayDestination() || (previous != null && place.sameFolder(previous))) {
+            message = "Use a different HTTPS folder ending in / without a trailing host dot or unnecessary escapes. Check prior deliveries at their original address before copying."
             return
         }
         busy = true

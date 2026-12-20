@@ -23,6 +23,14 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
     val scope: String = sha256((collection.host.lowercase(Locale.ROOT) + "\u0000" +
         (if (collection.port == -1) 443 else collection.port) + "\u0000" + collection.rawPath + "\u0000" + principal).toByteArray())
 
+    /** The journal binds the exact account and wire path. Require one spelling for new relay
+     * destinations without reassigning old readback receipts to another URI or account. */
+    internal fun relayDestination(): Boolean {
+        val path = collection.path
+        return !collection.host.endsWith('.') && '\uFFFD' !in path &&
+            collection.rawPath == URI(null, null, path, null).toASCIIString()
+    }
+
     /** Account changes, escaped path characters and an explicit HTTPS default port do not create another folder. */
     internal fun sameFolder(other: WebDavPlace): Boolean =
         collection.host.trimEnd('.').equals(other.collection.host.trimEnd('.'), ignoreCase = true) &&

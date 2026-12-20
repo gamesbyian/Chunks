@@ -26,7 +26,7 @@ internal class DeliveryFolderSync(
     /** One fresh approval for the exact saved page. Each publication independently owns its receipt. */
     fun relay(rows: List<DeliveryFolderCheck.Plan>, to: WebDavDelivery.ReviewedPlace, current: () -> Boolean): String {
         require(rows.size in 2..32 && rows.map { it.member } == members && rows.all { it.receipt != null })
-        require(!destination.place.sameFolder(to.place))
+        require(to.place.relayDestination() && !destination.place.sameFolder(to.place))
         val target = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), to.place.scope)
         check(current() && folder.unchanged(rows) && current())
         val planned = target.plan(members)
