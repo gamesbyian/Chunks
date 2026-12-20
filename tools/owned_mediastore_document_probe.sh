@@ -164,7 +164,7 @@ fi
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
-[[ "$(grep -Fxc 'OK (39 tests)' "$out" || true)" == 1 ]] || {
+[[ "$(grep -Fxc 'OK (41 tests)' "$out" || true)" == 1 ]] || {
   echo 'CHUNKS_OWNED_DOCS: exact thirty-nine tests not confirmed' >&2
   exit 1
 }
@@ -199,6 +199,8 @@ for case_name in \
   nestedUnknownAndTooManyMembersFailWithoutPublishingAnything \
   failureInsideSecondNewRowKeepsFirstAndLeavesExactPendingForReview \
   tornAndFifoSubstitutedPrivateBatchJournalNeverClaimsCompletion \
+  independentAllocationRequiresUnchangedReceiptsAndKeepsBothCopiesIntact \
+  reviewedPlexBatchPreservesSeedingAndPairsSubtitle \
   seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary \
   reviewCanCancelOrSkipWithoutCreatingAnySkippedRows \
   boundV2AndHybridSkipStillRequireEverySelectedPieceBeforeAnyPublication \
