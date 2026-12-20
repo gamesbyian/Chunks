@@ -723,7 +723,11 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
     LaunchedEffect(infoHash, expected?.started, expected?.metadataPending, expected?.localIdentityUnresolved) {
         while (true) {
             val port = withContext(Dispatchers.IO) { engine() }
-            status = withContext(Dispatchers.IO) { runCatching { port?.reviewedStatus(infoHash, expected) }.getOrNull() }
+            status = withContext(Dispatchers.IO) {
+                try { port?.reviewedStatus(infoHash, expected) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+            }
             dht = withContext(Dispatchers.IO) { runCatching { port?.dhtEnabled() }.getOrNull() } == true
             delay(2_000)
         }
@@ -782,9 +786,9 @@ private fun LocalDetailsRemove(
                     val port = withContext(Dispatchers.IO) { engine() }
                     val status = if (port == null) null
                         else withContext(Dispatchers.IO) {
-                            runCatching {
-                                port.reviewedStatus(infoHash, expected)
-                            }.getOrNull()
+                            try { port.reviewedStatus(infoHash, expected) }
+                            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_: Exception) { null }
                         }
                     val v1Route = fullReview == null || fullReview.key.identity.v1 != null
                     dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {

@@ -58,26 +58,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
   "kind": "runCatching",
-  "fingerprint": "4d87b5d90dc7f043ae1eeb1e",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "The IO block wraps only synchronous status or exactV2Status readback and local registration comparisons."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-  "kind": "runCatching",
   "fingerprint": "3a58adb5d2f5b09adc9cd504",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalDetailsPort.dhtEnabled is non-suspend (engine.isDhtEnabled())."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-  "kind": "runCatching",
-  "fingerprint": "8e61d622de85351f5ca40b87",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalDetailsPort.status is non-suspend (delegates to LocalTorrentEngine.status); runCatching sits inside withContext."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
