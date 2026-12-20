@@ -24,6 +24,34 @@ internal fun LocalLayerDonorPanel(
 ) {
     val scope = rememberCoroutineScope()
     val touch = Modifier.heightIn(min = 48.dp)
+    LocalLayerSourcePicker(engine, row, enabled, busy) { chosen, total, problem ->
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+            busy(true)
+            problem("")
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        LocalStoppedSwarmReview.rebuildLayers(engine, row, chosen) {
+                            isActive && LocalEngineHolder.current() === engine
+                        }
+                    }
+                    if (result != null && LocalEngineHolder.current() === engine) confirmed(result)
+                    else problem("Could not verify every required layer against the selected transfers. Nothing was saved.")
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { problem("Could not read the selected files. Nothing was saved.") }
+                finally { busy(false) }
+            }
+        }) { Text("Read $total bytes and rebuild definition") }
+    }
+}
+
+@Composable
+internal fun LocalLayerSourcePicker(
+    engine: LocalTorrentEngine, row: LocalTransferStatus?, enabled: Boolean, busy: (Boolean) -> Unit,
+    action: @Composable (List<LocalStoppedSwarmReview.Sample>, Long, (String) -> Unit) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val touch = Modifier.heightIn(min = 48.dp)
     var expanded by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf("") }
@@ -90,22 +118,5 @@ internal fun LocalLayerDonorPanel(
         }
     }
     if (selected.isEmpty()) return
-    OutlinedButton(enabled = enabled, modifier = touch, onClick = {
-        val chosen = selected
-        busy(true)
-        problem = ""
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    LocalStoppedSwarmReview.rebuildLayers(engine, row, chosen) {
-                        isActive && LocalEngineHolder.current() === engine
-                    }
-                }
-                if (result != null && LocalEngineHolder.current() === engine) confirmed(result)
-                else problem = "Could not verify every required layer against the selected transfers. Nothing was saved."
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { problem = "Could not read the selected files. Nothing was saved." }
-            finally { busy(false) }
-        }
-    }) { Text("Read $total bytes and rebuild definition") }
+    action(selected, total) { problem = it }
 }
