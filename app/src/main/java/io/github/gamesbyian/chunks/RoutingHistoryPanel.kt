@@ -14,11 +14,11 @@ import kotlinx.coroutines.*
 @Composable
 internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTarget, source: ClientOperations,
                                  hash: String, reverse: Boolean, enabled: Boolean, current: () -> Boolean) {
-    val revision by RoutingHistory.revision.collectAsState()
+    val revision = RoutingHistory.revision.collectAsState().value
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var record by remember { mutableStateOf<RoutingHistory.Entry?>(null) }
+    var record by remember(history, revision) { mutableStateOf<RoutingHistory.Entry?>(null) }
     var earlier by remember { mutableStateOf<RoutingHistory.Entry?>(null) }
     LaunchedEffect(history, revision) {
         val result = withContext(Dispatchers.IO) { history.read() }
@@ -50,6 +50,31 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
         val kind = io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(proof.kind)
         Text("Metadata match · $kind · ${proof.confidence}% confidence")
         Text("Policy revision ${proof.revision} · rule reference ${proof.ruleDigest.take(12)} · folder reference ${proof.placeDigest.take(12)}")
+    }
+    fun mayShowNames() = revision == RoutingHistory.revision.value && current()
+    if (entry.pendingNames.isNotEmpty() && mayShowNames()) {
+        key(entry.id, revision, io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision,
+            io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
+            var show by remember { mutableStateOf(false) }
+            OutlinedButton({ show = !show && mayShowNames() }, enabled = enabled) {
+                Text(if (show) "Hide preferred filenames" else "Review ${entry.pendingNames.size} pending filenames")
+            }
+            if (show && mayShowNames()) {
+                Text("Local preferences at copy time. No rename applied. Review destination files separately.")
+                entry.pendingNames.forEach { Text("File ${it.index + 1} · ${it.original} → ${it.desired}") }
+                OutlinedButton({
+                    if (!running && current()) {
+                        running = true
+                        scope.launch {
+                            try {
+                                if (withContext(Dispatchers.IO) { history.forgetNames(entry, current) }) show = false
+                                else failed = true
+                            } finally { running = false }
+                        }
+                    }
+                }, enabled = enabled && !running) { Text("Forget these preferred names only") }
+            }
+        }
     }
     entry.art?.let { Text(it.routingResult()) }
     entry.alias?.let { carry ->

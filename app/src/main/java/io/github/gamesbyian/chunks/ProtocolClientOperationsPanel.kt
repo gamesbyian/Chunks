@@ -574,8 +574,16 @@ internal fun ProtocolClientOperationsPanel(
                         RoutingHistoryPanel(incoming, target, operations, copyHash, true, !busy, captureCopyOwner(target))
                     }
                 }
+                val localSource = operations.client is LocalTorrentClient && history != null
+                var carryNames by remember(history, routingRegistration) { mutableStateOf(true) }
+                if (localSource) {
+                    androidx.compose.material3.FilterChip(carryNames, { carryNames = !carryNames }, enabled = enabled && !busy,
+                        label = { Text("Keep supported Local filename changes for review") })
+                    Text("Manual job copies can keep up to 32 original and preferred filenames on this phone in the latest copy record for these accounts. No destination files change.")
+                }
                 val dispatchCopy: (LateRoute?) -> Unit = send@{ late ->
                     val key = targetKey ?: return@send
+                    val rememberNames = localSource && carryNames && late == null
                     val connected = captureCopyOwner(target)
                     val ownerCurrent = { connected() && (late == null || late.current()) }
                     if (!enabled || busy || latched || !ownerCurrent()) return@send
@@ -672,11 +680,19 @@ internal fun ProtocolClientOperationsPanel(
                             }
                             if (history != null) {
                                 val recorded = routeRecord != null && withContext(Dispatchers.IO) {
+                                    val origin = if (rememberNames && result is ClientJobTransfer.CopyResult.Copied && result.viaMetainfo)
+                                        transfer?.localOrigin(result) else null
+                                    val names = if (origin != null && origin == routingRegistration && ownerCurrent()) {
+                                        try {
+                                            LocalEngineHolder.current()?.let { PendingRouteName.capture(it, hash, origin, ownerCurrent) }.orEmpty()
+                                        } catch (cancel: CancellationException) { throw cancel }
+                                        catch (_: Exception) { emptyList() }
+                                    } else emptyList()
                                     history.settle(routeRecord, when (result) {
                                         is ClientJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
                                         is ClientJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
                                         is ClientJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
-                                    }, aliasResult, artResult)
+                                    }, aliasResult, artResult, names, ownerCurrent)
                                 }
                                 if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
                             }

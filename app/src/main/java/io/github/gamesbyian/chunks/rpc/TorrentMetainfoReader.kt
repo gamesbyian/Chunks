@@ -263,13 +263,20 @@ object TorrentMetainfoReader {
     }
 
     /** Same literal, info-only v1 layout as scheduled folders, with canonical keys and bounded names. */
-    internal fun routingFolder(bytes: ByteArray): TorrentMetainfoPreview {
+    internal fun routingFolder(bytes: ByteArray, allowSubfolder: Boolean = false): TorrentMetainfoPreview {
         require(bytes.size in 1..100_000)
         val reader = Reader(bytes, canonicalBinaryKeys = true)
         val root = reader.readRoot()
         require(root.keys == setOf("info"))
-        checkScheduledV1Folder(bytes)
-        val plan = v1Preview(root, root["info"] as Map<*, *>, reader.identity(v1 = true, v2 = false))
+        val info = root["info"] as Map<*, *>
+        if (!allowSubfolder) checkScheduledV1Folder(bytes) else {
+            require(info.keys == setOf("files", "name", "piece length", "pieces"))
+            for (file in info["files"] as List<*>) {
+                val fields = file as Map<*, *>
+                require(fields.keys == setOf("length", "path") && (fields["path"] as List<*>).size in 1..2)
+            }
+        }
+        val plan = v1Preview(root, info, reader.identity(v1 = true, v2 = false))
         require(plan.files.size in 2..32 && plan.sizeBytes in 1L..67_108_864L &&
             plan.pieceLength in 16_384L..16_777_216L && (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
         val portable = Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,99}")
@@ -278,11 +285,20 @@ object TorrentMetainfoReader {
             !reserved.matches(name.substringBefore('.').trimEnd())
         require(safe(plan.name))
         val names = HashSet<String>()
+        val folders = mutableMapOf<String, String>()
         for (file in plan.files) {
-            val leaf = file.path.removePrefix(plan.name + "/")
-            require(leaf != file.path && safe(leaf) && file.sizeBytes > 0 && !file.padding &&
-                names.add(leaf.lowercase()))
+            val relative = file.path.removePrefix(plan.name + "/")
+            val parts = relative.split('/')
+            require(relative != file.path && file.sizeBytes > 0 && !file.padding &&
+                parts.size in 1..(if (allowSubfolder) 2 else 1) && parts.all(::safe))
+            if (parts.size == 2) {
+                require(file.path.length <= 220)
+                val parent = parts.first()
+                require(folders.getOrPut(parent.lowercase()) { parent } == parent)
+            }
+            require(names.add(relative.lowercase()))
         }
+        require(folders.keys.none { it in names })
         return plan
     }
 

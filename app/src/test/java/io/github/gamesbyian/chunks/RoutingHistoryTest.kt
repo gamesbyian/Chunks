@@ -13,6 +13,27 @@ class RoutingHistoryTest {
     private val hash = "a".repeat(40)
     private val row = ClientTorrent(hash, "example", ClientRunState.STOPPED, null, null, null, null, null)
 
+    @Test fun pendingNamesStayScopedToTheVerifiedManualRoute() {
+        val history = RoutingHistory(root, "local", "two", hash)
+        val names = listOf(PendingRouteName(1, "a.mkv", "Preferred [1080p].mkv"))
+        assertFalse(names.toString().contains("Preferred"))
+        assertThrows(IllegalArgumentException::class.java) { PendingRouteName(1, "a", "../path") }
+        val attempt = requireNotNull(history.begin(RoutingHistory.Match.MANUAL))
+        assertFalse(history.settle(attempt, RoutingHistory.Copy.UNCONFIRMED, null, names = names))
+        assertTrue(history.settle(attempt, RoutingHistory.Copy.VERIFIED, null, names = names))
+        val reopened = RoutingHistory(root, "local", "two", hash)
+        val entry = requireNotNull(reopened.read().getOrThrow())
+        assertEquals(names, entry.pendingNames)
+        assertNull(RoutingHistory(root, "two", "local", hash).read().getOrThrow())
+        assertFalse(history.forgetNames(entry) { false })
+        assertTrue(history.forgetNames(entry) { true })
+        assertEquals(entry.copy(pendingNames = emptyList()), reopened.read().getOrThrow())
+        val second = requireNotNull(history.begin(RoutingHistory.Match.MANUAL))
+        assertFalse(history.forgetNames(entry) { true })
+        assertTrue(history.settle(second, RoutingHistory.Copy.VERIFIED, null, names = names) { false })
+        assertTrue(reopened.read().getOrThrow()!!.pendingNames.isEmpty())
+    }
+
     @Test fun presentationOutcomeRemainsDirectionalAfterRecheckingAndRequiresVerifiedCopy() {
         val history = RoutingHistory(root, "one", "two", hash)
         for (art in io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt.values()) {
