@@ -1,0 +1,156 @@
+package io.github.gamesbyian.chunks.storage;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.EnumSet;
+import java.util.function.BooleanSupplier;
+import net.schmizz.sshj.SSHClient;
+import net.schmizz.sshj.sftp.*;
+import static net.schmizz.sshj.sftp.OpenMode.*;
+
+/** Only for a dedicated, single-writer OpenSSH directory. SFTP v3 has no inode identity. */
+public final class SftpDelivery {
+    private final String host, root, pin, user;
+    private final int port;
+
+    public SftpDelivery(String address, String user, String pin) {
+        URI uri = URI.create(address);
+        String path = uri.getRawPath();
+        if (!"sftp".equals(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null ||
+                uri.getQuery() != null || uri.getFragment() != null || uri.getPort() == 0 ||
+                uri.getPort() > 65535 || path == null || path.length() > 512 ||
+                !path.matches("(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})+") ||
+                !user.matches("[a-zA-Z0-9._-]{1,128}") || !pin.matches("SHA256:[A-Za-z0-9+/]{43}"))
+            throw new IllegalArgumentException("Invalid SFTP destination");
+        this.host = uri.getHost();
+        this.port = uri.getPort() == -1 ? 22 : uri.getPort();
+        this.root = path;
+        this.pin = pin;
+        this.user = user;
+    }
+
+    public String identity() {
+        return "sftp\n" + host + "\n" + port + "\n" + user + "\n" + root + "\n" + pin;
+    }
+
+    interface Login { void authenticate(SSHClient client, String user) throws IOException; }
+    public interface Receipt {
+        void beforeCreate() throws IOException;
+        void created() throws IOException;
+    }
+
+    public boolean deliver(String password, String id, byte[] bytes, boolean resume,
+                           BooleanSupplier current, Receipt receipt) throws IOException {
+        check(!password.isEmpty() && password.length() <= 512);
+        return transfer((ssh, name) -> ssh.authPassword(name, password), id, bytes, resume, current, receipt);
+    }
+
+    boolean transfer(Login login, String id, byte[] bytes, boolean resume,
+                     BooleanSupplier current, Receipt receipt) throws IOException {
+        check(id.matches("[a-f0-9]{32}") && bytes.length > 0 && bytes.length <= 8388608);
+        String stage = root + "/.chunks-" + id + ".part";
+        String target = root + "/copy-" + id + ".bin";
+        try (SSHClient ssh = connect(login, current); SFTPClient sftp = ssh.newSFTPClient()) {
+            int uid = inspect(sftp);
+            if (exists(sftp, target)) {
+                check(resume && !exists(sftp, stage));
+            } else {
+                if (resume) regular(sftp.lstat(stage), uid);
+                else receipt.beforeCreate();
+                check(current.getAsBoolean());
+                try (RemoteFile file = resume ? sftp.open(stage, EnumSet.of(READ, WRITE, APPEND)) :
+                        sftp.open(stage, EnumSet.of(READ, WRITE, CREAT, EXCL),
+                                new FileAttributes.Builder().withPermissions(0600).build())) {
+                    long size = regular(file.fetchAttributes(), uid);
+                    check(size <= bytes.length && (resume || size == 0));
+                    if (!resume) receipt.created();
+                    compare(file, bytes, (int) size, current);
+                    for (int offset = (int) size; offset < bytes.length;) {
+                        int count = Math.min(16384, bytes.length - offset);
+                        check(file.length() == offset && current.getAsBoolean());
+                        file.write(offset, bytes, offset, count);
+                        offset += count;
+                    }
+                }
+                verify(sftp, stage, uid, bytes, current);
+                check(inspect(sftp) == uid && !exists(sftp, target) && current.getAsBoolean());
+                // Ordinary v3 RENAME only. The OpenSSH POSIX extension would replace bystanders.
+                sftp.rename(stage, target);
+            }
+            check(current.getAsBoolean());
+            try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
+                check(inspect(remote) == uid && !exists(remote, stage));
+                verify(remote, target, uid, bytes, current);
+                return current.getAsBoolean();
+            }
+        }
+    }
+
+    private SSHClient connect(Login login, BooleanSupplier current) throws IOException {
+        check(current.getAsBoolean());
+        SSHClient ssh = new SSHClient();
+        try {
+            ssh.setConnectTimeout(12000);
+            ssh.setTimeout(15000);
+            ssh.addHostKeyVerifier(pin);
+            ssh.connect(host, port);
+            check(current.getAsBoolean() && ssh.getTransport().getServerVersion().startsWith("OpenSSH_"));
+            login.authenticate(ssh, user);
+            check(current.getAsBoolean());
+            return ssh;
+        } catch (IOException | RuntimeException e) {
+            ssh.close();
+            throw e;
+        }
+    }
+
+    private int inspect(SFTPClient sftp) throws IOException {
+        check(sftp.version() == 3 && root.equals(sftp.canonicalize(root)));
+        FileAttributes attrs = sftp.lstat(root);
+        check(attrs.has(FileAttributes.Flag.UIDGID) && attrs.getType() == FileMode.Type.DIRECTORY &&
+                attrs.getMode().getPermissionsMask() == 0700);
+        return attrs.getUID();
+    }
+
+    private static boolean exists(SFTPClient sftp, String path) throws IOException {
+        try {
+            sftp.lstat(path);
+            return true;
+        } catch (SFTPException e) {
+            if (e.getStatusCode() == Response.StatusCode.NO_SUCH_FILE) return false;
+            throw e;
+        }
+    }
+
+    private static long regular(FileAttributes attrs, int uid) throws IOException {
+        check(attrs.has(FileAttributes.Flag.UIDGID) && attrs.getUID() == uid &&
+                attrs.getType() == FileMode.Type.REGULAR && attrs.getMode().getPermissionsMask() == 0600 &&
+                attrs.has(FileAttributes.Flag.SIZE) && attrs.getSize() >= 0);
+        return attrs.getSize();
+    }
+
+    private static void verify(SFTPClient sftp, String path, int uid, byte[] bytes,
+                               BooleanSupplier current) throws IOException {
+        check(regular(sftp.lstat(path), uid) == bytes.length);
+        try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
+            check(regular(file.fetchAttributes(), uid) == bytes.length);
+            compare(file, bytes, bytes.length, current);
+        }
+    }
+
+    private static void compare(RemoteFile file, byte[] bytes, int length, BooleanSupplier current) throws IOException {
+        byte[] buffer = new byte[16384];
+        for (int offset = 0; offset < length;) {
+            check(current.getAsBoolean());
+            int count = file.read(offset, buffer, 0, Math.min(buffer.length, length - offset));
+            check(count > 0 && count <= length - offset);
+            for (int i = 0; i < count; i++) check(buffer[i] == bytes[offset + i]);
+            offset += count;
+        }
+        check(file.read(length, buffer, 0, 1) == -1 && file.length() == length);
+    }
+
+    private static void check(boolean condition) throws IOException {
+        if (!condition) throw new IOException("SFTP delivery needs review");
+    }
+}
