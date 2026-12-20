@@ -149,7 +149,7 @@ internal object PortableNativeSettings {
                 val inherit = field.canInherit
                 val unlimited = client == Client.QBITTORRENT_NETWORK || client == Client.DELUGE_NETWORK
                 field.name.lowercase() to Field(networkFieldName(field),
-                    { it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
+                    { if (field.slotMinimum) it in 0..65_535L else it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
                     { if (it != -1L) it.toString() else if (field == io.github.gamesbyian.chunks.rpc.NetworkField.SEED_MINIMUM)
                         "Normal minimum" else if (inherit) "Normal limit" else "Unlimited" })
             }
