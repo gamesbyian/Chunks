@@ -195,3 +195,37 @@ No other non-binding class loaded one as a literal. The 267 unmatched names
 remain unclassified for runtime use. An exact string match shows a packaged
 reference, not a live Android counter, type check or display. Repeat on the
 next build after statistics changes and compare with live session readback.
+
+## December 20 packaged Local recovery evidence
+
+[Run 50585415613](https://github.com/gamesbyian/Chunks/actions/runs/50585415613)
+tested commit `9d1041f85a6d88c9fc268885ec48a55de3b58268`, tree
+`3cb112239df3cdf4c419e3ed790bc7a622a0abe8`. Artifact 17349273904 matched
+GitHub's SHA-256 `e737d4ae98b6641b8fa2ae7fbcc7f1f64f9be91c68e22454326def5b8333d5c2`.
+Both inner checksums passed. Debug app SHA-256 was
+`e24786a36eed989bd0ddd5090b73718a5e19788a5e45652e51ceee7375c64ce2`.
+
+The [offline scan](../../experiments/native-capability-inventory/README.md)
+verified both packaged engine pins and all 3,659 JNI names against the
+binding, Android arm64-v8a and x86_64, and Linux x86_64. Across 14 DEX files
+and 36,624 classes, 362 app methods contained 3,223 direct references to
+568 binding descriptors. LocalPeerLayers reads piece_layers and
+LocalResumeIdentity sets both Merkle trees and their masks. The installed
+API 35 suite executed 15 cases, including recovery from a renamed hybrid
+member with an incomplete sibling.
+
+| Debug evidence | Count |
+| --- | ---: |
+| Direct setting keys | 67 |
+| Additional setting keys through called wrappers | 5 |
+| Setting keys without either reference | 146 |
+| Named flags with direct references | 15 of 27 |
+| Literal metric names | 100 of 296 at 105 sites |
+
+These counts describe packaged references. Runtime effects, indirect
+calls, extension classification and signed ARM64 qualification remain open.
+Reproduction SHA-256 without the certificate option was
+`37e4441e93fe89af4f98821e401a2725b755dc87c2fa63f756e1e957ae7da1e6`
+for the inventory and
+`dcab671d5c924d45fc4ceb52fd4f817b3eb91420a3b1f2480af159e34f6c1f1d`
+for the caller trace.
