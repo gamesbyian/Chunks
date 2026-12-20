@@ -88,6 +88,17 @@ printf 'wrong bytes' > "${!#}"
             self.assertEqual([build, *attempted, "sleep 30", build], calls)
             self.assertNotIn("Using verified", result.stdout)
 
+    def test_sshj_fallback_rejects_bad_bytes_and_other_versions(self):
+        for version in ("0.50.0", "0.50.1"):
+            failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+                f"com/hierynomus/sshj/{version}/sshj-{version}.pom")
+            result, calls = self.invoke(20, failure, 21)
+            self.assertEqual(21, result.returncode)
+            build = "gradle " + " ".join(TASKS)
+            attempted = ["mirror"] * 3 if version == "0.50.0" else []
+            self.assertEqual([build, *attempted, "sleep 30", build], calls)
+            self.assertNotIn("Using verified", result.stdout)
+
     def test_roborazzi_fallback_rejects_bad_bytes_and_other_versions(self):
         for version in ("1.77.0", "1.77.1"):
             failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
