@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -40,6 +43,19 @@ internal class LocalLibraryPieceProof private constructor(
     }
 
     companion object {
+        /** Only the engine may translate current names into declared piece ordinals. */
+        fun bindConfirmedLayout(engine: LocalTorrentEngine, transfer: LocalTransferStatus, bytes: ByteArray,
+                                roster: List<LocalTransferFile>): LocalLibraryPieceProof? {
+            val identity = transfer.verifiedV2Identity ?: return null
+            val root = File(transfer.savePath)
+            val owner = LocalFolderOwner(identity, transfer.nativeReviewToken, transfer.savePath)
+            val declared = engine.declaredRelinkRoster(owner, roster) ?: return null
+            val original = bind(bytes, identity, root, declared) ?: return null
+            val paths = roster.mapIndexed { index, row -> File(root, row.path) to index }.toMap()
+            if (paths.size != roster.size) return null
+            return LocalLibraryPieceProof(original.definition, paths)
+        }
+
         fun bind(bytes: ByteArray, identity: TorrentIdentity, root: File, roster: List<LocalTransferFile>): LocalLibraryPieceProof? {
             val definition = TorrentMetainfoReader.inspectV2(bytes)
             if (definition.identity != identity || !root.isAbsolute || definition.files.size != roster.size) return null

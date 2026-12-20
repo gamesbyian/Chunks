@@ -176,7 +176,7 @@ class InstalledLocalFileReattachTest {
             pick(renamed)
             val next = requireNotNull(device.status(hash))
             assertTrue(next.nativeReviewToken != reviewed.token)
-            val replacement = File(place, "Pilot.mkv").apply { writeBytes(bytes) }
+            val replacement = File(place, if (identity == null) "Pilot.mkv" else "Pilot.bin").apply { writeBytes(bytes) }
             rule.runOnIdle { activeOwner.value = reviewed.copy(token = next.nativeReviewToken) }
             pick(replacement)
             assertArrayEquals(bytes, renamed.readBytes())
@@ -195,6 +195,20 @@ class InstalledLocalFileReattachTest {
             }
             assertArrayEquals(canary, declared.readBytes())
             assertArrayEquals(bytes, renamed.readBytes())
+            if (identity != null) {
+                val seededRow = requireNotNull(reopened.exactStatus(identity))
+                // Remote inventory still refuses a mapped filename.
+                assertEquals(null, LocalLibraryCopySource.of(reopened, seededRow))
+                val result = LocalSingleLibraryMediaStoreCopy.copyNew(context, reopened, hash, seededRow.nativeReviewToken)
+                val uri = requireNotNull(result.publishedUri) { result.message }
+                try {
+                    assertEquals(LocalSingleLibraryMediaStoreCopy.State.COPIED, result.state)
+                    assertArrayEquals(bytes, requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() })
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(uri, null, null))
+                }
+                assertArrayEquals(canary, declared.readBytes())
+            }
             assertArrayEquals(bytes, replacement.readBytes())
         } catch (failure: Throwable) {
             primaryFailure = failure
