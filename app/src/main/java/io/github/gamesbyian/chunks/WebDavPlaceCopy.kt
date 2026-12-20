@@ -17,7 +17,7 @@ import kotlinx.coroutines.*
 internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDelivery.ReviewedPlace,
                              receipt: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean) {
     CopyToDav(source, "${from.place.collection} · ${from.place.principal}", receipt,
-        "Copy ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, active ->
+        "Copy ${receipt.name} to another WebDAV folder…", enabled, current, from.place) { context, checked, _, active ->
         LocalWebDavDelivery.relay(context, source, from, receipt, checked, active)
     }
 }
@@ -25,13 +25,14 @@ internal fun WebDavPlaceCopy(source: LocalWebDavDelivery.Source, from: WebDavDel
 @Composable
 internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, receipt: LocalWebDavReceiptJournal.Pending,
                        label: String, enabled: Boolean, current: () -> Boolean, previous: WebDavPlace? = null,
-                       relay: (android.content.Context, WebDavDelivery.ReviewedPlace, () -> Boolean) -> LocalWebDavDelivery.Outcome) {
+                       canOpen: Boolean = true, takePassword: () -> String = { "" },
+                       relay: (android.content.Context, WebDavDelivery.ReviewedPlace, String, () -> Boolean) -> LocalWebDavDelivery.Outcome) {
     val context = LocalContext.current.applicationContext
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val button = Modifier.heightIn(min = 48.dp)
     var open by remember(source, origin, receipt, foreground, visibility) { mutableStateOf(false) }
-    OutlinedButton({ if (current()) open = true }, button, enabled = enabled) {
+    OutlinedButton({ if (current()) open = true }, button, enabled = enabled && canOpen) {
         Text(label)
     }
     if (!open) return
@@ -71,9 +72,10 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                     }
                 } else {
                     finished = true
+                    val credential = takePassword()
                     val result = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        relay(context, checked) {
+                        relay(context, checked, credential) {
                             job.isActive && active() && destination === checked
                         }
                     }

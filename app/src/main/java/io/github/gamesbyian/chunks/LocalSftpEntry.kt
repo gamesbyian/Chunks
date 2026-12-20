@@ -231,10 +231,10 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 val ready = !busy && password.length in 1..512
                 if (record != null) {
                     CopyToDav(review.source, "$user · $address\n$pin", record,
-                        "Copy or resume SFTP file to WebDAV…", ready, {
+                        "Copy or resume SFTP file to WebDAV…", !busy, {
                             current() && selected === review && checking === record && engine() === review.source.engine
-                        }) { app, target, active ->
-                        SftpRetrieval.relay(app, review, record, password, target, current = active)
+                        }, canOpen = ready, takePassword = { password.also { password = "" } }) { app, target, credential, active ->
+                        SftpRetrieval.relay(app, review, record, credential, target, current = active)
                     }
                 }
                 if (record != null) OutlinedButton(enabled = ready, onClick = { submit(false, retrieve = true) }) {
