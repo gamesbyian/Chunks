@@ -27,9 +27,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val remaining: Int = 0,
         val skipped: List<String> = emptyList()
     )
-    private data class Member(val original: String, val size: Long, val input: InputStream, val sha256: String) {
-        val name get() = original.substringAfterLast('/')
-    }
+    private data class Member(val original: String, val size: Long, val input: InputStream, val sha256: String,
+                              val name: String = original.substringAfterLast('/'))
     private fun blocked(message: String) = Result(State.BLOCKED, message)
     private val safeFolder = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,79}")
 
@@ -42,7 +41,9 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return source.files.all { file ->
             val path = file.outputPath
             val leaf = path.substringAfterLast('/')
-            if (!LocalSingleLibraryMediaStoreCopy.supportedName.matches(leaf) ||
+            val media = leaf.substringAfterLast('.') in setOf("mp4", "mkv", "srt", "vtt") &&
+                leaf.substringBeforeLast('.').length <= 140 && OwnedMediaStoreDocumentPublication.flatMemberMime(leaf) != null
+            if ((!media && !LocalSingleLibraryMediaStoreCopy.supportedName.matches(leaf)) ||
                 file.sizeBytes <= 0L || !leaves.add(if (nested) leaf.lowercase() else leaf)) return@all false
             if ('/' !in path) return@all true
             if (!flatten || source.proof == null || path.length > 512) return@all false
@@ -55,12 +56,30 @@ internal object LocalMultiLibraryMediaStoreCopy {
         }
     }
 
+    /** One unambiguous video per original stem. Match sidecars only in its own folder. */
+    fun plexNames(paths: List<String>): Map<String, String>? {
+        val videos = paths.filter { it.substringAfterLast('.') in setOf("mp4", "mkv") }
+        if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
+        val proposed = videos.associate { path ->
+            val target = LocalSingleLibraryMediaStoreCopy.plexTarget(path.substringAfterLast('/')) ?: return null
+            path.substringBeforeLast('.') to target.first.substringBeforeLast('.')
+        }
+        if (proposed.values.distinctBy { it.lowercase() }.size != videos.size) return null
+        return paths.associateWith { path ->
+            val extension = path.substringAfterLast('.')
+            if (extension !in setOf("mp4", "mkv", "srt", "vtt")) return null
+            val stem = proposed[path.substringBeforeLast('.')] ?: return null
+            "$stem.$extension".also { if (OwnedMediaStoreDocumentPublication.flatMemberMime(it) == null) return null }
+        }
+    }
+
     data class Review(
         val engine: LocalTorrentEngine,
         val infoHash: String,
         val token: String,
         val source: LocalLibraryCopySource,
-        val flatten: Boolean = false
+        val flatten: Boolean = false,
+        val plex: Boolean = false
     )
 
     fun review(engine: LocalTorrentEngine, infoHash: String, expectedToken: String, flatten: Boolean = false): Review? = runCatching {
@@ -93,6 +112,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
     ): Result {
         val exclusions = skipped.toSet()
         val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
+        val targets = if (reviewed.plex) plexNames(source.files.map { it.outputPath })
+            ?: return blocked("Choose matching videos and sidecars with unique suggested names.") else null
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {
             if (engine !== reviewed.engine) return false
@@ -113,7 +134,9 @@ internal object LocalMultiLibraryMediaStoreCopy {
                     blocked("The source selection changed or was cancelled before creation.")
                 } else {
                     publicationStarted = true
-                    publishBatch(context, members, cancelled, ::sameInventory)
+                    publishBatch(context, members.map { member ->
+                        if (targets == null) member else member.copy(name = targets.getValue(member.original))
+                    }, cancelled, ::sameInventory, if (targets == null) null else java.util.UUID.randomUUID())
                 }
                 outcome.also { result = it }
             }
@@ -146,12 +169,13 @@ internal object LocalMultiLibraryMediaStoreCopy {
         context: Context,
         members: List<Member>,
         cancelled: () -> Boolean,
-        sameInventory: () -> Boolean
+        sameInventory: () -> Boolean,
+        group: java.util.UUID?
     ): Result {
         fun publish(member: Member): OwnedMediaStoreDocumentPublication.Receipt {
             val mime = requireNotNull(OwnedMediaStoreDocumentPublication.flatMemberMime(member.name))
             return OwnedMediaStoreDocumentPublication.publishVerified(
-                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled)
+                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled, libraryGroup = group)
         }
         // A single remaining selection already has a durable per-document journal.
         if (members.size == 1) {

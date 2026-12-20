@@ -176,7 +176,7 @@ internal fun LocalLibraryCopyPanel(
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed file…" else "Copy single file to Downloads") }
             batchReview?.let { review ->
-                BatchDownloadsDialog(review, dismiss = { batchReview = null }) { skipped ->
+                BatchDownloadsDialog(review, dismiss = { batchReview = null }) { skipped, plex ->
                     if (busy || batchReview !== review) return@BatchDownloadsDialog
                     busy = true
                     batchReview = null
@@ -187,7 +187,7 @@ internal fun LocalLibraryCopyPanel(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
                             else {
                                 val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                                LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review, skipped) {
+                                LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review.copy(plex = plex), skipped) {
                                     job?.isActive == false
                                 }
                             }
@@ -317,10 +317,14 @@ internal fun LocalLibraryCopyPanel(
 private fun BatchDownloadsDialog(
     review: LocalMultiLibraryMediaStoreCopy.Review,
     dismiss: () -> Unit,
-    confirm: (Set<String>) -> Unit
+    confirm: (Set<String>, Boolean) -> Unit
 ) {
     var skipped by remember(review) { mutableStateOf(emptySet<String>()) }
     val count = review.source.files.size - skipped.size
+    val proposed = remember(review, skipped) {
+        LocalMultiLibraryMediaStoreCopy.plexNames(review.source.files.map { it.outputPath }.filterNot { it in skipped })
+    }
+    var plex by remember(review, skipped) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Keep both or skip files") },
@@ -330,6 +334,14 @@ private fun BatchDownloadsDialog(
                 if (review.source.files.any { '/' in it.outputPath }) {
                     Text("All copies go into one folder. Subfolders are omitted. Review each source path and proposed name below.")
                 }
+                if (proposed != null) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(plex, role = Role.Checkbox) { plex = it },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = plex, onCheckedChange = null)
+                        Text("Use Plex names and a shared unique suffix for matching videos and subtitles")
+                    }
+                }
                 review.source.files.forEach { file ->
                     val name = file.outputPath
                     val include = name !in skipped
@@ -338,14 +350,15 @@ private fun BatchDownloadsDialog(
                             skipped = if (checked) skipped - name else skipped + name
                         }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = include, onCheckedChange = null)
-                        val label = if ('/' in name) "$name\nCopy as ${name.substringAfterLast('/')} with a unique suffix" else name
+                        val label = if (plex && include) "$name\nCopy as ${proposed?.get(name)} with the shared suffix"
+                            else if ('/' in name) "$name\nCopy as ${name.substringAfterLast('/')} with a unique suffix" else name
                         Text(label, Modifier.padding(start = 8.dp))
                     }
                 }
             }
         },
         confirmButton = {
-            OutlinedButton(onClick = { confirm(skipped) }, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+            OutlinedButton(onClick = { confirm(skipped, plex) }, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Copy selected ($count)")
             }
         },
