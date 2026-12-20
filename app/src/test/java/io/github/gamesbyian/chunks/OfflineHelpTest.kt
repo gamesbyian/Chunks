@@ -8,6 +8,12 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,17 +32,30 @@ class OfflineHelpTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun topicsOpenOneAtATimeAndUseClientNotServerTerminology() {
-        rule.setContent { ChunksTheme { OfflineHelpPanel() } }
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) { OfflineHelpPanel() } } }
         assertEquals(0, rule.onAllNodesWithTag("chunks.options.offline_help.topic").fetchSemanticsNodes().size)
         rule.onNodeWithTag("chunks.options.offline_help").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(OfflineHelp.topics.size, rule.onAllNodesWithTag("chunks.options.offline_help.topic").fetchSemanticsNodes().size)
-        rule.onNodeWithText("Checking and repairing a stopped transfer").performClick()
+        rule.onNodeWithText("Checking and repairing a stopped transfer").performScrollTo().performClick()
         rule.onNodeWithText("Find moved files", substring = true).assertExists()
-        rule.onNodeWithText("Discover").performClick()
+        rule.onNodeWithText("Discover").performScrollTo().performClick()
         assertEquals(1, rule.onAllNodesWithTag("chunks.options.offline_help.body").fetchSemanticsNodes().size)
         rule.onNodeWithText("Discovery is off until you enable it", substring = true).assertExists()
         // AGENTS terminology: a remote BitTorrent program is a remote client, never a "server".
         OfflineHelp.topics.forEach { assertFalse(it.title, (it.title + it.body).contains("server", ignoreCase = true)) }
+    }
+
+    @Test fun offlineSearchFindsBodyTermsAndClearsThePreviousSelection() {
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) { OfflineHelpPanel() } } }
+        rule.onNodeWithTag("chunks.options.offline_help").performClick()
+        rule.onNodeWithTag("chunks.options.offline_help.search").performTextInput("fingerprnt SFTP")
+        assertEquals(1, rule.onAllNodesWithTag("chunks.options.offline_help.topic").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Resume an interrupted SFTP delivery").performClick()
+        rule.onNodeWithText("Copy this help topic").assertExists()
+        rule.onNodeWithText("Clear help search").performClick()
+        rule.onNodeWithText("Copy this help topic").assertDoesNotExist()
+        assertEquals(OfflineHelp.topics.size, rule.onAllNodesWithTag("chunks.options.offline_help.topic").fetchSemanticsNodes().size)
+        rule.runOnIdle { assertNull(shadowOf(rule.activity).nextStartedActivity) }
     }
 
     @Test fun officialReleasesOpenExternallyOnlyAfterAnExplicitTap() {
