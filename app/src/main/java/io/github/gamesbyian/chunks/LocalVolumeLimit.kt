@@ -38,7 +38,7 @@ internal data class LocalVolumeFolders(val id: UUID, val roots: List<File>) {
         fun read(context: Context, selected: File): LocalVolumeFolders? {
             val manager = context.getSystemService(StorageManager::class.java) ?: return null
             return select(selected, LocalDownloadPlaces.storageFolders(context).map { it.root }) { file ->
-                try { manager.getUuidForPath(file) } catch (_: Exception) { null }
+                try { manager.getUuidForPath(file) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
             }
         }
     }
@@ -97,7 +97,7 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
     var loading by remember(request) { mutableStateOf(true) }
     LaunchedEffect(request) {
         result = withContext(Dispatchers.IO) {
-            try { readVolumeLimit(context, selected) } catch (_: Exception) { null }
+            try { readVolumeLimit(context, selected) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
         }
         loading = false
     }
@@ -123,7 +123,7 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
                         val id = reading.folders.id
                         LocalVolumeFolders.read(context, selected) == reading.folders &&
                             store.volume(id) == reading.cap && store.setVolume(id, bytes)
-                    } catch (_: Exception) { false }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { false }
                 }
                 message = if (!ok) "Could not confirm the change. Review the volume again."
                     else if (bytes == null) "Volume limit cleared." else "Volume limit saved."
