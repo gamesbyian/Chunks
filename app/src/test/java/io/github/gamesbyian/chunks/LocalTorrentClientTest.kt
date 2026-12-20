@@ -345,19 +345,31 @@ class LocalTorrentClientTest {
     @Test fun lateRouteUsesOnlyApprovedStoppedDefinitionAndNeverReplays() = runBlocking {
         val source = device(name = "late-source")
         val target = device(name = "late-target")
-        val info = "d6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:01234567890123456789e"
-        val bytes = "d8:announce16:https://t.test/a4:info${info}e".toByteArray()
-        val added = source.engine.addStopped(bytes, source.place) as LocalAddResult.AddedStopped
-        val hash = added.status.infoHash
-        waitFor { source.client.torrent(hash)?.runState == ClientRunState.STOPPED }
-        source.observe()
-        target.observe()
-        val owner = requireNotNull(source.client.torrent(hash)?.localRegistration)
+        val seeder = device(name = "late-seed")
+        val payload = ByteArray(1024) { it.toByte() }
+        val piece = java.security.MessageDigest.getInstance("SHA-1").digest(payload)
+        val bytes = "d4:infod6:lengthi1024e4:name8:song.mp312:piece lengthi16384e6:pieces20:".toByteArray() +
+            piece + "ee".toByteArray()
+        File(seeder.place, "song.mp3").writeBytes(payload)
+        val seed = seeder.engine.addStopped(bytes, seeder.place) as LocalAddResult.AddedStopped
+        val hash = seed.status.infoHash
+        seeder.engine.resume(hash)
+        waitFor { seeder.client.torrent(hash)?.runState == ClientRunState.SEEDING }
+        val magnet = "magnet:?xt=urn:btih:$hash&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce"
+        val pending = source.engine.addMagnet(magnet, source.place,
+            listOf(java.net.InetSocketAddress("127.0.0.1", seeder.engine.listenPort()))) as LocalAddResult.FetchingMetadata
+        val owner = requireNotNull(LocalTorrentClient.torrentOf(pending.status).localRegistration)
         val rule = SmartRoutingPreview.Rule("test", 0, SmartRoutingPreview.Kind.MUSIC, 90, "other")
         val policy = SmartRoutingPolicyStore.Read.Ready(1, SmartRoutingPolicyStore.Policy(true, rules = listOf(rule)))
         fun grant(ok: Boolean = true, selected: SmartRoutingPreview.Rule = rule, token: String = owner.token) =
             LateRoute(hash, owner.copy(token = token), "other", target.place.path,
                 policy.copy(policy = policy.policy.copy(rules = listOf(selected)))) { ok }
+        val once = grant()
+        waitFor { source.engine.status(hash)?.let { it.metadataKnown && it.stopped } == true }
+        source.observe()
+        target.observe()
+        assertTrue(source.client.stoppedRouteOwner(hash, owner))
+        assertEquals(0L, source.engine.status(hash)?.payloadDownloadedBytes)
         val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local", "other")
         suspend fun copy(approval: LateRoute, start: Boolean = false) =
             move.copy(hash, target.place.path, start, late = approval)
@@ -366,7 +378,6 @@ class LocalTorrentClientTest {
             assertTrue("$result", result is ClientJobTransfer.CopyResult.Refused)
         }
         assertNull(target.client.torrent(hash))
-        val once = grant()
         val result = copy(once)
         assertTrue("$result", result is ClientJobTransfer.CopyResult.Copied)
         assertEquals(ClientRunState.STOPPED, target.client.torrent(hash)?.runState)
