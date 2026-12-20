@@ -398,13 +398,17 @@ internal class TransmissionClient(
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray().put(exact))
-            .put("fields", JSONArray(listOf("hashString", "magnetLink", "isPrivate"))), mutating = false)
+            .put("fields", JSONArray(listOf("hashString", "magnetLink", "isPrivate", "metadataPercentComplete"))),
+            mutating = false, exactDecimals = true)
             .optJSONArray("torrents") ?: throw IOException("Transmission source unavailable")
         val row = exactProtocolRow((0 until rows.length()).map {
             rows.optJSONObject(it) ?: throw IOException("Invalid Transmission source row")
         }, exact) { it.optString("hashString") } ?: return null
-        if ((row.opt("isPrivate") as? Boolean) != false) return null
+        // A pending magnet reports isPrivate=false even though its tracker privacy is unknown.
+        if (row.opt("isPrivate") != false ||
+            exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0) return null
         val magnet = (row.opt("magnetLink") as? String)?.takeIf { it.startsWith("magnet:?") } ?: return null
+        if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
         // Transmission's own magnet carries this job's trackers and name.
         return runCatching { ClientAddSource.Magnet(magnet) }.getOrNull()?.takeIf { it.infoHash == exact }
     }
