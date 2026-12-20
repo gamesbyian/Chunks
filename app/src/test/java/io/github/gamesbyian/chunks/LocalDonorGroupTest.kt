@@ -249,6 +249,24 @@ class LocalDonorGroupTest {
             assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, donor, match) { true })
             assertTrue(engine.list().all { it.stopped })
             originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
+            // Substitute an equal-byte file between the last staged read and the native switch.
+            val refusals = temp.newFolder("refused-switches").canonicalFile
+            for (swap in listOf(file, File(target.savePath, "target.bin"))) {
+                val review = requireNotNull(LocalStoppedSwarmReview.review(engine, donor,
+                    requireNotNull(LocalStoppedSwarmReview.job(live())), { true }, fence) {})
+                val id = LocalStoppedReconstruction.newId()
+                val result = LocalStoppedReconstruction.run(engine, review, refusals, id, { false }, switching = {
+                    val kept = File(swap.parentFile, "kept-before-switch")
+                    java.nio.file.Files.move(swap.toPath(), kept.toPath())
+                    kept.copyTo(swap)
+                }) {}
+                assertEquals(0L, result.recovered)
+                assertEquals(target.savePath, live().savePath)
+                assertTrue(live().stopped)
+                assertArrayEquals(partial, File(LocalStoppedReconstruction.destination(refusals, id), "target.bin").readBytes())
+                assertTrue(LocalStoppedReconstruction.history(refusals, engine, running.key.identity,
+                    target.nativeReviewToken, target.savePath).all { it.contains("switch refused") })
+            }
             originals[recover(engine, first, live(), partial, 32768)] = partial
             requireNotNull(target.verifiedV2Identity) to requireNotNull(second.verifiedV2Identity)
         }
