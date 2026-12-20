@@ -366,7 +366,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     var message by remember { mutableStateOf<String?>(null) }
     var receipt by remember(copyOwner?.generation) { mutableStateOf<Pair<Long, String>?>(null) }
     // A matching check offers an explicit in-place reattachment of those exact documents.
-    var matched by remember { mutableStateOf<LocalFileReattachment.Offer?>(null) }
+    var matched by remember { mutableStateOf<List<LocalFileReattachment.Offer>?>(null) }
     var confirmReattach by remember { mutableStateOf(false) }
     val fence = LocalMutationFence.revision
     val contract = remember {
@@ -404,7 +404,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
                         }
                         message = selected.message(checked)
                         matched = if (checked == LocalRenamedFileCheck.Result.MATCH && fence.isCurrent(sampledAt))
-                            offer else null
+                            offer?.let { listOf(it) } else null
                         val owner = currentCopyOwner
                         if (owner != null && owner.generation == copyOwner?.generation && owner.current() &&
                             fence.isCurrent(sampledAt)) {
@@ -438,24 +438,31 @@ internal fun LocalRenamedFileReview(infoHash: String,
     }
     fun reattach() {
         val approved = matched ?: return
+        if (currentCopyOwner?.current?.invoke() == false) {
+            confirmReattach = false
+            matched = null
+            message = LocalRenamedFileCheck.Result.CHANGED.message
+            return
+        }
         confirmReattach = false
         matched = null
         busy = true
-        message = "Reattaching and checking the file…"
+        message = "Reattaching and checking selected files…"
         val sampledAt = fence.snapshot()
-        checking = scope.launch {
+        // Once confirmed, a cancelled screen cannot prove that the layout was not saved.
+        // The Cancel file check control applies only to the read-only comparison.
+        scope.launch {
             try {
                 message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
                     "Another change to this device's transfers is in progress. Nothing was changed."
                 else try {
                     withContext(Dispatchers.IO) {
                         val operation = currentCoroutineContext()
-                        LocalFileReattachment.reattach(context.contentResolver, approved,
+                        LocalFileReattachment.reattachAll(context.contentResolver, approved,
                             { currentEngine() }) { !operation.isActive }
                     }.message
                 } finally { fence.settledMutation() }
             } finally {
-                checking = null
                 busy = false
             }
         }
@@ -548,20 +555,23 @@ internal fun LocalRenamedFileReview(infoHash: String,
         Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(RENAMED_FILE_MESSAGE_TAG))
     }
-    matched?.let { offer ->
+    matched?.let { offers ->
+        val many = offers.size > 1
         if (!busy) OutlinedButton(onClick = { confirmReattach = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Use this file for the transfer…")
+            Text(if (many) "Use these files for the transfer…" else "Use this file for the transfer…")
         }
         if (confirmReattach) AlertDialog(
             onDismissRequest = { confirmReattach = false },
-            title = { Text("Use the renamed file?") },
+            title = { Text(if (many) "Use these ${offers.size} files?" else "Use the renamed file?") },
             text = {
-                Text("Current file · ${offer.review.window.path}\nUse · ${offer.relative}\nFolder · ${offer.place.root}\n" +
-                    "No file is moved, renamed or deleted. A file now at the original name is left alone. " +
-                    "The transfer stays stopped while Chunks rechecks it, and Start stays refused unless every piece verifies.")
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (offer in offers) Text("Current file · ${offer.review.window.path}\nUse · ${offer.relative}\nFolder · ${offer.place.root}")
+                    Text("No file is moved, renamed or deleted. Files at the original names are left alone. " +
+                        "Chunks applies the reviewed paths together and rechecks the stopped transfer. Start stays refused unless every mapped file verifies.")
+                }
             },
             confirmButton = {
-                TextButton(onClick = ::reattach, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use this file") }
+                TextButton(onClick = ::reattach, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (many) "Use these files" else "Use this file") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmReattach = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }

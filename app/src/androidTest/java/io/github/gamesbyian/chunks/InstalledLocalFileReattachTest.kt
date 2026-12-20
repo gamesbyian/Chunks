@@ -53,6 +53,119 @@ class InstalledLocalFileReattachTest {
     @Test fun pureV2ReattachmentRequiresMerkleProofAndColdReadback() = exercise(v2Only = true)
     @Test fun hybridReattachmentRequiresBothHashesAndColdReadback() = exercise(null)
 
+    @Test fun hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether() = batch(false)
+    @Test fun v1SharedBoundaryReattachesBothEqualLengthFilesInReversePickerOrder() = batch(true)
+
+    private fun batch(v1: Boolean) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+        val place = Files.createTempDirectory(base.toPath(), "reattach-group").toFile()
+        val state = Files.createTempDirectory(context.cacheDir.toPath(), "group-state").toFile()
+        val folder = File(place, "series").apply { check(mkdir()) }
+        val payloads = List(2) { Random(74 + it).nextBytes(49153) }
+        val old = payloads.mapIndexed { i, bytes -> File(folder, "$i.bin").apply { writeBytes(bytes) } }
+        val next = old.indices.map { File(folder, "episode-$it.bin") }
+        val definition = TorrentBuilder().path(folder).pieceSize(16384)
+            .apply { if (v1) flags(TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(definition).identity
+        val hash = identity.legacyLocator()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        val readback = LocalFixtureReadback(rule)
+        val request = AtomicInteger(-1)
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                                         input: I, options: ActivityOptionsCompat?) { request.set(requestCode) }
+        }
+        val activity = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        val grants = next.reversed().map { DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
+            "root/${it.relativeTo(base).invariantSeparatorsPath}") }
+        fun verify(engine: LocalTorrentEngine) {
+            val row = requireNotNull(if (v1) engine.exactStatus(hash) else engine.exactStatus(identity))
+            assertTrue(row.stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+            assertEquals(1_000_000, engine.status(hash)?.progressPpm)
+            assertEquals(next.map { "series/${it.name}" }.sorted(), engine.files(hash)?.map { it.path }?.sorted())
+            old.forEachIndexed { i, file ->
+                assertEquals("bystander-$i", file.readText())
+                assertArrayEquals(payloads[i], next[i].readBytes())
+            }
+        }
+        val device = LocalTorrentEngine(config)
+        var failure: Throwable? = null
+        try {
+            device.start()
+            val added = if (v1) device.addStoppedChecked(definition, place)
+                else device.addStoppedChecked(definition, place, identity)
+            assertTrue(added is LocalAddResult.AddedStopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                check(System.nanoTime() < deadline)
+                Thread.sleep(60)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+            old.forEachIndexed { i, file ->
+                assertTrue(file.renameTo(next[i]))
+                file.writeText("bystander-$i")
+            }
+            val row = requireNotNull(device.status(hash))
+            val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
+            val port = EngineLocalDetailsPort(device)
+            val stale = requireNotNull(LocalSelectedFileSearch.check(context.contentResolver, grants, owner, { port }) { false }?.together)
+            if (v1) {
+                assertTrue(stale.all { it.review.window.siblings.size == 1 })
+                assertFalse(LocalFileReattachment.coversSiblings(stale.take(1)))
+            }
+            next.first().writeBytes(ByteArray(payloads.first().size))
+            assertTrue(LocalFileReattachment.reattachAll(context.contentResolver, stale, { port }) is LocalFileReattachment.Outcome.Refused)
+            assertEquals(row.nativeReviewToken, device.status(hash)?.nativeReviewToken)
+            assertEquals(old.map { "series/${it.name}" }.sorted(), device.files(hash)?.map { it.path }?.sorted())
+            next.first().writeBytes(payloads.first())
+            rule.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides activity) {
+                    ChunksTheme { Column {
+                        LocalRenamedFileReview(hash, DetailCopyOwner(owner) { true }, owner = owner, engine = { port })
+                    } }
+                }
+            }
+            rule.onNodeWithText("Find matches in selected files…").performClick()
+            rule.waitUntil(20_000) { request.get() != -1 }
+            rule.runOnIdle {
+                val data = Intent().apply {
+                    clipData = android.content.ClipData.newRawUri("one", grants.first()).apply {
+                        addItem(android.content.ClipData.Item(grants.last()))
+                    }
+                }
+                registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, data)
+            }
+            val label = "Review 2 matches together"
+            rule.waitUntil(30_000) { rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText(label).performClick()
+            next.forEach { rule.onNodeWithText("Use · series/${it.name}", substring = true).assertExists() }
+            readback.expectAfterDispatch(device, hash)
+            rule.onNodeWithText("Use these files").performClick()
+            fun outcome() = rule.onAllNodesWithTag(RENAMED_FILE_MESSAGE_TAG).fetchSemanticsNodes()
+                .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
+                ?.takeUnless { it.startsWith("Reattaching") }
+            rule.waitUntil(150_000) { outcome() != null }
+            val terminal = requireNotNull(outcome())
+            assertTrue(terminal, terminal.contains("All 2 mapped files verified"))
+            readback.accept(device, hash)
+            verify(device)
+        } catch (error: Throwable) {
+            failure = error
+            throw error
+        } finally {
+            readback.tearDown(failure, { device.close() })
+        }
+        try {
+            LocalTorrentEngine(config).use { cold -> cold.start(); verify(cold) }
+        } finally {
+            assertTrue(place.deleteRecursively())
+            assertTrue(state.deleteRecursively())
+        }
+    }
+
     private fun exercise(v2Only: Boolean?) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
@@ -158,6 +271,7 @@ class InstalledLocalFileReattachTest {
                         rule.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
                     }
                     rule.onNodeWithText("Matches in this folder · 2", substring = true).assertExists()
+                    assertTrue(rule.onAllNodesWithText("Review 2 matches together").fetchSemanticsNodes().isEmpty())
                     rule.onNodeWithText("Review ${declared.name} → ${previous.name}", substring = true).assertExists()
                     assertEquals(reviewed.token, device.status(hash)?.nativeReviewToken)
                     rule.onNodeWithText(label, substring = true).performClick()

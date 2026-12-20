@@ -99,7 +99,8 @@ Three named Android cases passed with a real fixture provider and injected picke
     - A file swapped into the source name in that same instant is the one renamed. The result then fails its identity readback and is reported uncertain; nothing is removed.
     - Ancestor checks precede each operation and are not held across it.
   - The JVM tests run on a Linux temporary folder with the JDK's equivalent calls. The installed case exercises Chunks' internal files directory. An earlier journal outside the permitted Places stays unresolved and its files stay untouched. Keep shared Downloads, removable storage and provider-backed rename outside the supported scope until each has a proven non-replacing primitive and exact installed evidence.
-  - Still to do: installed/SAF provider qualification, batch Apply/Undo, sidecar planning, folder rename and remote renames.
+  - **Review matches together** applies a single retained layout for two to eight unique matches from the same stopped transfer and Place. Show each current and proposed path before confirmation. For v1 shared pieces, include up to two neighbouring documents per file. Chunks verifies all bounded assignments, including equal sizes, and requires every shared edge to refer to the same reviewed neighbour in the layout. Ambiguous or outside matches block grouped Apply. Reopen every grant and verify every piece again, then revalidate every selected backing at commit. No partial batch is applied if any one changed.
+  - Remaining work includes wider provider qualification, Undo after successful confirmation, sidecar planning, folder rename and remote renames.
 
 ## Implemented: Local move files to another place (O102 Local, 2026-12-10)
 

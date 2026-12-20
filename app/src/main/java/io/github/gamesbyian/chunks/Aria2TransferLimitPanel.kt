@@ -99,7 +99,13 @@ internal fun Aria2TransferLimitForm(
                 OutlinedButton(onClick = { editing = cleanup }, modifier = touch) { Text("Review keeping skipped files") }
             }
             before.available.filterNot { it == cleanup }.forEach { choice ->
-                OutlinedButton(onClick = { editing = choice }, modifier = touch) {
+                OutlinedButton(onClick = {
+                    editing = choice
+                    if (choice == Aria2TransferLimit.WEB_KEEP_ALIVE) {
+                        input = choice.wire(1L - before[choice])
+                        confirming = true
+                    }
+                }, modifier = touch) {
                     Text("${choice.label} · ${choice.display(before[choice])}")
                 }
             }
@@ -124,7 +130,14 @@ internal fun Aria2TransferLimitForm(
                     before.available.filter { it.webConnections && it != field }.forEach { other ->
                         Text("${other.label} stays at ${other.display(before[other])}.")
                     }
-                } else if (field.webSeed) Text("This affects HTTP and HTTPS web seed requests after Start. " +
+                } else if (field == Aria2TransferLimit.WEB_KEEP_ALIVE)
+                    Text("After Start, keep-alive allows aria2 to reuse HTTP connections to web seeds. Turning it off requests a new connection each time.")
+                else if (field == Aria2TransferLimit.WEB_LOW_SPEED)
+                    Text("After Start, aria2 can close a web seed connection at or below this speed. The torrent may wait for peers. Zero disables the threshold.")
+                else if (field == Aria2TransferLimit.WEB_NOT_FOUND)
+                    Text("Missing file responses before any data arrives can end the whole torrent with error 4. " +
+                        "A limit of one can do this after a single HTTP 404. Zero disables this limit.")
+                else if (field.webSeed) Text("This affects HTTP and HTTPS web seed requests after Start. " +
                     "A positive retry delay allows another attempt after HTTP 503. Zero attempts means unlimited retries. " +
                     "Exhausting web seed attempts can leave the torrent waiting for peers.")
                 else if (field == Aria2TransferLimit.PEER_SPEED)
@@ -145,6 +158,8 @@ internal fun Aria2TransferLimitForm(
                     Aria2TransferLimit.STOP_TIMEOUT -> "Enter 0 to 604,800 seconds. Zero disables the timeout."
                     Aria2TransferLimit.WEB_SPLIT, Aria2TransferLimit.WEB_HOST -> "Enter 1 to 16 connections."
                     Aria2TransferLimit.WEB_MIN_SPLIT -> "Enter 1,048,576 to 1,073,741,824 bytes."
+                    Aria2TransferLimit.WEB_LOW_SPEED -> "Enter 0 to 2,147,483,647 bytes/s. Zero disables this threshold."
+                    Aria2TransferLimit.WEB_NOT_FOUND -> "Enter 1 to 1,000 missing file responses or 0 to disable."
                     Aria2TransferLimit.WEB_TRIES -> "Enter 0 to 1000 attempts. Zero is unlimited."
                     Aria2TransferLimit.WEB_RETRY -> "Enter 0 to 600 seconds. Zero disables retries after HTTP 503."
                     Aria2TransferLimit.WEB_CONNECT, Aria2TransferLimit.WEB_TIMEOUT,

@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalDataBudget
+import io.github.gamesbyian.chunks.LocalDataBudgetPolicy
+import io.github.gamesbyian.chunks.LocalDataBudgetStore
+import io.github.gamesbyian.chunks.LocalSpaceGuard
+import io.github.gamesbyian.chunks.LocalSpaceGuardPolicy
+import io.github.gamesbyian.chunks.LocalSpaceGuardStore
+import io.github.gamesbyian.chunks.pauseJournalKey
 import io.github.gamesbyian.chunks.recheckDetail
 import io.github.gamesbyian.chunks.AnnotationType
 import io.github.gamesbyian.chunks.TransferAnnotation
@@ -56,6 +63,69 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun storageAndDataHoldsRequireTheCompleteBoundOwner() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val storage = LocalSpaceGuardStore(app)
+        val budget = LocalDataBudgetStore(app)
+        assertTrue(storage.setSettings(LocalSpaceGuardPolicy.Settings(enabled = true)))
+        assertTrue(budget.setSettings(LocalDataBudgetPolicy.Settings(enabled = true, meteredOnly = false)))
+        val now = System.currentTimeMillis()
+        val start = LocalDataBudgetPolicy.periodStart(now, 1, java.time.ZoneOffset.UTC)
+        for (pure in listOf(true, false)) {
+            val device = engine(temp.newFolder())
+            val file = temp.newFile("source-$pure.bin").apply { writeBytes(ByteArray(65536).also { Random(23).nextBytes(it) }) }
+            val definition = TorrentBuilder().path(file).pieceSize(16384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(definition).identity
+            val added = device.addStoppedChecked(definition, temp.newFolder(), id) as LocalAddResult.AddedStopped
+            val locator = added.status.infoHash
+            val key = if (pure) requireNotNull(id.v2) else id.encode()
+            fun startDownload(): LocalTransferStatus {
+                assertEquals(LocalCommandOutcome.VERIFIED, device.resume(locator).outcome)
+                val end = System.nanoTime() + 30_000_000_000L
+                while (device.status(locator)?.state != LocalTransferState.DOWNLOADING) {
+                    check(System.nanoTime() < end)
+                    Thread.sleep(40)
+                }
+                return requireNotNull(device.exactStatus(id))
+            }
+            val running = startDownload()
+            assertEquals(key, running.pauseJournalKey())
+            val full = requireNotNull(id.v2)
+            val other = running.copy(verifiedV2Identity = id.copy(v2 = full.dropLast(1) + if (full.last() == 'a') "b" else "a"))
+            val pending = running.copy(metadataKnown = false, identityUnresolved = true, verifiedV2Identity = null)
+            assertTrue(pending.pauseJournalKey() != key && pending.pauseJournalKey() != locator)
+            assertTrue(storage.writeMarks(mapOf(locator to LocalSpaceGuardPolicy.Mark.OVERRIDE), 0))
+            val low = LocalSpaceGuard.Port { reviewed ->
+                assertFalse(LocalSpaceGuard.mayPause(storage, other) { 0L })
+                device.pauseIfMatching(reviewed) { LocalSpaceGuard.mayPause(storage, it) { 0L } }.outcome
+            }
+            assertEquals(0, LocalSpaceGuard.tick(storage, low, listOf(running, other)) { 0L }.newlyHeld)
+            assertTrue(storage.writeMarks(mapOf(locator to LocalSpaceGuardPolicy.Mark.OVERRIDE), 0))
+            assertEquals(1, LocalSpaceGuard.tick(storage, low, device.list()) { 0L }.newlyHeld)
+            assertEquals(mapOf(key to LocalSpaceGuardPolicy.Mark.HELD), LocalSpaceGuardStore(app).read().marks)
+            assertTrue(requireNotNull(device.exactStatus(id)).stopped)
+            startDownload()
+            val state = budget.read()
+            val usage = LocalDataBudgetPolicy.Usage(start, state.settings.limitBytes, mapOf(locator to 77L), now, start)
+            assertTrue(budget.writeIfCurrent(state, usage, mapOf(locator to LocalDataBudgetPolicy.Mark.OVERRIDE)))
+            val over = LocalDataBudget.Port { reviewed ->
+                assertFalse(LocalDataBudget.mayPause(budget, other, now, true, java.time.ZoneOffset.UTC))
+                assertFalse(LocalDataBudget.mayPause(budget, pending, now, true, java.time.ZoneOffset.UTC))
+                device.pauseIfMatching(reviewed) { LocalDataBudget.mayPause(budget, it, now, true, java.time.ZoneOffset.UTC) }.outcome
+            }
+            assertEquals(1, LocalDataBudget.tick(budget, over, device.list(), now, true, java.time.ZoneOffset.UTC).newlyHeld)
+            val saved = LocalDataBudgetStore(app).read()
+            assertEquals(mapOf(key to LocalDataBudgetPolicy.Mark.HELD), saved.marks)
+            assertEquals(setOf(key), saved.usage?.counters?.keys)
+            assertTrue(requireNotNull(device.exactStatus(id)).stopped)
+            startDownload()
+            assertEquals(0, LocalSpaceGuard.tick(storage, low, device.list()) { 0L }.newlyHeld)
+            assertEquals(0, LocalDataBudget.tick(budget, over, device.list(), now, true, java.time.ZoneOffset.UTC).newlyHeld)
+            assertFalse(requireNotNull(device.exactStatus(id)).stopped)
+        }
+    }
 
     @Test fun missingTierRepairRequiresFullV2IdentityAndSurvivesColdWithoutStarting() {
         for (pure in listOf(true, false)) {

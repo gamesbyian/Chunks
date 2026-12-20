@@ -33,7 +33,7 @@ internal object LocalDataBudgetPolicy {
     data class Usage(
         val periodStartMillis: Long,
         val usedBytes: Long,
-        /** Info-hash → download + upload payload counter at the last observation. */
+        /** Transfer identity → download + upload payload counter at the last observation. */
         val counters: Map<String, Long>,
         val lastObservedMillis: Long?,
         /** When counting began in this period: the period start, or later if enabled mid-period. */
@@ -78,8 +78,9 @@ internal object LocalDataBudgetPolicy {
         val counters = LinkedHashMap<String, Long>()
         observed.forEach { t ->
             val total = (t.payloadDownloadedBytes.coerceAtLeast(0) + t.payloadUploadedBytes.coerceAtLeast(0))
-            counters[t.infoHash] = total
-            val prev = usage?.counters?.get(t.infoHash)
+            val owner = t.pauseJournalKey()
+            counters[owner] = total
+            val prev = usage?.counters?.get(owner)
             val last = usage?.lastObservedMillis
             val delta = when {
                 prev == null -> if (last != null && t.addedAtEpochMillis != null && t.addedAtEpochMillis >= last) total else 0L
@@ -103,10 +104,10 @@ internal object LocalDataBudgetPolicy {
      */
     fun plan(settings: Settings, usage: Usage?, marks: Map<String, Mark>, observed: List<LocalTransferStatus>,
         metered: Boolean?): Plan {
-        val byHash = observed.associateBy { it.infoHash }
+        val byOwner = observed.associateBy { it.pauseJournalKey() }
         val next = LinkedHashMap<String, Mark>()
         marks.forEach { (hash, mark) ->
-            val t = byHash[hash] ?: return@forEach
+            val t = byOwner[hash] ?: return@forEach
             next[hash] = when (mark) {
                 Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else Mark.OVERRIDE
                 Mark.OVERRIDE -> Mark.OVERRIDE
@@ -114,7 +115,7 @@ internal object LocalDataBudgetPolicy {
         }
         val reached = usage != null && usage.usedBytes >= settings.limitBytes
         val enforce = settings.enabled && reached && (!settings.meteredOnly || metered == true)
-        val hold = if (!enforce) emptyList() else observed.filter { holdable(it) && it.infoHash !in next }.map { it.infoHash }
+        val hold = if (!enforce) emptyList() else observed.filter { holdable(it) && it.pauseJournalKey() !in next }.map { it.pauseJournalKey() }
         return Plan(hold, next)
     }
 }
@@ -230,7 +231,7 @@ internal object LocalDataBudget {
         val state = store.read()
         val usage = state.usage ?: return false
         val settings = state.settings
-        return settings.enabled && state.marks[current.infoHash] == LocalDataBudgetPolicy.Mark.ATTEMPT &&
+        return settings.enabled && state.marks[current.pauseJournalKey()] == LocalDataBudgetPolicy.Mark.ATTEMPT &&
             LocalDataBudgetPolicy.holdable(current) && usage.usedBytes >= settings.limitBytes &&
             usage.periodStartMillis == LocalDataBudgetPolicy.periodStart(now, settings.resetDay, zone) &&
             (!settings.meteredOnly || metered == true)
@@ -255,9 +256,14 @@ internal object LocalDataBudget {
         val priorMarks = if (newPeriod) emptyMap() else state.marks
         val plan = LocalDataBudgetPolicy.plan(settings, usage, priorMarks, observed, metered)
         val marks = LinkedHashMap(plan.marks)
-        val byHash = observed.groupBy { it.infoHash }
+        // A full identity selects the journal entry. A non-unique native locator
+        // must still refuse dispatch, even if each full identity is unique.
+        val byOwner = observed.groupBy { it.pauseJournalKey() }
+        val locators = observed.groupingBy { it.infoHash }.eachCount()
         val targets = plan.hold.distinct().mapNotNull { hash ->
-            byHash[hash]?.singleOrNull()?.takeIf { it.nativeReviewToken.isNotBlank() }
+            byOwner[hash]?.singleOrNull()?.takeIf {
+                it.nativeReviewToken.isNotBlank() && locators[it.infoHash] == 1
+            }
         }
         if (targets.isEmpty()) {
             // The meter is sampled per observation. Keep a changed baseline even for an
@@ -269,13 +275,13 @@ internal object LocalDataBudget {
                 store.writeIfCurrent(state, usage, marks.toMap())
             return TickResult(0, usage, settings.limitBytes)
         }
-        targets.forEach { marks[it.infoHash] = LocalDataBudgetPolicy.Mark.ATTEMPT }
+        targets.forEach { marks[it.pauseJournalKey()] = LocalDataBudgetPolicy.Mark.ATTEMPT }
         // Record every attempt before dispatching any Pause; if that fails, send nothing.
         val reserved = state.copy(usage = usage, marks = marks.toMap())
         if (!store.writeIfCurrent(state, reserved.usage, reserved.marks)) return TickResult(0, usage, settings.limitBytes)
         var held = 0
         targets.forEach { reviewed ->
-            val hash = reviewed.infoHash
+            val hash = reviewed.pauseJournalKey()
             val outcome = try { port.pause(reviewed) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
             when (outcome) {
                 LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalDataBudgetPolicy.Mark.HELD; held++ }

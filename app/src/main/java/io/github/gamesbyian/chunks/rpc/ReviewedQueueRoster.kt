@@ -138,6 +138,14 @@ internal data class ReviewedQueueRoster private constructor(
         fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
             read(owner, torrents, "priority", 1, ::qBittorrentRow)
 
+        fun legacyPausedDownloads(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
+            read(owner, torrents, "priority", 1) { row ->
+                val registration = qBittorrentRow(row)
+                if (row.opt("state") != "pausedDL" || row.opt("force_start") != false)
+                    throw IOException("Review a queue of paused, unforced downloads on qBittorrent 4.6.3")
+                registration.copy(stopped = true)
+            }
+
         /** Keep every seed in equality checks even though only downloads have positions. */
         fun qBittorrentOrder(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
             if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")

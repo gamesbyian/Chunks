@@ -224,12 +224,14 @@ private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: L
 internal enum class IntakeOutcome(val label: String) {
     ALL("All records"),
     OPEN("Unconfirmed submissions"),
+    OBSERVED("Requested state seen later"),
     PENDING("Requested state not confirmed"),
     REFUSED("Refused before sending");
 
     fun accepts(record: FeedAutoIntake.Record): Boolean = when (this) {
         ALL -> true
         OPEN -> record.state.open
+        OBSERVED -> record.state == FeedAutoIntake.State.OBSERVED
         PENDING -> record.state == FeedAutoIntake.State.PENDING
         REFUSED -> record.state == FeedAutoIntake.State.REFUSED
     }
