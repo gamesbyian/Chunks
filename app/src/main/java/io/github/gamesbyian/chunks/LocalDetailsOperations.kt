@@ -466,6 +466,10 @@ internal fun LocalDetailsOperations(
     val lockHeld by LocalMutationFence.revision.blockingState
     val running = LocalDetailsRuns.running[infoHash] == true
     val locked = !current || stale || lockHeld || running
+    val swarmSource = remember(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
+        reviewedRegistration?.reportedSaveFolder, copyOwner?.generation) {
+        mutableStateOf<LocalStoppedSwarmReview.Job?>(null)
+    }
     val outcome = LocalDetailsRuns.outcomes[infoHash]
     // Retained across the job leaving the list; dropped when the person leaves Details
     // (unless a change is still settling), so a later same-hash job starts clean.
@@ -514,7 +518,7 @@ internal fun LocalDetailsOperations(
             }
             if (!locked && copyOwner != null) {
                 LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
-                LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
+                LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource)
             }
         } else if (current) {
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
@@ -550,7 +554,7 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
             if (!locked) androidx.compose.runtime.key(infoHash, reviewedRegistration?.key, reviewedRegistration?.localRegistration, reviewedRegistration?.reportedSaveFolder) {
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
-                if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
+                if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource)
             }
             val hybrid = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
             androidx.compose.runtime.key(hybrid?.key, hybrid?.localRegistration, hybrid?.reportedSaveFolder) {
