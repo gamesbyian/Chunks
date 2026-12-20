@@ -41,11 +41,12 @@ internal fun TransferOutcomeSection(
     infoHash: String,
     observation: OutcomeObservation,
     copyOwner: DetailCopyOwner? = null,
+    localRegistration: String? = null,
     clock: () -> Long = System::currentTimeMillis
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferOutcomeStore(context) }
-    key(scope, infoHash) { ScopedTransferOutcome(scope, infoHash, observation, store, copyOwner, clock) }
+    key(scope, infoHash) { ScopedTransferOutcome(scope, infoHash, observation, store, copyOwner, localRegistration, clock) }
 }
 
 internal fun outcomeTime(millis: Long): String =
@@ -78,6 +79,7 @@ private fun ScopedTransferOutcome(
     observation: OutcomeObservation,
     store: TransferOutcomeStore,
     copyOwner: DetailCopyOwner?,
+    localRegistration: String?,
     clock: () -> Long
 ) {
     var loaded by remember { mutableStateOf(false) }
@@ -181,6 +183,15 @@ private fun ScopedTransferOutcome(
                         onClick = { requestSave(current, current.clearVerification(clock()), "Data receipt cleared.") },
                         enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear data receipt") }
                     val goal = current.ownGoal
+                    if (goal == null && !editingGoal && !saving && !writeUnverified && observation.current &&
+                        copyOwner != null && localRegistration != null && scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE) {
+                        EarlierLocalRecordReview(infoHash, localRegistration, copyOwner, "goal",
+                            { proof -> store.earlierGoal(proof)?.takeIf { it.target == current } },
+                            store::copyEarlierGoal, { reload++ }) {
+                            Text(requireNotNull(it.source.ownGoal))
+                            Text("Only the goal text will be copied. It starts unmarked. Data receipts and next steps stay separate.")
+                        }
+                    }
                     when {
                         editingGoal -> {
                             OutlinedTextField(value = goalDraft, onValueChange = {

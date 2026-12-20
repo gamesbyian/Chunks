@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONException
@@ -95,6 +96,34 @@ internal class TransferOutcomeStore(context: Context) {
         val key = key(scope, hash)
         Observation(readKey(key), key in unverifiedKeys)
     }
+
+    class EarlierGoal(val owner: LocalVerifiedInfohashes, val source: TransferOutcome, val target: TransferOutcome) {
+        override fun toString() = "Earlier Local goal"
+    }
+
+    fun earlierGoal(owner: LocalVerifiedInfohashes): EarlierGoal? = synchronized(lock) {
+        val v1 = owner.identity.v1 ?: return@synchronized null
+        if (owner.identity.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val old = read(scope, v1)
+        val next = read(scope, owner.identity.encode())
+        val source = old.outcome ?: return@synchronized null
+        val target = next.outcome ?: return@synchronized null
+        if (old.writeUnverified || next.writeUnverified || source.ownGoal == null || target.ownGoal != null)
+            return@synchronized null
+        EarlierGoal(owner, source, target)
+    }
+
+    /** No completion, progress, checkpoint or goal confirmation can cross registrations. */
+    fun copyEarlierGoal(review: EarlierGoal, owner: LocalVerifiedInfohashes, allowed: () -> Boolean): Boolean =
+        synchronized(lock) {
+            if (owner != review.owner) return@synchronized false
+            val fresh = earlierGoal(owner) ?: return@synchronized false
+            if (fresh.source != review.source || fresh.target != review.target || !allowed()) return@synchronized false
+            val proposed = fresh.target.withGoal(fresh.source.ownGoal, System.currentTimeMillis())
+            save(TransferCollectionStore.LOCAL_ENGINE_SCOPE, owner.identity.encode(), fresh.target, proposed).status ==
+                SaveStatus.VERIFIED
+        }
 
     fun reviewReceipt(scope: String, hash: String, expected: OutcomeReceipt): ReviewedReceipt? = synchronized(lock) {
         val key = key(scope, hash)
