@@ -8132,6 +8132,61 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         )
     }
 
+    /** Keep libtorrent as the sole writer. The user's durable upload-only choice must
+     * already exclude peer requests. Never set or clear that choice on their behalf. */
+    internal fun importActiveFinalPiece(
+        reviewed: LocalTransferStatus, plan: StoppedPieceComparison, missing: Int,
+        image: ByteArray, authorize: () -> Boolean, recordIntent: () -> Unit
+    ): LocalCommandOutcome {
+        val refused = LocalCommandOutcome.REFUSED
+        val uncertain = LocalCommandOutcome.UNCERTAIN
+        val key = reviewed.infoHash
+        if (config.stateDirectory == null || plan.identity.legacyLocator() != key ||
+            plan.firstNativePiece != 0 || missing !in 0 until plan.count ||
+            image.size != plan.size || image.size > StoppedPieceComparison.LIMIT) return refused
+        val staged = image.copyOf()
+        if (!plan.verifiesWholeFile(staged) { false }) return refused
+        val payload = plan.importBytes(staged, missing)
+        val handle = synchronized(this) { handles[key] } ?: return refused
+        val baseline = handle.status(TorrentHandle.QUERY_NAME).totalPayloadDownload()
+        fun current() = if (started && handles[key] === handle && handle.isValid) handle else null
+        fun eligible(complete: Boolean): Boolean {
+            if (current() == null || session.isPaused || !registrationCurrent(reviewed)) return false
+            val row = snapshot(key, handle) ?: return false
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            if (!reviewed.matchesRegistration(row) || row.error != null || row.identityUnresolved ||
+                row.stopped || row.automaticallyManaged || row.waitingForSlot || row.selectionHeld ||
+                row.stopsAfterCheck || !row.uploadOnly || !row.uploadOnlyChosen ||
+                row.payloadDownloadedBytes != reviewed.payloadDownloadedBytes ||
+                status.totalPayloadDownload() != baseline || row.wantedBytes != plan.size.toLong() ||
+                row.doneBytes != row.wantedBytes - (if (complete) 0 else payload.size) ||
+                !independentBacking(row, donor = false)) return false
+            if (!complete && (row.state != LocalTransferState.DOWNLOADING ||
+                    LocalNativePieceEvidence.blocks(handle, status)?.isEmpty() != true)) return false
+            val pieces = swarmSearchPieces(plan.identity, reviewed.nativeReviewToken, reviewed.savePath) ?: return false
+            return pieces.size == plan.count && pieces.indices.all { pieces[it] == (complete || it != missing) }
+        }
+        fun flush(complete: Boolean) = pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
+            isComplete = { eligible(complete) }, requireFresh = true, invokeNative = { it.flushCache() })
+        if (!flush(false)) return refused
+        synchronized(this) {
+            if (!eligible(false) || !authorize()) return refused
+            recordIntent()
+            if (!eligible(false) || !authorize() || handle.havePiece(missing)) return refused
+            // No overwrite_existing. Never retry after entering JNI, including on timeout.
+            handle.addPiece(missing, payload)
+        }
+        val deadline = System.nanoTime() + 20_000_000_000L
+        while (!synchronized(this) { current() != null && handle.havePiece(missing) }) {
+            if (System.nanoTime() >= deadline || synchronized(this) { current() == null }) return uncertain
+            Thread.sleep(30)
+        }
+        if (!flush(true) || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
+        return synchronized(this) {
+            if (eligible(true)) LocalCommandOutcome.VERIFIED else uncertain
+        }
+    }
+
     /** A partial reconstruction has its own exact bitmap. It grants no complete-file read permission. */
     internal fun checkpointStoppedReconstruction(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean =
         pieces.any { it } && checkpointStoppedSwarm(reviewed, pieces)
