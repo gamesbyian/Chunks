@@ -435,6 +435,7 @@ internal object DiscoveryResults {
     val states = mutableStateMapOf<String, FeedRefreshState>()
     /** Indexer id → result of the current search ([searchQuery]); cleared with the search. */
     val searchStates = mutableStateMapOf<String, FeedRefreshState>()
+    val requestedPage = androidx.compose.runtime.mutableStateOf<IndexerPage?>(null)
     val searchQuery = androidx.compose.runtime.mutableStateOf<String?>(null)
     data class WatchedSearch(val queryId: String, val update: FeedRefreshState.Updated)
     val watchedSearches = mutableStateMapOf<String, WatchedSearch>()
@@ -451,7 +452,7 @@ internal object DiscoveryResults {
         watchedSearches.clear()
         clearSearch()
     }
-    fun clearSearch() { searchStates.clear(); searchQuery.value = null }
+    fun clearSearch() { searchStates.clear(); searchQuery.value = null; requestedPage.value = null }
 
     /** Group matching parsed magnet identities while retaining each independently sourced listing. */
     internal fun rows(

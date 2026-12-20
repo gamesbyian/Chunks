@@ -39,7 +39,16 @@ internal object LocalCandidateCopy {
             cancelled() || !current()) return CandidateResult.REFUSED
         return history.candidate(owner, destination, ticket.candidateIdentity) {
             val renamed = renamed(ticket)
-            val (_, result) = engine.copyReviewedPayload(hash, destination, cancelled, progress, owner, renamed)
+            // The ticket maps metadata names. Only a fresh exact native registration
+            // can resolve them to physical sources. An independent copy is never a move.
+            val physical = port.files(hash) ?: return@candidate CandidateResult.REFUSED
+            val declared = port.declaredRelinkRoster(owner, physical) ?: return@candidate CandidateResult.REFUSED
+            val paths = ticket.candidatePaths() ?: return@candidate CandidateResult.REFUSED
+            val targets = declared.indices.associate { i ->
+                physical[i].path to (paths[declared[i].path] ?: return@candidate CandidateResult.REFUSED)
+            }
+            if (targets.size != paths.size || !current()) return@candidate CandidateResult.REFUSED
+            val (_, result) = engine.copyReviewedPayload(hash, destination, cancelled, progress, owner, targets)
             when (result) {
                 is LocalPayloadCopy.Result.Refused -> CandidateResult.REFUSED
                 is LocalPayloadCopy.Result.Stopped ->

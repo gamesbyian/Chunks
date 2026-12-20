@@ -340,15 +340,16 @@ internal object LocalCrossSeedComparison {
             // Native files() omits pad files, but preserves their original
             // indexes. An absent ordinary file must never become padding.
             val physical = ticket.members.withIndex().filterNot { it.value.padding }
-            if (files.size != physical.size || files.any { it.index < 0 } ||
+            val native = port.declaredRelinkRoster(ticket.source.owner(), files) ?: return Verification.CHANGED
+            if (native.size != files.size || files.size != physical.size || files.any { it.index < 0 } ||
                 files.zipWithNext().any { (a, b) -> a.index >= b.index } ||
-                files.zip(physical).any { (file, declared) ->
+                native.zip(physical).any { (file, declared) ->
                     (!ticket.source.pureV2 && file.index != declared.index) || file.path != declared.value.path ||
                         file.sizeBytes != declared.value.sizeBytes || !file.wanted
                 }) return Verification.CHANGED
             val root = copy ?: File(status.savePath)
-            val disk = if (renamed == null) files
-            else files.map { it.copy(path = renamed[it.path] ?: return Verification.CHANGED) }
+            val disk = if (copy == null) files else if (renamed == null) native
+            else native.map { it.copy(path = renamed[it.path] ?: return Verification.CHANGED) }
             fun onDisk() = LocalFileDiskCheck.check(root, disk).results.all {
                 it.status == LocalFileDiskCheck.Status.PRESENT
             }
@@ -394,7 +395,8 @@ internal object LocalCrossSeedComparison {
                 }
             }
             if (cancelled()) return Verification.CANCELLED
-            if (current() == null || port.files(hash) != files) return Verification.CHANGED
+            if (current() == null || port.files(hash) != files ||
+                port.declaredRelinkRoster(ticket.source.owner(), files) != native) return Verification.CHANGED
             if (root.canonicalFile != canonical || !onDisk() ||
                 backing.indices.any { !identities[it].matches(android.system.Os.lstat(backing[it].absolutePath)) })
                 return Verification.UNAVAILABLE
