@@ -431,6 +431,9 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             pending = candidate
             mapped = member
         }
+        if (ACTIVE_IMPORT_QUALIFIED && access != null && history.isEmpty()) {
+            ActiveImportReceipt(engine, observation, access)
+        }
         history.forEach { Text(it) }
         val interrupted = mapped
         if (interrupted != null && observation.started == false && access != null && run == null) {
@@ -680,6 +683,11 @@ private fun SourceByteChecks(
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
             val match = verified[source]
+            if (ACTIVE_IMPORT_QUALIFIED && target == null && stop != null && report != null &&
+                selected == null && match != null && match.inProgressPieces == 0 &&
+                match.bytes == match.coverage.missing && match.stopEvidence != null) {
+                key(match) { ActiveFinalPiece(engine, observation, match, current) }
+            }
             if (target == null && stop != null && report != null && match != null &&
                 ((observation.completedPayloadBytes ?: 0L) > 0 || match.bytes.toLong() == observation.sizeBytes)) {
                 Text("Stop destination · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
@@ -800,4 +808,77 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
             }
         }
     }, touch, enabled = ready) { Text("Create copy and reattach this file") }
+}
+
+// Release only after installed writer, interruption and independent safety review.
+private const val ACTIVE_IMPORT_QUALIFIED = false
+
+@Composable
+private fun ActiveFinalPiece(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    row: UnifiedTransferObservation, match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean) {
+    val app = LocalContext.current.applicationContext
+    val receipt = mergeReceipt(row.key, row.localRegistration ?: return)
+    val allowed by rememberUpdatedState(current)
+    val scope = rememberCoroutineScope()
+    var task by remember { mutableStateOf<Job?>(null) }
+    var review by remember { mutableStateOf<LocalActiveMerge.Review?>(null) }
+    var notice by remember { mutableStateOf("") }
+    val ready = task == null && LocalDetailsRuns.running[receipt] != true
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("For a running destination already set to upload-only, read both files to check the last missing piece.")
+    OutlinedButton({
+        if (ready && allowed()) {
+            review = null
+            notice = "Checking both files…"
+            task = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    review = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        LocalActiveMerge.review(engine, row, match) { job.isActive && allowed() }
+                    }
+                    notice = if (review == null) "Cannot verify this import. Check upload-only and refresh." else ""
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { notice = "Could not read both files." }
+                finally { task = null }
+            }
+            task?.start()
+        }
+    }, touch, enabled = ready) { Text("Check active recovery") }
+    if (task != null) OutlinedButton({ task?.cancel(); notice = "Check cancelled." }, touch) { Text("Cancel check") }
+    if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val approved = review ?: return
+    Text("Import ${match.bytes} bytes from ${match.source.key.storedIdentity()} in ${match.source.place} into ${row.key.storedIdentity()} at ${approved.file}. The running client writes the missing piece in place. Upload-only stays on. Once submitted, the write cannot be cancelled.")
+    OutlinedButton({
+        if (ready && allowed() && review === approved) {
+            review = null
+            LocalDetailsRuns.run(row.key.infoHash, receipt) {
+                when (LocalActiveMerge.execute(app.noBackupFilesDir.canonicalFile, engine, approved) { allowed() }) {
+                    io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED -> "Verified ${match.bytes} recovered bytes."
+                    io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED -> "Active recovery refused. Refresh both transfers."
+                    else -> "Active recovery unconfirmed. Recheck files. No retry occurred."
+                }
+            }
+        }
+    }, touch, enabled = ready) { Text("Import final piece while running") }
+}
+
+@Composable
+private fun ActiveImportReceipt(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    row: UnifiedTransferObservation, access: DetailCopyOwner) {
+    val app = LocalContext.current.applicationContext
+    var result by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(row.progressPpm, access.generation) {
+        result = null
+        val bytes = withContext(Dispatchers.IO) {
+            try {
+                LocalActiveMerge.recoveredBytes(app.noBackupFilesDir.canonicalFile, engine, row) {
+                    access.current() && LocalEngineHolder.current() === engine
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        if (bytes != null && access.current()) result = if (bytes == 0L)
+            "File complete after an interrupted import. Recovered bytes unknown." else "Active import · $bytes verified bytes"
+    }
+    result?.let { Text(it) }
 }
