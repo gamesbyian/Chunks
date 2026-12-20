@@ -250,6 +250,8 @@ class MediaEnrichmentServiceTest {
             {"id":3,"name":"Harrison Ford","order":0},{"id":585,"name":"Rutger Hauer","order":1},
             {"id":9,"name":"Extra","order":40}],
             "crew":[{"id":578,"name":"Ridley Scott","department":"Directing","job":"Director"},
+            {"id":12345,"name":"Vangelis","department":"Sound","job":"Original Music Composer"},
+            {"id":12346,"name":"Other","department":"Sound","job":"Music Supervisor"},
             {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Screenplay"},
             {"id":6,"name":"Philip K. Dick","department":"Writing","job":"Novel"},
             {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Writer"}]}}"""
@@ -259,13 +261,14 @@ class MediaEnrichmentServiceTest {
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Blade Runner", year = 1982) as MediaQueryDecision.Allowed).query
         val m = service(http, TmdbProvider { "0123456789abcdef0123456789abcdef" }).lookup(q, consent, online).match!!
         assertTrue(http.requests.any { it.startsWith("https://api.themoviedb.org/3/movie/78?append_to_response=credits&api_key=") })
-        assertEquals(listOf("tmdb:writer:5", "tmdb:writer:6", "tmdb:director:578", "tmdb:cast:3", "tmdb:cast:585", "tmdb:cast:9"),
+        assertEquals(listOf("tmdb:writer:5", "tmdb:writer:6", "tmdb:director:578", "tmdb:composer:12345", "tmdb:cast:3", "tmdb:cast:585", "tmdb:cast:9"),
             m.creatorRefs.map { it.id })
         val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "b".repeat(40))
         val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:3" }.role)
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:6" }.role)
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.DIRECTOR, member.credits.single { it.personId == "tmdb:director:578" }.role)
+        assertTrue("Original score by Vangelis" in io.github.gamesbyian.chunks.media.ui.matchFactLines(m))
         assertEquals(MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), m.franchise)
         assertEquals("tmdb:collection:422837", member.seriesId)
         assertEquals(setOf("imdb:title:tt0083658"), member.equivalentIds)
@@ -556,7 +559,7 @@ class MediaEnrichmentServiceTest {
         // identifies Various Artists, and the actor without P175 must not gain a performer role.
         val artist = "12345678-1234-1234-1234-123456789abc"
         val second = "22345678-1234-1234-1234-123456789abc"
-        val music = """{"results":{"bindings":[${b("Q171905", "mb", artist)},
+        val music = """{"results":{"bindings":[${b("Q171905", "mb", artist)},${b("Q171905", "tmdb", "134")},
             ${b("Q229", "mb", second)},${b("Q229", "mb", artist)},
             ${b("Q300", "mb", "89ad4ac3-39f7-470e-963a-56509c546377")}]}}"""
         fun lookupCredits(body: String): MediaCandidate {
@@ -591,6 +594,10 @@ class MediaEnrichmentServiceTest {
             return listOf('a', 'b').flatMap { index.similar(key(it), setOf(key('a'), key('b'))) }
                 .map { io.github.gamesbyian.chunks.media.ui.similarRelationLabel(it, "Local") }
         }
+        val soundtrack = stealth.copy(creatorRefs = listOf(MediaCreatorRef("tmdb:composer:134", "Jamie Foxx")))
+        assertEquals(List(2) { "Same composer · Jamie Foxx" }, related(soundtrack))
+        assertTrue(related(otherFilm).isEmpty())
+        assertTrue(related(soundtrack.copy(creatorRefs = listOf(MediaCreatorRef("tmdb:composer:99", "Jamie Foxx")))).isEmpty())
         assertEquals(List(2) { "Composer and artist · Jamie Foxx" }, related(album))
         assertTrue(related(album.copy(creatorRefs = listOf(MediaCreatorRef("musicbrainz:artist:$second", "Jamie Foxx")))).isEmpty())
         val game = score.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q999"), kind = MediaKind.GAME,

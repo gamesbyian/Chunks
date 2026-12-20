@@ -1023,7 +1023,7 @@ class TransferMediaController(
     /** Episode-specific credits never travel to other episodes, seasons or future arrivals. */
     private fun showLevelCreators(m: MediaCandidate) =
         if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") || it.id.startsWith("tmdb:writer:") ||
-            it.id.startsWith("tvmaze:director:") || it.id.startsWith("tmdb:director:") }
+            it.id.startsWith("tvmaze:director:") || it.id.startsWith("tmdb:director:") || it.id.startsWith("tmdb:composer:") }
         else m.creatorRefs
 
     fun rules(): List<MediaAssignmentRule> = ruleStore.all()

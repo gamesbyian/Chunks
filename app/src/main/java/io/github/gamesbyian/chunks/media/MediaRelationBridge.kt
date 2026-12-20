@@ -93,6 +93,10 @@ object MediaRelationBridge {
             val linked = c.id.removePrefix("wikidata:").replace("-director:", ":director:")
             return@mapNotNull runCatching { MediaPersonCredit(linked, MediaCreditRole.DIRECTOR, c.name) }.getOrNull()
         }
+        if (c.id.startsWith("wikidata:tmdb-composer:") && m.ref.provider == "wikidata" &&
+            (m.kind == MediaKind.MOVIE || m.kind.isTv || m.kind == MediaKind.GAME))
+            return@mapNotNull runCatching { MediaPersonCredit("tmdb:composer:" + c.id.removePrefix("wikidata:tmdb-composer:"),
+                MediaCreditRole.COMPOSER, c.name) }.getOrNull()
         if (c.id.startsWith("wikidata:composer:") && m.ref.provider == "wikidata" &&
             (m.kind == MediaKind.MOVIE || m.kind.isTv || m.kind == MediaKind.GAME))
             return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:composer:"),
@@ -129,6 +133,8 @@ object MediaRelationBridge {
             c.id.startsWith("tvmaze:person:") && m.kind == MediaKind.TV_EPISODE && m.ref.provider == "tvmaze" -> MediaCreditRole.WRITER
             c.id.startsWith("tvmaze:cast:") && m.kind.isTv && m.ref.provider == "tvmaze" -> MediaCreditRole.ACTOR
             c.id.startsWith("tmdb:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "tmdb" -> MediaCreditRole.ACTOR
+            c.id.startsWith("tmdb:composer:") && m.ref.provider == "tmdb" &&
+                (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) -> MediaCreditRole.COMPOSER
             c.id.startsWith("tmdb:director:") && m.ref.provider == "tmdb" &&
                 (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) -> MediaCreditRole.DIRECTOR
             c.id.startsWith("tvmaze:director:") && m.ref.provider == "tvmaze" && m.kind == MediaKind.TV_EPISODE -> MediaCreditRole.DIRECTOR
