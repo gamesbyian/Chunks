@@ -176,10 +176,12 @@ class DelugeReviewedQueueTest {
         }
     }
 
-    @Test fun olderDedicatedHostOnlyOffersQualifiedTransferSettings() = runBlocking {
+    @Test fun olderDedicatedHostOffersStoppedSettingsWithoutAdmission() = runBlocking {
         val wire = Wire().apply { version = "2.1.2.dev0" }
         val client = client(wire)
-        assertTrue(runCatching { client.queueRoster() }.isFailure)
+        wire.admission = true
+        assertTrue(runCatching { client.reviewAdmission(third) }.isFailure)
+        wire.admission = false
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
             for ((field, value) in listOf("download" to 24576L, "peers" to 17L, "upload-slots" to 17L,
                 "sequential" to 1L, "sequential" to 0L, "first-last" to 1L, "first-last" to 0L)) {
@@ -371,6 +373,20 @@ class DelugeReviewedQueueTest {
             assertEquals(2, wire.activityReads)
             assertTrue(wire.writes.isEmpty())
         }
+    }
+
+    @Test fun olderDaemonMovesPausedDownloadsAndRejectsVersionDrift() = runBlocking {
+        val wire = Wire().apply { version = "2.1.2.dev0" }
+        val client = client(wire)
+        withContext(ClientOperationWriteBoundary {}) {
+            assertTrue(client.moveInStoppedQueue(third, client.queueRoster(), QueueOrderMove.EARLIER)
+                is ClientOperationOutcome.Verified)
+            val review = client.queueRoster()
+            wire.version = "2.2.0"
+            assertTrue(client.moveInStoppedQueue(third, review, QueueOrderMove.LATER)
+                is ClientOperationOutcome.Refused)
+        }
+        assertEquals(listOf("core.queue_up" to third), wire.writes)
     }
 
     @Test fun exactV1TopicsAllowOneAdjacentWriteAndCompleteReadback() = runBlocking {

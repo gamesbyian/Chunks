@@ -197,6 +197,7 @@ if [[ "$scope" == local-layout ]]; then
     cases=('InstalledLocalFileReattachTest#confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen'
            'InstalledLocalFileReattachTest#pureV2ReattachmentRequiresMerkleProofAndColdReadback'
            'InstalledLocalFileReattachTest#hybridReattachmentRequiresBothHashesAndColdReadback'
+           'InstalledLocalFileReattachTest#hybridBatchRefusesOneChangedGrantAndCommitsBothMappingsTogether'
            'engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts'
            'engine.LocalFolderIdentityInstrumentedTest#stoppedPureV2FindMoveAndColdRecovery'
            'engine.LocalFolderIdentityInstrumentedTest#stoppedHybridFindMoveAndColdRecovery'

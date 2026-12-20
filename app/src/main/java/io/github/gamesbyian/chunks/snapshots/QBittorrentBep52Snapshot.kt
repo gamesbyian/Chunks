@@ -19,6 +19,7 @@ internal suspend fun captureQBittorrentBep52(
     current: () -> Boolean,
     files: (suspend (String) -> List<QBittorrentClient.SnapshotFile>)? = null,
     selected: Map<String, String>? = null,
+    alias: ((io.github.gamesbyian.chunks.model.TorrentIdentity) -> String?)? = null,
     progress: (Int, Int) -> Unit
 ): Pair<ByteArray, List<SnapshotManifestV1.Bep52Inventory>> {
     fun registrations(list: List<ClientTorrent>) = list.also {
@@ -62,8 +63,11 @@ internal suspend fun captureQBittorrentBep52(
         } catch (_: Exception) { null }
         check(current())
         remainingFiles -= choices?.size ?: 0
+        val display = if (alias == null) null else withContext(Dispatchers.IO) {
+            alias(registration.identity)?.takeUnless { it == name }?.let(SnapshotManifestV1::validateAlias)
+        }
         inventory += SnapshotManifestV1.Bep52Inventory(registration.identity, name, hasDefinition = true,
-            filePriorities = choices)
+            displayAlias = display, filePriorities = choices)
         originals[requireNotNull(registration.identity.v2)] = bytes
         remaining -= bytes.size
     }

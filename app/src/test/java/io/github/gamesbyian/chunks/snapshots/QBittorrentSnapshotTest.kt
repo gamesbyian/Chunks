@@ -77,7 +77,17 @@ class QBittorrentSnapshotTest {
         assertTrue(reads.isEmpty())
         assertEquals(label, subset(selected.name).second.single().identity.snapshotLabel())
         assertEquals(listOf(selected.hash), reads)
+        val named = SnapshotManifestV1.decode(captureQBittorrentBep52(jobs, { jobs }, { definitions[it] },
+            { true }, alias = { if (it.v1 == null) "Pure" else "Hybrid" }) { _, _ -> }.first)
+        assertEquals(2, named.manifest.bep52.size)
+        for (entry in named.manifest.bep52) {
+            val digest = requireNotNull(entry.identity.v2)
+            assertNull(SnapshotAddDraft.Definition.prepare(named, digest, entry, false).alias)
+            assertEquals(if (entry.identity.v1 == null) "Pure" else "Hybrid",
+                SnapshotAddDraft.Definition.prepare(named, digest, entry, true).alias)
+        }
         val verified = SnapshotManifestV1.decode(capture(jobs).first)
+        assertTrue(verified.manifest.bep52.all { it.displayAlias == null })
         assertEquals(2, verified.manifest.bep52.size)
         for (entry in verified.manifest.bep52) {
             val digest = requireNotNull(entry.identity.v2)
@@ -117,7 +127,7 @@ class QBittorrentSnapshotTest {
         assertEquals(2, capture.omitted.size)
         val decoded = SnapshotManifestV1.decode(capture.toArchive())
         assertEquals(SnapshotManifestV1.Source.QBITTORRENT, decoded.manifest.source)
-        // A qBittorrent snapshot refuses folder hints, magnets and settings until those are captured honestly.
+        // Inventory without a verified original must never include an alias.
         val hinted = capture.manifest.copy(items = capture.manifest.items.map { it.copy(sourceDirectoryHint = "/srv") })
         assertThrows(IllegalArgumentException::class.java) { SnapshotManifestV1.encode(hinted, emptyMap()) }
         val aliased = capture.manifest.copy(items = capture.manifest.items.map {
@@ -180,7 +190,18 @@ class QBittorrentSnapshotTest {
             assertNull(omitted.manifest.items.single().settings)
         }
         val item = verified.manifest.items.single()
-        for (settings in listOf(SnapshotManifestV1.Settings("alias", item.settings?.filePriorities),
+        val named = SnapshotManifestV1.decode(SnapshotRemoteMetainfoCaptureV1.collect(capture, { bytes },
+            settingsCapture = SnapshotSettingsCapture({ key ->
+                assertEquals(hash, key)
+                "Personal title"
+            }) { files }).archive)
+        assertEquals(item.settings?.filePriorities, named.manifest.items.single().settings?.filePriorities)
+        assertNull(SnapshotAddDraft.Definition.prepare(named, hash, null, false).alias)
+        assertEquals("Personal title", SnapshotAddDraft.Definition.prepare(named, hash, null, true).alias)
+        val noOriginal = SnapshotRemoteMetainfoCaptureV1.collect(capture, { null },
+            settingsCapture = SnapshotSettingsCapture({ fail("Must not request an inventory alias"); null }) { null })
+        assertEquals(0, noOriginal.aliasesCaptured)
+        for (settings in listOf(SnapshotManifestV1.Settings("   ", item.settings?.filePriorities),
             SnapshotManifestV1.Settings(null, List(3) { SnapshotFilePriorities.Level.LOW }))) {
             assertThrows(IllegalArgumentException::class.java) {
                 SnapshotManifestV1.encode(verified.manifest.copy(items = listOf(item.copy(settings = settings))),
