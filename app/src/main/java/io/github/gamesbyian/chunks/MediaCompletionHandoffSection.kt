@@ -282,6 +282,14 @@ internal fun CompletionHandoff.Record.receiverEvent(webhookRules: Set<String>): 
     return if (known) CompletionHandoff.eventId(ruleId, hash) else null
 }
 
+/** Command numbers can recur on different managers. Keep every exact match visible. */
+internal fun CompletionHandoff.Record.matchesHandoff(query: String, event: String?): Boolean = when {
+    query.isEmpty() -> true
+    query.length == 40 -> query.equals(hash, ignoreCase = true)
+    query.length == 64 -> query.equals(event, ignoreCase = true)
+    else -> commandId != null && commandId > 0 && query == commandId.toString()
+}
+
 @Composable
 private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: () -> Unit) {
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
@@ -293,28 +301,49 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     var query by remember(view, policy, foreground) { mutableStateOf("") }
     var outstanding by remember(view) { mutableStateOf(false) }
-    var start by remember(view, query, outstanding) { mutableIntStateOf(0) }
+    var accepted by remember(view) { mutableStateOf(false) }
+    var start by remember(view, query, outstanding, accepted) { mutableIntStateOf(0) }
     val filtered = rows.filter { (record, event) ->
-        (!outstanding || record.state.open) && (query.isEmpty() || event == query)
+        (!outstanding || record.state.open) && (!accepted || record.state == CompletionHandoff.State.ACCEPTED) &&
+            record.matchesHandoff(query, event)
     }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = refresh, modifier = button) { Text("Refresh handoff history") }
-    if (rows.any { it.second != null }) {
-        Text("Look up a receiver event ID without contacting the receiver. A matching ID cannot confirm delivery.")
-        OutlinedTextField(query, { query = it.trim().take(65) }, singleLine = true,
-            label = { Text("Exact webhook event ID") }, modifier = Modifier.fillMaxWidth())
-        if (query.isNotEmpty()) TextButton(modifier = button, onClick = { query = "" }) { Text("Clear event ID") }
-    }
-    androidx.compose.material3.FilterChip(selected = outstanding, onClick = { outstanding = !outstanding },
+    Text("Search this device only. A matching event ID cannot confirm delivery. Different managers can use the same command number.")
+    OutlinedTextField(query, { query = it.trim().take(65) }, singleLine = true,
+        label = { Text("Exact transfer hash, scan number or webhook event ID") }, modifier = Modifier.fillMaxWidth())
+    if (query.isNotEmpty()) TextButton(modifier = button, onClick = { query = "" }) { Text("Clear handoff search") }
+    androidx.compose.material3.FilterChip(selected = outstanding, onClick = { outstanding = !outstanding; accepted = false },
         label = { Text("Only sending or unconfirmed") }, modifier = button)
+    androidx.compose.material3.FilterChip(selected = accepted, onClick = { accepted = !accepted; outstanding = false },
+        label = { Text("Only accepted manager scans awaiting a result") }, modifier = button)
     val end = minOf(start + 10, filtered.size)
     Text(if (filtered.isEmpty()) "No matching handoff records." else "Showing ${start + 1}–$end of ${filtered.size} handoffs",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (start > 0) OutlinedButton(onClick = { start -= 10 }, modifier = button) { Text("Previous handoffs") }
     for ((record, event) in filtered.subList(start, end)) {
+        val destination = view.rules.singleOrNull { it.id == record.ruleId }
+        val client = destination?.let { target ->
+            view.clients.singleOrNull { it.id == target.profileId && it.binding == target.clientBinding }?.label
+        }
+        val name = when {
+            destination == null -> "Removed handoff"
+            destination.webhook -> "Webhook ${destination.label}"
+            destination.plexSection != null -> "Plex"
+            else -> destination.kind?.title.orEmpty()
+        }
+        val scan = record.commandId?.let { " · Command $it" }.orEmpty()
+        Text("$name$scan" + if (destination != null) " · ${client ?: "Client removed or changed"}" else "")
+        val clipboard = rememberInformationClipboard(record, sensitive = true) {
+            current() && policy == TransferPrivacyPolicyStore.revision &&
+                foreground == TransferPrivacyRuntime.lifecycleRevision
+        }
         val label = if (event != null && record.state == CompletionHandoff.State.UNCERTAIN)
             "Not confirmed. Check the receiver log. Chunks will not send again." else record.state.description
-        Text("$label · ${record.hash.take(12)}… · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+        Text("$label · ${record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { clipboard.copy(record.hash) }, modifier = button) {
+            Text("Copy transfer hash for ${record.hash.take(12)}…")
+        }
         if (record.state == CompletionHandoff.State.ACCEPTED && record.scanBinding != null && record.commandId != null) {
             val rule = view.rules.singleOrNull { it.id == record.ruleId && it.kind != null }
             if (view.readable && rule != null && view.clients.any { it.id == rule.profileId && it.binding == rule.clientBinding }) {
