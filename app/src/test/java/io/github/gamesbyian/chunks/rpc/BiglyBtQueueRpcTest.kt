@@ -158,16 +158,40 @@ class BiglyBtQueueRpcTest {
         val client = fixture.client()
         val before = client.limits()
         assertEquals(listOf("Incoming TCP port · 61737 (read-only)", "Random port on launch · Off (read-only)",
-            "Encryption · Preferred (read-only)", "DHT · Enabled or starting (read-only)",
-            "Stop ratio · 1.5 (read-only)"), before.readOnlyDetails)
+            "Encryption · Preferred (read-only)", "DHT · Enabled or starting (read-only)"), before.readOnlyDetails)
+        assertEquals(150L, before[BiglyLimit.RATIO])
         fixture.details.put("peer-port", 61738)
         assertTrue(client.limitEditor { true }.apply(before, BiglyLimit.TOTAL, 7) is SettingEditOutcome.ChangedSinceReview)
         assertTrue(fixture.writes.isEmpty())
         fixture.details.put("peer-port", 65536).put("peer-port-random-on-start", "false")
             .put("encryption", "private response").put("dht-enabled", 1).put("seedRatioLimited", false)
         assertTrue(client.limits().readOnlyDetails.isEmpty())
+        assertTrue(client.limits().available(BiglyLimit.RATIO).isEmpty())
         fixture.details.put("seedRatioLimit", 0)
-        assertEquals(listOf("Stop ratio · Off (read-only)"), client.limits().readOnlyDetails)
+        assertEquals("Off", BiglyLimit.RATIO.display(client.limits()[BiglyLimit.RATIO]))
+    }
+
+    @Test fun nativeFloatRatioMustRoundTripExactlyAndNeedsAStoppedRoster() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val edit = client.limitEditor { true }
+        val field = BiglyLimit.RATIO
+        val first = client.limits()
+        fixture.details.put(field.key, 1.125)
+        assertTrue(edit.apply(first, field, 110) is SettingEditOutcome.ChangedSinceReview)
+        val precise = client.limits()
+        assertTrue("Stop ratio · 1.125 (read-only)" in precise.readOnlyDetails)
+        assertTrue(edit.apply(precise, field, 110) is SettingEditOutcome.Refused)
+        fixture.details.put(field.key, 1.5)
+        fixture.started = true
+        assertTrue(edit.apply(client.limits(), field, 110) is SettingEditOutcome.Refused)
+        fixture.started = false
+        assertTrue(edit.apply(first, field, 100001) is SettingEditOutcome.Refused)
+        assertTrue(fixture.writes.isEmpty())
+        assertTrue(edit.apply(first, field, 110) is SettingEditOutcome.Verified)
+        assertEquals("1.1", field.display(client.limits()[field]))
+        assertTrue(edit.apply(client.limits(), field, 0) is SettingEditOutcome.Verified)
+        assertEquals(listOf(field.key to 110L, field.key to 0L), fixture.writes)
     }
 
     @Test fun zeroActiveLimitKeepsSlotsBlockedButAllowsIndependentDefaults() = runBlocking {
@@ -494,6 +518,10 @@ class BiglyBtQueueRpcTest {
                             val target = args.get(key) as Boolean
                             if (key == "start-added-torrents") autoStart = target else suffix = target
                             writes += key to if (target) 1L else 0L
+                        } else if (args.has("seedRatioLimit")) {
+                            val native = (args.get("seedRatioLimit") as Number).toFloat()
+                            details.put("seedRatioLimit", native.toDouble()).put("seedRatioLimited", native > 0)
+                            writes += "seedRatioLimit" to Math.round(native * 100.0)
                         } else if (args.has("speed-limit-down")) {
                             downloadRate = args.getLong("speed-limit-down")
                             writes += "speed-limit-down" to downloadRate

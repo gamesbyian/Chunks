@@ -7,12 +7,26 @@ internal enum class BiglyLimit(val key: String, val label: String) {
     DOWNLOADS("download-queue-size", "Active downloads"),
     TOTAL("active-queue-size", "All active transfers"),
     RATE("speed-limit-down", "Download speed limit"),
+    RATIO("seedRatioLimit", "Stop ratio"),
     START("start-added-torrents", "Automatic start for new transfers"),
     SUFFIX("rename-partial-files", "Incomplete file suffix");
 
     val isSwitch get() = this == START || this == SUFFIX
 
+    fun input(value: Long): String = if (this == RATIO)
+        java.math.BigDecimal.valueOf(value, 2).stripTrailingZeros().toPlainString() else value.toString()
+
+    fun parse(text: String): Long? {
+        if (this != RATIO) return text.toLongOrNull()
+        if (!RATIO_TEXT.matches(text)) return null
+        return java.math.BigDecimal(text).movePointRight(2).longValueExact().takeIf { it in RATIO_RANGE }
+    }
+
     fun wireValue(target: Long): Any {
+        if (this == RATIO) {
+            require(target in RATIO_RANGE)
+            return target / 100.0
+        }
         if (!isSwitch) return target
         require(target in 0L..1L)
         return target == 1L
@@ -20,9 +34,15 @@ internal enum class BiglyLimit(val key: String, val label: String) {
 
     fun display(value: Long) = when {
         isSwitch -> if (value == 1L) "On" else "Off"
+        this == RATIO -> if (value == 0L) "Off" else input(value)
         this == RATE -> if (value == 0L) "Unlimited" else "$value KiB/s"
         value == 0L -> "0 reported"
         else -> value.toString()
+    }
+
+    companion object {
+        val RATIO_RANGE = 0L..100_000L
+        private val RATIO_TEXT = Regex("[0-9]{1,4}([.][0-9]{1,2})?")
     }
 }
 
@@ -36,6 +56,7 @@ internal data class BiglyBtLimits private constructor(
     val total: Long,
     val downloadRate: Long?,
     val uploadRate: Long?,
+    val stopRatioHundredths: Long?,
     val automaticStart: Boolean?,
     val suffix: Boolean?,
     val peersGlobal: Long?,
@@ -45,6 +66,7 @@ internal data class BiglyBtLimits private constructor(
     private fun value(field: BiglyLimit): Long? = when (field) {
         BiglyLimit.DOWNLOADS -> downloads
         BiglyLimit.TOTAL -> total
+        BiglyLimit.RATIO -> stopRatioHundredths
         BiglyLimit.RATE -> downloadRate
         BiglyLimit.START -> automaticStart?.let { if (it) 1L else 0L }
         BiglyLimit.SUFFIX -> suffix?.let { if (it) 1L else 0L }
@@ -55,6 +77,7 @@ internal data class BiglyBtLimits private constructor(
 
     fun available(field: BiglyLimit): LongRange = when {
         queue.rows.any { !it.stoppedAndKnown } -> LongRange.EMPTY
+        field == BiglyLimit.RATIO -> if (stopRatioHundredths != null) BiglyLimit.RATIO_RANGE else LongRange.EMPTY
         field.isSwitch -> if (value(field) != null) 0L..1L else LongRange.EMPTY
         field == BiglyLimit.RATE -> if (downloadRate != null && uploadRate != null) 0L..2_097_151L else LongRange.EMPTY
         downloads !in 1L..total || total > ClientQueueEditor.MAX_SLOTS -> LongRange.EMPTY
@@ -68,6 +91,7 @@ internal data class BiglyBtLimits private constructor(
         other == when (field) {
             BiglyLimit.DOWNLOADS -> copy(downloads = other.downloads)
             BiglyLimit.TOTAL -> copy(total = other.total)
+            BiglyLimit.RATIO -> copy(stopRatioHundredths = other.stopRatioHundredths)
             BiglyLimit.RATE -> copy(downloadRate = other.downloadRate)
             BiglyLimit.START -> copy(automaticStart = other.automaticStart)
             BiglyLimit.SUFFIX -> copy(suffix = other.suffix)
@@ -77,9 +101,17 @@ internal data class BiglyBtLimits private constructor(
 
     companion object {
         val detailKeys = listOf("peer-port", "peer-port-random-on-start", "encryption", "dht-enabled",
-            "seedRatioLimit", "seedRatioLimited")
+            "seedRatioLimited")
 
-        private fun details(values: JSONObject) = buildList {
+        // XMWebUI widens the native float to a double, e.g. 1.1 becomes 1.100000023841858.
+        // Accept only the exact native representation that writing these hundredths recreates.
+        private fun editableRatio(ratio: Double?): Long? {
+            if (ratio == null || ratio !in 0.0..1000.0) return null
+            val hundredths = Math.round(ratio * 100)
+            return hundredths.takeIf { (it / 100.0).toFloat().toDouble() == ratio }
+        }
+
+        private fun details(values: JSONObject, readOnlyRatio: Double?) = buildList {
             values.exactFileInteger("peer-port")?.takeIf { it in 1L..65535L }?.let {
                 add("Incoming TCP port · $it (read-only)")
             }
@@ -94,10 +126,7 @@ internal data class BiglyBtLimits private constructor(
             (values.opt("dht-enabled") as? Boolean)?.let {
                 add("DHT · " + (if (it) "Enabled or starting" else "Not reported active") + " (read-only)")
             }
-            val ratio = (values.opt("seedRatioLimit") as? Number)?.toDouble()
-            if (ratio != null && ratio.isFinite() && ratio >= 0 && values.opt("seedRatioLimited") == (ratio > 0)) {
-                add("Stop ratio · " + (if (ratio == 0.0) "Off" else ratio.toString()) + " (read-only)")
-            }
+            readOnlyRatio?.let { add("Stop ratio · $it (read-only)") }
         }
 
         fun from(binding: Any, instance: String, queue: BiglyBtQueueRoster, values: JSONObject): BiglyBtLimits {
@@ -115,11 +144,15 @@ internal data class BiglyBtLimits private constructor(
                     else -> null
                 }
             }
+            val ratio = (values.opt(BiglyLimit.RATIO.key) as? Number)?.toDouble()?.takeIf {
+                it.isFinite() && it >= 0 && values.opt("seedRatioLimited") == (it > 0)
+            }
+            val editable = editableRatio(ratio)
             return BiglyBtLimits(binding, instance, queue, downloads, count(BiglyLimit.TOTAL),
-                rate(BiglyLimit.RATE.key), rate("speed-limit-up"),
+                rate(BiglyLimit.RATE.key), rate("speed-limit-up"), editable,
                 values.opt(BiglyLimit.START.key) as? Boolean, values.opt(BiglyLimit.SUFFIX.key) as? Boolean,
                 values.exactFileInteger("peer-limit-global")?.takeIf { it >= 0 },
-                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 }, details(values))
+                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 }, details(values, ratio.takeIf { editable == null }))
         }
     }
 }

@@ -30,6 +30,7 @@ class BiglyPortableSettingsReviewTest {
         val before = BiglyBtLimits.from(Any(), "test", BiglyBtQueueRoster.read(JSONArray()),
             JSONObject().put("download-queue-size", 2).put("active-queue-size", 4)
                 .put("download-queue-enabled", true).put("start-added-torrents", true)
+                .put("seedRatioLimit", 1.5).put("seedRatioLimited", true)
                 .put("speed-limit-up", 10).put("speed-limit-up-enabled", true)
                 .put("speed-limit-down", 50).put("speed-limit-down-enabled", true))
         rule.setContent { ChunksTheme {
@@ -37,6 +38,21 @@ class BiglyPortableSettingsReviewTest {
                 BiglyLimitForm(before, draft) { field, value -> sent += field to value }
             }
         } }
+    }
+
+    @Test fun decimalRatioRequiresOneConfirmationAndUsesPortableHundredths() {
+        val field = BiglyLimit.RATIO
+        val client = PortableNativeSettings.Client.BIGLYBT
+        val report = PortableNativeSettings.export(client, mapOf(field.key to 225L))
+        val saved = requireNotNull(PortableNativeSettings.parse(client, report))
+        assertNull(PortableNativeSettings.parse(client, report.replace("225", "100001")))
+        assertNull(field.parse("1.234"))
+        assertEquals(225L, field.parse("2.25"))
+        show(NativeSettingsDraft(field.key, saved.getValue(field.key)))
+        rule.onNodeWithText("Stop ratio · 1.5 → 2.25").assertExists()
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithText("Apply BiglyBT limit").performScrollTo().performClick()
+        assertEquals(listOf(field to 225L), sent)
     }
 
     @Test fun switchUsesExistingExplicitConfirmation() {
