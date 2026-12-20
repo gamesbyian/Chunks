@@ -496,18 +496,22 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
-    @Test fun renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd() {
+    @Test fun renamedReorderedCandidateCopyUsesItsOwnNamesBeforeSeparateStoppedAdd() = renamedCopy(false)
+
+    @Test fun hybridCopyChecksReorderedRootsAndBothPieceSignatures() = renamedCopy(true)
+
+    private fun renamedCopy(hybrid: Boolean) {
         val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
         val to = java.nio.file.Files.createTempDirectory(root.toPath(), "renamed-candidate-").toFile()
         try {
             assertTrue(to.canonicalFile == to)
-            checkRenamedCopy(to)
+            checkRenamedCopy(to, hybrid)
         } finally {
             assertTrue("Retire only the renamed copy fixture", to.deleteRecursively())
         }
     }
 
-    private fun checkRenamedCopy(to: File) {
+    private fun checkRenamedCopy(to: File, hybrid: Boolean) {
         val dir = File(work.canonicalFile, "season").apply { check(mkdir()) }
         val a = ByteArray(50_001).also { Random(613).nextBytes(it) }
         val b = ByteArray(70_003).also { Random(617).nextBytes(it) }
@@ -518,7 +522,7 @@ class LocalDetailsOperationsInstrumentedTest {
         File(other, "nested").mkdir()
         File(other, "nested/last.bin").writeBytes(a)
         fun definition(place: File, width: Int) = TorrentBuilder().path(place).pieceSize(width)
-            .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+            .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
         val metadata = definition(dir, 16_384)
         val sourceIdentity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
         val candidateBytes = definition(other, 32_768)
@@ -535,6 +539,10 @@ class LocalDetailsOperationsInstrumentedTest {
             val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
             val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
             val ticket = requireNotNull(report.verification) { report.result.name }
+            assertEquals(hybrid, identity.v1 != null)
+            assertEquals(hybrid, sourceIdentity.v1 != null)
+            assertTrue(ticket.mappingRequired)
+            assertEquals(listOf(1, 0), ticket.candidateSourceOrdinals.filterNotNull())
             assertTrue(LocalCandidateCopy.supported(ticket))
             assertEquals(mapOf("season/a.bin" to "renamed/nested/last.bin", "season/b.bin" to "renamed/first.bin"),
                 LocalCandidateCopy.renamed(ticket))

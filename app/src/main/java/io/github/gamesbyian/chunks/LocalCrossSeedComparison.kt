@@ -114,7 +114,7 @@ internal object LocalCrossSeedComparison {
     // Exact ordered v1 layouts qualify, including declared BEP 47 zero padding.
     // A renamed layout with equal piece signatures can use an ordinal
     // proposal. Rearranged multi-file layouts require a complete exact
-    // relative-path bijection. Both need a visible mapping review.
+    // relative-path bijection or verified BEP 52 roots. Both need visible mapping review.
     // The imported definition owns the piece geometry.
     // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
@@ -135,7 +135,8 @@ internal object LocalCrossSeedComparison {
     ) {
         fun accumulator() = if (candidateV2 != null && candidateV2.identity.v1 == null)
             PieceAccumulator.pureV2(length, candidateV2) else PieceAccumulator(length, pieceLength, hashes)
-        val mappingRequired: Boolean get() = members != candidateMembers
+        val mappingRequired: Boolean get() = members != candidateMembers ||
+            candidateSourceOrdinals.filterNotNull().withIndex().any { (position, source) -> position != source }
 
         /** Each source file's path under the candidate's own layout, or null without a strict bijection. */
         fun candidatePaths(): Map<String, String>? {
@@ -262,6 +263,9 @@ internal object LocalCrossSeedComparison {
                 TorrentMetainfoReader.reviewedPieceHashes(bytes, imported) else byteArrayOf()
             val observed = when {
                 preview.identity == imported.identity -> Result.SAME_TORRENT
+                // Hybrid torrents also have v1 signatures. A reordered set of identical files
+                // changes that stream, so match roots first and check both hashes on disk.
+                preview.v2InfoHash != null && candidateV2 != null -> Result.REVIEW_MAPPING
                 preview is TorrentMetainfoPreview && imported is TorrentMetainfoPreview ->
                     compareDefinitions(preview, original, imported, candidateHashes)
                 else -> Result.REVIEW_MAPPING
@@ -574,6 +578,10 @@ internal object LocalCrossSeedComparison {
                 var next = 0
                 return candidates.map { if (it.padding) null else roots.indexOf(wanted[next++]) }
             }
+            // Repeated roots need a path match as well. Do not pair a different
+            // root at the same relative name simply because the lengths agree.
+            val byPath = relativePathMapping(members, candidates) ?: return null
+            return byPath.takeIf { it.filterNotNull().map(roots::get) == wanted }
         }
         if (physical.size == 1 && physical.single().sizeBytes == targets.single().sizeBytes)
             return candidates.map { if (it.padding) null else 0 }
