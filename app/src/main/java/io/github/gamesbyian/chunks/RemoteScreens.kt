@@ -170,8 +170,7 @@ internal fun ConnectionScreen(
     onCreateTorrent: () -> Unit = {},
     onEndpoint: (String) -> Unit, onUsername: (String) -> Unit,
     onPassword: (String) -> Unit, onConnect: (automatic: Boolean) -> Unit,
-    loginRequested: Boolean = false,
-    onDismissAddLogin: () -> Unit = {},
+    addLogin: SavedAddProfileReconnect? = null,
     connectedSessionName: String? = null,
     connectedProfileId: String? = null,
     connectedSessionVerified: Boolean = true,
@@ -252,6 +251,7 @@ internal fun ConnectionScreen(
     val renameScope = rememberCoroutineScope()
     var accountQuery by remember { mutableStateOf("") }
     val connectionList = rememberLazyListState()
+    val loginRequested = addLogin?.awaitingAuthentication == true
     var showNewConnectionForm by rememberSaveable { mutableStateOf(loginRequested) }
     LaunchedEffect(loginRequested) { if (loginRequested) showNewConnectionForm = true }
     var managedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -264,7 +264,7 @@ internal fun ConnectionScreen(
         showNewConnectionForm = true
     }
     fun returnToRoster() {
-        if (loginRequested) onDismissAddLogin()
+        addLogin?.abandon()
         managedProfileId = null
         showNewConnectionForm = false
         pendingForget = null
