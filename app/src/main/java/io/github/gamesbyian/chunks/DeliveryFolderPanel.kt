@@ -270,6 +270,9 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             }
             val eligible = rows.mapNotNull { it.receipt }
             if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
+                if (shown.size == sources.size) DavToSftpFolder(shown, destination, eligible, !busy) {
+                    !busy && plan === rows && enabledNow && active()
+                }
                 CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
                     "Sync ${eligible.size} saved copies to another WebDAV folder…", !busy, {
                         !busy && plan === rows && enabledNow && active()

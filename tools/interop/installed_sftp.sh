@@ -21,8 +21,8 @@ BUILD
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
         chown fixture /metered
         chmod 0700 /metered
-        mkdir -p /shared/child /delivery/unknown /published /reverse /batch /sibling
-        chown fixture /delivery/unknown /published /reverse /batch /sibling
+        mkdir -p /shared/child /delivery/unknown /published /reverse /batch /sibling /fromdav
+        chown fixture /delivery/unknown /published /reverse /batch /sibling /fromdav
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -78,6 +78,7 @@ elif [[ "$1" == verify ]]; then
     docker exec "$id" cat /published/copy-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin > "$dir/published"
     docker exec "$id" sh -ec 'test "$(ls -A /reverse | wc -l)" = 1; cat /reverse/copy-*.bin' > "$dir/reverse"
     docker cp "$id:/sibling" "$dir/sibling"
+    docker cp "$id:/fromdav" "$dir/fromdav"
     docker cp "$id:/batch" "$dir/batch"
     quota_id="$(cat "$dir/quota-id")"
     [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
@@ -133,6 +134,12 @@ assert wire == ['PROPFIND /batch/ -', f'PUT /batch/{a.name} *', f'GET /batch/{a.
                 f'PUT /batch/{b.name} *', f'GET /batch/{b.name} -', f'GET /batch/{a.name} -', f'GET /batch/{b.name} -'], wire
 print("SFTP folder relayed to WebDAV with exact bytes and no repeated writes")
 requests = requests[:-7]
+fromdav = sorted((root/"fromdav").iterdir(), key=lambda path: path.stat().st_size)
+assert all(obj.is_file() and not obj.is_symlink() for obj in fromdav)
+assert [obj.read_bytes() for obj in fromdav] == [first.read_bytes(), second.read_bytes()]
+assert sorted(requests[-2:]) == sorted(f'GET /collection/{obj.name} -' for obj in (first, second)), requests
+requests = requests[:-2]
+print("WebDAV folder verified on OpenSSH after stopping between members. Each source read exactly once.")
 assert requests[:4] == ['PROPFIND /collection/ -', f'PUT /collection/{dav.name} *',
                     'PROPFIND /collection/ -', f'GET /collection/{dav.name} -'], requests
 small, large, relayed = sorted((root/'dav-mirror').iterdir(), key=lambda path: path.stat().st_size)

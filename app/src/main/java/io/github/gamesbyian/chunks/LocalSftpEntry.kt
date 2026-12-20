@@ -55,7 +55,8 @@ internal fun LocalSftpEntry(transfer: LocalTransferStatus, engine: () -> LocalTo
 
 @Composable
 internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                       revision: Int, from: LocalSftpDelivery.Origin? = null, dismiss: () -> Unit) {
+                       revision: Int, from: LocalSftpDelivery.Origin? = null,
+                       dav: List<LocalSftpDelivery.FromDav>? = null, dismiss: () -> Unit) {
     val revoked = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val close: () -> Unit = { revoked.set(true); dismiss() }
     val context = LocalContext.current.applicationContext
@@ -79,7 +80,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
     var finished by remember { mutableStateOf(false) }
 
     val route = remember { WebTraffic.SFTP.lease() }
-    fun current() = !revoked.get() && (from == null || from.active()) && route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+    fun current() = !revoked.get() && (dav == null || dav.all { it.active() }) && (from == null || from.active()) && route.current() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
@@ -95,7 +96,10 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
     }
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (from is LocalSftpDelivery.FromSftp) {
+            if (dav != null) {
+                Text("Copy from WebDAV · ${dav.first().place.place.collection} · ${dav.first().place.place.principal}")
+                Text("Missing files are read through private cache and checked against Local before upload. Existing SFTP copies are checked in place. Use a dedicated folder without aliases.")
+            } else if (from is LocalSftpDelivery.FromSftp) {
                 Text("Copy from this SFTP account to a different folder under the same parent")
                 Text(from.review.destination.identity())
                 Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
@@ -122,7 +126,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
                     else if (from is LocalSftpDelivery.FromSftp && !place.siblingOf(from.review.destination))
                         status = "Choose another sibling folder on this exact account and server."
-                    else if (from != null && !place.relayDestination()) status = "Use a lowercase host without a trailing dot, or a full decimal IPv4 address."
+                    else if ((dav != null || from != null) && !place.relayDestination()) status = "Use a lowercase host without a trailing dot, or a full decimal IPv4 address."
                     else {
                         busy = true
                         status = "Checking completed files and local receipts…"
@@ -131,12 +135,20 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                 val reviews = withContext(Dispatchers.IO) {
                                     val owner = engine()
                                     if (owner == null || !current()) emptyList()
+                                    else if (dav != null) dav.map { LocalSftpDelivery.review(context, it.source, place) }
                                     else if (from != null) listOf(LocalSftpDelivery.review(context, from.source, place))
                                     else LocalWebDavDelivery.reviewSources(owner, transfer).map {
                                         LocalSftpDelivery.review(context, it, place)
                                     }
                                 }
-                                if (current() && reviews.isNotEmpty()) {
+                                if (dav != null) {
+                                    val ready = withContext(Dispatchers.IO) { LocalSftpDelivery.folder(context, reviews) }
+                                    if (current() && ready != null) {
+                                        choices = reviews
+                                        batch = ready
+                                        status = ""
+                                    } else status = "Review unfinished or ambiguous SFTP receipts individually."
+                                } else if (current() && reviews.isNotEmpty()) {
                                     choices = reviews
                                     if (from != null) selected = reviews.single()
                                     status = ""
@@ -146,9 +158,9 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                             } finally { busy = false }
                         }
                     }
-                }) { Text(if (from == null) "Choose completed file" else "Review SFTP destination") }
+                }) { Text(if (from == null && dav == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && rows != null) {
-                SftpFolderApproval(rows, "$user · $address\n$pin", busy, destination = { sftpDestination(it, user, pin, route) },
+                SftpFolderApproval(rows, "$user · $address\n$pin", busy, dav, destination = { sftpDestination(it, user, pin, route) },
                     approve = { secret, download, sibling ->
                     if (!busy && !finished && current() && rows === batch) {
                         busy = true
@@ -163,7 +175,8 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                     fun report(count: Int) {
                                         if (active()) status = "Verified $count of ${rows.size} files"
                                     }
-                                    if (sibling != null) LocalSftpDelivery.siblingSync(context, rows, sibling, secret, true, ::report, ::active)
+                                    if (dav != null) LocalSftpDelivery.davSync(context, dav, rows, secret, true, ::report, ::active)
+                                    else if (sibling != null) LocalSftpDelivery.siblingSync(context, rows, sibling, secret, true, ::report, ::active)
                                     else if (download) SftpRetrieval.copyFolder(context, rows, secret, { report(++verified) }, ::active)
                                     else LocalSftpDelivery.sync(context, rows, secret, true, ::report, ::active)
                                 }
@@ -176,7 +189,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                             } finally { finished = true; busy = false }
                         }
                     }
-                }, back = { if (!busy) batch = null }, current = {
+                }, back = { if (!busy) { batch = null; if (dav != null) choices = null } }, current = {
                     current() && !busy && !finished && batch === rows && engine() === rows.first().review.source.engine
                 })
             } else if (!finished && review == null) {
@@ -404,7 +417,7 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
 
 @Composable
 private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
-                               destination: (String) -> SftpDelivery,
+                               dav: List<LocalSftpDelivery.FromDav>?, destination: (String) -> SftpDelivery,
                                approve: (String, Boolean, List<LocalSftpDelivery.Member>?) -> Unit, back: () -> Unit, current: () -> Boolean) {
     var secret by remember(rows) { mutableStateOf("") }
     var dedicated by remember(rows) { mutableStateOf(false) }
@@ -418,7 +431,8 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     }
     Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
     Text("Each file uses this password for separate connections to the same account. New uploads require another sign-in for verification. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
-    rows.forEach {
+    rows.forEachIndexed { index, it ->
+        if (dav != null) Text("WebDAV · ${dav[index].receipt.name} · SHA-256 ${dav[index].receipt.digest}")
         Text("${it.review.source.memberPath} · ${it.review.source.size} bytes\n" +
             (if (it.verified == null) "Create " else "Recheck ") + it.name)
     }
@@ -431,7 +445,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
         if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false, null)
     }) { Text("Sync these files once") }
-    if (rows.all { it.verified != null }) {
+    if (dav == null && rows.all { it.verified != null }) {
         Text("Or copy all listed files from SFTP to shared Downloads as separate SFTP.bin files with unique names. " +
             "Other apps may see them. Already published copies are verified in place. Interrupted reads can resume while the private cache remains.")
         OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
@@ -451,7 +465,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
             SftpRetrieval.relayFolder(context, rows, password, to, active)
         }
     }
-    OutlinedButton(enabled = !busy, onClick = back) { Text("Back to individual files") }
+    OutlinedButton(enabled = !busy, onClick = back) { Text(if (dav == null) "Back to individual files" else "Change SFTP destination") }
 }
 
 internal fun sftpProgress(phase: SftpDelivery.Phase, count: Int, prefix: Int, total: Long): String =

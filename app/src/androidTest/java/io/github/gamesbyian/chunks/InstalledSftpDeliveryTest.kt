@@ -310,6 +310,25 @@ class InstalledSftpDeliveryTest {
             assertEquals(2, LocalSftpDelivery.sync(context, afterStop, password, true, {}) { true })
             assertEquals(2, LocalSftpDelivery.sync(context, plan(), password, true, {}) { true })
             val complete = plan()
+            val davTarget = SftpDelivery("sftp://127.0.0.1:42224/fromdav", "fixture", pin)
+            fun davPlan() = requireNotNull(LocalSftpDelivery.folder(context, members.map {
+                LocalSftpDelivery.review(context, it, davTarget)
+            }))
+            val incoming = members.zip(pending).map { (source, prior) ->
+                LocalSftpDelivery.FromDav(source, destination, prior) { live }
+            }
+            val empty = davPlan()
+            live = true
+            assertEquals(0, LocalSftpDelivery.davSync(context, incoming.reversed(), empty, password, true, {}) { true })
+            assertEquals(0, LocalSftpDelivery.davSync(context, incoming, empty, password, false, {}) { true })
+            assertEquals(11, verbs.size)
+            assertEquals(1, LocalSftpDelivery.davSync(context, incoming, empty, password, true, { live = false }) { true })
+            assertEquals(12, verbs.size)
+            live = true
+            assertEquals(0, LocalSftpDelivery.davSync(context, incoming, empty, password, true, {}) { true })
+            assertEquals(2, LocalSftpDelivery.davSync(context, incoming, davPlan(), password, true, {}) { true })
+            assertEquals(2, LocalSftpDelivery.davSync(context, incoming, davPlan(), password, true, {}) { true })
+            assertEquals(13, verbs.size)
             val (batchDav, wire) = installedDav(context, false, mirror = true, batch = true)
             fun forward(rows: List<LocalSftpDelivery.Member> = complete, allowed: Boolean = true) =
                 SftpRetrieval.relayFolder(context, rows, password, batchDav) { allowed }
