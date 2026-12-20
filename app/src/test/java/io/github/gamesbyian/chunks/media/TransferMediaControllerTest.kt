@@ -442,6 +442,27 @@ class TransferMediaControllerTest {
         assertEquals(LOCAL_PROVIDER, restored.artworkSource!!.provider)
     }
 
+    @Test fun verifiedJobPresentationCopyRetainsImportedImageWithoutSharingLookupConsent() {
+        val c = controller()
+        c.observe(local, name)
+        val target = c.observe(server, name)
+        c.importUserImage(local, png(Color.GREEN))
+        fun carry(current: Boolean) = c.carryJobArt("a".repeat(40), "local", "rtorrent:seedbox-2") { current }
+        assertEquals(TransferMediaController.CarriedArt.UNCONFIRMED, carry(false))
+        assertNull(target.value.assignment)
+        assertEquals(TransferMediaController.CarriedArt.IMPORT, carry(true))
+        assertEquals(Color.GREEN, target.value.artwork!!.getPixel(192, 192))
+        assertNull(target.value.assignment?.match)
+        c.removeUserImage(local)
+        assertNotNull(controller().observe(server, name).value.artwork)
+        c.useCategoryArt(local, MediaKind.DOCUMENT)
+        assertEquals(TransferMediaController.CarriedArt.ALREADY_SET, carry(true))
+        c.reset(server)
+        assertEquals(TransferMediaController.CarriedArt.CATEGORY, carry(true))
+        assertEquals(MediaKind.DOCUMENT, controller().observe(server, name).value.displayKind)
+        assertTrue(http.requests.isEmpty())
+    }
+
     @Test fun sharedImportIsKeptUntilTheLastReferenceIsRemoved() {
         val c = controller()
         val f1 = c.observe(local, name); val f2 = c.observe(server, name)

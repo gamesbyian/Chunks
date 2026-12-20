@@ -310,6 +310,50 @@ class TransferMediaController(
         return setAutomaticLookupEnabled(target, false) && automationStore.isExcluded(target)
     }
 
+    internal enum class CarriedArt { IMPORT, CATEGORY, ALREADY_SET, NONE, UNCONFIRMED }
+
+    /** Copy only local presentation, never a provider URL, match, cached lookup or manual network consent.
+     * Imported images have reference-counted cleanup through releaseIfUnreferenced. */
+    internal fun carryJobArt(hash: String, origin: String, destination: String, current: () -> Boolean): CarriedArt {
+        if (!current() || origin == destination || !hash.matches(Regex("[a-f0-9]{40}"))) return CarriedArt.UNCONFIRMED
+        fun key(id: String) = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+            io.github.gamesbyian.chunks.model.EnvironmentId(id), hash))
+        val source = key(origin)
+        val target = key(destination)
+        val targetFlow = flow(target)
+        val copied = synchronized(assignmentLock) {
+            val existing = store.get(source) ?: return CarriedArt.NONE
+            val imported = existing.userArtwork?.takeIf { it.provider == LOCAL_PROVIDER &&
+                existing.state == MediaAssignmentState.CHOSEN_BY_USER }
+            val category = existing.categoryOverride?.takeIf { existing.state == MediaAssignmentState.CATEGORY_ART_BY_USER }
+            if (imported == null && category == null) return CarriedArt.NONE
+            if (store.get(target) != null || targetFlow?.value?.assignment != null) return CarriedArt.ALREADY_SET
+            if (store.all().size >= 5000 || !current()) return CarriedArt.UNCONFIRMED
+            val safe = TransferMediaAssignment(target, existing.state, userArtwork = imported,
+                categoryOverride = category, squareCrop = existing.squareCrop, updatedAtMs = clock())
+            store.put(safe)
+            if (store.get(target) != safe || !current()) return CarriedArt.UNCONFIRMED
+            safe
+        }
+        if (targetFlow != null && current()) {
+            targetFlow.update { state ->
+                if (state.assignment == null && current() && store.get(target) == copied)
+                    state.copy(assignment = copied, artwork = null, artworkSource = null, poster = null, banner = null)
+                else state
+            }
+            val image = copied.userArtwork
+            if (image != null && current() && settings().showArtwork && targetFlow.value.displayKind != MediaKind.ADULT) {
+                val cached = artwork.loadOne(image, ArtworkRole.SQUARE, allowNetwork = false)
+                if (cached is ArtworkLoadResult.Loaded) targetFlow.update {
+                    if (current() && it.assignment == copied && settings().showArtwork && it.displayKind != MediaKind.ADULT)
+                        it.copy(artwork = cached.bitmap, artworkSource = cached.source)
+                    else it
+                }
+            }
+        }
+        return if (copied.userArtwork == null) CarriedArt.CATEGORY else CarriedArt.IMPORT
+    }
+
     /** Call off main; persistence is separate from assignment/cache cleanup and manual corrections. */
     fun setAutomaticLookupEnabled(key: MediaTransferKey, enabled: Boolean): Boolean = try {
         synchronized(assignmentLock) { automationStore.setExcluded(key, !enabled) }

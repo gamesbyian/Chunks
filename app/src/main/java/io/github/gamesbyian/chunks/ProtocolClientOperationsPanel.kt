@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -655,6 +657,10 @@ internal fun ProtocolClientOperationsPanel(
                                                 .getOrDefault(TransferAliasStore.MoveAliasCarry.FAILED)
                                         }
                                         aliasResult = carried
+                                        val art = withContext(Dispatchers.IO) {
+                                            copiedJobArt(context.applicationContext, result.hash, sourceClientId, target.id, ownerCurrent)
+                                        }
+                                        if (ownerCurrent() && art != null) notice = notice.orEmpty() + " " + art
                                         if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
                                             notice = notice + " Its Chunks display name was not copied."
                                     }
@@ -1223,7 +1229,9 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
         "nothing on $clientLabel is changed unless you then remove it here.",
         style = MaterialTheme.typography.bodySmall)
     Text("If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. " +
-        "That preference can remain even if Add is unconfirmed. Copying never turns lookup on.",
+        "That preference can remain even if Add is unconfirmed. Copying never turns lookup on. " +
+        "After confirmation Chunks also carries an imported image or category tile to an unassigned destination. " +
+        "Provider images and identification stay separate.",
         style = MaterialTheme.typography.bodySmall)
     routingSuggestion?.let { (id, why) ->
         moveTargets.firstOrNull { it.id == id }?.let { target ->
@@ -1241,4 +1249,19 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
 @Composable
 private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (List<ClientFile>) -> Unit) {
     if (files != null) editor(files)
+}
+
+private fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
+                         current: () -> Boolean): String? {
+    if (!current()) return null
+    val result = runCatching {
+        io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller.carryJobArt(hash, source, target, current)
+    }.getOrDefault(CarriedArt.UNCONFIRMED)
+    return when (result) {
+        CarriedArt.IMPORT -> "Imported image linked."
+        CarriedArt.CATEGORY -> "Category tile copied."
+        CarriedArt.ALREADY_SET -> "Destination artwork settings kept."
+        CarriedArt.UNCONFIRMED -> "Artwork copy unconfirmed."
+        CarriedArt.NONE -> null
+    }
 }
