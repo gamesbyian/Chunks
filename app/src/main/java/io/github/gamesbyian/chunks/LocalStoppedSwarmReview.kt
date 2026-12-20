@@ -407,27 +407,42 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Metadata and stat only. Retain the exact physical file for the separate read consent. */
-    fun layerSources(engine: LocalTorrentEngine, target: LocalTransferStatus, digest: String,
+    fun layerSources(engine: LocalTorrentEngine, target: LocalTransferStatus?, digest: String,
                      current: () -> Boolean): List<Sample> {
         if (!current()) return emptyList()
         val source = source(engine, digest) ?: return emptyList()
-        if (target.infoHash == source.key.identity.legacyLocator()) return emptyList()
+        if (target?.infoHash == source.key.identity.legacyLocator()) return emptyList()
         return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
-            if (engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
+            if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
             sample(engine, job)?.takeIf { it.have.all { present -> present } }
         }
     }
 
     fun rebuildLayers(engine: LocalTorrentEngine, target: LocalTransferStatus, selected: List<Sample>,
                       current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
+        return withLayerCopies(engine, target, selected, current) { copies, _ ->
+            io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
+        }
+    }
+
+    /** Explicit Add review only. No selected source identifiers or network endpoints cross into the lookup. */
+    fun draftLayers(engine: LocalTorrentEngine, request: io.github.gamesbyian.chunks.engine.LocalPeerDefinition,
+                    cache: File, selected: List<Sample>, current: () -> Boolean): ByteArray? =
+        withLayerCopies(engine, null, selected, current) { copies, cancelled ->
+            engine.reviewPeerDefinition(request, cache, layerSource = copies) { !cancelled() }
+        }
+
+    private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
+        selected: List<Sample>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
         if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
-            selected.any { it.job.key.identity.legacyLocator() == target.infoHash || !it.have.all { bit -> bit } } ||
+            selected.any { it.job.key.identity.legacyLocator() == target?.infoHash || !it.have.all { bit -> bit } } ||
             selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
-            engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
+            !io.github.gamesbyian.chunks.engine.LocalPeerLayers.validSizes(selected.map { it.job.readSize.toInt() }) ||
+            target != null && engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
         val copies = selected.map { source ->
             if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
             val bytes = LocalPinnedPayloadRead.captureForReview(
@@ -436,8 +451,7 @@ internal object LocalStoppedSwarmReview {
             bytes
         }
         if (cancelled()) return null
-        val review = io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
-            ?: return null
+        val review = verify(copies, ::cancelled) ?: return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
         return review.takeUnless { cancelled() }
     }

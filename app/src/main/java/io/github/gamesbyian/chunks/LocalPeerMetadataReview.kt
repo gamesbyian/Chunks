@@ -106,7 +106,8 @@ internal fun LocalPeerMetadataReview(
         if (combined == null) problem = "Choose up to 32 distinct documents. Your previous selection is unchanged."
         else source = combined
     }
-    fun canChoose() = enabled && !choosing && !choosingPayload && lookup == null
+    var findingDonors by remember(request) { mutableStateOf(false) }
+    fun canChoose() = enabled && !findingDonors && !choosing && !choosingPayload && lookup == null
     var tracker by remember(request) { mutableStateOf<Int?>(null) }
     val canDiscover = request.trackerHosts.isNotEmpty() || dht
     val discovery = when {
@@ -162,45 +163,66 @@ internal fun LocalPeerMetadataReview(
             else "Files selected. Peer lookup is unavailable.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { source = null; problem = "" }) { Text("Clear selected files") }
     }
+    val donorEngine = LocalEngineHolder.current()
+    fun checkPeers(donors: List<LocalStoppedSwarmReview.Sample>?) {
+        if (canChoose() && canDiscover && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val index = tracker
+            val discoveryRequest = if (index == null) request else request.lookupVia(index) ?: return
+            val selected = source
+            problem = ""
+            lookup = scope.launch(start = CoroutineStart.LAZY) {
+                val read = begin()
+                try {
+                    val reviewed = withContext(Dispatchers.IO) {
+                        try {
+                            val payload = if (selected == null) null else
+                                app.contentResolver.readLayerCopies(selected) ?: return@withContext null
+                            if (!read.isActive) return@withContext null
+                            val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
+                            val bytes = if (donors == null)
+                                live.reviewPeerDefinition(discoveryRequest, app.cacheDir, layerSource = payload) { read.isActive }
+                            else if (live === donorEngine && selected == null)
+                                LocalStoppedSwarmReview.draftLayers(live, discoveryRequest, app.cacheDir, donors) {
+                                    read.isActive && LocalEngineHolder.current() === live
+                                }
+                            else null
+                            bytes?.let { request.prepareDraft(it) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) { null }
+                    }
+                    if (read.isActive) {
+                        if (reviewed != null) onReview(read, reviewed)
+                        else problem = if (selected == null && donors == null)
+                            "Peers did not provide a complete, verified public definition. You can check a matching .torrent or choose matching files."
+                        else "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
+                    }
+                } finally {
+                    source = null
+                    finish(read)
+                    lookup = null
+                }
+            }
+            lookup?.start()
+        }
+    }
+    if (canDiscover && source == null && donorEngine != null) {
+        androidx.compose.runtime.key(request, donorEngine) {
+            LocalLayerSourcePicker(donorEngine, null, canChoose(), { findingDonors = it }) { choices, total, _ ->
+                Text("The next check verifies the selected files on this device and contacts peers for this magnet. " +
+                    "No file contents or source transfer details are sent.")
+                OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { checkPeers(choices) }) {
+                    Text("Check $total Local bytes with peer metadata")
+                }
+            }
+        }
+    }
     if (lookup != null) {
         OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text("Cancel metadata check") }
     } else OutlinedButton(
         enabled = canChoose() && canDiscover, modifier = touch,
         onClick = {
-            if (canChoose() && canDiscover && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                val index = tracker
-                val discoveryRequest = if (index == null) request else request.lookupVia(index) ?: return@OutlinedButton
-                val selected = source
-                problem = ""
-                lookup = scope.launch(start = CoroutineStart.LAZY) {
-                    val read = begin()
-                    try {
-                        val reviewed = withContext(Dispatchers.IO) {
-                            try {
-                                val payload = if (selected == null) null else
-                                    app.contentResolver.readLayerCopies(selected) ?: return@withContext null
-                                if (!read.isActive) return@withContext null
-                                val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
-                                val bytes = live.reviewPeerDefinition(discoveryRequest, app.cacheDir, layerSource = payload) { read.isActive }
-                                bytes?.let { request.prepareDraft(it) }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) { null }
-                        }
-                        if (read.isActive) {
-                            if (reviewed != null) onReview(read, reviewed)
-                            else problem = if (selected == null)
-                                "Peers did not provide a complete, verified public definition. You can check a matching .torrent or choose matching files."
-                            else "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
-                        }
-                    } finally {
-                        source = null
-                        finish(read)
-                        lookup = null
-                    }
-                }
-                lookup?.start()
-            }
+            checkPeers(null)
         }) { Text(if (source == null) "Review metadata from peers" else "Check files with peer metadata") }
 }
 
