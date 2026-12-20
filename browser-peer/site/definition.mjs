@@ -153,7 +153,9 @@ export async function resumePieces(plan, file, active, additional = []) {
 export async function completeFromCopy(plan, pieces, file, active, additional = []) {
   const files = [file, ...additional]
   requireValid(active() && files.length <= 4 && files.every(item => item?.size > 0 && item.size <= plan.length))
-  const data = new Uint8Array(plan.length)
+  const offline = new Map(pieces)
+  let missing = 0
+  let firstGap
   for (let start = 0; start < plan.length; start += plan.chunk) {
     const end = Math.min(plan.length, start + plan.chunk)
     const index = start / plan.chunk
@@ -163,9 +165,17 @@ export async function completeFromCopy(plan, pieces, file, active, additional = 
       piece = await matchingPiece(plan, candidate, start, end, active)
     }
     requireValid(active())
-    if (!piece || piece.length !== end - start) return null
-    data.set(piece, start)
+    if (!piece) {
+      firstGap ??= [start, end - 1]
+      missing += end - start
+    } else {
+      requireValid(piece.length === end - start)
+      offline.set(index, piece)
+    }
   }
+  if (missing) return { missing, firstGap, offline }
+  const data = new Uint8Array(plan.length)
+  for (const [index, piece] of offline) data.set(piece, index * plan.chunk)
   const digest = await verify(plan, data)
   requireValid(active())
   return { data, digest }

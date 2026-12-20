@@ -541,10 +541,17 @@ ui.completeLocal.onclick = async () => {
   report('Checking remaining pieces offline…')
   try {
     const [first, ...others] = ui.lastCopy.files
-    const result = await completeFromCopy(s.plan, s.partial.pieces, first, current, others)
+    const result = await completeFromCopy(s.plan, s.offline ?? s.partial.pieces, first, current, others)
     if (s !== session) return
     if (!current()) return stop('Session expired.')
-    if (!result) return report('Pieces still missing. Progress unchanged. Try another copy or reconnect.')
+    if (result.missing) {
+      // This map must never become part of the original, peer-authorized snapshot.
+      s.offline = result.offline
+      return report(byteCount(result.missing, 'missing') + '. First gap at bytes ' +
+        result.firstGap.join('–') + ' (from zero). Checked pieces kept offline. ' +
+        'Check another copy here. Reconnecting clears offline additions.')
+    }
+    s.offline = null
     if (s.expected && s.expected !== result.digest)
       return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
     s.digest = result.digest
@@ -575,6 +582,7 @@ ui.start.onclick = async () => {
   if (!s?.tracker || s.started !== undefined || document.hidden || ui.summary.hidden || ui.start.disabled) return
   ui.finishLocal.hidden = true
   ui.lastCopy.value = ''
+  s.offline = null
   s.started = performance.now()
   s.expires ??= s.started + 900000
   if (s.started >= s.expires) return stop('Session expired.')
