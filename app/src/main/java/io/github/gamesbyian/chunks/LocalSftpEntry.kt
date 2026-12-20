@@ -11,6 +11,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +67,8 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
     var password by remember { mutableStateOf("") }
     var choices by remember { mutableStateOf<List<LocalSftpDelivery.Review>?>(null) }
     var selected by remember { mutableStateOf<LocalSftpDelivery.Review?>(null) }
+    var checking by remember { mutableStateOf<LocalWebDavReceiptJournal.Pending?>(null) }
+    var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var finished by remember { mutableStateOf(false) }
@@ -72,16 +77,28 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
         TransferPrivacyPolicyStore.revision == revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
         LocalMutationFence.revision.isCurrent(fence)
 
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                password = ""
+                close()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     AlertDialog(onDismissRequest = close, title = { Text("SFTP delivery") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val review = selected
             val members = choices
+            val record = checking
+            val earlier = history
             if (!finished && members == null) {
                 Text("Use a private OpenSSH folder (0700) reserved for Chunks. No other writer may change it. Obtain the host fingerprint from the administrator.")
-                OutlinedTextField(address, { address = it }, enabled = !busy, singleLine = true,
+                OutlinedTextField(address, { address = it }, modifier = Modifier.testTag("sftp.address"), enabled = !busy, singleLine = true,
                     label = { Text("sftp://host:22/absolute/folder") })
-                OutlinedTextField(user, { user = it }, enabled = !busy, singleLine = true, label = { Text("SFTP account") })
-                OutlinedTextField(pin, { pin = it }, enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
+                OutlinedTextField(user, { user = it }, modifier = Modifier.testTag("sftp.user"), enabled = !busy, singleLine = true, label = { Text("SFTP account") })
+                OutlinedTextField(pin, { pin = it }, modifier = Modifier.testTag("sftp.pin"), enabled = !busy, singleLine = true, label = { Text("SHA256 host fingerprint") })
                 OutlinedButton(enabled = !busy, onClick = {
                     val place = runCatching { SftpDelivery(address, user, pin) }.getOrNull()
                     if (place == null) status = "Check the address, account and SHA256 fingerprint."
@@ -112,14 +129,17 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 members.orEmpty().forEach { item ->
                     OutlinedButton(onClick = { selected = item }) { Text(item.source.memberPath) }
                 }
-            } else if (!finished && review?.blocked == true) {
+            } else if (!finished && earlier != null) {
+                SftpHistory(earlier, choose = { checking = it; history = null }, back = { history = null })
+            } else if (!finished && review?.blocked == true && record == null) {
                 Text("${review.source.memberPath} · ${review.name}")
                 Text("Chunks cannot confirm it created the partial file for this selection. No password is needed. Check the destination separately or choose another folder. Chunks will leave these files untouched.")
             } else if (!finished && review != null) {
-                Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${review.name}")
-                Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
-                if (review.prior != null) Text("Check the final copy or reuse the verified prefix in a new file. Requires OpenSSH copy-data and room for a full copy. Earlier partial files stay in the folder.")
-                OutlinedTextField(password, { password = it }, enabled = !busy, singleLine = true,
+                Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${record?.name ?: review.name}")
+                if (record != null) Text("Compare the complete destination file with the receipt and freshly verified Local bytes. No uploads or changes.")
+                else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
+                if (record == null && review.prior != null) Text("Check the final copy or reuse the verified prefix in a new file. Requires OpenSSH copy-data and room for a full copy. Earlier partial files stay in the folder.")
+                OutlinedTextField(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy, singleLine = true,
                     label = { Text("SFTP password for this delivery") }, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedButton(enabled = !busy && password.length in 1..512, onClick = {
@@ -132,20 +152,54 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                             try {
                                 val ok = withContext(Dispatchers.IO) {
                                     val job = currentCoroutineContext()
-                                    LocalSftpDelivery.send(context, review, credential) {
-                                        job.isActive && current() && engine() === review.source.engine
-                                    }
+                                    fun active() = job.isActive && current() && engine() === review.source.engine
+                                    if (record == null) LocalSftpDelivery.send(context, review, credential, ::active)
+                                    else LocalSftpDelivery.recheck(context, review, record, credential, ::active)
                                 }
-                                status = if (ok && current()) "Verified destination bytes · ${review.name}"
+                                status = if (ok && current()) "Verified destination bytes · ${record?.name ?: review.name}"
+                                    else if (record != null) "Could not verify the saved copy. No files changed."
                                     else "Delivery unverified. Reopen to check the saved copy."
                             } catch (_: Exception) {
-                                status = "Delivery unverified. Check access and storage, then reopen to review any pending copy."
+                                status = if (record != null) "Could not verify the saved copy. Check access and the destination file."
+                                    else "Delivery unverified. Check access and storage, then reopen to review any pending copy."
                             } finally { finished = true; busy = false }
                         }
                     }
-                }) { Text(if (review.prior == null) "Send new copy" else "Check and resume") }
+                }) { Text(if (record != null) "Check saved copy only" else if (review.prior == null) "Send new copy" else "Check and resume") }
+            }
+            if (!finished && review != null && earlier == null && record == null) {
+                OutlinedButton(enabled = !busy, onClick = {
+                    password = ""
+                    status = ""
+                    busy = true
+                    scope.launch {
+                        try {
+                            val rows = withContext(Dispatchers.IO) { LocalSftpDelivery.history(context, review) }
+                            if (current()) history = rows
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            status = "Could not read the saved receipts."
+                        } finally { busy = false }
+                    }
+                }) { Text("Review previous SFTP copies") }
             }
             Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }, confirmButton = { OutlinedButton(onClick = close) { Text(if (busy) "Stop and close" else "Close") } })
+}
+
+@Composable
+private fun SftpHistory(rows: List<LocalWebDavReceiptJournal.Pending>,
+                        choose: (LocalWebDavReceiptJournal.Pending) -> Unit, back: () -> Unit) {
+    var start by remember(rows) { mutableStateOf(0) }
+    if (rows.isEmpty()) Text("No verified copies for this file and destination.")
+    else Text("Choose a saved copy to recheck. No connection until you confirm.")
+    val end = minOf(rows.size, start + 5)
+    if (start > 0) OutlinedButton(onClick = { start -= 5 }) { Text("Previous copies") }
+    for (row in rows.subList(start, end)) {
+        OutlinedButton(onClick = { choose(row) }) { Text(row.name) }
+    }
+    if (end < rows.size) OutlinedButton(onClick = { start = end }) { Text("More copies") }
+    OutlinedButton(onClick = back) { Text("Back to delivery") }
 }

@@ -34,6 +34,22 @@ internal object LocalSftpDelivery {
         return Review(source, destination, prior, prior?.id ?: UUID.randomUUID().toString().replace("-", ""))
     }
 
+    fun history(context: Context, review: Review) =
+        journal(context).verified(review.source.scope, scope(review.destination))
+            .filter { resumable(it, review.source.size) }
+
+    @Synchronized
+    fun recheck(context: Context, review: Review, record: LocalWebDavReceiptJournal.Pending,
+                password: String, current: () -> Boolean): Boolean {
+        val source = review.source
+        if (!current() || record !in history(context, review)) return false
+        val payload = LocalWebDavDelivery.read(source, current) ?: return false
+        if (payload.sha256 != record.digest || !current()) return false
+        return review.destination.readBack(password, record.id, payload.captured) {
+            current() && LocalWebDavDelivery.matches(source) && current()
+        } && current() && record in history(context, review) && current()
+    }
+
     @Synchronized
     fun send(context: Context, review: Review, password: String, current: () -> Boolean): Boolean {
         val source = review.source
