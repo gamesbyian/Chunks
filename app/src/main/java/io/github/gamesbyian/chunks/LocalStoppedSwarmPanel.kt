@@ -505,7 +505,7 @@ private fun MetadataSourceSearch(
         reading = false
     }
     if (choices.isNotEmpty()) {
-        Text("Choose an incomplete destination file. Multi-file destinations support search only.")
+        Text("Choose an incomplete destination file. For recovery, all other files must be complete.")
         for (file in choices) {
             OutlinedButton({ member = file }, touch, enabled = !reading && target != file) {
                 Text(file.path)
