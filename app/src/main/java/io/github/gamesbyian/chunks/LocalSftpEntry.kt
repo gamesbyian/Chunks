@@ -138,7 +138,13 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                 Text("${review.source.memberPath} · ${review.source.size} bytes\n$user · $address\n$pin\n${record?.name ?: review.name}")
                 if (record != null) Text("Compare the complete destination file with the receipt and freshly verified Local bytes. No uploads or changes.")
                 else Text("Send only to a folder reserved for Chunks. The local file stays in place. Existing files are never replaced.")
-                if (record == null && review.prior != null) Text("Check the final copy or reuse the verified prefix in a new file. Requires OpenSSH copy-data and room for a full copy. Earlier partial files stay in the folder.")
+                if (record == null && review.prior != null) {
+                    val count = review.attempts.orEmpty().size
+                    Text("Earlier resume attempts · $count of ${SftpDelivery.MAX_ATTEMPTS}. Earlier partial files stay in the folder.")
+                    if (count == SftpDelivery.MAX_ATTEMPTS)
+                        Text("Only the final file can be checked. No more partial files will be created.")
+                    else Text("Check the final copy or verify the longest saved prefix and reuse it in a new file. Requires OpenSSH copy-data and room for a full copy.")
+                }
                 OutlinedTextField(password, { password = it }, modifier = Modifier.testTag("sftp.password"), enabled = !busy, singleLine = true,
                     label = { Text("SFTP password for this delivery") }, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
@@ -165,7 +171,7 @@ private fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrent
                             } finally { finished = true; busy = false }
                         }
                     }
-                }) { Text(if (record != null) "Check saved copy only" else if (review.prior == null) "Send new copy" else "Check and resume") }
+                }) { Text(if (record != null) "Check saved copy only" else if (review.prior == null) "Send new copy" else if (review.attempts?.size == SftpDelivery.MAX_ATTEMPTS) "Check final copy only" else "Check and resume") }
             }
             if (!finished && review != null && earlier == null && record == null) {
                 OutlinedButton(enabled = !busy, onClick = {

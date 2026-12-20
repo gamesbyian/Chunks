@@ -211,6 +211,24 @@ class InstalledLocalFileReattachTest {
             assertTrue(reopened.restoreProblems.toString(), reopened.restoreProblems.isEmpty())
             if (identity != null) assertEquals(identity, reopened.exactStatus(identity)?.verifiedV2Identity)
             assertEquals(listOf(replacement.name), reopened.files(hash)?.map { it.path })
+            val returned = File(place, "temporarily-offline.bin")
+            val observed = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, requireNotNull(reopened.status(hash)))
+            assertTrue(replacement.renameTo(returned))
+            returned.copyTo(replacement)
+            assertEquals(LocalCommandOutcome.REFUSED, reopened.recheckDetail(observed).outcome)
+            assertEquals(false, reopened.pendingReattachment(hash)?.canRestore)
+            assertEquals(LocalCommandOutcome.REFUSED, reopened.resume(hash).outcome)
+            assertArrayEquals(bytes, returned.readBytes())
+            assertTrue(replacement.delete())
+            assertTrue(returned.renameTo(replacement))
+            assertEquals(LocalCommandOutcome.REFUSED,
+                reopened.recheckDetail(observed.copy(localRegistration = next.nativeReviewToken)).outcome)
+            assertEquals(LocalCommandOutcome.REFUSED, reopened.recheckStopped(hash).outcome)
+            val checked = reopened.recheckDetail(observed)
+            assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
+            assertEquals(1_000_000, checked.status?.progressPpm)
+            assertEquals(null, reopened.pendingReattachment(hash))
             assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
             val end = System.currentTimeMillis() + 30_000
             while (reopened.status(hash)?.state != LocalTransferState.SEEDING) {

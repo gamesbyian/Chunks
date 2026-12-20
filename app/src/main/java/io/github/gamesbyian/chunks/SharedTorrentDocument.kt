@@ -117,10 +117,15 @@ internal object SharedTorrentDocument {
 
     /** Review only. Each target validates the frozen bytes again before admission. */
     fun readForFullReview(resolver: ContentResolver, uri: Uri): PendingLocalAdd {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
-        val bytes = boundedBytes(resolver.openInputStream(uri)
-            ?: throw IOException("The source app did not grant access to the torrent document"))
+        val bytes = readCandidate(resolver, uri)
         return PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes, uri)
+    }
+
+    /** Untrusted bounded bytes. A full metainfo review is mandatory before any draft. */
+    internal fun readCandidate(resolver: ContentResolver, uri: Uri): ByteArray {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
+        return boundedBytes(resolver.openInputStream(uri)
+            ?: throw IOException("The source app did not grant access to the torrent document"))
     }
 
     /** The strict v1 read for consumers whose contract has not been widened. */

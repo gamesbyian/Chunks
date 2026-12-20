@@ -66,7 +66,7 @@ internal object DiscoveryWatchPolicy {
         private val parsed = filters.associate { filterIdentity(it) to DiscoveryFilter.parse(it) }
 
         fun accepts(filter: String?, entry: FeedEntry, now: Long, host: String): Boolean = when (filter) {
-            null -> parsed.isEmpty() || parsed.values.any { it.matches(entry, now, host) }
+            null -> parsed.isEmpty() || parsed.values.any { !it.isEmpty && it.invalid.isEmpty() && it.matches(entry, now, host) }
             ANY_NEW_ITEM -> true
             else -> parsed[filter]?.takeIf { !it.isEmpty && it.invalid.isEmpty() }
                 ?.matches(entry, now, host) == true

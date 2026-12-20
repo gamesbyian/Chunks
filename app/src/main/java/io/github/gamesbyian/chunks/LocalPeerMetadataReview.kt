@@ -74,13 +74,17 @@ internal fun LocalPeerMetadataReview(
         if (!choosing) return@rememberLauncherForActivityResult
         choosing = false
         if (uri == null || !enabled || lookup != null) return@rememberLauncherForActivityResult
+        val documents = source
         lookup = scope.launch(start = CoroutineStart.LAZY) {
             val read = begin()
             try {
                 val reviewed = withContext(Dispatchers.IO) {
                     try {
-                        val selected = SharedTorrentDocument.readLocal(app.contentResolver, uri)
-                        request.matchDocument(selected.bytes)?.let {
+                        val selected = SharedTorrentDocument.readCandidate(app.contentResolver, uri)
+                        val copies = if (documents == null) null else
+                            app.contentResolver.readLayerCopies(documents) ?: return@withContext null
+                        if (!read.isActive) return@withContext null
+                        request.matchDocument(selected, copies)?.let {
                             request.prepareDraft(it)
                         }
                     } catch (cancel: CancellationException) {
@@ -130,8 +134,8 @@ internal fun LocalPeerMetadataReview(
     Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
         "The file’s trackers and web seeds are ignored. The original is kept.")
     if (problem.isNotEmpty()) Text(problem)
-    OutlinedButton(enabled = canChoose() && source == null, modifier = touch, onClick = {
-        if (canChoose() && source == null) {
+    OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
+        if (canChoose()) {
             problem = ""
             choosing = true
             try {
@@ -141,8 +145,9 @@ internal fun LocalPeerMetadataReview(
                 problem = "No document picker is available."
             }
         }
-    }) { Text("Check a .torrent against this magnet") }
-    if (canDiscover && source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
+    }) { Text(if (source == null) "Check a .torrent against this magnet"
+        else "Rebuild a .torrent offline with ${source.orEmpty().size} selected files") }
+    if (source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
         Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
             "Chunks reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
@@ -159,8 +164,7 @@ internal fun LocalPeerMetadataReview(
         }) { Text(if (source == null) "Choose matching files" else "Add files from another folder") }
     }
     if (source != null && lookup == null) {
-        Text(if (canDiscover) "Selected files: ${source?.size}. The next check reads them and contacts peers for this magnet."
-            else "Files selected. Peer lookup is unavailable.")
+        Text("Selected files · ${source?.size}. Choose a matching .torrent above to supply missing layers offline. Existing layers must agree. Offline review never contacts peers or trackers.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { source = null; problem = "" }) { Text("Clear selected files") }
     }
     val donorEngine = LocalEngineHolder.current()
