@@ -46,12 +46,17 @@ object SlowDownloadDiagnosis {
     data class Finding(val stage: Stage, val evidence: Evidence, val text: String, val nextAction: String? = null)
 
     /** One watched read: when the client observed it, and its completed bytes and reported rate. */
-    data class Sample(val atEpochMillis: Long, val completedBytes: Long?, val downloadBytesPerSecond: Long?)
+    data class Sample(
+        val atEpochMillis: Long, val completedBytes: Long?, val downloadBytesPerSecond: Long?,
+        val estimated: Boolean = false, val sizeBytes: Long? = null, val addedAt: Long? = null
+    )
 
     /** Prefer the client's byte counter; some observation sources report only progress and size. */
     fun completedBytes(observation: UnifiedTransferObservation): Long? {
         if (observation.metadataPending == true) return null
-        observation.completedPayloadBytes?.let { return it }
+        observation.completedPayloadBytes?.let { done ->
+            return done.takeIf { observation.sizeBytes == null || done <= observation.sizeBytes }
+        }
         val size = observation.sizeBytes ?: return null
         val ppm = observation.progressPpm ?: return null
         return size / 1_000_000L * ppm + size % 1_000_000L * ppm / 1_000_000L
@@ -62,7 +67,10 @@ object SlowDownloadDiagnosis {
         val observation = detail.observation ?: return null
         val at = detail.observedAtEpochMillis ?: return null
         if (detail.readState != TransferDetailReadState.CURRENT) return null
-        return Sample(at, completedBytes(observation), observation.downloadBytesPerSecond)
+        val done = completedBytes(observation)
+        return Sample(at, done, observation.downloadBytesPerSecond,
+            estimated = done != null && observation.completedPayloadBytes == null,
+            sizeBytes = observation.sizeBytes, addedAt = observation.addedAtEpochMillis)
     }
 
     /** A long gap cannot supply evidence for the missing part of the window. */
@@ -72,10 +80,12 @@ object SlowDownloadDiagnosis {
         val elapsed = next.atEpochMillis - last.atEpochMillis
         return when {
             elapsed <= 0 -> samples
-            elapsed > maximumGapMillis -> listOf(next)
+            elapsed > maximumGapMillis || !last.samePayload(next) -> listOf(next)
             else -> samples + next
         }
     }
+
+    private fun Sample.samePayload(other: Sample) = sizeBytes == other.sizeBytes && addedAt == other.addedAt
 
     fun watchDetail(samples: List<Sample>, detail: UnifiedTransferDetail): List<Sample> {
         val continuity = detail.readContinuity
@@ -112,6 +122,10 @@ object SlowDownloadDiagnosis {
         is FreeSpace.Bytes -> {
             val remaining = remainingBytes(observation)
             when {
+                remaining != null && observation.completedPayloadBytes == null -> Finding(Stage.STORAGE, Evidence.INFERRED,
+                    "${Units.bytes(freeSpace.available)} is free. Reported progress suggests about " +
+                        "${Units.bytes(remaining)} left to download.",
+                    if (freeSpace.available < remaining) "Check space on the download volume." else null)
                 remaining != null && freeSpace.available < remaining -> Finding(Stage.STORAGE, Evidence.TESTED,
                     "Only ${Units.bytes(freeSpace.available)} is free where this transfer saves, but " +
                         "${Units.bytes(remaining)} is still to download. The download stops with an error when space runs out.",
@@ -217,8 +231,16 @@ object SlowDownloadDiagnosis {
         findings += when {
             counts.size < 2 || counts.size != samples.size -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "Completed bytes are not reported, so growth could not be measured.")
+            samples.any { !samples.first().samePayload(it) || it.estimated != samples.first().estimated } ->
+                Finding(Stage.BYTES, Evidence.UNKNOWN,
+                    "The transfer or its byte reporting changed during the check. Run a new check to measure growth.")
             counts.zipWithNext().any { (before, after) -> after < before } -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "The completed byte count went down during the check. Run a new check to measure growth.")
+            samples.first().estimated && counts.last() > counts.first() -> Finding(Stage.BYTES, Evidence.INFERRED,
+                "Reported progress suggests about ${Units.bytes(counts.last() - counts.first())} of growth in ${span}s.")
+            samples.first().estimated -> Finding(Stage.BYTES, Evidence.UNKNOWN,
+                "Reported progress stayed flat in ${span}s. Rounding can hide small changes in completed bytes.",
+                "Try a longer check or review piece states in Details.")
             counts.last() > counts.first() -> Finding(Stage.BYTES, Evidence.TESTED,
                 "Completed bytes grew by ${Units.bytes(counts.last() - counts.first())} in ${span}s.")
             samples.any { (it.downloadBytesPerSecond ?: 0) > 0 } -> Finding(Stage.BYTES, Evidence.TESTED,
