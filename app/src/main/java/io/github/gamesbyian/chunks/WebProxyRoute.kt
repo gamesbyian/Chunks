@@ -78,10 +78,14 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
     }
 }
 
-internal enum class WebTraffic(val label: String) {
-    LINKS("Added links, .torrent retrieval and Monit"), DISCOVERY("Feeds, indexers and Prowlarr"),
-    MEDIA("Artwork and title lookup"), MANAGERS("Media managers and Plex"),
-    DELIVERY("WebDAV, publication and completion webhooks"), SFTP("OpenSSH file delivery");
+internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null) {
+    LINKS("Added links, .torrent retrieval and Monit"), DISCOVERY("Feeds and indexers"),
+    MEDIA("Artwork and title lookup"), MANAGERS("Media managers"),
+    DELIVERY("WebDAV"), SFTP("OpenSSH file delivery"),
+    PROWLARR("Prowlarr connection and import", DISCOVERY),
+    PUBLISHING("Public Atom checks and release publishing", DELIVERY),
+    WEBHOOKS("Completion webhooks", DELIVERY),
+    PLEX("Plex library scans", MANAGERS);
 
     @Volatile private var generation = 0L
     @Volatile private var failed = false
@@ -116,14 +120,18 @@ internal enum class WebTraffic(val label: String) {
         !failed
     } catch (_: Exception) { false }
 
-    fun lease() = Lease(this, generation)
+    fun lease(): Lease = Lease(this, generation, parent?.lease())
 
-    class Lease(private val traffic: WebTraffic, private val revision: Long) {
-        fun current() = !traffic.failed && revision == traffic.generation
+    class Lease(private val traffic: WebTraffic, private val revision: Long, private val inherited: Lease?) {
+        fun current() = !traffic.failed && revision == traffic.generation && inherited?.current() != false
         fun route(): WebProxyRoute? = try {
             val raw = traffic.raw()
             check(current())
-            raw.takeIf(String::isNotEmpty)?.let(WebProxyRoute::parse)
+            // No override means the pre-upgrade route still owns this traffic. Never let a
+            // malformed override or a changed parent fall back to a direct connection.
+            val route = if (raw.isEmpty()) inherited?.route() else WebProxyRoute.parse(raw)
+            check(current())
+            route
         } catch (_: Exception) { throw UnknownHostException("Web routing unavailable") }
 
         fun resolver(direct: (String) -> List<InetAddress>): (String) -> List<InetAddress> = { host ->
@@ -137,5 +145,5 @@ internal enum class WebTraffic(val label: String) {
     }
 }
 
-internal fun managerHttp() = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
-    defaultTorrentLinkResolver(WebTraffic.MANAGERS), defaultTorrentLinkTransport(WebTraffic.MANAGERS))
+internal fun managerHttp(traffic: WebTraffic = WebTraffic.MANAGERS) = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
+    defaultTorrentLinkResolver(traffic), defaultTorrentLinkTransport(traffic))

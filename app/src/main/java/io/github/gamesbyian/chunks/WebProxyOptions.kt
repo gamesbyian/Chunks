@@ -22,6 +22,7 @@ internal fun WebProxyOptions() {
         "TLS or the SSH key pin still checks the host. No proxy sign-in or DNS lookup. Unlisted hosts and redirects are blocked.")
     Text("These settings do not cover peer traffic, browser handoffs or remote client control. " +
         "Changes apply to new requests. Reopen the affected screen or restart Chunks to refresh existing connections.")
+    Text("Prowlarr, public publishing, webhooks and Plex use the named group until you set their own proxy. Atom uploads to WebDAV always use WebDAV. Searches through imported indexers use Feeds and indexers.")
     WebTraffic.entries.forEach { traffic -> key(traffic) { WebRouteEditor(traffic) } }
 }
 
@@ -47,7 +48,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
     Text(traffic.label + " · " + when {
         busy -> "Checking…"
         current == null -> "Settings unavailable"
-        current.isEmpty() -> "Default route"
+        current.isEmpty() -> traffic.parent?.let { "Uses ${it.label}" } ?: "Default route"
         else -> "Proxy required"
     })
     if (current == null) return
@@ -90,7 +91,7 @@ private fun WebRouteEditor(traffic: WebTraffic) {
             Text("Require this proxy")
         }
         if (current.isNotEmpty()) OutlinedButton({ save("") }, button, enabled = !busy) {
-            Text("Remove proxy and allow default routing")
+            Text(traffic.parent?.let { "Remove override and use ${it.label} routing, including direct if allowed" } ?: "Remove proxy and allow default routing")
         }
         OutlinedButton({ editing = false; draft = "" }, button, enabled = !busy) { Text("Cancel") }
     } else OutlinedButton({ draft = current; editing = true }, button, enabled = !busy) {
