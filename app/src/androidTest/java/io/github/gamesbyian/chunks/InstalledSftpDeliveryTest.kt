@@ -200,15 +200,20 @@ class InstalledSftpDeliveryTest {
             assertNull(WebDavRetrieval.copy(context, member, destination, pending.last()) { true })
             assertNull(WebDavRetrieval.copy(context, member, destination, confirmed.copy(digest = "0".repeat(64))) { true })
             assertEquals(5, verbs.size)
+            var saved = 0L
+            assertNull(WebDavRetrieval.copy(context, member, destination, confirmed, { saved = it }) { saved == 0L })
+            assertTrue(saved in 1 until member.size)
+            assertEquals(6, verbs.size)
             val downloaded = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
             try {
                 assertFalse(downloaded.recovered)
+                assertEquals(saved, downloaded.priorBytes)
                 assertArrayEquals(originals.getValue(member.name),
                     requireNotNull(context.contentResolver.openInputStream(downloaded.uri)).use { it.readBytes() })
                 val later = requireNotNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
                 assertTrue(later.recovered)
                 assertEquals(downloaded.uri, later.uri)
-                assertEquals(listOf("PROPFIND", "PUT", "PUT", "GET", "GET", "GET"), verbs)
+                assertEquals(listOf("PROPFIND", "PUT", "PUT", "GET", "GET", "GET", "GET"), verbs)
                 val batch = DeliveryFolderSync(context, members, destination)
                 val checked = check.plan(members.map { DeliveryFolderCheck.Member(it.scope, it.size) })
                 assertThrows(IllegalArgumentException::class.java) {
@@ -221,7 +226,7 @@ class InstalledSftpDeliveryTest {
                         authorized = false
                     }
                 }
-                assertEquals(6, verbs.size)
+                assertEquals(7, verbs.size)
                 tap("Reload verified copies")
                 tap("Copy or resume 2 files to Downloads")
                 ui.waitUntil(30000) {
@@ -233,7 +238,7 @@ class InstalledSftpDeliveryTest {
                     assertNotEquals(downloaded.uri, second.uri)
                     assertArrayEquals(originals.getValue(members.last().name),
                         requireNotNull(context.contentResolver.openInputStream(second.uri)).use { it.readBytes() })
-                    assertEquals(7, verbs.size)
+                    assertEquals(8, verbs.size)
                 } finally {
                     assertEquals(1, context.contentResolver.delete(second.uri, null, null))
                 }
@@ -241,7 +246,7 @@ class InstalledSftpDeliveryTest {
                 assertEquals(1, context.contentResolver.delete(downloaded.uri, null, null))
             }
             assertNull(WebDavRetrieval.copy(context, member, destination, confirmed) { true })
-            assertEquals(7, verbs.size)
+            assertEquals(8, verbs.size)
             assertEquals(LocalTransferState.SEEDING, engine.status(added.infoHash)?.state)
         } finally {
             engine.close()

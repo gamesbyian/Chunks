@@ -32,7 +32,7 @@ internal class DeliveryFolderSync(
             val source = sources[index]
             check(current() && folder.unchanged(listOf(row)) && current())
             starting(source.memberPath)
-            val copy = WebDavRetrieval.copy(context, source, destination, requireNotNull(row.receipt), current)
+            val copy = WebDavRetrieval.copy(context, source, destination, requireNotNull(row.receipt), current = current)
                 ?: return
             completed(source.memberPath, copy)
         }

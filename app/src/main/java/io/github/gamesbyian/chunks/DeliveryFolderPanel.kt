@@ -272,7 +272,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
                 Text("Copy all ${eligible.size} saved WebDAV files shown above to shared Downloads as separate .bin files. " +
                     "Other apps may read these copies. Up to ${eligible.sumOf { it.size }} bytes. " +
-                    "Recheck previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
+                    "Recheck Local files and resume interrupted reads from private cache. Check previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
                 OutlinedButton({ retrieve(rows) }, button) {
                     Text("Copy or resume ${eligible.size} files to Downloads")
                 }

@@ -125,8 +125,17 @@ internal class WebDavDelivery(
         return bytes.takeIf { result == Readback.MATCH && current() }
     }
 
+    internal fun resume(review: ReviewedPlace, objectName: String, expected: String, etag: String?,
+                        bytes: ByteArray, prefix: Int, version: (String) -> Unit,
+                        checkpoint: (Long) -> Unit, current: () -> Boolean): Boolean {
+        require(prefix in bytes.indices && (prefix == 0 || etag != null))
+        return checkBody(review, objectName, bytes.size.toLong(), expected, etag, checkpoint, current, bytes,
+            prefix.toLong(), version) == Readback.MATCH && current()
+    }
+
     private fun checkBody(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
-                          progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?): Readback {
+                          progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?, prefix: Long = 0,
+                          version: (String) -> Unit = {}): Readback {
         require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
@@ -134,6 +143,7 @@ internal class WebDavDelivery(
             put("Authorization", place.authorization)
             put("Accept-Encoding", "identity")
             if (etag != null) put("If-Match", etag)
+            if (prefix > 0) put("Range", "bytes=$prefix-")
         }
         transport.getSigned(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
             if (!current()) return Readback.UNKNOWN
@@ -141,16 +151,22 @@ internal class WebDavDelivery(
                 401, 403 -> return Readback.DENIED
                 404, 410 -> return Readback.NOT_FOUND
                 412 -> return if (etag != null) Readback.VERSION else Readback.UNKNOWN
-                200 -> Unit
+                200 -> if (response.header("Content-Range") != null) return Readback.UNKNOWN
+                206 -> if (prefix == 0L || response.header("Content-Range") !=
+                    "bytes $prefix-${size - 1}/$size") return Readback.UNKNOWN
                 else -> return Readback.UNKNOWN
             }
             val observed = strongEtag(response.header("ETag")) ?: return Readback.UNKNOWN
             if (etag != null && observed != etag) return Readback.VERSION
-            if (response.contentLength >= 0 && response.contentLength != size) return Readback.LENGTH
+            // A server ignoring Range may return a complete 200. Hash that body from byte zero.
+            val offset = if (response.status == 206) prefix else 0L
+            if (response.contentLength >= 0 && response.contentLength != size - offset) return Readback.LENGTH
             val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(64 * 1024)
+            version(observed)
+            if (offset > 0) digest.update(requireNotNull(capture), 0, offset.toInt())
+            val buffer = ByteArray(if (capture == null) 64 * 1024 else 8192)
             response.body().use { stream ->
-                var remaining = size
+                var remaining = size - offset
                 while (remaining > 0) {
                     if (!current()) return Readback.UNKNOWN
                     val count = stream.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())

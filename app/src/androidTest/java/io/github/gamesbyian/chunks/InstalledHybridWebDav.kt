@@ -22,6 +22,7 @@ internal fun installedDav(context: Context, restarting: Boolean): Pair<WebDavDel
     val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).proxy(Proxy.NO_PROXY).callTimeout(10, TimeUnit.SECONDS).build()
     val verbs = mutableListOf<String>()
+    var lastTag: String? = null
     val transport = object : TorrentLinkTransport {
         private fun send(uri: URI, method: String, headers: Map<String, String>, bytes: ByteArray? = null): TorrentLinkHop {
             check(uri.host == host && uri.scheme == "https" && uri.rawQuery == null)
@@ -32,6 +33,12 @@ internal fun installedDav(context: Context, restarting: Boolean): Pair<WebDavDel
             headers.forEach { (k, v) -> request.header(k, v) }
             verbs += method
             val response = http.newCall(request.method(method, bytes?.toRequestBody()).build()).execute()
+            if ("Range" in headers) {
+                check(lastTag != null && headers["If-Match"] == lastTag)
+                check(method == "GET" && response.code == 206)
+                check(response.header("Content-Range")?.startsWith(headers.getValue("Range").replace("=", " ")) == true)
+            }
+            if (method == "GET") lastTag = response.header("ETag")
             if (method == "PUT") {
                 response.use { check(it.code == 201) }
                 throw IOException("Lost the committed fixture response")

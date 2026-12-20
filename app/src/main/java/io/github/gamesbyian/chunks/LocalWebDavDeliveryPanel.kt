@@ -145,7 +145,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         AlertDialog(onDismissRequest = { requested = null }, title = { Text("Retrieve from WebDAV?") },
             text = { Text("Read up to ${shownRequest.size} bytes from ${shownRequest.name}. Verify SHA-256 " +
                 "${shownRequest.digest} before creating a new WebDAV-….bin file in Downloads/Chunks Exports. " +
-                "Other apps may see it. A previous attempt for this receipt is checked only. No seeding files change.") },
+                "Other apps may see it. Interrupted reads can resume from a private cache after checking the Local source. Previous publications are checked only. No seeding files change.") },
             confirmButton = {
                 OutlinedButton(onClick = retrieve@{
                     val selected = review ?: return@retrieve
