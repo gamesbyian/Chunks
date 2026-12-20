@@ -13,8 +13,8 @@ internal object DebugTorrentLinkTransportOverride {
     @Volatile var fixture: Fixture? = null
 }
 
-internal fun defaultTorrentLinkTransport(): TorrentLinkTransport =
-    DebugTorrentLinkTransportOverride.fixture?.transport ?: PinnedTorrentLinkTransport()
+internal fun defaultTorrentLinkTransport(traffic: WebTraffic = WebTraffic.LINKS): TorrentLinkTransport =
+    DebugTorrentLinkTransportOverride.fixture?.transport ?: PinnedTorrentLinkTransport(routeLease = traffic.lease())
 
-internal fun defaultTorrentLinkResolver(): (String) -> List<InetAddress> =
-    DebugTorrentLinkTransportOverride.fixture?.resolve ?: { InetAddress.getAllByName(it).toList() }
+internal fun defaultTorrentLinkResolver(traffic: WebTraffic = WebTraffic.LINKS): (String) -> List<InetAddress> =
+    DebugTorrentLinkTransportOverride.fixture?.resolve ?: traffic.lease().resolver { InetAddress.getAllByName(it).toList() }
