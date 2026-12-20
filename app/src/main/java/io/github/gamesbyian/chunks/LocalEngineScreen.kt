@@ -727,7 +727,8 @@ internal fun LocalEngineScreen(
     val proposedAddDestination = remember(destination, addFolderDraft) {
         LocalOwnedAddFolder.proposed(destination, addFolderDraft)
     }
-    LaunchedEffect(pending?.preview?.identity, proposedAddDestination) {
+    var partialSuffix by remember(pending?.preview?.identity, proposedAddDestination) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pending?.preview?.identity, proposedAddDestination, partialSuffix) {
         addRecovery = null
         useRecovery = false
         val review = pending
@@ -735,7 +736,7 @@ internal fun LocalEngineScreen(
         if (review != null && folder != null) {
             val offer = withContext(Dispatchers.IO) {
                 try {
-                    io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.offer(review.bytes, folder)?.let { found ->
+                    io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.offer(review.bytes, folder, partialSuffix)?.let { found ->
                         val privateFolder = LocalDownloadPlaces.fileRenameRoots(context).any { folder.toPath().startsWith(it.toPath()) }
                         if (privateFolder) found else found.copy(restriction = "Reuse needs a private Chunks download folder.")
                     }
@@ -1820,6 +1821,15 @@ internal fun LocalEngineScreen(
                                 addAliasState?.value.isNullOrEmpty() &&
                                 placeResolution?.let { LocalAddPlacePolicy.resolve(it, currentAddPlaceId).selected } == place
                         }, submit = addTorrent)
+                    }
+                    if (add != null && proposedAddDestination != null && magnet.isBlank()) {
+                        androidx.compose.runtime.key(add.preview.identity, proposedAddDestination) {
+                            PartialSuffixReview(partialSuffix, !busy, addRecovery != null) {
+                                useRecovery = false
+                                addRecovery = null
+                                partialSuffix = it
+                            }
+                        }
                     }
                     if (add != null && destination != null && magnet.isBlank()) LocalAddReview(
                         add.preview, proposedAddDestination ?: destination,

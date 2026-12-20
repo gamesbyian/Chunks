@@ -28,7 +28,8 @@ internal object ForeignPartialAddPlan {
         val linkedFiles: Int = 0,
         val registration: LocalFolderOwner? = null,
         val restriction: String? = null,
-        val definition: TorrentIdentity? = null
+        val definition: TorrentIdentity? = null,
+        val suffix: String? = null
     ) {
         val reusableBytes: Long get() = reusable.sumOf { it.sizeBytes }
         val clients: List<ForeignPartialLayoutScanner.Kind> get() = reusable.map { it.kind }.distinct()
@@ -43,24 +44,24 @@ internal object ForeignPartialAddPlan {
     }
 
     /** Null when nothing recognisable is present or the layout cannot be inspected safely. */
-    fun offer(torrentBytes: ByteArray, folder: File): Offer? {
+    fun offer(torrentBytes: ByteArray, folder: File, suffix: String? = null): Offer? {
         val identity = try { TorrentMetainfoReader.reviewLocalFile(torrentBytes).identity }
             catch (_: Exception) { return null }
         return ForeignPartialRecovery.declaredPaths(torrentBytes)?.let {
-            offerForPaths(it, folder)?.copy(definition = identity)
+            offerForPaths(it, folder, suffix)?.copy(definition = identity)
         }
     }
 
     /** Same as [offer] for an existing job whose declared paths come from native metadata. */
-    fun offerForPaths(declaredPaths: List<String>, folder: File): Offer? {
+    fun offerForPaths(declaredPaths: List<String>, folder: File, suffix: String? = null): Offer? {
         if (!folder.isDirectory || declaredPaths.isEmpty()) return null
-        val found = ForeignPartialLayoutScanner.scan(folder, declaredPaths)
+        val found = ForeignPartialLayoutScanner.scan(folder, declaredPaths, suffix)
             as? ForeignPartialLayoutScanner.Result.Found ?: return null
         val unambiguous = found.candidates.filter { it.kind.importable && it.declaredPath !in found.ambiguous }
         val reusable = unambiguous.filterNot { it.sharedOrUnknownLinks }
         val offer = Offer(
             folder = canonical(folder) ?: return null,
-            reusable = reusable,
+            reusable = reusable, suffix = suffix,
             ambiguousFiles = found.ambiguous.size,
             untouchedAuxiliary = found.candidates.count { !it.kind.importable },
             truncated = found.truncated,
@@ -88,7 +89,7 @@ internal object ForeignPartialAddPlan {
             return Adoption.Refused("A partial name also belongs to the declared payload")
         if (canonical(folder) != reviewed.folder)
             return Adoption.Refused("The download folder changed after review")
-        val live = offerForPaths(declaredPaths, folder)
+        val live = offerForPaths(declaredPaths, folder, reviewed.suffix)
             ?: return Adoption.Refused("The partial files are no longer present")
         // Exactly the reviewed set, unchanged in kind and size; anything else needs a new review.
         if (live.reusable.toSet() != reviewed.reusable.toSet())
@@ -106,6 +107,7 @@ internal object ForeignPartialAddPlan {
         adoption !is Adoption.Renamed || ForeignPartialRebind.undo(folder, adoption.receipt)
 
     fun clientLabel(kind: ForeignPartialLayoutScanner.Kind): String = when (kind) {
+        ForeignPartialLayoutScanner.Kind.CUSTOM -> "chosen partial suffix"
         ForeignPartialLayoutScanner.Kind.QBITTORRENT -> "qBittorrent (.!qB)"
         ForeignPartialLayoutScanner.Kind.TRANSMISSION -> "Transmission (.part)"
         ForeignPartialLayoutScanner.Kind.UTORRENT -> "µTorrent (.!ut)"

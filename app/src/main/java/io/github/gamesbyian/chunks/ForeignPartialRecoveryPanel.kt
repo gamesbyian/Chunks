@@ -83,17 +83,18 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
     var offer by androidx.compose.runtime.remember(generation) {
         androidx.compose.runtime.mutableStateOf<ForeignPartialAddPlan.Offer?>(null)
     }
+    var suffix by remember(generation) { mutableStateOf<String?>(null) }
     val cancel = remember(generation) { java.util.concurrent.atomic.AtomicBoolean(false) }
     var scannedAtRevision by remember(generation) { androidx.compose.runtime.mutableLongStateOf(-1L) }
     var busy by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableStateOf(false) }
     var outcome by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var revision by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableIntStateOf(0) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(infoHash, generation, revision) {
+    androidx.compose.runtime.LaunchedEffect(infoHash, generation, revision, suffix) {
         offer = null
         val sampled = fence.snapshot()
         val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            LocalEngineHolder.current()?.foreignPartialOffer(infoHash)?.takeIf {
+            LocalEngineHolder.current()?.foreignPartialOffer(infoHash, suffix)?.takeIf {
                 expected == null || it.belongsToStoppedTransfer(expected)
             }
         }
@@ -103,6 +104,16 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
     val current = offer
     val scanned = scannedAtRevision
     val pendingChange = fence.blockingState.value
+    if (copyOwner != null) androidx.compose.runtime.key(generation) {
+        PartialSuffixReview(suffix, !busy && !pendingChange, current != null) {
+            if (copyOwner.current() && !busy) {
+                offer = null
+                outcome = null
+                suffix = it
+                revision++
+            }
+        }
+    }
     if (current == null && outcome == null) return
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -170,9 +181,10 @@ private fun ForeignPartialOfferFacts(offer: ForeignPartialAddPlan.Offer) {
 
 private fun foreignPartialOfferLines(offer: ForeignPartialAddPlan.Offer): List<String> = buildList {
     offer.restriction?.let { add(it) }
+    offer.suffix?.let { add("Additional suffix checked · $it") }
     val count = offer.reusable.size
     if (count > 0) add("Found " + count + (if (count == 1) " partial file" else " partial files") + " (" +
-        Units.bytes(offer.reusableBytes) + ") left by " +
+        Units.bytes(offer.reusableBytes) + ") matching " +
         offer.clients.joinToString { ForeignPartialAddPlan.clientLabel(it) } +
         " next to this torrent's file names.")
     if (offer.ambiguousFiles > 0) add(offer.ambiguousFiles.toString() +
@@ -236,4 +248,30 @@ internal fun ForeignPartialAddPlan.Offer.belongsToStoppedTransfer(expected: Unif
     return expected.key.environment == EnvironmentSnapshots.LOCAL && expected.started == false &&
         !expected.localIdentityUnresolved && expected.key.identity == owner.identity &&
         owner.token.isNotBlank() && owner.token == expected.localRegistration && owner.place == expected.reportedSaveFolder
+}
+
+@Composable
+internal fun PartialSuffixReview(active: String?, enabled: Boolean, found: Boolean, scan: (String?) -> Unit) {
+    var opened by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(active.orEmpty()) }
+    if (!opened) {
+        OutlinedButton({ opened = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Check another partial file suffix")
+        }
+        return
+    }
+    Text("Check one extra suffix next to missing files in this folder. Use an incomplete file marker such as .az!, .!client or .incomplete. No folders or control files.")
+    androidx.compose.material3.OutlinedTextField(text, { if (it.length <= 32) text = it },
+        enabled = enabled, singleLine = true, label = { Text("Suffix including the dot") })
+    val valid = io.github.gamesbyian.chunks.engine.ForeignPartialLayoutScanner.validSuffix(text)
+    if (text.isNotEmpty() && !valid) Text("Choose a supported marker outside the standard scan.")
+    OutlinedButton({ scan(text) }, enabled = enabled && valid && active != text, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Check standard suffixes and $text")
+    }
+    if (active != null && !found) Text("No confirmed offer yet for the scan including $active.")
+    OutlinedButton({
+        if (active != null) scan(null)
+        text = ""
+        opened = false
+    }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use standard scan") }
 }
