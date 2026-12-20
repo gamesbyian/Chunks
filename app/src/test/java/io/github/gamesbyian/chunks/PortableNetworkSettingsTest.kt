@@ -30,6 +30,20 @@ class PortableNetworkSettingsTest {
         }
     }
 
+    @Test fun globalCeilingsAreDistinctFromDefaultsAndPreserveZero() {
+        val network = fixed.copy(transferDefaults = true, slotRatesKiB = 27L to 0L,
+            globalUploadCeiling = NativeNetwork.Limit(true, 7), globalDownloadCeiling = NativeNetwork.Limit(true, 0))
+        val client = Client.RTORRENT_NETWORK
+        val values = PortableNetworkSettings.capture(client, network)
+        assertEquals(7L, values.getValue("global_upload_ceiling"))
+        assertEquals(0L, values.getValue("global_download_ceiling"))
+        assertEquals(values, PortableNativeSettings.parse(client, PortableNativeSettings.export(client, values)))
+        assertEquals(NetworkField.GLOBAL_UPLOAD_CEILING to NetworkTarget.Count(0),
+            PortableNetworkSettings.review(network, "global_upload_ceiling", 0))
+        assertNull(PortableNetworkSettings.review(network, "global_upload_ceiling", -1))
+        assertNull(PortableNetworkSettings.review(network.copy(slotRatesKiB = null), "global_upload_ceiling", 0))
+    }
+
     @Test fun onlySameKindCountsAndNoDiscoveryOrPort() {
         val client = Client.TRANSMISSION_NETWORK
         val values = PortableNetworkSettings.capture(client, fixed)

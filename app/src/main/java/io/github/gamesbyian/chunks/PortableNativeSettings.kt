@@ -43,7 +43,7 @@ internal object PortableNativeSettings {
         QBITTORRENT_SEEDING("qbittorrent-seeding", "qBittorrent seeding limits"),
         DELUGE_SEEDING("deluge-seeding", "Deluge seeding limits"),
         TRANSMISSION_NETWORK("transmission-network", "Transmission peer limits"),
-        RTORRENT_NETWORK("rtorrent-network", "rTorrent peer and slot defaults"),
+        RTORRENT_NETWORK("rtorrent-network", "rTorrent peer and slot settings"),
         QBITTORRENT_NETWORK("qbittorrent-network", "qBittorrent peer and slot limits"),
         DELUGE_NETWORK("deluge-network", "Deluge peer and slot limits"),
         TRANSMISSION_QUEUE("transmission-queue", "Transmission queue"),
@@ -152,7 +152,7 @@ internal object PortableNativeSettings {
                 val unlimited = client == Client.QBITTORRENT_NETWORK || client == Client.DELUGE_NETWORK
                 field.name.lowercase() to Field(networkFieldName(field),
                     { if (field == io.github.gamesbyian.chunks.rpc.NetworkField.ATTEMPTS_PER_SECOND) it in 1L..100L
-                      else if (field.slotMinimum) it in 0..65_535L else it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
+                      else if (field.slotMinimum || field.globalCeiling) it in 0..65_535L else it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
                     { if (it != -1L) it.toString() else if (field == io.github.gamesbyian.chunks.rpc.NetworkField.SEED_MINIMUM)
                         "Normal minimum" else if (inherit) "Normal limit" else "Unlimited" })
             }
