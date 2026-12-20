@@ -18,6 +18,14 @@
 
 **First MF04 slice:** Details can save a private next step and present it with the saved time and last settled verified progress. **Continue task** compares it with the current exact transfer observation and explains reconnect, recheck or error states. A checkpoint carries human-readable intent and updates only its private record. Multi-transfer Tasks, further milestones, a Tasks entry, broader reviewed exports and installed, physical and TalkBack evidence remain open.
 
+### Multi-job tracking on this device
+
+In Transfers, open **Find files…** and **Saved tasks and next steps**. Select visible jobs from unlocked accounts, give the goal a title and write the next step. You can link more jobs, reorder them or remove a link without changing a transfer. The original account restrictions stay with the task.
+
+For each job, choose whether to require a listing receipt, data verification or both. A listing records when a client reported the exact job in a complete live inventory. Data verification records the engine’s separate evidence. Neither establishes that the files still exist or that a recipient received anything. Return to the task to record newly observed evidence. Older saved tasks gain no listing receipts until you record them.
+
+For goals such as checking a library import, add a manual milestone. Only your own confirmation completes a required manual step. Save a pending decision to return to that step later. **Pause** freezes tracking, and **Archive** takes a goal out of the active list. Neither changes the transfer queue. Review the redacted receipt text before copying it, since times and job order can still identify activity.
+
 ## Purpose and boundaries
 
 A **Task** is a person-recognizable, optional goal associated with one or more operations. A **Transfer** is an engine/profile-scoped BitTorrent job. An **Operation** is a bounded command or file operation with its own verifiable effect. A **Task receipt** summarizes progress toward explicitly chosen end conditions. The same transfer can belong to several tasks; a task can span multiple transfers or external steps. Task membership, display title and checkpoints are device-local by default, not data transmitted to trackers or remote daemons.
