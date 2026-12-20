@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { MissingPieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -311,11 +311,11 @@ ui.review.onclick = async () => {
       return
     }
     let original = ui.payload.files[0]
-    let replaced = 0
+    let recovered = ''
     if (repairing) {
-      const result = await recoverPieces(s.plan, original, ui.secondCopy.files[0], () => session === s && !document.hidden)
+      const result = await recoverPieces(s.plan, [original, ...ui.secondCopy.files], () => session === s && !document.hidden)
       if (session !== s) return
-      replaced = result.replaced
+      recovered = 'Pieces used per copy in selection order: ' + result.used.join(', ') + '. '
       original = new Blob([result.data], { type: 'application/octet-stream' })
     }
     if (offline || ui.role.value === 'seed') {
@@ -337,7 +337,7 @@ ui.review.onclick = async () => {
         ui.save.hidden = false
       }
       report(
-        (repairing ? 'Pieces taken from the second copy: ' + replaced + '. ' : '') +
+        recovered +
         'All pieces match the supplied definition. No connection started.\n' +
           name + ' · ' + length + ' bytes\nV1 · ' + hash +
           '\nCompare the hash with the sender. A match cannot establish file safety.',
@@ -345,7 +345,8 @@ ui.review.onclick = async () => {
       return
     }
     showReview(s)
-  } catch {
+  } catch (error) {
+    if (session === s && repairing && error instanceof MissingPieces) return stop(error.message)
     if (session === s)
       stop(
         creating
@@ -353,7 +354,7 @@ ui.review.onclick = async () => {
           : inspecting
           ? 'Choose one supported public definition, browser code or QR image.'
           : repairing
-          ? 'Recovery unconfirmed. Check both files and the definition. Each piece needs a complete matching copy.'
+          ? 'Recovery unconfirmed. Check the definition and select 2–4 copies. Each piece needs a complete matching copy.'
           : offline
           ? 'File match unconfirmed. Check the definition and selected file.'
           : 'Check the public definition, original file and WSS address including its path.',
