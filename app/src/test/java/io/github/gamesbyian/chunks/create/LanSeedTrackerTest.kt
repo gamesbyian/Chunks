@@ -72,6 +72,29 @@ class LanSeedTrackerTest {
         assertFalse(private.permitsPeer(ipv4(203, 0, 113, 13)))
     }
 
+    @Test fun restrictedInvitationUsesSocketPeerAndRejectsInvalidListsBeforeBinding() {
+        for (input in listOf("", "127.1", "localhost", "127.0.0.1", "127.0.0.02", "127.0.1.2",
+            "127.0.0.2,", "127.0.0.2,127.0.0.2", "127.0.0.256", (2..10).joinToString(",") { "127.0.0.$it" }))
+            assertNull(LanSeedTracker.start(invite, { true }, ::elapsed, peerList = input))
+        val list = "127.0.0.2, 127.0.0.3"
+        assertEquals(2, invite.peerList(list)?.size)
+        requireNotNull(LanSeedTracker.start(invite, { true }, ::elapsed, singleReply = true, peerList = list)).use { tracker ->
+            val denied = try {
+                request("GET $path$query&ip=127.0.0.2", invite)
+            } catch (_: java.net.SocketException) { ByteArray(0) }
+            assertTrue(denied.isEmpty())
+            assertFalse(tracker.spent)
+            val reply = Socket(address, invite.trackerPort, ipv4(127, 0, 0, 2), 0).use { socket ->
+                socket.soTimeout = 3000
+                socket.getOutputStream().write("GET $path$query HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+                socket.getInputStream().readBytes()
+            }
+            assertArrayEquals(expected, reply.takeLast(expected.size).toByteArray())
+            awaitClosed(tracker)
+            assertTrue(tracker.spent)
+        }
+    }
+
     @Test fun socketRefusesOldLinksAfterRevocationAndIssuesFreshInvitation() {
         val allowed = AtomicBoolean(true)
         requireNotNull(LanSeedTracker.start(invite, allowed::get, ::elapsed)).use { tracker ->

@@ -116,6 +116,8 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var permission by remember { mutableStateOf(true) }
+    var restrictPeers by remember(review) { mutableStateOf(false) }
+    var addresses by remember(review) { mutableStateOf("") }
     var singleReply by remember(review) { mutableStateOf(false) }
     var lastObservation by remember(seed) { mutableStateOf<TrackerReceipt?>(null) }
     var announced by remember { mutableStateOf(false) }
@@ -227,6 +229,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             Text("Copy announce URL")
         }
         if (tracker != null) {
+            if (restrictPeers) Text("Only accepting connections from $addresses")
             if (tracker.singleReply) Text("Stops after one seed reply attempt.")
             if (sharingOpen) LanInvitationQr(invitation) { tracker.isRunning() && freshReview() }
             OutlinedButton(onClick = {
@@ -242,13 +245,30 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                         message = "The share sheet is unavailable. You can copy the invitation."
                 }
             }, enabled = sharingOpen && !busy, modifier = button) { Text("Share tracker invitation") }
+            val validPeers = !restrictPeers || invitation.peerList(addresses) != null
+            androidx.compose.material3.FilterChip(selected = restrictPeers,
+                onClick = { if (!busy && active == null) restrictPeers = !restrictPeers },
+                enabled = sharingOpen && !busy, modifier = button,
+                label = { Text("Limit tracker replies to specific devices") })
+            if (restrictPeers) {
+                androidx.compose.material3.OutlinedTextField(addresses, {
+                    if (!busy && active == null) addresses = it
+                }, enabled = sharingOpen && !busy, singleLine = true, isError = !validPeers,
+                    label = { Text("Allowed LAN IPv4 addresses") })
+                Text("Enter 1–8 different addresses on this subnet, separated by commas. " +
+                    "Each device also needs the invitation. Addresses can be reassigned or shared. " +
+                    "This only limits tracker replies. It cannot restrict connections to the public torrent.")
+            }
             androidx.compose.material3.FilterChip(
-                selected = singleReply, onClick = { singleReply = !singleReply },
+                selected = singleReply, onClick = { if (!busy && active == null) singleReply = !singleReply },
                 enabled = sharingOpen && !busy, modifier = button,
                 label = { Text("Stop after one seed reply") }
             )
             if (singleReply) Text("The first app with this link to request a seed consumes the invitation, even if the reply is interrupted. Anyone on this network with the link could use it first.")
             OutlinedButton(onClick = {
+                if (busy || active != null) return@OutlinedButton
+                val peers = if (restrictPeers) addresses else null
+                if (peers != null && invitation.peerList(peers) == null) return@OutlinedButton
                 if (!freshReview()) {
                     stop()
                     message = "The tracker review expired. Review a new invitation."
@@ -264,7 +284,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                             LanSeedTracker.start(invitation, allowed = {
                                 authority.get() && mayDisclose() && lanRoute(app) == reviewed.route &&
                                     seedPort(reviewed.engine, seed) == reviewed.seedPort && authority.get()
-                            }, elapsedMillis = SystemClock::elapsedRealtime, singleReply = once)
+                            }, elapsedMillis = SystemClock::elapsedRealtime, singleReply = once, peerList = peers)
                         }
                         if (started != null && authority.get() && freshReview()) {
                             lastObservation = null
@@ -278,7 +298,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                         busy = false
                     }
                 }
-            }, enabled = sharingOpen && !busy, modifier = button) { Text("Start local tracker") }
+            }, enabled = sharingOpen && !busy && validPeers, modifier = button) { Text("Start local tracker") }
             OutlinedButton(onClick = { stop() }, enabled = !busy, modifier = button) { Text("Discard invitation") }
         }
     }
