@@ -431,6 +431,75 @@ class LocalDonorGroupTest {
         }
     }
 
+    @Test fun twoRunningPartialJobsRequireSeparateStopsAndFreshSourceProof() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("merge").canonicalFile
+        val bytes = kotlin.random.Random(177).nextBytes(65536)
+        val source = File(temp.newFolder("source"), "seed.bin").apply { writeBytes(bytes) }
+        val target = File(temp.newFolder("target"), "target.bin").apply { writeBytes(bytes) }
+        val left = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val right = TorrentBuilder().path(target).pieceSize(32768).generate().entry().bencode()
+        val partial = bytes.copyOf().apply { fill(0, 32768) }
+        val first = bytes.copyOf().apply { fill(0, 32768, size) }
+        source.writeBytes(first)
+        target.writeBytes(partial)
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val owner = TorrentMetainfoReader.inspectV2(left).identity
+        val destination = TorrentMetainfoReader.inspectV2(right).identity
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fun add(file: File, data: ByteArray): LocalTransferStatus {
+                val added = engine.addStoppedChecked(data, file.parentFile,
+                    TorrentMetainfoReader.inspectV2(data).identity) as LocalAddResult.AddedStopped
+                return requireNotNull(engine.recheckRegistration(added.status).status)
+            }
+            val seed = add(source, left)
+            val stopped = add(target, right)
+            val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, stopped)
+            val hash = requireNotNull(owner.v2)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(seed.infoHash).outcome)
+            val running = requireNotNull(engine.toggleReviewed(stopped).status)
+            val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
+            fun preview() = requireNotNull(LocalSwarmSourceStop.review(engine, active, hash) { true })
+            assertNull(LocalSwarmSourceStop.review(engine, active, hash.take(40)) { true })
+            assertNull(LocalSwarmSourceStop.review(engine, active, hash) { false })
+            assertNull(LocalSwarmSourceStop.review(engine, observation, hash) { true })
+            val review = preview()
+            assertEquals(32768, review.possible)
+            for (bad in listOf(review.copy(source = review.source.copy(token = "replacement")),
+                review.copy(target = review.target.copy(place = root.path)),
+                review.copy(source = review.source.copy(have = listOf(false))))) {
+                assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, bad) { true })
+            }
+            assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, review) { false })
+            assertFalse(requireNotNull(engine.exactStatus(owner)).stopped)
+            assertEquals(LocalSwarmSourceStop.Result.SAVED, LocalSwarmSourceStop.stop(engine, active, review) { true })
+            assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, active, review) { true })
+            assertFalse(requireNotNull(engine.exactStatus(destination)).stopped)
+            assertArrayEquals(first, source.readBytes())
+            assertArrayEquals(partial, target.readBytes())
+            val donor = requireNotNull(LocalStoppedSwarmReview.source(engine, hash))
+            val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
+                verify = listOf(donor)) { true }).single()
+            assertEquals(32768, checked.bytes)
+            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, donor, checked) { true })
+            val pair = requireNotNull(LocalStoppedSwarmReview.comparisonPair(engine, observation, hash, donor))
+            val approved = requireNotNull(LocalStoppedSwarmReview.review(engine, pair.first.single(), pair.second, { true }) {})
+            val id = LocalStoppedReconstruction.newId()
+            val result = LocalStoppedReconstruction.run(engine, approved, root, id, { false }) {}
+            assertEquals(result.message, 32768L, result.recovered)
+            assertArrayEquals(bytes, File(LocalStoppedReconstruction.destination(root, id), target.name).readBytes())
+            assertArrayEquals(first, source.readBytes())
+            assertArrayEquals(partial, target.readBytes())
+            assertTrue(engine.list().all { it.stopped && it.payloadDownloadedBytes == 0L })
+        }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertEquals(32768L, requireNotNull(engine.exactStatus(owner)).doneBytes)
+            assertEquals(65536L, requireNotNull(engine.exactStatus(destination)).doneBytes)
+        }
+    }
+
     @Test fun explicitlyChosenCompleteSeedStaysActiveWhileStoppedTargetRecovers() {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("merge").canonicalFile
