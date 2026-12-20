@@ -103,6 +103,23 @@ In Local Details, **Stop watching** revokes retry authorization before dispatch.
 - **F05.09 adaptive tuning:** Keep existing engine algorithms as default. Optional transparent optimization presets may adjust connection/slot/cache limits only within safe bounds, with a visible before/after, revert path, reasons and no silently downloaded benchmark traffic. No tuning during a measured instability or when required capability readback is missing.
 - **F05.10 bandwidth isolation:** Isolate preferences and command targets by environment/profile; one profile's upload cap, privacy rule, scheduler or temporary boost cannot mutate another. If the OS or hardware shares an underlying network budget, label cross-profile contention as an estimate, not hard isolation. Native rTorrent groups are not interchangeable with Chunks group names.
 - **F05.11 adaptive liveness:** For automatic stall recovery, combine reliable counter deltas, network/peer status and explicit minimum windows; throttle, slot-release, requeue and retry are individually consented actions with cooldown, per-environment capability/readback and audit. Never claim a job is dead from one zero-speed snapshot or start-flag.
+
+**Local stall pause under review.** [#3652](https://github.com/gamesbyian/Chunks/pull/3652)
+adds a single-use pause for one running registration and Place. The watch
+requires a validated network, permitted activity, connected peers, native
+requests and five minutes without payload or completed-byte progress.
+Waiting for a slot, checking files, an error, a broken observation window
+or an unavailable network resets the window. A pause requires fresh
+native readback. The user restarts manually and may rearm after ten
+minutes. Process loss clears the watch. The error watchdog is separate.
+
+The [API 35 run](https://github.com/gamesbyian/Chunks/actions/runs/50609445645)
+at `6839c79fac68942f2a15f96e9643b3f49566e19c` used a real peer, native
+requests and a controlled clock. Independent review and a real-time
+service and Details journey remain open. Native queue moves currently
+require stopped participants. No automatic requeue, throttle or retry
+is authorized by the pause choice.
+
  
 ## Search, classification and organization adjuncts
 
