@@ -45,7 +45,9 @@ data class LocalPeerTuning(
     val portLast: Int = 0,
     val dscp: Int = 1,
     val dhtBytes: Int = 8000,
-    val countOverhead: Boolean = true
+    val countOverhead: Boolean = true,
+    // Applied through the native peer class filter, outside settings_pack.
+    val limitLan: Boolean = false
 ) {
     init {
         require(validPorts(portFirst, portLast) && dscp in dscpRange && dhtBytes in dhtRange)

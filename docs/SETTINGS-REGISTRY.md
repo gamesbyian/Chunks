@@ -167,6 +167,7 @@ settings leaves current transfers running as they were.
 | Peer tuning | Peer DSCP | 1 (Lower Effort) | 0–63, including web seeds. 0 requests no marking. Actual treatment depends on the network. |
 | Peer tuning | DHT upload limit | 8,000 bytes/s | 1,024–1,048,576 bytes/s on average. Does not enable discovery. |
 | Peer tuning | Include estimated TCP/IP overhead in rate limits | On | On or off |
+| Peer tuning | Apply global limits to LAN peers | Off | At next start include private-network and loopback peers in global speed, connection and upload-slot limits. Peer bans and discovery permissions stay independent. |
 | Peer tuning | Idle peer timeout | 120 s | 60–600 s |
 | Peer tuning | Known peers per running transfer | 3,000 | 500–10,000 including disconnected peers |
 | Peer tuning | Known peers per paused transfer | 1,000 | 50–3,000 up to the running limit |
