@@ -299,7 +299,7 @@ internal class TransmissionClient(
             "seed-queue-enabled", "seed-queue-size", "queue-stalled-enabled", "queue-stalled-minutes")
         val settings = call("session-get", JSONObject().put("fields", JSONArray(fields)), mutating = false,
             exactResponse = true, requireChallenge = pressureOnly)
-        val qualified = (settings.opt("version") as? String) in admissionVersions
+        val version = settings.opt("version") as? String
         val generation = requireNotNull(csrfSession).generation
         val limits = requireNotNull(queueLimits(settings))
         if (pressureOnly && !limits.downloads.limited && !limits.seeds.limited) return null
@@ -311,8 +311,8 @@ internal class TransmissionClient(
             searchBounded = true, exactResponse = true)
         require(generation === csrfSession?.generation)
         return RemoteAdmission.transmission(this, generation, hash, limits,
-            response.getJSONArray("torrents"), pressureOnly, stalled)?.also {
-            if (!qualified) throw UnqualifiedAdmissionVersion()
+            response.getJSONArray("torrents"), pressureOnly, stalled, version)?.also {
+            if (version !in admissionVersions) throw UnqualifiedAdmissionVersion()
         }
     }
 
@@ -822,7 +822,8 @@ internal class TransmissionClient(
         }
 
     companion object {
-        val admissionVersions = setOf("4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
+        const val DOWNLOAD_ADMISSION_VERSION = "4.1.5 (004527f8d1)"
+        val admissionVersions = setOf(DOWNLOAD_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
         private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         private val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",

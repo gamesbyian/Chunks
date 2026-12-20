@@ -153,9 +153,13 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 
 ### qBittorrent stopped queue order
 
-Reviewed stopped-queue moves on qBittorrent accept 5.1.0 and 5.3.1. Changing version invalidates an open review. Admission remains restricted to 5.3.1.
+Reviewed stopped-queue moves on qBittorrent accept 5.1.0 and 5.3.1. Changing version invalidates an open review. On 5.1.0, full-queue Start supports download-only queues without removal.
 
 Stopped qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A moving or changed seed prevents confirmation.
+
+### Download-only admission on qBittorrent 5.1.0 and Transmission 4.1.5 (004527f8d1)
+
+Details Start uses the existing full-queue review for downloads. A seed anywhere in a full queue blocks this review on these two builds. The dialog permits waiting, a native override or stopping selected active downloads to free capacity. Removal is unavailable. Every step rechecks the exact reported version. On both disposable daemons three synthetic private registrations retained their hashes, positions, directories and registration times through waiting, stopping, overriding, releasing the active slot, starting the target and returning to all stopped. Installed application, seeds and removal remain unqualified on these builds.
 
 ### qBittorrent 5.3.1 Details admission boundary (#2264)
 

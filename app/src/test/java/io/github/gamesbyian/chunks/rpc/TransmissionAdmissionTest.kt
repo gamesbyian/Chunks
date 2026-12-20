@@ -24,6 +24,21 @@ class TransmissionAdmissionTest {
         requireNotNull(RemoteAdmission.transmission(client, session, target, limits,
             JSONArray().put(active).put(last), false, minutes))
 
+    @Test fun version415IsDownloadOnlyAndCannotAuthorizeRemovalOrSurviveVersionChange() {
+        val version = "4.1.5 (004527f8d1)"
+        assertTrue(version in TransmissionClient.admissionVersions)
+        fun read(build: String, other: JSONObject = row(first, 0, 4, false)) = requireNotNull(
+            RemoteAdmission.transmission(client, generation, target, limits,
+                JSONArray().put(other).put(row(target, 1, 0, true)), false, 30, build))
+        val review = read(version)
+        assertTrue(review.canWait && review.canForce && review.downloadsOnly)
+        assertTrue(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first)))
+        assertFalse(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first), setOf(first)))
+        assertFalse(review.matches(read("4.1.1 (56442e2929)"), emptySet()))
+        assertFalse(read(version, row(first, 0, 6, false).put("leftUntilDone", 0)
+            .put("haveValid", 16384).put("haveUnchecked", 0)).ready)
+    }
+
     @Test fun stoppedAndWaitingJobsDoNotOccupyStalledSlots() {
         val review = plan()
         assertTrue(review.canWait && review.canForce)

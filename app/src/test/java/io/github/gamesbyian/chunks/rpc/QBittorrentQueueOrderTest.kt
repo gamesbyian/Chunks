@@ -75,10 +75,10 @@ class QBittorrentQueueOrderTest {
         assertTrue(wire.writes.isEmpty())
     }
 
-    @Test fun version510SupportsStoppedMovesOnlyAndCannotReuseAnotherVersionReview(): Unit = runBlocking {
+    @Test fun version510SupportsStoppedMovesAndCannotReuseAnotherVersionReview(): Unit = runBlocking {
         val middle = "[${row(a, 1)},${row(b, 3)},${row(c, 2)}]"
         val wire = Wire(before(), before(), middle, middle, before(), before(), front(), front(), before(),
-            before(), actionStatus = 200, version = "v5.1.0")
+            before(), before(), actionStatus = 200, version = "v5.1.0")
         val client = client(wire)
         var review = client.queueRoster()
         withContext(ClientOperationWriteBoundary { }) {
@@ -86,10 +86,7 @@ class QBittorrentQueueOrderTest {
                 assertTrue(client.moveInStoppedQueue(c, review, move) is ClientOperationOutcome.Verified)
                 review = requireNotNull(review.move(c, move))
             }
-            try {
-                client.reviewAdmission(c)
-                fail("Admission has separate version requirements")
-            } catch (_: IOException) { }
+            assertNull(client.reviewAdmission(c))
             wire.version = "v5.3.1"
             assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
         }
@@ -248,6 +245,27 @@ class QBittorrentQueueOrderTest {
 
     private fun full(first: String = "stalledDL", second: String = "downloading", last: String = "stoppedDL") =
         "[${row(a, 1, first)},${row(b, 2, second)},${row(c, 3, last)}]"
+
+    @Test fun version510WaitsButCannotRemoveOrCrossVersions(): Unit = runBlocking {
+        val queued = full(last = "queuedDL")
+        val wire = Wire(full(), full(), full(), full(), queued, queued, version = "v5.1.0")
+        val client = client(wire)
+        val plan = requireNotNull(client.reviewAdmission(c))
+        assertTrue(plan.canWait && plan.canForce && plan.downloadsOnly)
+        assertTrue(plan.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(a)))
+        withContext(ClientOperationWriteBoundary { }) {
+            assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.MAKE_ROOM, setOf(a), emptySet(), setOf(a))
+                is ClientOperationOutcome.Refused)
+            wire.version = "v5.3.1"
+            assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.WAIT, emptySet(), emptySet())
+                is ClientOperationOutcome.Refused)
+            assertTrue(wire.writes.isEmpty())
+            wire.version = "v5.1.0"
+            assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.WAIT, emptySet(), emptySet())
+                is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("hashes=$c"), wire.writes)
+    }
 
     @Test fun removeThenStopCompactsOnlyTheApprovedPrefixAndKeepsData() = runBlocking {
         val one = "[${row(b, 1, "downloading")},${row(c, 2)}]"
