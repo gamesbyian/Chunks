@@ -789,7 +789,11 @@ internal class QBittorrentClient(
         val registeredAt = row.exactFileInteger("added_on")?.takeIf { it > 0L } ?: return null
         val state = row.opt("state") as? String ?: return null
         val legacy = sessionVersion == LEGACY_TRANSFER_VERSION
-        if (legacy && (!observation || state != "pausedDL")) return null
+        if (legacy) {
+            // Active reports are qualified only for exact v1 piece reads, never document-backed operations.
+            val activeMap = v1Only && v2.isEmpty() && state in setOf("stalledDL", "downloading")
+            if (!observation || (state != "pausedDL" && !activeMap)) return null
+        }
         if (legacy && v2.isEmpty() &&
             request("GET", "app/version", maxResponseBytes = 64).trim() != sessionVersion) return null
         if (stateOf(state) !in setOf(ClientRunState.STOPPED, ClientRunState.DOWNLOADING, ClientRunState.SEEDING))

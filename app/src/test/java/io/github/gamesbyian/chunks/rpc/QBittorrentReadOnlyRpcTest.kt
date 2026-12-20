@@ -237,7 +237,7 @@ class QBittorrentReadOnlyRpcTest {
         assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
     }
 
-    @Test fun paused463MapChecksVersionStateAndFullV1Twice(): Unit = runBlocking {
+    @Test fun legacyMapChecksVersionStateAndFullV1Twice(): Unit = runBlocking {
         val properties = ok("""{"pieces_num":3,"total_size":49152}""")
         val paused = pieceIdentity(state = "pausedDL")
         val version = ok("v4.6.3")
@@ -245,7 +245,13 @@ class QBittorrentReadOnlyRpcTest {
             QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script).readPieceMap(hash, "v4.6.3")
         val good = Scripted(loginOk(), paused, version, properties, ok("[2,0,2]"), paused, version, properties)
         assertEquals(listOf(1, 0, 1), requireNotNull(read(good)).ranges.map { it.downloaded })
-        assertNull(read(Scripted(loginOk(), pieceIdentity(state = "downloading"))))
+        for (state in listOf("stalledDL", "downloading")) {
+            val active = pieceIdentity(state = state)
+            val script = Scripted(loginOk(), active, version, properties, ok("[2,1,2]"), active, version, properties)
+            assertEquals(listOf(0, 1, 0), requireNotNull(read(script)).ranges.map { it.inProgress })
+            assertNull(read(Scripted(loginOk(), active, version, properties, ok("[2,1,2]"), paused, version, properties)))
+        }
+        assertNull(read(Scripted(loginOk(), pieceIdentity(state = "forcedDL"))))
         assertNull(read(Scripted(loginOk(), pieceIdentity(v2 = hash + "e".repeat(24), state = "pausedDL"))))
         assertNull(read(Scripted(loginOk(), paused, version, properties, ok("[2,0,2]"), paused, ok("v5.1.0"))))
     }
