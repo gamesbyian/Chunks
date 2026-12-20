@@ -164,3 +164,21 @@ test('resume admits only complete pieces at their verified offsets', async () =>
   await assert.rejects(scan(new Blob([data,data])))
   await assert.rejects(resumePieces(plan, new Blob([data]), () => false))
 })
+
+test('resume combines verified offsets without counting duplicates or filling a gap', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  const first = new Blob([data.slice(0, 16384)])
+  data[0] ^= 1
+  const second = new Blob([data.slice(0, -1)])
+  const scan = extras => resumePieces(plan, first, () => true, extras)
+  const result = await scan([first, second, second])
+  assert.deepEqual(result.used, [1, 0, 7, 0])
+  assert.equal(result.reused, 131072)
+  assert.equal(result.pieces.has(8), false)
+  for (const bad of [[first, first, first, second], [new Blob()], [new Blob([data, data])]])
+    await assert.rejects(scan(bad))
+  let live = true
+  const interrupted = { size: second.size, slice(...args) { live = false; return second.slice(...args) } }
+  await assert.rejects(resumePieces(plan, first, () => live, [interrupted]))
+})

@@ -112,34 +112,20 @@ export async function checkPiece(plan, index, piece, active) {
   return digest.every((b, j) => b === plan.pieces[offset + j]) ? piece : null
 }
 
-export async function resumePieces(plan, file, active) {
-  requireValid(file?.size > 0 && file.size <= plan.length)
-  const pieces = new Map()
-  let reused = 0
-  for (let start = 0; start < file.size; start += plan.chunk) {
-    const piece = await matchingPiece(plan, file, start, Math.min(plan.length, start + plan.chunk), active)
-    if (piece) {
-      pieces.set(start / plan.chunk, piece)
-      reused += piece.length
-    }
-  }
-  return { pieces, reused }
-}
-
-export async function recoverPieces(plan, files, active) {
-  requireValid(files.length >= 2 && files.length <= 4)
+// Use one verified source per offset. Missing offsets remain absent from the peer store.
+async function scanCopies(plan, files, active, accept) {
+  requireValid(files.length >= 1 && files.length <= 4)
   requireValid(files.every(file => file?.size > 0 && file.size <= plan.length))
-  const data = new Uint8Array(plan.length)
   const used = files.map(() => 0)
   let missing = 0
   let firstGap
-  for (let i = 0; i < data.length; i += plan.chunk) {
-    const end = Math.min(data.length, i + plan.chunk)
+  for (let start = 0; start < plan.length; start += plan.chunk) {
+    const end = Math.min(plan.length, start + plan.chunk)
     let found = false
     for (const [index, file] of files.entries()) {
-      const piece = await matchingPiece(plan, file, i, end, active)
+      const piece = await matchingPiece(plan, file, start, end, active)
       if (!piece) continue
-      data.set(piece, i)
+      accept(piece, start)
       used[index]++
       found = true
       break
@@ -147,9 +133,26 @@ export async function recoverPieces(plan, files, active) {
     requireValid(active())
     if (!found) {
       missing++
-      firstGap ??= [i, end - 1]
+      firstGap ??= [start, end - 1]
     }
   }
+  return { used, missing, firstGap }
+}
+
+export async function resumePieces(plan, file, active, additional = []) {
+  const pieces = new Map()
+  let reused = 0
+  const { used } = await scanCopies(plan, [file, ...additional], active, (piece, start) => {
+    pieces.set(start / plan.chunk, piece)
+    reused += piece.length
+  })
+  return { pieces, reused, used }
+}
+
+export async function recoverPieces(plan, files, active) {
+  requireValid(files.length >= 2)
+  const data = new Uint8Array(plan.length)
+  const { used, missing, firstGap } = await scanCopies(plan, files, active, (piece, start) => data.set(piece, start))
   if (missing) throw new MissingPieces(missing, ...firstGap)
   return { data, used }
 }
