@@ -3097,7 +3097,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             !live.automaticallyManaged && !live.waitingForSlot && !live.stopsAfterCheck &&
             live.wantedBytes in 1L..StoppedPieceComparison.LIMIT.toLong() &&
             live.doneBytes == live.wantedBytes && live.progressPpm == 1_000_000 &&
-            independentBacking(live, donor = false)
+            // A running seed can contribute one complete independently verifiable
+            // member. Keep every sibling in the collision and hard-link survey.
+            independentBacking(live, donor = true)
     }
 
     private fun independentBacking(row: LocalTransferStatus, donor: Boolean): Boolean {
