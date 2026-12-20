@@ -54,17 +54,11 @@ for delay in 30 90 180 ""; do
 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  json-20240303.jar
 PINS
   fi
-  if [[ ! -e "$work/differ-jvm.gradle" ]] &&
-     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
-    stage_fixture com.dropbox.differ differ-jvm 0.3.0 pom module jar <<'PINS' || :
-d435ab1f4c5f25a51079c03bfa0052d9929471e3195719b0c3f449af7b4da246  differ-jvm-0.3.0.jar
-bc2caa24b8f55e0eb11369059a50e5991f4c1abf42f657dab9191c38f83f69d1  differ-jvm-0.3.0.module
-8a8169a6d154aa4f1a91c4448dee3f308bfa24b9f22055d355ab1cd323ce29ae  differ-jvm-0.3.0.pom
-PINS
-  fi
-  # Gradle can surface just one blocked artifact per attempt. Stage this
-  # pinned family together so sequential 429s cannot exhaust the retry budget.
-  if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log"; then
+  # One Android test classpath can hit all three dependencies in series
+  # after JSON, exhausting four attempts. Keep the existing retry budget.
+  if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log" ||
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log" ||
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/robolectric/4\.17/robolectric-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     family_ok=true
     if [[ ! -e "$work/roborazzi.gradle" ]]; then
       stage_fixture io.github.takahirom.roborazzi roborazzi 1.77.0 pom module aar <<'PINS' || family_ok=false
@@ -85,6 +79,20 @@ PINS
 6a81bad7e94472096b79334668debf50a1676cb7917affd5814ffd27214cbd53  roborazzi-compose-1.77.0.pom
 4211fe58a2a3be75df288a6ff5fe02c22357c236a43d23cdbbc0dbe22f8d2975  roborazzi-compose-1.77.0.module
 7f064c546264c830182de055d1c6517c68e71ea98248d3427878c3ef9d605530  roborazzi-compose-1.77.0.aar
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/differ-jvm.gradle" ]]; then
+      stage_fixture com.dropbox.differ differ-jvm 0.3.0 pom module jar <<'PINS' || family_ok=false
+d435ab1f4c5f25a51079c03bfa0052d9929471e3195719b0c3f449af7b4da246  differ-jvm-0.3.0.jar
+bc2caa24b8f55e0eb11369059a50e5991f4c1abf42f657dab9191c38f83f69d1  differ-jvm-0.3.0.module
+8a8169a6d154aa4f1a91c4448dee3f308bfa24b9f22055d355ab1cd323ce29ae  differ-jvm-0.3.0.pom
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/robolectric.gradle" ]]; then
+      stage_fixture org.robolectric robolectric 4.17 pom module jar <<'PINS' || :
+91450984a7e1b6cfec9c71573372dc0cbd1ccc10a76fbc768b0de499254dae20  robolectric-4.17.pom
+bb9a5b95e2ffdf9a208426df42f16ff3f92a06d6ef53b3d1b82d01969e9ec650  robolectric-4.17.module
+69e5bc128ba8d1fbb09d36bfb8a617018d6a3a418f77d44b36e7aca6747f14ea  robolectric-4.17.jar
 PINS
     fi
   fi
