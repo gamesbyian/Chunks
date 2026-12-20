@@ -602,24 +602,38 @@ internal object LocalCrossSeedComparison {
     /** An entire file's ordered signatures are a hint only. Never use a shared boundary,
      * inferred padding, an empty file or a repeated vector to choose between paths. */
     internal fun alignedV1Mapping(source: List<TorrentMetainfoFile>, hashes: ByteArray,
-                                 candidate: List<TorrentMetainfoFile>, wanted: ByteArray, width: Long): List<Int>? {
+                                 candidate: List<TorrentMetainfoFile>, wanted: ByteArray, width: Long): List<Int?>? {
         if (width <= 0 || source.size !in 2..MAX_VERIFY_MEMBERS || source.size != candidate.size) return null
-        fun vectors(files: List<TorrentMetainfoFile>, pieces: ByteArray): List<Pair<Long, java.nio.ByteBuffer>>? {
+        // The physical length and exact virtual suffix are part of each hash vector.
+        // No padding row receives a source file or counts towards the native ordinal.
+        data class Vector(val length: Long, val pad: Long, val hashes: java.nio.ByteBuffer)
+        fun vectors(files: List<TorrentMetainfoFile>, pieces: ByteArray): List<Vector>? {
             var offset = 0
-            val result = files.mapIndexed { index, file ->
+            val result = mutableListOf<Vector>()
+            for ((index, file) in files.withIndex()) {
                 val length = file.sizeBytes
-                if (file.padding || length <= 0 || index != files.lastIndex && length % width != 0L) return null
+                if (length <= 0) return null
+                if (file.padding) {
+                    if (index == 0 || files[index - 1].padding) return null
+                    continue
+                }
+                val next = files.getOrNull(index + 1)
+                val pad = next?.takeIf { it.padding }?.sizeBytes ?: 0L
+                val remainder = length % width
+                if (next != null && pad != (if (remainder == 0L) 0L else width - remainder)) return null
                 val count = (length - 1) / width + 1
                 if (count > (pieces.size - offset) / 20) return null
                 val bytes = count.toInt() * 20
                 val sequence = java.nio.ByteBuffer.wrap(pieces, offset, bytes).asReadOnlyBuffer()
                 offset += bytes
-                length to sequence
+                result += Vector(length, pad, sequence)
             }
-            return result.takeIf { offset == pieces.size && it.distinct().size == files.size }
+            return result.takeIf { offset == pieces.size && it.size >= 2 && it.distinct().size == it.size }
         }
         val from = vectors(source, hashes)?.withIndex()?.associate { it.value to it.index } ?: return null
-        return vectors(candidate, wanted)?.map { from[it] ?: return null }
+        val targets = vectors(candidate, wanted)?.takeIf { it.size == from.size } ?: return null
+        var index = 0
+        return candidate.map { if (it.padding) null else from[targets[index++]] ?: return null }
     }
 
     // Same signatures are not sufficient when the ordered member boundaries
