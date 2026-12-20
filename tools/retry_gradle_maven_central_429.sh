@@ -62,11 +62,11 @@ PINS
 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  json-20240303.jar
 PINS
   fi
-  # One Android test classpath can hit all three dependencies in series
+  # One Android test classpath can hit several dependencies in series
   # after JSON, exhausting four attempts. Keep the existing retry budget.
   if grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/io/github/takahirom/roborazzi/(roborazzi(-core-android|-compose)?)/1\.77\.0/\2-1\.77\.0\.(pom|module|aar)'\. Received status code 429 " "$build_log" ||
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/com/dropbox/differ/differ-jvm/0\.3\.0/differ-jvm-0\.3\.0\.(pom|module|jar)'\. Received status code 429 " "$build_log" ||
-     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/(robolectric|shadows-framework|junit)/4\.17/\2-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/robolectric/(robolectric|shadows-framework|junit|resources)/4\.17/\2-4\.17\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     family_ok=true
     if [[ ! -e "$work/roborazzi.gradle" ]]; then
       stage_fixture io.github.takahirom.roborazzi roborazzi 1.77.0 pom module aar <<'PINS' || family_ok=false
@@ -111,10 +111,17 @@ ee580073a51a045e3950280c16e7d07382cd47f9049053a01f7a6d1dcc6a0527  shadows-framew
 PINS
     fi
     if [[ $family_ok == true && ! -e "$work/junit.gradle" ]]; then
-      stage_fixture org.robolectric junit 4.17 pom module jar <<'PINS' || :
+      stage_fixture org.robolectric junit 4.17 pom module jar <<'PINS' || family_ok=false
 c87b68b9ec1d61ebbd58a606061963226ced898d6a7fe2aa45a32666a8579a9d  junit-4.17.pom
 e498f1fa46d5b143a96c7e90c0fc6371f7f7bd0706c09f63907c4d3cd25ee6c0  junit-4.17.module
 33b836ebbfdf91ea24a6b074b859b97c8afbc6fe163751fc0cda9fa673d218e5  junit-4.17.jar
+PINS
+    fi
+    if [[ $family_ok == true && ! -e "$work/resources.gradle" ]]; then
+      stage_fixture org.robolectric resources 4.17 pom module jar <<'PINS' || :
+17f3c8a1f853960ffdcd267e9dd92cfd8566c2d499d3c7c90d386da482863560  resources-4.17.pom
+0ce1722e70dcd9d5009ac73f14c752ffac350368b506ca8df8a835893504beb5  resources-4.17.module
+56a68e8e0f79a0a57ba50fa04a3b688794478e1f1e86a060d98332da01177118  resources-4.17.jar
 PINS
     fi
   fi
