@@ -718,8 +718,7 @@ internal fun ProtocolClientOperationsPanel(
                 run("Stop payload", ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
             }) { Text("Stop payload") }
         }
-        val shown = files
-        if (!moveOnly && shown != null) {
+        ProtocolFileReview(if (moveOnly) null else files) { shown ->
             val levels = session?.filePriorities.orEmpty()
             val bandsOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
             if (bandsOnly) BiglyPriorityNotice(ClientFilePriority.SKIP in levels)
@@ -1219,4 +1218,10 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
     if (copyHash == null) {
         Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** Keep the file editor in its own composition group, outside the job and payload command panel. */
+@Composable
+private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (List<ClientFile>) -> Unit) {
+    if (files != null) editor(files)
 }
