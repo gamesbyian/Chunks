@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
+import io.github.gamesbyian.chunks.DeliveryFolderCheck
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.LocalWebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
@@ -12,6 +13,48 @@ import org.junit.rules.TemporaryFolder
 
 class WebDavReceiptJournalTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun folderChecksUniqueReceiptsOnlyAndHoldsPendingOrAmbiguousFiles() {
+        val journal = LocalWebDavReceiptJournal(temp.newFolder().toPath())
+        val place = "a".repeat(64)
+        val digest = "c".repeat(64)
+        val members = (1..5).map { DeliveryFolderCheck.Member(it.toString().repeat(64), 1) }
+        fun add(index: Int, id: Int, confirm: Boolean = true) {
+            val scope = members[index].scope
+            val intent = LocalWebDavReceiptJournal.Intent(scope, place, "clip-$id.bin", 1, digest)
+            requireNotNull(journal.tryBegin(id.toString().repeat(32), intent)).use { }
+            if (confirm) assertTrue(journal.confirm(requireNotNull(journal.findPending(scope, place))))
+        }
+        add(0, 1)
+        add(1, 2)
+        add(2, 3)
+        add(2, 4)
+        add(3, 5, false)
+        val checker = DeliveryFolderCheck(journal, place)
+        val page = checker.plan(members)
+        assertEquals(2, page.count { it.receipt != null })
+        assertTrue(page[2].reason!!.contains("Several"))
+        assertTrue(page[3].reason!!.contains("Pending"))
+        assertTrue(page[4].reason!!.contains("No verified"))
+        val reads = mutableListOf<String>()
+        val checked = requireNotNull(checker.compare(page, { true },
+            { if (it == members[1]) "d".repeat(64) else digest }) {
+            reads += it.name
+            Readback.MATCH
+        })
+        assertEquals(listOf("clip-1.bin"), reads)
+        assertEquals(listOf(true, false, false, false, false), checked.map { it.matched })
+        val refused = requireNotNull(checker.compare(page, { true }, { digest }) {
+            reads += it.name
+            Readback.DENIED
+        })
+        assertEquals(Readback.NOT_CHECKED.description, refused[1].message)
+        assertEquals(2, reads.size)
+        assertNull(checker.compare(page, { false }, { error("Local") }) { error("Remote") })
+        assertNull(DeliveryFolderCheck(journal, "d".repeat(64)).compare(page, { true }, { error("Local") }) { error("Remote") })
+        add(0, 6, false)
+        assertNull(checker.compare(page, { true }, { error("Local") }) { error("Remote") })
+    }
 
     @Test fun pageReadsOnlyExactConfirmedReceiptsAndStopsOnRevocationOrRefusal() {
         val directory = temp.newFolder().toPath()
