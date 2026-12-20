@@ -167,6 +167,20 @@ done
         for name in ("roborazzi", "roborazzi-core-android", "roborazzi-compose", "differ-jvm", "robolectric", "shadows-framework"):
             self.assertIn(f"/{name}.gradle", calls[-1])
 
+    def test_only_pinned_error_prone_annotations_after_parent_verification(self):
+        failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",
+            "com/google/errorprone/error_prone_annotations/2.30.0/error_prone_annotations-2.30.0.jar")
+        result, calls = self.invoke(20, failure, simulate_valid_pins=True)
+        self.assertEqual(0, result.returncode)
+        self.assertEqual(3, calls.count("mirror"))
+        self.assertIn("/error_prone_parent.gradle", calls[-1])
+        self.assertIn("/error_prone_annotations.gradle", calls[-1])
+        _, corrupt = self.invoke(20, failure, 21)
+        self.assertEqual(1, corrupt.count("mirror"))
+        self.assertNotIn("--init-script", corrupt[-1])
+        _, other = self.invoke(20, failure.replace("2.30.0", "2.30.1"))
+        self.assertNotIn("mirror", other)
+
     def test_coroutines_bom_only_stages_exact_version_and_never_uses_corrupt_files(self):
         for version in ("1.8.1", "1.8.2"):
             failure = MAVEN_FAILURE.replace("group/library/1/library-1.jar",

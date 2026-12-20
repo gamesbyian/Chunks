@@ -309,6 +309,65 @@ class FeedAutoIntakeTest {
         assertTrue(client.adds.isEmpty())
     }
 
+    @Test fun pendingReadbackCanLaterMatchWithoutAnotherDispatchOrResettingItsAge() {
+        val client = Client()
+        val id = hash(32)
+        val receipt = FeedAutoIntake.Record(FeedAutoIntake.recordKey(feed.id, id), feed.id,
+            "client-1", id, State.SUBMITTING, now, false)
+        assertTrue(store.begin(receipt))
+        assertTrue(store.settle(receipt.key, State.PENDING, now))
+        val pending = store.journal().single()
+        var reads = 0
+        client.afterLookup = { reads++ }
+        client.listed[id] = ClientTorrent(id, "x", ClientRunState.CHECKING, 1, 0, 0, 0, "/dl")
+        tick(client)
+        assertEquals(0, reads)
+        later()
+        tick(client)
+        assertEquals(1, reads)
+        assertEquals(pending, store.journal().single())
+        client.listed[id] = client.listed.getValue(id).copy(runState = ClientRunState.STOPPED)
+        later()
+        tick(client)
+        assertEquals(2, reads)
+        assertEquals(State.OBSERVED, FeedAutoIntake.Store(context).journal().single().state)
+        assertFalse(store.settleObserved(pending, State.OBSERVED, now))
+        later()
+        tick(client)
+        assertEquals(2, reads)
+        assertTrue(client.adds.isEmpty())
+    }
+
+    @Test fun pendingReadsAreBoundedAndCannotSettleAfterRevocationOrExpiry() {
+        val client = Client()
+        repeat(5) { index ->
+            val id = hash(40 + index)
+            val receipt = FeedAutoIntake.Record(FeedAutoIntake.recordKey(feed.id, id), feed.id,
+                "client-1", id, State.SUBMITTING, now, false)
+            assertTrue(store.begin(receipt))
+            assertTrue(store.settle(receipt.key, State.PENDING, now))
+            client.listed[id] = ClientTorrent(id, "x", ClientRunState.STOPPED, 1, 0, 0, 0, "/dl")
+        }
+        var reads = 0
+        client.afterLookup = { reads++ }
+        later()
+        tick(client)
+        assertEquals(3, reads)
+        val snapshot = store.journal()
+        assertEquals(2, snapshot.count { it.state == State.PENDING })
+        later()
+        var active = true
+        client.afterLookup = { reads++; active = false }
+        tick(client) { active }
+        assertEquals(4, reads)
+        assertEquals(snapshot, store.journal())
+        now += 24 * FeedAutoIntake.INTERVAL_MS
+        tick(client)
+        assertEquals(4, reads)
+        assertEquals(snapshot, store.journal())
+        assertTrue(client.adds.isEmpty())
+    }
+
     @Test fun aLostReplyIsNeverSentAgainAndIsSettledOnlyByReadingTheClient() {
         val client = Client().apply { loseReply = true }
         entries = emptyList()
@@ -472,8 +531,15 @@ class FeedAutoIntakeTest {
                 assertNotNull(row)
                 assertTrue(row!!.runState.started != true)
             }
+            // Simulate an inconclusive receipt. Only an exact later client read may resolve it.
+            val row = store.journal().single { it.hash == hashes.first() }
+            assertFalse(row.started)
+            assertTrue(store.settle(row.key, State.PENDING, now))
             later()
             assertEquals(0, liveTick())
+            val refreshed = FeedAutoIntake.Store(context).journal().single { it.key == row.key }
+            assertEquals(State.OBSERVED, refreshed.state)
+            assertEquals(now, refreshed.atMillis)
         } finally {
             runBlocking { for (h in hashes) if (client.torrent(h) != null) println("PROBE remove ${ops.remove(h, deleteData = true)::class.simpleName}") }
         }

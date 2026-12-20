@@ -848,7 +848,7 @@ class Aria2ReadOnlyRpcTest {
             val options = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0")
                 .put("bt-max-peers", "55").put("max-tries", "5").put("retry-wait", "0")
                 .put("split", "5").put("max-connection-per-server", if (case == "partial") "0" else "1")
-                .put("min-split-size", "20971520")
+                .put("min-split-size", "20971520").put("stream-piece-selector", "default")
                 .put("lowest-speed-limit", "0").put("max-file-not-found", "0")
                 .put("enable-http-keep-alive", if (case == "badSwitch") "TRUE" else "true")
                 .put("timeout", "60").put("connect-timeout", if (case == "malformed") "0" else "60")
@@ -1038,6 +1038,18 @@ class Aria2ReadOnlyRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun exactRangeModesKeepTheirStableReportCodesAndUnknownModesStayUnavailable() {
+        val option = Aria2Limit.SELECTOR
+        for ((code, text) in listOf("default", "inorder", "random", "geom").withIndex()) {
+            assertEquals(text, option.wire(code.toLong()))
+            assertEquals(code.toLong(), Aria2TransferLimit.WEB_SELECTOR.parse(text))
+        }
+        val options = JSONObject().put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0")
+            .put("max-overall-upload-limit", "0").put(option.key, "Unknown")
+        assertFalse(option in Aria2GlobalLimits.from(Any(), options, Aria2WaitingQueue(0, 0, emptyList())).available)
+        assertNull(option.parse("1"))
+    }
+
     @Test fun futureDefaultsAreOptionalAndUseSingleKeyVerifiedEdits() = runBlocking {
         val other = job("b123000000000001", "paused", false)
             .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
@@ -1051,14 +1063,14 @@ class Aria2ReadOnlyRpcTest {
         val defaults = Aria2Limit.entries.filter { it.forNewJobs }
         for (field in defaults) {
             assertTrue(edit.apply(original, field, 7) is SettingEditOutcome.Refused)
-            options.put(field.key, if (field.isSwitch) "false" else if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
+            options.put(field.key, if (field == Aria2Limit.SELECTOR) "default" else if (field.isSwitch) "false" else if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
         }
         assertTrue(edit.apply(original, Aria2Limit.UPLOAD, 7) is SettingEditOutcome.ChangedSinceReview)
         assertTrue(fixture.writes.isEmpty())
         for (field in defaults) {
             val before = read.limits()
             assertTrue(edit.apply(before, field, field.range.last + 1) is SettingEditOutcome.Refused)
-            val target = if (field.isSwitch) 1L else if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
+            val target = if (field == Aria2Limit.SELECTOR) 3L else if (field.isSwitch) 1L else if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
             assertTrue(edit.apply(before, field, target) is SettingEditOutcome.Verified)
             assertEquals(target, read.limits()[field])
         }
@@ -1070,6 +1082,7 @@ class Aria2ReadOnlyRpcTest {
         assertTrue(edit.apply(advanced, Aria2Limit.SPLIT, 54) is SettingEditOutcome.Refused)
         assertEquals("0 bytes/s", Aria2Limit.PEER_SPEED.display(0))
         assertEquals(defaults.map { it.key to when (it) {
+            Aria2Limit.SELECTOR -> "geom"
             Aria2Limit.MIN_SPLIT -> "3145728"
             Aria2Limit.KEEP_ALIVE, Aria2Limit.FTP_REUSE -> "true"
             Aria2Limit.SEED_RATIO -> "0.07"
