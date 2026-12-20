@@ -45,8 +45,12 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
             Text(file.path)
             val checked = source
             val large = (file.node.size ?: 0L) > RemotePathMapper.SNAPSHOT_BYTES
-            if (large && checked == null && file.ranges != null && !reading && !failed && allowed()) {
-                Text("For seekable folders, read only the blocks needed for media details and a preview frame. " +
+            val byPiece = file.pieceRanges != null
+            if (large && checked == null && (byPiece || file.ranges != null) && !reading && !failed && allowed()) {
+                if (byPiece) Text("Read whole pieces on demand from this seekable folder, including shared bytes in adjacent files. " +
+                    "Only bytes matching the torrent’s v1 piece hashes reach the preview. Up to 128 MiB is read with up to 8 MiB cached in memory. " +
+                    "Your provider may download more. This does not verify the whole file.")
+                else Text("For seekable folders, read only the blocks needed for media details and a preview frame. " +
                     "Each 256 KiB block is compared with the verified file. Chunks reads up to 128 MiB and keeps up to 1 MiB of blocks in memory. The provider may download more.")
                 OutlinedButton(onClick = {
                     if (!reading && allowed()) {
@@ -66,6 +70,8 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
             when {
                 !allowed() -> Text("Access changed. Reopen this review.")
                 reading -> Text("Checking the mapped file…")
+                failed && byPiece -> Text("Could not confirm the mapped file. Find it again before previewing.")
+                checked == null && byPiece -> Unit
                 failed -> Text("Could not confirm this file. Check every piece again before inspecting it.")
                 checked == null -> {
                     if (large) Text("For a folder without seeking, read the whole file for header inspection. Only the first and last 4 MiB are retained. No frame preview.")
@@ -98,7 +104,8 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                     CopyDetailValue(access, "Copy text preview", text)
                 }
                 else -> {
-                    Text(if (seeking) "Verified ranges enabled. If seeking fails, close this review and choose Read and compare file."
+                    Text(if (byPiece) "Checking requested pieces only. A changed piece or an unavailable seek may prevent inspection."
+                        else if (seeking) "Verified ranges enabled. If seeking fails, close this review and choose Read and compare file."
                         else "Matches the checked payload. Inspection uses this snapshot.")
                     MediaTechnicalDetails(file.node.name, { checked }, copyOwner = owner,
                         readAllowed = ::allowed, relativePathForNaming = file.path, allowFramePreview = !large || seeking)
