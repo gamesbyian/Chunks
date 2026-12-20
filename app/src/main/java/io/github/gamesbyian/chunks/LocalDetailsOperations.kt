@@ -515,7 +515,7 @@ internal fun LocalDetailsOperations(
                 LocalDetailsTrackers(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change,
                     reviewedRegistration, copyOwner)
                 LocalDetailsWebSeeds(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
-                LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
+                if (!locked) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
             if (!locked && copyOwner != null) {
@@ -531,8 +531,10 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             if (reviewedRegistration == null && !locked) LocalDetailsPeers(infoHash)
-            LocalDetailsWatchdog(reviewedRegistration?.key?.storedIdentity() ?: infoHash,
-                copyOwner = if (locked) null else copyOwner)
+            if (!locked) {
+                if (reviewedRegistration != null) ReviewedLocalWatchdog(reviewedRegistration, copyOwner)
+                else LocalDetailsWatchdog(infoHash, copyOwner = copyOwner)
+            }
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)

@@ -110,26 +110,64 @@ class InstalledLocalFileReattachTest {
                     context.contentResolver, uri(renamed), check, { port }, expected = unrelated))
                 assertArrayEquals(canary, declared.readBytes())
             }
+            val before = EngineLocalDetailsPort(device)
+            val saved = requireNotNull(LocalRenamedFileCheck.capture(before, hash, owner = reviewed)).single()
+            var offer: LocalFileReattachment.Offer? = null
+            val selected = uri(renamed)
+            assertEquals(LocalRenamedFileCheck.Result.MATCH, LocalRenamedFileCheck.check(
+                context.contentResolver, selected, saved, { before }, matched = { fd, pins ->
+                    offer = LocalFileReattachment.offer(saved, listOf(selected), before, fd, pins) { false }
+                }))
+            assertEquals(renamed.name, requireNotNull(offer).relative)
+            val previous = File(place, "previous.bin")
+            assertTrue(renamed.renameTo(previous))
+            previous.copyTo(renamed)
+            val blocked = LocalFileReattachment.reattach(context.contentResolver, requireNotNull(offer), { before })
+            assertTrue(blocked is LocalFileReattachment.Outcome.Refused)
+            assertEquals(reviewed.token, device.status(hash)?.nativeReviewToken)
+            assertEquals(listOf(declared.name), device.files(hash)?.map { it.path })
+            assertArrayEquals(bytes, previous.readBytes())
+            assertArrayEquals(canary, declared.readBytes())
             val activeOwner = androidx.compose.runtime.mutableStateOf(reviewed)
             rule.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     androidx.compose.runtime.key(activeOwner.value) {
                         ChunksTheme { Column {
-                            LocalRenamedFileReview(hash, owner = activeOwner.value, engine = { EngineLocalDetailsPort(device) })
+                            LocalRenamedFileReview(hash, DetailCopyOwner(activeOwner.value) { true },
+                                owner = activeOwner.value, engine = { EngineLocalDetailsPort(device) })
                         } }
                     }
                 }
             }
-            fun pick(chosen: File) {
-                rule.onNodeWithText("Check a renamed file…").performClick()
+            fun pick(chosen: File, batch: Boolean = false) {
+                val button = if (batch) "Find matches in selected files…" else "Check a renamed file…"
+                rule.onNodeWithText(button).performClick()
                 rule.waitUntil(20_000) { request.get() != -1 }
                 rule.runOnIdle {
-                    registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri(chosen)))
+                    val data = if (batch) Intent().apply {
+                        clipData = android.content.ClipData.newRawUri("one", uri(previous)).apply {
+                            addItem(android.content.ClipData.Item(uri(declared)))
+                            addItem(android.content.ClipData.Item(uri(chosen)))
+                        }
+                    } else Intent().setData(uri(chosen))
+                    registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, data)
                 }
-                rule.waitUntil(30_000) {
-                    rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
+                if (batch) {
+                    val label = "Review ${declared.name} → ${chosen.name}"
+                    rule.waitUntil(30_000) {
+                        rule.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    rule.onNodeWithText("Matches in this folder · 2", substring = true).assertExists()
+                    rule.onNodeWithText("Review ${declared.name} → ${previous.name}", substring = true).assertExists()
+                    assertEquals(reviewed.token, device.status(hash)?.nativeReviewToken)
+                    rule.onNodeWithText(label, substring = true).performClick()
+                } else {
+                    rule.waitUntil(30_000) {
+                        rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    rule.onNodeWithText("Use this file for the transfer…").performClick()
                 }
-                rule.onNodeWithText("Use this file for the transfer…").performClick()
+                rule.onNodeWithText("Use · ${chosen.name}", substring = true).assertExists()
                 readback.expectAfterDispatch(device, hash)
                 rule.onNodeWithText("Use this file").performClick()
                 // Wait for the terminal outcome (the engine's own check is bounded at 120 s) and
@@ -154,10 +192,15 @@ class InstalledLocalFileReattachTest {
                 assertFalse(fence.blocksMutations())
 
             }
-            pick(renamed)
+            val grants = listOf(uri(renamed), uri(previous))
+            assertEquals(null, LocalSelectedFileSearch.check(context.contentResolver, grants, reviewed,
+                { before }) { true })
+            assertEquals(null, LocalSelectedFileSearch.check(context.contentResolver, grants + uri(renamed),
+                reviewed, { before }) { false })
+            pick(renamed, batch = true)
             val next = requireNotNull(device.status(hash))
             assertTrue(next.nativeReviewToken != reviewed.token)
-            val replacement = File(place, "Pilot.mkv").apply { writeBytes(bytes) }
+            val replacement = File(place, if (identity == null) "Pilot.mkv" else "Pilot.bin").apply { writeBytes(bytes) }
             rule.runOnIdle { activeOwner.value = reviewed.copy(token = next.nativeReviewToken) }
             pick(replacement)
             assertArrayEquals(bytes, renamed.readBytes())
@@ -176,6 +219,20 @@ class InstalledLocalFileReattachTest {
             }
             assertArrayEquals(canary, declared.readBytes())
             assertArrayEquals(bytes, renamed.readBytes())
+            if (identity != null) {
+                val seededRow = requireNotNull(reopened.exactStatus(identity))
+                // Remote inventory still refuses a mapped filename.
+                assertEquals(null, LocalLibraryCopySource.of(reopened, seededRow))
+                val result = LocalSingleLibraryMediaStoreCopy.copyNew(context, reopened, hash, seededRow.nativeReviewToken)
+                val uri = requireNotNull(result.publishedUri) { result.message }
+                try {
+                    assertEquals(LocalSingleLibraryMediaStoreCopy.State.COPIED, result.state)
+                    assertArrayEquals(bytes, requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() })
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(uri, null, null))
+                }
+                assertArrayEquals(canary, declared.readBytes())
+            }
             assertArrayEquals(bytes, replacement.readBytes())
         } catch (failure: Throwable) {
             primaryFailure = failure

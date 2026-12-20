@@ -111,6 +111,26 @@ class LocalCompletionTemplatesTest {
         assertArrayEquals(legacy, file.readBytes())
     }
 
+    @Test fun separateSelectionsKeepTheirOwnRestrictionsAndSurviveOldFormatRoundTrip() {
+        val key = LocalCompletionWatches.Key("a".repeat(40), "session", null, "/private/example")
+        fun selection(index: Int) = LocalCompletionTemplates.Selection(key, 42, listOf(index))
+        val first = requireNotNull(store.saveSelection(context, emptyList(), rule, selection(1)))
+        val old = file.readBytes()
+        val both = requireNotNull(store.saveSelection(context, first, rule, selection(2)))
+        val reopened = requireNotNull(store.read(context))
+        assertEquals(both, reopened)
+        assertEquals(first.single(), reopened.single { it.accepts(selection(1)) })
+        assertEquals(both.last(), reopened.single { it.accepts(selection(2)) })
+        assertFalse(reopened.any { it.accepts(selection(3)) || it.accepts(null) })
+        assertNull(store.saveSelection(context, both, rule, selection(2)))
+        assertNull(store.saveSelection(context, first, rule, selection(3)))
+        val generic = requireNotNull(store.restrict(context, both, both.last(), null))
+        assertNull(store.restrict(context, generic, generic.first(), null))
+        assertNull(store.restrict(context, generic, generic.last(), selection(1)))
+        assertEquals(first, store.remove(context, generic, generic.last()))
+        assertArrayEquals(old, file.readBytes())
+    }
+
     @Test fun privacyAndCapacityFenceEveryChange() {
         var saved = store.read(context)!!
         repeat(store.LIMIT) {

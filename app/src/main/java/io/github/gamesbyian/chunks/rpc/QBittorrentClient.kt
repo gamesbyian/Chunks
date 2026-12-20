@@ -155,7 +155,14 @@ internal class QBittorrentClient(
             // Absent on qBittorrent before 4.4: then there is no checking limit to show or change.
             if (preferences.has("max_active_checking_torrents"))
                 limit("max_active_checking_torrents") ?: return null else null,
-            exemptSlow = preferences.opt("dont_count_slow_torrents") as? Boolean)
+            exemptSlow = preferences.opt("dont_count_slow_torrents") as? Boolean,
+            thresholds = buildMap {
+                for (field in QueueField.entries) {
+                    val key = field.thresholdKey ?: continue
+                    if (preferences.has(key)) put(field, exactWireInteger(preferences.opt(key))
+                        ?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null)
+                }
+            })
     }
 
     private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean,
@@ -504,6 +511,13 @@ internal class QBittorrentClient(
             QueueField.DOWNLOADS -> "max_active_downloads"
             QueueField.SEEDS -> "max_active_uploads"
             QueueField.TOTAL -> "max_active_torrents"
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> {
+                if (target !is QueueTarget.Threshold || ClientQueueEditor.representable(reviewed, field, target) != null)
+                    throw ClientRefusedException("Review the slow transfer thresholds first")
+                val setting = JSONObject().put(requireNotNull(field.thresholdKey), target.count)
+                form("app/setPreferences", "json" to setting.toString())
+                return
+            }
             QueueField.STALLED_MINUTES -> throw ClientRefusedException("Transmission setting only")
             QueueField.CHECKING -> if (reviewed.checking != null) "max_active_checking_torrents"
                 else throw ClientRefusedException("This qBittorrent has no checking limit")
@@ -520,7 +534,7 @@ internal class QBittorrentClient(
                 throw ClientRefusedException("Choose a number of checking transfers") else -1L
             is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
-            is QueueTarget.StoredSlots, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }
@@ -1248,10 +1262,31 @@ internal class QBittorrentClient(
             val value = readTransferCap(locator, direction) ?: return null
             return value.takeIf { registered() }
         }
-        val before = read() ?: return@optionalRead null
+        capReview(expected.receiptHash, locator, direction, generation, ::read)
+    }
+
+    suspend fun reviewV1Cap(hash: String, direction: CapDirection): CapReview? = optionalRead {
+        if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
+        val exact = ClientHashes.requireHash(hash)
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
+        val generation = loginGeneration
+        var owner: V1WriteOwner? = null
+        suspend fun read(): Long? {
+            owner = requireV1Owner(exact, owner, fullRoster = true)
+            if (generation !== loginGeneration) return null
+            val value = readTransferCap(exact, direction) ?: return null
+            requireV1Owner(exact, owner, fullRoster = true)
+            return value
+        }
+        capReview(exact, exact, direction, generation, ::read)
+    }
+
+    private suspend fun capReview(key: String, locator: String, direction: CapDirection, generation: Any,
+        read: suspend () -> Long?): CapReview? {
+        val before = read() ?: return null
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        CapReview(before) change@{ target ->
-            val key = expected.receiptHash
+        return CapReview(before) change@{ target ->
             fun refused() = ClientOperationOutcome.Refused(key, "Review the current qBittorrent ${direction.label} limit again")
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
@@ -1643,12 +1678,21 @@ internal class QBittorrentClient(
         override fun toString() = "qBittorrent registration (redacted)"
     }
 
-    private suspend fun requireV1Owner(hash: String, prior: V1WriteOwner? = null): V1WriteOwner {
+    private suspend fun requireV1Owner(hash: String, prior: V1WriteOwner? = null,
+        fullRoster: Boolean = false): V1WriteOwner {
         val owner = optionalRead {
             lateinit var generation: Any
-            val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", reauthenticate = false) {
+            val path = if (fullRoster) "torrents/info" else "torrents/info?hashes=$hash"
+            val response = ExactRpcJson.arrayBody(request("GET", path, reauthenticate = false) {
                 generation = loginGeneration
             })
+            val rows = if (fullRoster) {
+                QBittorrentReportedIdentity.roster(response)
+                val match = (0 until response.length()).map { response.getJSONObject(it) }
+                    .singleOrNull { it.opt("hash") == hash && it.opt("infohash_v1") == hash &&
+                        it.opt("infohash_v2") == "" } ?: return@optionalRead null
+                JSONArray().put(match)
+            } else response
             if (rows.length() != 1 || generation !== loginGeneration) return@optionalRead null
             val row = v1PolicyRow(rows, hash) ?: return@optionalRead null
             if (row.opt("hash") != hash || metadataPending(row) != false) return@optionalRead null

@@ -268,12 +268,21 @@ internal fun NativeBandwidthSettings(
         }
         val portableClient = PortableBandwidthSettings.client(kind)
         if (portableClient != null && configured != null && editing == null && modeTarget == null && !loading && !applying) {
+            val saved = comparisonReport.value
+            val savedMode = if (modeEditor != null) PortableBandwidthSettings.mode(configured, saved) else null
             PortableNativeSettingsControls(portableClient, Triple(identity, editor, configured),
                 PortableBandwidthSettings.capture(configured),
                 comparison = comparisonReport,
-                reviewable = { key, value -> editor != null && PortableBandwidthSettings.review(configured, key, value) != null },
+                reviewable = { key, value ->
+                    if (key == "alternate-active") savedMode != null
+                    else editor != null && PortableBandwidthSettings.review(configured, key, value, saved) != null
+                },
                 onReview = { draft ->
-                    PortableBandwidthSettings.review(configured, draft.key, draft.value)?.let { (field, target) ->
+                    if (draft.key == "alternate-active") {
+                        duration = null
+                        result = null
+                        modeTarget = savedMode
+                    } else PortableBandwidthSettings.review(configured, draft.key, draft.value, saved)?.let { (field, target) ->
                         result = null
                         importedTarget = target
                         editing = field

@@ -116,6 +116,32 @@ class PinnedTorrentLinkTransportTest {
         assertEquals(SOURCE_AUTHORITY_CHANGED, refused.reason)
     }
 
+    @Test fun webDavBodyReportsSubmittedBytesAndStopsAtWithdrawal() {
+        val bytes = ByteArray(524291) { it.toByte() }
+        for (withdraw in listOf(true, false)) {
+            var current = true
+            val progress = mutableListOf<Long>()
+            val sink = okio.Buffer()
+            val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
+                beforeConnect = { fail("Body test must not connect") }, observe = { request ->
+                    val body = requireNotNull(request.body)
+                    assertTrue(body.isOneShot())
+                    assertEquals(bytes.size.toLong(), body.contentLength())
+                    body.writeTo(sink)
+                    current = false
+                })
+            assertThrows(IOException::class.java) {
+                transport.createDavObject(URI("https://dav.example/collection/copy.bin"), listOf(publicIp), 500,
+                    "Basic fixture", bytes, { count ->
+                        progress += count
+                        if (withdraw) current = false
+                    }) { current }.close()
+            }
+            assertEquals(if (withdraw) listOf(262144L) else listOf(262144L, 524288L, bytes.size.toLong()), progress)
+            assertTrue(sink.readByteArray().contentEquals(bytes.copyOf(progress.last().toInt())))
+        }
+    }
+
     @Test fun webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut() {
         var current = true
         var connects = 0

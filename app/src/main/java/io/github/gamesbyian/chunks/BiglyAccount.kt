@@ -32,10 +32,14 @@ internal class BiglyAccount(
     val credentials: RemoteCredentials,
     val label: String?,
     val rememberTicket: Long? = null,
-    val saved: RememberedRemoteProtocolProfiles.Profile? = null
+    val saved: RememberedRemoteProtocolProfiles.Profile? = null,
+    val initialPanel: Panel = Panel.INVENTORY
 ) {
+    enum class Panel { INVENTORY, LIMITS, ORDER }
+
     val id = RemoteBackendIdentity.of(RemoteBackendKind.BIGLYBT, credentials.endpoint, credentials.username).value
     init {
+        require(initialPanel == Panel.INVENTORY || saved != null)
         require(saved == null || (saved.backend == RemoteBackendKind.BIGLYBT && saved.credentials == credentials &&
             saved.id == id && saved.delugeDaemonHostId == null && rememberTicket == null))
     }
@@ -89,12 +93,12 @@ internal fun BiglyAccountScreen(
             }
         }
         review?.let {
-            var settings by remember(account) { mutableStateOf(false) }
-            var order by remember(account) { mutableStateOf(false) }
-            if (order) BiglyBtQueueReviewDialog(account) { order = false }
-            else if (settings) BiglyLimitDialog(account, notice) { settings = false }
+            // Only enter the requested panel after this account's inventory was authenticated.
+            var panel by remember(account) { mutableStateOf(account.initialPanel) }
+            if (panel == BiglyAccount.Panel.ORDER) BiglyBtQueueReviewDialog(account) { panel = BiglyAccount.Panel.INVENTORY }
+            else if (panel == BiglyAccount.Panel.LIMITS) BiglyLimitDialog(account, notice) { panel = BiglyAccount.Panel.INVENTORY }
             else AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
-                openLimits = { settings = true }, openOrder = { order = true },
+                openLimits = { panel = BiglyAccount.Panel.LIMITS }, openOrder = { panel = BiglyAccount.Panel.ORDER },
                 openTransfers = { allowAdd ->
                     val ticket = RemoteCredentialLock.capture()
                     val config = RemoteProtocolReadOnlyClient.Configuration(RemoteBackendKind.BIGLYBT, account.credentials)

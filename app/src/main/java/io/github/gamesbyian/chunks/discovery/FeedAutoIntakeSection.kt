@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private class IntakeView(val rules: Map<String, FeedAutoIntake.Rule>, val journal: List<FeedAutoIntake.Record>, val readable: Boolean,
-                         val clients: List<Pair<String, String>>)
+                         val clients: List<Pair<String, String>>, val full: Set<String>)
 
 /** O027: the consents, per-feed rules and recent outcomes of automatic feed intake. */
 @Composable
@@ -59,7 +59,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                         it.backend == RemoteBackendKind.DELUGE
                 }.map { it.id to "${it.label} · ${it.backend.name.lowercase().replaceFirstChar(Char::uppercase)}" }
             } catch (_: Exception) { emptyList() }
-            IntakeView(store.rules(), store.journal(), store.readable(), clients)
+            IntakeView(store.rules(), store.journal(), store.readable(), clients, store.fullHistories())
         }
         settings = gate.settings
     }
@@ -93,6 +93,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
                 Text(when {
                     current.rules[feed.id] != null && rule == null -> "Paused: this feed changed. Set it up again."
                     rule == null -> "Off"
+                    feed.id in current.full -> "Automatic adds paused. This feed’s duplicate protection is full. Review new items manually. Clearing receipts will not free space."
                     client == null -> "Paused: its client is no longer saved."
                     rule.baseline == null -> "On · $client · " + (if (rule.start) "Start" else "Stopped") +
                         (if (rule.links) " · links" else "") + " · first check pending"

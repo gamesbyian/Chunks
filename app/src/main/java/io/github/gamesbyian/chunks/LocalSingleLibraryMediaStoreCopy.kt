@@ -51,7 +51,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
             it.infoHash == reviewed.infoHash && it.nativeReviewToken.isNotBlank() &&
                 it.nativeReviewToken == reviewed.nativeReviewToken && ready(it)
         } ?: return null
-        val folder = LocalLibraryCopySource.of(engine, current) ?: return null
+        val folder = LocalLibraryCopySource.forDownloads(engine, current) ?: return null
         val file = folder.files.singleOrNull()?.takeIf { it.sizeBytes in 1L..MAX_BYTES.toLong() } ?: return null
         val (name, mime) = plexTarget(file.outputPath) ?: return null
         return PlexReview(current.infoHash, current.nativeReviewToken, folder.sourceRoot, file, name, mime)
@@ -98,7 +98,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
             return blocked("The reviewed transfer changed. No destination was created.")
         if (!ready(transfer))
             return blocked("The transfer's finished bytes are not ready for independent copying.")
-        val source = try { LocalLibraryCopySource.of(engine, transfer) } catch (_: Exception) { null }
+        val source = try { LocalLibraryCopySource.forDownloads(engine, transfer) } catch (_: Exception) { null }
             ?: return blocked("The complete wanted files could not be enumerated.")
         val file = source.files.singleOrNull()
             ?: return blocked("Multi-file library copies remain unavailable in this adapter.")
@@ -130,7 +130,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
             ?: return blocked("The transfer disappeared before copying.")
         if (refreshed.infoHash != transfer.infoHash || refreshed.nativeReviewToken != token || !ready(refreshed))
             return blocked("The transfer changed before the copy.")
-        val checked = try { LocalLibraryCopySource.of(engine, refreshed) } catch (_: Exception) { null }
+        val checked = try { LocalLibraryCopySource.forDownloads(engine, refreshed) } catch (_: Exception) { null }
         if (checked == null || checked.proof?.identity != source.proof?.identity || checked.files.size != 1 ||
             checked.files.single().outputPath != relative ||
             checked.files.single().sizeBytes != file.sizeBytes ||
@@ -144,7 +144,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
                 val latest = runCatching { engine.status(infoHash) }.getOrNull()
                 val latestSource = latest?.takeIf {
                     it.infoHash == transfer.infoHash && it.nativeReviewToken == token && ready(it)
-                }?.let { runCatching { LocalLibraryCopySource.of(engine, it) }.getOrNull() }
+                }?.let { runCatching { LocalLibraryCopySource.forDownloads(engine, it) }.getOrNull() }
                 if (latestSource == null || latestSource.proof?.identity != source.proof?.identity ||
                     latestSource.sourceRoot != source.sourceRoot || latestSource.files != source.files)
                     return@withVerifiedStream blocked("The reviewed source changed before destination creation.")

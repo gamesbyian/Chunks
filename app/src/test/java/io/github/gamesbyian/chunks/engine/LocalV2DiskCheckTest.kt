@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.reviewShareMode
 import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
+import io.github.gamesbyian.chunks.watchdogRegistration
 import io.github.gamesbyian.chunks.LocalRenamedFileCheck
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
@@ -810,6 +811,28 @@ class LocalV2DiskCheckTest {
         second.close()
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
+    }
+
+    @Test fun watchdogSettingsNeverFollowAReplacementOrAnEarlierDigest() {
+        for (kind in 1..3) {
+            val engine = engine(temp.newFolder())
+            val file = temp.newFile().apply { writeBytes(ByteArray(65536) { 42 }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (kind == 1) flags(TorrentBuilder.V1_ONLY)
+                if (kind == 2) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val owner = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes).identity
+            val place = temp.newFolder()
+            val added = if (kind == 1) engine.addStoppedChecked(bytes, place)
+                else engine.addStoppedChecked(bytes, place, owner)
+            val row = (added as LocalAddResult.AddedStopped).status
+            val key = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row).key.storedIdentity()
+            val expected = LocalFolderOwner(owner, row.nativeReviewToken, row.savePath)
+            assertEquals(expected.token, engine.watchdogRegistration(key, expected))
+            assertNull(engine.watchdogRegistration(key, expected.copy(token = "earlier")))
+            assertNull(engine.watchdogRegistration(key, expected.copy(place = temp.newFolder().path)))
+            if (kind != 1) assertNull(engine.watchdogRegistration(row.infoHash, expected))
+        }
     }
 
     @Test fun detailsShareModePinsTheFullOwnerAndRestoresChoicesForBothBep52Kinds() {

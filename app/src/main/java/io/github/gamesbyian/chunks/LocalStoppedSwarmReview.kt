@@ -40,9 +40,26 @@ internal object LocalStoppedSwarmReview {
 
     const val MAX_BYTE_CHECKS = 4
 
+    /** A Stop proposal holds no payload or copy authority. A new native sample must still
+     * contain every earlier verified piece and leave some checked donor work outstanding. */
+    class StopEvidence(
+        private val source: Sample, private val destination: UnifiedTransferKey, private val registration: String,
+        private val before: List<Boolean>, pieces: java.util.BitSet
+    ) {
+        private val checked = pieces.clone() as java.util.BitSet
+
+        fun current(engine: LocalTorrentEngine, row: LocalTransferStatus, job: Job): Boolean {
+            if (row.nativeReviewToken != registration || source.job != job ||
+                UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
+                !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
+            val after = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
+            return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
+        }
+    }
+
     class Suggestion(val source: Job, val bytes: Int, val additional: Int, val coverage: StoppedPieceComparison.Coverage,
                      val related: Boolean = false,
-                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0) {
+                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0, val stopEvidence: StopEvidence? = null) {
         fun summary() = if (bytes == 0) "No match from metadata alone"
             else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
@@ -175,7 +192,7 @@ internal object LocalStoppedSwarmReview {
                 if (file.doneBytes <= 0 || !metadataOnly && file.sizeBytes > StoppedPieceComparison.LIMIT) continue
                 val candidate = if (single) job else job.copy(member = file)
                 val plan = plans[file]
-                if (plan == null || single && plan.name != file.path) continue
+                if (plan == null || single && !singleSourceMatches(engine, job, file, plan)) continue
                 val first = plan.firstNativePiece
                 if (plan.size.toLong() != candidate.readSize || first !in 0..(pieces.size - plan.count)) return null
                 val have = pieces.subList(first, first + plan.count)
@@ -194,7 +211,7 @@ internal object LocalStoppedSwarmReview {
             }
             return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
-        fun summarize(results: List<Pair<Job, java.util.BitSet>>): List<Suggestion>? {
+        fun summarize(results: List<Pair<Job, java.util.BitSet>>, samples: List<Sample> = emptyList()): List<Suggestion>? {
             val have = if (running) targetMap(false)?.have ?: return null else targetHave
             val available = if (have == targetHave) results else remainingMatches(targetHave, have, results,
                 keepEmpty = verify != null || includeUnmatched && sourceHash != null) ?: return null
@@ -218,7 +235,10 @@ internal object LocalStoppedSwarmReview {
                     bits.and(it)
                     bits.cardinality()
                 }
-                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0)
+                val evidence = if (running && member == null && bytes > 0) {
+                    samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job)) }
+                } else null
+                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence)
             }
         }
         if (verify != null) {
@@ -244,7 +264,7 @@ internal object LocalStoppedSwarmReview {
             for (before in samples) {
                 if (!valid() || !before.unchanged(sample(engine, before.job))) return null
             }
-            return summarize(checked)
+            return summarize(checked, samples)
         }
         val rows = if (sourceHash == null) {
             engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
@@ -369,7 +389,15 @@ internal object LocalStoppedSwarmReview {
             have == other.have && physical == other.physical
     }
 
-    private fun sample(engine: LocalTorrentEngine, expected: Job): Sample? {
+    private fun singleSourceMatches(engine: LocalTorrentEngine, job: Job, file: LocalTransferFile,
+                                    plan: StoppedPieceComparison): Boolean {
+        if (file.path == plan.name) return true
+        val owner = file.registration ?: return false
+        if (owner.identity != job.key.identity || owner.place != job.place || owner.token != job.token) return false
+        return engine.declaredRelinkRoster(owner, listOf(file))?.singleOrNull()?.path == plan.name
+    }
+
+    private fun sample(engine: LocalTorrentEngine, expected: Job, destination: Boolean = false): Sample? {
         val key = expected.key
         val hash = key.identity.legacyLocator()
         val registration = engine.readVerifiedInfohashes(hash) ?: return null
@@ -389,7 +417,10 @@ internal object LocalStoppedSwarmReview {
                 return null
             memberPlans(engine, definition, expected, inventory.files)?.get(member)
         } ?: return null
-        if (!file.wanted || file.priority <= 0 || member == null && file.path != plan.name ||
+        // Only the donor may use a confirmed mapping. Staged destinations retain their declared path.
+        if (member == null && file.path != plan.name &&
+            (destination || !singleSourceMatches(engine, expected, file, plan))) return null
+        if (!file.wanted || file.priority <= 0 ||
             file.sizeBytes != expected.readSize || file.sizeBytes != plan.size.toLong()) return null
         val root = File(expected.place)
         if (LocalFileDiskCheck.check(root, listOf(file)).count(LocalFileDiskCheck.Status.PRESENT) != 1) return null
@@ -501,7 +532,7 @@ internal object LocalStoppedSwarmReview {
     }
 
     fun unchanged(engine: LocalTorrentEngine, approved: Review): Boolean =
-        approved.a.unchanged(sample(engine, approved.a.job)) && approved.b.unchanged(sample(engine, approved.b.job))
+        approved.a.unchanged(sample(engine, approved.a.job)) && approved.b.unchanged(sample(engine, approved.b.job, destination = true))
 
     private fun <T> observe(
         engine: LocalTorrentEngine, source: Job, target: Job, cancelled: () -> Boolean,
@@ -511,14 +542,14 @@ internal object LocalStoppedSwarmReview {
         if (target.complete || target.member != null || source.key == target.key || cancelled()) return null
         return try {
             val a = sample(engine, source) ?: return null
-            val b = sample(engine, target) ?: return null
+            val b = sample(engine, target, destination = true) ?: return null
             if (a.physical.dev == b.physical.dev && a.physical.inode == b.physical.inode) return null
             fun read(sample: Sample, base: Long) = LocalPinnedPayloadRead.captureForReview(
                 sample.root, sample.backing, sample.physical, cancelled) { progress(base + it) }
             val sourceBytes = read(a, 0)
             val targetBytes = read(b, source.readSize * 2)
             val evidence = b.plan.compare(a.plan, sourceBytes, a.have, targetBytes, b.have, cancelled) ?: return null
-            if (cancelled() || !a.unchanged(sample(engine, source)) || !b.unchanged(sample(engine, target)) ||
+            if (cancelled() || !a.unchanged(sample(engine, source)) || !b.unchanged(sample(engine, target, destination = true)) ||
                 cancelled()) null else accept(Review(evidence, a, b, digest(sourceBytes), digest(targetBytes)),
                     sourceBytes, targetBytes)
         } catch (cancel: CancellationException) {

@@ -1085,6 +1085,7 @@ class Aria2ReadOnlyRpcTest {
             fixture.active.put(job(first, "active", true).put("infoHash", "a".repeat(40)))
             fixture.active.put(job(second, "active", true).put("infoHash", "b".repeat(40)))
             fixture.options = JSONObject().put("max-concurrent-downloads", "2").put("optimize-concurrent-downloads", "false")
+                .put("bt-detach-seed-only", "false")
             fixture.allocate = 32768L
             val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
             val ops = rpc.inspectForLifecycle().operations(hash)
@@ -1159,6 +1160,45 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun detachedSeedsStayInEveryReadButNeverOfferAFictitiousSlot() = runBlocking {
+        for (mode in listOf("spare", "full", "changed", "unknown", "missing", "counted")) {
+            val row = job(gid, "paused", true)
+            val other = job("b123000000000001", "paused", false).put("dir", "/tmp")
+                .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+            val fixture = Fixture(row, other, expectedStatusFields = emptySet())
+            val seed = job("c123000000000001", "active", true).put("infoHash", "a".repeat(40))
+                .put("completedLength", "32768").put("seeder", "true")
+            if (mode == "unknown") seed.remove("seeder")
+            fixture.active.put(seed)
+            if (mode == "full") fixture.active.put(job("d123000000000001", "active", true).put("infoHash", "b".repeat(40)))
+            val options = JSONObject().put("max-concurrent-downloads", "1").put("optimize-concurrent-downloads", "false")
+            if (mode != "missing") options.put("bt-detach-seed-only", (mode != "counted").toString())
+            fixture.options = options
+            val ops = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle().operations(hash)
+            val client = ops.client as Aria2LifecycleClient
+            if (mode == "unknown" || mode == "missing") {
+                assertTrue(runCatching { client.reviewQueue() }.isFailure)
+                assertTrue(fixture.writes.isEmpty())
+                continue
+            }
+            val plan = client.reviewQueue()
+            assertEquals(if (mode == "counted") 0 else 1, plan.detached)
+            assertEquals(mode !in listOf("counted", "full"), plan.startsNow)
+            assertEquals(mode == "counted", plan.candidates.any { it.gid == seed.getString("gid") })
+            assertEquals(plan.occupied, plan.candidates.size)
+            if (mode == "changed") options.put("bt-detach-seed-only", "false")
+            if (plan.startsNow) fixture.allocate = 32768L
+            var writes = 0
+            kotlinx.coroutines.withContext(ClientOperationWriteBoundary { writes++ }) {
+                val result = ops.queueAria2(hash, plan)
+                if (mode == "changed") assertTrue(result is ClientOperationOutcome.Refused)
+                else assertTrue(mode, result is ClientOperationOutcome.Verified)
+            }
+            assertEquals(if (mode == "changed") 0 else 1, writes)
+            assertEquals(List(writes) { "aria2.unpause" to gid }, fixture.writes)
+        }
+    }
+
     @Test fun spareSlotRequiresExactPromotionAndPreservesOtherJobs() = runBlocking {
         for (condition in listOf("valid", "changed", "waiting", "length", "sibling", "lost")) {
             val row = job(gid, "paused", true)
@@ -1168,6 +1208,7 @@ class Aria2ReadOnlyRpcTest {
             val fixture = Fixture(row, other, expectedStatusFields = emptySet())
             fixture.active.put(job("c123000000000001", "active", true).put("infoHash", "a".repeat(40)))
             val options = JSONObject().put("max-concurrent-downloads", "2").put("optimize-concurrent-downloads", "false")
+                .put("bt-detach-seed-only", "false")
             fixture.options = options
             val ops = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle().operations(hash)
             val review = (ops.client as Aria2LifecycleClient).reviewQueue()
@@ -1201,6 +1242,7 @@ class Aria2ReadOnlyRpcTest {
             val fixture = Fixture(row, other, expectedStatusFields = emptySet())
             fixture.active.put(active)
             val options = JSONObject().put("max-concurrent-downloads", "1").put("optimize-concurrent-downloads", "false")
+                .put("bt-detach-seed-only", "false")
             fixture.options = options
             val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
             val ops = rpc.inspectForLifecycle().operations(hash)

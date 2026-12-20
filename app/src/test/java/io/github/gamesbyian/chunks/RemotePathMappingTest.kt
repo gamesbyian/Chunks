@@ -98,13 +98,16 @@ class RemotePathMappingTest {
         val tree = FileMappedTree(device)
         val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
         suspend fun checkAll() = RemotePathMapper.check("/downloads", tree, row, fx.torrent, allPieces = true)
-        assertEquals(5, (checkAll() as MappingCheck.Verified).pieces)
+        val full = checkAll() as MappingCheck.Verified
+        assertEquals(5, full.pieces)
+        assertEquals(files.values.map { io.github.gamesbyian.chunks.storage.sha256(it) }, full.files.map { it.payloadSha256 })
         assertEquals(listOf("one.flac", "two.flac"), tree.opened)
         // Piece 2 crosses the file boundary. The sample covers only 0, 1, 3 and 4.
         val changed = files.getValue("two.flac").clone()
         changed[0] = (changed[0].toInt() xor 1).toByte()
         File(device, "Album/two.flac").writeBytes(changed)
-        assertTrue(RemotePathMapper.check("/downloads", tree, row, fx.torrent) is MappingCheck.Verified)
+        val sample = RemotePathMapper.check("/downloads", tree, row, fx.torrent) as MappingCheck.Verified
+        assertTrue(sample.files.all { it.payloadSha256 == null })
         assertEquals(MappingCheck.Reason.HASH_DIFFERS, (checkAll() as MappingCheck.Refused).reason)
     }
 
@@ -304,6 +307,9 @@ class RemotePathMappingTest {
         val check = RemotePathMapper.check("/srv", tree, torrent(hash, stream.size.toLong(), "/srv"), metainfo)
         check as MappingCheck.Verified
         assertEquals(listOf("Padded/a.bin", "Padded/b.bin"), check.files.map { it.path })
+        val full = RemotePathMapper.check("/srv", tree, torrent(hash, stream.size.toLong(), "/srv"), metainfo,
+            allPieces = true) as MappingCheck.Verified
+        assertEquals(listOf(a, b).map { io.github.gamesbyian.chunks.storage.sha256(it) }, full.files.map { it.payloadSha256 })
         assertTrue(".pad" !in tree.opened)
     }
 

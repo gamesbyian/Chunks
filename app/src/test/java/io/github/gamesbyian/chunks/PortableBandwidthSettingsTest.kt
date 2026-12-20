@@ -44,4 +44,24 @@ class PortableBandwidthSettingsTest {
         assertNull(PortableBandwidthSettings.review(saved, "upload-stored", 4000))
         assertNull(PortableBandwidthSettings.review(saved.copy(nativeStepBytes = null), "upload-stored", 8192))
     }
+
+    @Test fun switchNeedsBothDestinationRatesAndMatchingZeroMeaning() {
+        val active = value.copy(alternate = value.alternate!!.copy(enabled = true))
+        val normal = PortableBandwidthSettings.capture(value)
+        val alt = PortableBandwidthSettings.capture(active)
+        assertEquals(true, PortableBandwidthSettings.mode(value, alt))
+        assertEquals(false, PortableBandwidthSettings.mode(active, normal))
+        assertNull(PortableBandwidthSettings.mode(active, alt))
+        assertNull(PortableBandwidthSettings.mode(value, alt - "alternate-upload"))
+        assertNull(PortableBandwidthSettings.mode(value, alt + ("alternate-zero-unlimited" to 0L)))
+        assertNull(PortableBandwidthSettings.mode(active, normal + ("download-policy" to 0L)))
+        assertNull(PortableBandwidthSettings.mode(active, normal - "upload-policy"))
+        val current = value.copy(alternate = value.alternate!!.copy(uploadBytesPerSecond = 8192))
+        assertNull(PortableBandwidthSettings.mode(current, alt))
+        assertEquals(BandwidthField.ALTERNATE_UPLOAD to BandwidthTarget.Unlimited,
+            PortableBandwidthSettings.review(current, "alternate-upload", 0, alt))
+        assertNull(PortableBandwidthSettings.review(current, "alternate-upload", 0, alt - "alternate-zero-unlimited"))
+        assertNull(PortableBandwidthSettings.review(current.copy(alternate = current.alternate!!.copy(zeroIsUnlimited = false)),
+            "alternate-upload", 0, alt))
+    }
 }

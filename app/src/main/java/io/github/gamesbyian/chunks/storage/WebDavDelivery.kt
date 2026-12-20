@@ -72,11 +72,12 @@ internal class WebDavDelivery(
     }
 
     /** A strong validator from a newly created object is required before independent readback. */
-    fun create(review: ReviewedPlace, objectName: String, bytes: ByteArray, current: () -> Boolean): String? {
+    fun create(review: ReviewedPlace, objectName: String, bytes: ByteArray,
+               progress: (Long) -> Unit = {}, current: () -> Boolean): String? {
         require(review.owner === this && bytes.size in 1..MAX_DAV_UPLOAD_BYTES)
         val place = review.place
         val uri = place.objectUri(objectName)
-        return transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes, current).use {
+        return transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes, progress, current).use {
             if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null
         }
     }
@@ -84,8 +85,8 @@ internal class WebDavDelivery(
     // A restored intent can be inspected after a lost PUT response. It still needs a strong
     // validator and a complete content match at the exact preallocated object name.
     fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
-               current: () -> Boolean): Boolean {
-        return readback(review, objectName, size, expected, etag, current) == Readback.MATCH
+               progress: (Long) -> Unit = {}, current: () -> Boolean): Boolean {
+        return readback(review, objectName, size, expected, etag, progress, current) == Readback.MATCH
     }
 
     enum class Readback(val description: String) {
@@ -100,7 +101,7 @@ internal class WebDavDelivery(
     }
 
     fun readback(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
-                 current: () -> Boolean): Readback {
+                 progress: (Long) -> Unit = {}, current: () -> Boolean): Readback {
         require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
@@ -131,6 +132,7 @@ internal class WebDavDelivery(
                     if (count <= 0) return Readback.UNKNOWN
                     digest.update(buffer, 0, count)
                     remaining -= count
+                    progress(size - remaining)
                 }
                 val end = stream.read()
                 return when {

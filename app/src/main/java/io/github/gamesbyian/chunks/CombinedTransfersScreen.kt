@@ -1547,7 +1547,7 @@ internal fun CombinedTransfersScreen(
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             clientId = requireNotNull(serverId).value, current = !operationsStale, client = peerClient,
                             metainfo = { boundRemote.readOriginalMetainfo(it) },
-                            folderPicker = requireNotNull(mappingFolderPicker))
+                            copyOwner = copyOwner, folderPicker = requireNotNull(mappingFolderPicker))
                         if (!operationsStale) key(serverId, boundRemote, boundRow.hash) {
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
@@ -2237,6 +2237,12 @@ internal fun CombinedTransfersScreen(
                     !LocalMutationFence.revision.blocksMutations()
             })
         } else null
+        if (localReceiptSource != null && localReceiptEngine != null &&
+            result.sources.any { it.environment == EnvironmentSnapshots.LOCAL }) {
+            item(key = "local-returned-magnets") {
+                CombinedMagnetRecovery(localReceiptEngine, mayRestoreLocal)
+            }
+        }
         val receiptSources = listOfNotNull(localReceiptSource) + protocolProfiles.mapNotNull { profile ->
             if (profile.environment !in protocolAllowed) return@mapNotNull null
             val listing = protocolSources.listings[profile.environment]

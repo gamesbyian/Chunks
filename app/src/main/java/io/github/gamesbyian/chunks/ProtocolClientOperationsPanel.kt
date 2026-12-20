@@ -461,26 +461,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         val linked = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection
         val aria = operations.client as? Aria2LifecycleClient
-        val limits = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
-        if (!moveOnly && enabled && limits != null && limits.supportsLimits(hash)) {
-            key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
-                Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent) { before, field, target ->
-                    val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
-                        ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT
-                    run("Transfer limit · ${field.label} · ${field.display(target)}", kind) {
-                        limits.changeLimit(hash, before, field, target)
-                    }
-                }
-            }
-        }
-        val bigly = operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
-        if (!moveOnly && enabled && bigly != null) {
-            BiglySequentialPanel(bigly, hash, sourceGeneration) { desired ->
-                run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
-                    bigly.changeSequential(hash, desired)
-                }
-            }
-        }
+        if (!moveOnly && enabled) TransferPolicyControls(operations.client, pieceMapVersion, hash,
+            clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, ::run)
         val reviewAria = aria?.needsQueueReview == true
         var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
         if (current && aria != null) pauseResults.forEach { Text(it) }
@@ -895,7 +877,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
             RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client,
-                folderPicker = picker)
+                copyOwner = copyOwner, folderPicker = picker)
         }
         // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
         if (!moveOnly && operations.client.reportsMetainfo) {
@@ -993,6 +975,8 @@ private fun Aria2AdmissionActions(
 internal fun Aria2AdmissionReview(
     shown: Aria2Admission, label: String, cancel: () -> Unit, submit: (List<Aria2Rpc.Torrent>) -> Unit
 ) {
+    var filter by remember(shown) { mutableStateOf("") }
+    var excluded by remember(shown) { mutableStateOf(emptySet<String>()) }
     var selected by remember(shown) { mutableStateOf(emptySet<String>()) }
     var confirming by remember(shown) { mutableStateOf(false) }
     fun display(job: Aria2Rpc.Torrent) = job.name.filterNot {
@@ -1002,6 +986,8 @@ internal fun Aria2AdmissionReview(
     val chosen = shown.candidates.filter { it.gid in selected }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("Start · $label · ${shown.target.infoHash}")
+    if (shown.detached > 0)
+        Text("Active seeds outside the slot limit · ${shown.detached}. Pausing them would not free a slot.")
     if (shown.startsNow) {
         Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
     } else {
@@ -1014,9 +1000,37 @@ internal fun Aria2AdmissionReview(
             OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
         } else {
             Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
-            shown.candidates.forEach { job ->
+            val matches = shown.candidates.filter { matchesCapacitySearch(filter, display(it), it.infoHash) }
+                .mapTo(mutableSetOf()) { it.gid }
+            if (shown.candidates.size > 1) {
+                ClearableTransferSearchField(filter, { filter = it.take(200) }, "Find active transfers by name or hash")
+                Text("${matches.size} matches · ${selected.size} selected · ${excluded.size} excluded. Selected transfers stay visible.")
+                val eligible = matches - excluded
+                OutlinedButton(onClick = { selected = selected + eligible }, enabled = eligible.isNotEmpty(), modifier = touch) {
+                    Text("Select eligible matches for Pause")
+                }
+                OutlinedButton(onClick = { selected = emptySet() }, enabled = selected.isNotEmpty(), modifier = touch) {
+                    Text("Clear selection")
+                }
+            }
+            shown.candidates.filter { it.gid in matches || it.gid in selected }.forEach { job ->
                 val checked = job.gid in selected
-                Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
+                val blocked = job.gid in excluded
+                val status = when {
+                    job.metadataPending -> "Fetching metadata"
+                    job.seeder == true -> "Seeding"
+                    else -> "Active"
+                }
+                Text(status + (job.totalBytes?.let { " · ${io.github.gamesbyian.chunks.model.Units.bytes(it)}" } ?: ""))
+                if (shown.candidates.size > 1) {
+                    OutlinedButton(onClick = {
+                        selected = selected - job.gid
+                        excluded = if (blocked) excluded - job.gid else excluded + job.gid
+                    }, modifier = touch) {
+                        Text((if (blocked) "Allow selection" else "Exclude") + " · ${display(job)} · ${job.infoHash}")
+                    }
+                }
+                if (!blocked) Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
                     selected = if (it) selected + job.gid else selected - job.gid
                 })) {
                     Checkbox(checked, onCheckedChange = null)
@@ -1027,7 +1041,7 @@ internal fun Aria2AdmissionReview(
     }
     OutlinedButton(onClick = {
         if (chosen.isNotEmpty() && !confirming) confirming = true
-        else submit(chosen)
+        else if (chosen.none { it.gid in excluded }) submit(chosen)
     }, modifier = touch) {
         Text(when {
             confirming -> "Confirm pauses and start"
@@ -1060,4 +1074,34 @@ private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBt
         Button(onClick = { reviewing = false; apply(!current) }) { Text(action) }
         OutlinedButton(onClick = { reviewing = false }) { Text("Cancel") }
     } else OutlinedButton(onClick = { reviewing = true }) { Text(action + "…") }
+}
+
+@Composable
+private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.TorrentClient, version: String?,
+    hash: String, clientLabel: String, sourceClientId: String, sourceGeneration: String, isOwnerCurrent: () -> Boolean,
+    run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
+) {
+    if (client is QBittorrentClient && version in setOf("v5.1.0", "v5.3.1")) {
+        V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
+    }
+    val limits = client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
+    if (limits != null && limits.supportsLimits(hash)) {
+        key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+            Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent) { before, field, target ->
+                val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
+                    ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT
+                run("Transfer limit · ${field.label} · ${field.display(target)}", kind) {
+                    limits.changeLimit(hash, before, field, target)
+                }
+            }
+        }
+    }
+    val bigly = client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+    if (bigly != null) {
+        BiglySequentialPanel(bigly, hash, sourceGeneration) { desired ->
+            run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
+                bigly.changeSequential(hash, desired)
+            }
+        }
+    }
 }

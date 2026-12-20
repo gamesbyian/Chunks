@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,28 @@ class RemoteStartupReconnectPolicyTest {
         compose.waitForIdle()
         assertEquals(1, consumed)
         assertEquals(1, connects)
+    }
+
+    @Test fun recreationAfterUnsuccessfulStartupDoesNotRetry() {
+        val session = RemoteSessionOwner()
+        val restoration = StateRestorationTester(compose)
+        var attempts = 0
+        restoration.setContent {
+            StartupRemoteReconnectEffect(
+                eligible = RemoteStartupReconnectPolicy.shouldAttempt(true, true, session.startupReconnectAttempted.value),
+                onConsumed = { session.startupReconnectAttempted.value = true },
+                onConnect = {
+                    assertTrue(session.startupReconnectAttempted.value)
+                    attempts++ // failed attempt leaves server absent
+                }
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(1, attempts)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertEquals(1, attempts)
+        assertFalse(RemoteSessionOwner().startupReconnectAttempted.value)
     }
 
     @Test fun composeEffectNeverContactsServerWhenNotEligible() {
