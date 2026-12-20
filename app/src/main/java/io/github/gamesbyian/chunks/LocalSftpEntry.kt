@@ -99,7 +99,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 Text("Copy from this SFTP account to a different folder under the same parent")
                 Text(from.review.destination.identity())
                 Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
-                Text("Enter the same host, account and fingerprint. Your password signs in twice. Chunks reads the saved file through private cache and checks it against Local before writing. Choose a separate dedicated folder without aliases. A verified delivery there blocks a second copy.")
+                Text("Enter the same host, account and fingerprint. Chunks uses this password for separate sign-ins to read, write and verify the copy. Chunks reads the saved file through private cache and checks it against Local before writing. Choose a separate dedicated folder without aliases. A verified delivery there blocks a second copy.")
             } else if (from is LocalSftpDelivery.FromDav) {
                 Text("Copy from WebDAV · ${from.place.place.collection} · ${from.place.place.principal}")
                 Text("${from.receipt.name} · SHA-256 ${from.receipt.digest}")
@@ -387,7 +387,7 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
     var dedicated by remember(rows) { mutableStateOf(false) }
     Text(target)
     Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
-    Text("One sign-in per member with this password. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
+    Text("Each file uses this password for separate connections to the same account. New uploads require another sign-in for verification. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
     rows.forEach {
         Text("${it.review.source.memberPath} · ${it.review.source.size} bytes\n" +
             (if (it.verified == null) "Create " else "Recheck ") + it.name)
