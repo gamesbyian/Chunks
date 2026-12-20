@@ -92,6 +92,12 @@ class PublicReleaseListingTest {
             gh.compareProfiles(entry, selected) { true })
         assertEquals(listOf("$ghApi?per_page=10&page=1", "$ghApi/42", "$api?limit=10&page=1"), calls)
         calls.clear()
+        for (page in listOf(0, 101)) assertNull(gh.compareProfiles(entry, selected, mapOf(second to page)) { true })
+        assertTrue(calls.isEmpty())
+        assertEquals(mapOf(first to Result.MATCH, second to Result.WRONG_TARGET),
+            gh.compareProfiles(entry, selected, mapOf(first to 3, second to 100)) { true })
+        assertEquals(listOf("$ghApi?per_page=10&page=3", "$ghApi/42", "$api?limit=10&page=100"), calls)
+        calls.clear()
         assertNull(gh.compareProfiles(entry, selected) { calls.size < 2 })
         assertEquals(listOf("$ghApi?per_page=10&page=1", "$ghApi/42"), calls)
         val original = PublicReleaseListing.revision(url, "me", entry.title, PublicReleaseListing.body(entry))
