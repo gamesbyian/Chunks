@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.LocalPendingDefinition
+
 import android.system.Os
 import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -408,7 +410,8 @@ internal object LocalStoppedSwarmReview {
         return engine.status(locator)?.let(source::matches) == true && engine.flushCompletedForLibraryRead(locator)
     }
 
-    private fun sample(engine: LocalTorrentEngine, expected: Job, destination: Boolean = false): Sample? {
+    private fun sample(engine: LocalTorrentEngine, expected: Job, destination: Boolean = false,
+                       pending: LocalPendingDefinition.Target? = null): Sample? {
         val key = expected.key
         val hash = key.identity.legacyLocator()
         val registration = engine.readVerifiedInfohashes(hash) ?: return null
@@ -417,7 +420,9 @@ internal object LocalStoppedSwarmReview {
         val inventory = engine.readVerifiedFileInventory(hash, if (member == null) 1 else StoppedPieceComparison.MAX_MEMBERS)
             ?: return null
         if (!expected.matches(inventory.status)) return null
-        if (expected.seeding) {
+        if (pending != null) {
+            if (expected.seeding || destination || !engine.independentLayerSource(inventory.status, pending)) return null
+        } else if (expected.seeding) {
             if (destination || !engine.independentSeedingSource(inventory.status)) return null
         } else if (!engine.independentStoppedBacking(inventory.status, donor = member != null)) return null
         val file = member ?: inventory.files.singleOrNull() ?: return null
@@ -452,14 +457,14 @@ internal object LocalStoppedSwarmReview {
 
     /** Metadata and stat only. Retain the exact physical file for the separate read consent. */
     fun layerSources(engine: LocalTorrentEngine, target: LocalTransferStatus?, digest: String,
-                     current: () -> Boolean): List<Sample> {
+                     pending: LocalPendingDefinition.Target? = null, current: () -> Boolean): List<Sample> {
         if (!current()) return emptyList()
         val source = source(engine, digest) ?: return emptyList()
         if (target?.infoHash == source.key.identity.legacyLocator()) return emptyList()
         return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
             if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
-            sample(engine, job)?.takeIf { it.have.any { present -> present } }
+            sample(engine, job, pending = pending)?.takeIf { it.have.any { present -> present } }
         }
     }
 
@@ -485,6 +490,24 @@ internal object LocalStoppedSwarmReview {
             request.matchDocument(document, copies)
         }
 
+    /** The saved request remains the only source of registration authority. Donors
+     * provide detached layer bytes after the document and stopped request agree. */
+    fun pendingLayers(engine: LocalTorrentEngine, key: String, token: String, place: String,
+                      document: ByteArray, selected: List<Sample>, documents: List<ByteArray>,
+                      current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalPendingDefinition? {
+        if (!current() || selected.any { it.job.key.identity.legacyLocator() == key }) return null
+        val witness = engine.stoppedRequestDigest(key, token, place) ?: return null
+        val request = engine.pendingRequest(key, token, place) ?: return null
+        val identity = try { io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.layerInput(document).identity }
+            catch (_: IllegalArgumentException) { return null }
+            catch (_: ClassCastException) { return null }
+        if (identity.v1 != key || request.proposedV2 != null && identity.v2 != request.proposedV2) return null
+        return withLayerCopies(engine, null, selected, documents, current, LocalPendingDefinition.Target(key, token, place)) { copies, cancelled ->
+            if (cancelled()) null else io.github.gamesbyian.chunks.engine.LocalPendingDefinition.review(
+                engine, key, token, place, document, copies)?.takeIf { it.matches(witness) }
+        }
+    }
+
     /** A v1-only source cannot select between two different BEP 52 roots of equal size. */
     fun partialGroups(partial: List<Sample>): List<List<Sample>>? {
         val groups = partial.groupBy { it.plan.size }.values.flatMap { sameLength ->
@@ -501,7 +524,8 @@ internal object LocalStoppedSwarmReview {
     }
 
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
-        selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
+        selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean,
+        pending: LocalPendingDefinition.Target? = null, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
@@ -516,7 +540,7 @@ internal object LocalStoppedSwarmReview {
         val lengths = whole.map { it.plan.size } + groups.map { it.first().plan.size } + documents.map { it.size }
         if (target != null && engine.stoppedLayerInput(target, lengths) == null) return null
         fun read(source: Sample): ByteArray? {
-            if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
+            if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
             return LocalPinnedPayloadRead.captureForReview(
                 source.root, source.backing, source.physical, ::cancelled) {}
         }
@@ -538,7 +562,7 @@ internal object LocalStoppedSwarmReview {
         }
         if (cancelled()) return null
         val review = verify(copies + documents, ::cancelled) ?: return null
-        for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
+        for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
         return review.takeUnless { cancelled() }
     }
 
