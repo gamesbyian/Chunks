@@ -128,7 +128,13 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     PLEX("Plex library scans and checks", MANAGERS),
     SONARR("Sonarr", MANAGERS),
     RADARR("Radarr", MANAGERS),
-    ARTWORK("Artwork downloads and custom image URLs", MEDIA);
+    ARTWORK("Artwork downloads and custom image URLs", MEDIA),
+    TMDB("TMDB metadata", MEDIA),
+    TVMAZE("TVmaze metadata", MEDIA),
+    WIKIDATA("Wikidata and Wikimedia Commons metadata", MEDIA),
+    ANILIST("AniList metadata", MEDIA),
+    OPENLIBRARY("Open Library metadata", MEDIA),
+    MUSICBRAINZ("MusicBrainz and Cover Art Archive metadata", MEDIA);
 
     @Volatile private var generation = 0L
     @Volatile private var failed = false

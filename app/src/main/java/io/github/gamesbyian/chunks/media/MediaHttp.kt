@@ -44,6 +44,22 @@ interface MediaHttp {
         throw MediaHttpException(MediaHttpFailure.IO, "POST not supported")
 }
 
+/** Separate provider API traffic from actual artwork, even on shared hosts. */
+internal fun mediaRoute(host: String, artwork: Boolean): WebTraffic {
+    if (artwork) return WebTraffic.ARTWORK
+    val name = host.lowercase(Locale.ROOT).trimEnd('.')
+    fun under(zone: String) = name == zone || name.endsWith(".$zone")
+    return when {
+        under("themoviedb.org") || under("tmdb.org") -> WebTraffic.TMDB
+        under("tvmaze.com") -> WebTraffic.TVMAZE
+        under("wikidata.org") || under("wikimedia.org") -> WebTraffic.WIKIDATA
+        under("anilist.co") -> WebTraffic.ANILIST
+        under("openlibrary.org") -> WebTraffic.OPENLIBRARY
+        under("musicbrainz.org") || under("coverartarchive.org") -> WebTraffic.MUSICBRAINZ
+        else -> WebTraffic.MEDIA
+    }
+}
+
 object MediaUserAgent {
     /** Identifies the app and its public project page as MusicBrainz/Open Library request. No user data. */
     const val VALUE = "Chunks/0.1 ( https://github.com/gamesbyian/Chunks )"
@@ -67,7 +83,10 @@ class UrlConnectionMediaHttp(
 
     private fun request(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int, post: ByteArray?): MediaHttpResponse {
         if (post != null && post.size > 64 * 1024) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Request too large")
-        val lease = (if (artwork) WebTraffic.ARTWORK else WebTraffic.MEDIA).lease()
+        val initial = try { URI(url).host } catch (_: Exception) { null }
+            ?: throw MediaHttpException(MediaHttpFailure.IO, "Malformed media host")
+        val group = mediaRoute(initial, artwork)
+        val lease = group.lease()
         val route = try { lease.route() } catch (_: IOException) {
             throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route unavailable")
         }
@@ -76,7 +95,7 @@ class UrlConnectionMediaHttp(
             val uri = try { URI(current) } catch (e: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Malformed URL") }
             if (!"https".equals(uri.scheme, ignoreCase = true)) throw MediaHttpException(MediaHttpFailure.NOT_HTTPS, "Only HTTPS is allowed")
             val host = uri.host ?: throw MediaHttpException(MediaHttpFailure.IO, "Missing host")
-            if (!hosts.allows(host)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider")
+            if (mediaRoute(host, artwork) != group || !hosts.allows(host)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider")
             if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Unexpected port or credentials")
             if (!lease.current()) throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route changed")
             if (route != null) {
@@ -136,6 +155,7 @@ class UrlConnectionMediaHttp(
                 }
             }
             try {
+                if (!lease.current()) throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route changed")
                 if (post != null) conn.outputStream.use { it.write(post) }
                 val status = try { conn.responseCode } catch (e: UnknownHostException) {
                     throw MediaHttpException(MediaHttpFailure.OFFLINE, "Network unavailable")
