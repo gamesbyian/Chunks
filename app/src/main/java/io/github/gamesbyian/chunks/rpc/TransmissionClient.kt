@@ -702,7 +702,7 @@ internal class TransmissionClient(
             bandwidthPriority = row.exactFileInteger("bandwidthPriority")?.takeIf { it in -1L..1L },
             counts = row.exactFileInteger("peer-limit")?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
                 ?.let { mapOf("peers" to it) }.orEmpty(),
-            sequential = (row.opt("sequential_download") as? Boolean)?.takeIf {
+            sequentialFlag = (row.opt("sequential_download") as? Boolean)?.takeIf {
                 (row.exactFileInteger("pieceCount") ?: 0L) > 1L &&
                     (row.exactFileInteger("leftUntilDone") ?: 0L) in 1..number("totalSize") &&
                     row.exactFileInteger("sequential_download_from_piece") == 0L

@@ -185,7 +185,7 @@ class PortableNativeSettingsUiTest {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
         val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true,
-            counts = mapOf("peers" to 50L), sequential = false)
+            counts = mapOf("peers" to 50L), sequentialFlag = false)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
