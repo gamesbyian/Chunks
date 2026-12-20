@@ -88,7 +88,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
 
     var progress by remember { mutableStateOf<LocalWebDavDelivery.Progress?>(null) }
     fun run(expected: LocalWebDavDelivery.Source, copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null, compareLocal: Boolean = false,
-            document: android.net.Uri? = null) {
+            document: android.net.Uri? = null, pending: LocalWebDavReceiptJournal.Pending? = null) {
         val (source, destination) = review ?: return
         if (source !== expected || (copy && outcome != null && outcome !is LocalWebDavDelivery.Outcome.Refused)) return
         if (busy || !startCurrent()) return
@@ -103,7 +103,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 val checked = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && startCurrent() && engine() === source.engine &&
-                        (earlier == null || foreground == TransferPrivacyRuntime.lifecycleRevision) &&
+                        ((earlier == null && pending == null) || foreground == TransferPrivacyRuntime.lifecycleRevision) &&
                         LocalMutationFence.revision.isCurrent(revision)
                     if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
                     else if (earlier != null) {
@@ -113,9 +113,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         else LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, compareLocal, ::active, digest)
                     }
                     else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, sendName, ::active) { progress = it }
-                    else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
+                    else if (pending != null) LocalWebDavDelivery.checkPrior(context, source, delivery, destination, pending, ::active)
+                    else LocalWebDavDelivery.Outcome.Refused("Review the saved receipt again.")
                 }
-                if (earlier != null && (!startCurrent() || !LocalMutationFence.revision.isCurrent(revision) ||
+                if ((earlier != null || pending != null) && (!startCurrent() || !LocalMutationFence.revision.isCurrent(revision) ||
                     foreground != TransferPrivacyRuntime.lifecycleRevision ||
                     engine() !== source.engine)) {
                     status = "Delivery review changed. Reopen to check again."
@@ -212,23 +213,9 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 }
                 Text(destination.place.collection.toASCIIString(), style = MaterialTheme.typography.bodySmall)
                 Text("Account: " + destination.place.principal)
-                Text("Create a distinct file with a unique suffix. The original remains available for seeding.")
-                if (outcome !is LocalWebDavDelivery.Outcome.Held && outcome !is LocalWebDavDelivery.Outcome.Verified) {
-                    if (source.canIncludeName) {
-                        androidx.compose.material3.FilterChip(selected = includeName, enabled = !busy,
-                            onClick = { includeName = !includeName },
-                            label = { Text("Include source name in WebDAV filename") },
-                            modifier = Modifier.heightIn(min = 48.dp))
-                    }
-                    Text("Filename pattern · " + source.destinationPattern(includeName))
-                    if (!includeName) Text("Only the filename is hidden. The file contents and size are unchanged.")
-                    OutlinedButton(onClick = { run(source, copy = true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Create WebDAV copy")
-                    }
-                }
                 if (outcome !is LocalWebDavDelivery.Outcome.Verified) {
-                    OutlinedButton(onClick = { run(source, copy = false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Check a prior delivery")
+                    DeliveryActions(source, destination.place.scope, outcome, busy, includeName, { includeName = !includeName }) { receipt ->
+                        run(source, copy = receipt == null, pending = receipt)
                     }
                 }
                 OutlinedButton(onClick = {
@@ -295,4 +282,51 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
             status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }
     }, confirmButton = { OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
+}
+
+@Composable
+private fun DeliveryActions(source: LocalWebDavDelivery.Source, place: String, outcome: LocalWebDavDelivery.Outcome?,
+                            busy: Boolean, includeName: Boolean, toggleName: () -> Unit,
+                            submit: (LocalWebDavReceiptJournal.Pending?) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    var loaded by remember(source, place, outcome) { mutableStateOf(false) }
+    var failed by remember(source, place, outcome) { mutableStateOf(false) }
+    var prior by remember(source, place, outcome) { mutableStateOf<LocalWebDavReceiptJournal.Pending?>(null) }
+    androidx.compose.runtime.LaunchedEffect(source, place, outcome) {
+        try {
+            prior = withContext(Dispatchers.IO) { LocalWebDavReceiptJournal(context).findPending(source.scope, place) }
+            loaded = true
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val saved = prior
+    when {
+        failed -> Text("Could not read saved receipts. Reopen the file to try again.")
+        !loaded -> Text("Looking for a pending delivery…")
+        saved != null -> {
+            Text("Pending WebDAV copy · ${saved.name}")
+            Text("Read ${saved.size} bytes and compare with saved SHA-256 ${saved.digest}. No upload.")
+            OutlinedButton(onClick = { submit(saved) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Check a prior delivery")
+            }
+        }
+        outcome is LocalWebDavDelivery.Outcome.Held -> Text("Receipt changed. Reopen the file to refresh its history.")
+        else -> {
+            Text("Create a distinct file with a unique suffix. The original remains available for seeding.")
+            if (source.canIncludeName) {
+                androidx.compose.material3.FilterChip(selected = includeName, enabled = !busy,
+                    onClick = toggleName,
+                    label = { Text("Include source name in WebDAV filename") },
+                    modifier = Modifier.heightIn(min = 48.dp))
+            }
+            Text("Filename pattern · " + source.destinationPattern(includeName))
+            if (!includeName) Text("Only the filename is hidden. The file contents and size are unchanged.")
+            OutlinedButton(onClick = { submit(null) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Create WebDAV copy")
+            }
+        }
+    }
 }

@@ -42,6 +42,19 @@ class OptionsDestinationSearchTest {
         assertEquals(clients, matches("native settings", true))
     }
 
+    @Test fun accountLabelClientAndDisplayedReferenceNarrowNativeSettingSearch() {
+        val first = SavedClientSettingsShortcut("abcde12345" + "f".repeat(54), "Studio north", "qBittorrent")
+        val second = first.copy(profileId = "abcde67890" + "e".repeat(54))
+        val all = listOf(first, second, second.copy(clientName = "Deluge"))
+        fun matches(text: String) = all.filter { it.matches(text, false) }
+        assertEquals(listOf(first), matches("qBittorrent   Studio ABCDE 12345 alt_dl_limit"))
+        assertEquals(listOf(second), matches("MAX_CONNEC north abcde67890"))
+        assertEquals(listOf(first, second), matches("qbittorrent Studio north"))
+        assertTrue(matches("Deluge north alt_dl_limit").isEmpty())
+        assertTrue(matches("qBittorrent " + first.profileId).isEmpty())
+        assertTrue(matches("unrelated alt_dl_limit").isEmpty())
+    }
+
     @Test fun blankSearchRetainsEveryExistingDestination() {
         assertEquals(routes, find("   "))
     }

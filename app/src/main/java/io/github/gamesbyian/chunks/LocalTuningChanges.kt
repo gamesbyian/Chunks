@@ -55,4 +55,6 @@ internal fun LocalPeerTuning.changesTo(proposed: LocalPeerTuning) = LocalTuningC
     field(SettingsRegistry.minimumKiB) { minimumKiB }
     field(SettingsRegistry.maximumKiB) { maximumKiB }
     field(SettingsRegistry.bufferFactor) { bufferFactor }
+    field(SettingsRegistry.reconnectSeconds) { reconnectSeconds }
+    field(SettingsRegistry.failureLimit) { failureLimit }
 }.report()

@@ -38,7 +38,7 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
         this == ProtocolOperationKind.RETURN_TO_QUEUE || this == ProtocolOperationKind.REMOVE ||
-        this == ProtocolOperationKind.QUEUE_ORDER
+        this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.REMOVE_DATA
 
 /**
  * Process-owned receipts for typed remote commands and leases for per-transfer policies.
@@ -112,6 +112,10 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         kind.reportedQBittorrent ->
             remoteId.matches(key.profileId) && key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
+        // Only the Local hybrid queue workflow can journal a full-key delete.
+        // A pure v2 deletion requires a separate stopped backing review.
+        kind == ProtocolOperationKind.REMOVE_DATA ->
+            key.profileId == EnvironmentSnapshots.LOCAL.value && key.fullIdentity()?.v1 != null
         else -> key.profileId == EnvironmentSnapshots.LOCAL.value && key.fullIdentity() != null && kind.localQueueReadback
     }
 

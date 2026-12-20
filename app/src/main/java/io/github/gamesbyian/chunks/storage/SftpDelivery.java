@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import net.schmizz.sshj.SSHClient;
 import net.schmizz.sshj.sftp.*;
+import net.schmizz.sshj.userauth.method.AuthPassword;
+import net.schmizz.sshj.userauth.password.PasswordUtils;
 import static net.schmizz.sshj.sftp.OpenMode.*;
 
 /** Only for a dedicated, single-writer OpenSSH directory. SFTP v3 has no inode identity. */
@@ -45,17 +47,31 @@ public final class SftpDelivery {
         void resumeCreated() throws IOException;
     }
 
+    // SSHClient.authPassword also answers keyboard-interactive prompts. The reviewed
+    // password is only for the password method, once per independently pinned connection.
+    private static Login passwordOnly(String password, BooleanSupplier current) {
+        return (ssh, name) -> {
+            check(current.getAsBoolean());
+            char[] value = password.toCharArray();
+            try {
+                ssh.auth(name, new AuthPassword(PasswordUtils.createOneOff(value)));
+            } finally {
+                PasswordUtils.blankOut(value);
+            }
+        };
+    }
+
     public boolean deliver(String password, String id, byte[] bytes, boolean resume,
                            BooleanSupplier current, Receipt receipt) throws IOException {
         check(!password.isEmpty() && password.length() <= 512);
-        return transfer((ssh, name) -> ssh.authPassword(name, password), id, bytes, resume, current, receipt);
+        return transfer(passwordOnly(password, current), id, bytes, resume, current, receipt);
     }
 
     /** This path never creates a stage or retries a missing delivery. */
     public boolean readBack(String password, String id, byte[] bytes, BooleanSupplier current) throws IOException {
         check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
                 bytes.length > 0 && bytes.length <= 8388608);
-        try (SSHClient ssh = connect((client, name) -> client.authPassword(name, password), current);
+        try (SSHClient ssh = connect(passwordOnly(password, current), current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             check(current.getAsBoolean());
@@ -98,7 +114,7 @@ public final class SftpDelivery {
             throws IOException {
         check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
                 bytes.length > 0 && bytes.length <= 8388608 && attempts.length <= MAX_ATTEMPTS);
-        try (SSHClient ssh = connect((client, name) -> client.authPassword(name, password), current);
+        try (SSHClient ssh = connect(passwordOnly(password, current), current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             check(current.getAsBoolean());

@@ -177,7 +177,7 @@ internal class LocalStartCapacity(
             when (action) {
                 Action.RETURN -> canReturn(row)
                 Action.HOLD, Action.REMOVE -> true
-                Action.DELETE -> row.verifiedV2Identity == null
+                Action.DELETE -> !row.identityUnresolved && row.verifiedV2Identity?.let { it.v1 == row.infoHash } != false
             }
         }
 
