@@ -45,6 +45,7 @@ internal fun AliasBatchReviewScreen(
     aliasScope: String,
     aliasRevision: Int,
     onAliasesChanged: () -> Unit,
+    canCopy: () -> Boolean = { false },
     onBack: () -> Unit
 ) {
     // Confirmed media identity (automatic or chosen) for this exact account, never filename guesses.
@@ -211,6 +212,10 @@ internal fun AliasBatchReviewScreen(
                                 Text(item.explanation,
                                     style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                        val proposal = edits[item.hash] ?: item.suggestedName
+                        NameProposalSelection(item, proposal) {
+                            canCopy() && awaitingApproval.isEmpty() && (edits[item.hash] ?: item.suggestedName) == proposal
                         }
                         if (selected[item.hash] == true) {
                             for (suggestion in item.alternatives) {

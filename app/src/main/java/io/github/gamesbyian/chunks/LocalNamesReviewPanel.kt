@@ -167,8 +167,18 @@ private fun LocalNamesReview(
                 }
                 if (stale) Text("Waiting for a current list from this device before names can be saved.",
                     style = MaterialTheme.typography.bodySmall)
-                list.forEach { item -> LocalNameProposalRow(item, selected[item.hash] == true, edits[item.hash],
-                    onSelect = { selected[item.hash] = it; feedback = null }, onEdit = { edits[item.hash] = it }) }
+                val blocked = LocalMutationFence.revision.blockingState.value
+                val fence = LocalMutationFence.revision.snapshot()
+                val names = remember(shown) { shown.associate { localTransferKey(it)?.storedIdentity() to it.name } }
+                list.forEach { item ->
+                    val proposal = edits[item.hash] ?: item.suggestedName
+                    LocalNameProposalRow(item, selected[item.hash] == true, edits[item.hash],
+                        onSelect = { selected[item.hash] = it; feedback = null }, onEdit = { edits[item.hash] = it })
+                    NameProposalSelection(item, proposal) {
+                        !blocked && !stale && !working && awaiting.isEmpty() && LocalMutationFence.revision.isCurrent(fence) &&
+                            names[item.hash] == item.originalName && (edits[item.hash] ?: item.suggestedName) == proposal
+                    }
+                }
             }
         }
     }
