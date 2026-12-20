@@ -160,6 +160,7 @@ internal object FeedAutoIntake {
 
         /** Null when any stored rule cannot be read. */
         fun rulesOrNull(): Map<String, Rule>? = synchronized(LOCK) {
+            if (rulesUncertain) return@synchronized null
             try {
                 val json = JSONObject(prefs.getString(K_RULES, "{}") ?: "{}")
                 json.keys().asSequence().toList().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
@@ -282,7 +283,12 @@ internal object FeedAutoIntake {
         private fun writeRules(all: Map<String, Rule>) = try {
             val json = JSONObject()
             all.forEach { (id, r) -> json.put(id, encodeRule(r)) }
-            write { putString(K_RULES, json.toString()) }
+            // A failed commit may still replace the process cache, which a later journal
+            // commit could flush. Remove all grants before releasing LOCK and require reset.
+            val saved = write { putString(K_RULES, json.toString()) }
+            rulesUncertain = !saved
+            if (!saved) write { remove(K_RULES) }
+            saved
         } catch (_: RuntimeException) { false }
 
         private fun encodeJournal(records: List<Record>): String {
@@ -338,6 +344,7 @@ internal object FeedAutoIntake {
 
         private companion object {
             val LOCK = Any()
+            var rulesUncertain = false
             const val K_RULES = "rules"
             const val K_JOURNAL = "journal"
             const val K_SENT = "sent"

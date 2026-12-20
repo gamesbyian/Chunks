@@ -43,6 +43,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Main thread only. A queued turn-off must survive leaving Options or finishing the Activity. */
+internal object IntakeEdits {
+    private val owner = kotlinx.coroutines.CoroutineScope(Dispatchers.Main.immediate)
+    private var last: kotlinx.coroutines.Job? = null
+    private var failed = false
+    fun settled() = !failed && last?.isCompleted != false
+    fun submit(action: suspend () -> Boolean, result: (Boolean) -> Unit) {
+        val previous = last
+        last = owner.launch {
+            previous?.join()
+            val ok = try {
+                withContext(Dispatchers.IO) { action() }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                failed = true
+                throw cancel
+            } catch (_: Exception) {
+                false
+            }
+            if (!ok) failed = true
+            result(ok)
+        }
+    }
+}
+
 private fun localVisible(context: android.content.Context) = TransferPrivacyPolicyStore(context)
     .mode(io.github.gamesbyian.chunks.TransferCollectionStore.LOCAL_ENGINE_SCOPE) ==
     io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER
@@ -54,7 +78,6 @@ private class IntakeView(val rules: Map<String, FeedAutoIntake.Rule>, val journa
 @Composable
 internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscription>, savedFilters: List<String>) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     val privacyRevision = TransferPrivacyPolicyStore.revision
     var view by remember(privacyRevision) { mutableStateOf<IntakeView?>(null) }
@@ -78,8 +101,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         settings = gate.settings
     }
     fun save(action: suspend () -> Boolean, failure: String) {
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { action() }
+        IntakeEdits.submit(action) { ok ->
             notice = if (ok) "" else failure
             refresh++
         }
@@ -175,7 +197,7 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
         it.feedBinding == FeedAutoIntake.binding(feed)
     }, onDismiss = { editing = null }) { rule ->
         editing = null
-        save({ FeedAutoIntake.Store(context).setRule(rule, feed.id) }, "Could not save this rule. It is unchanged.")
+        save({ FeedAutoIntake.Store(context).setRule(rule, feed.id) }, "Could not confirm this rule. Check saved rules before trying again.")
     }
 }
 

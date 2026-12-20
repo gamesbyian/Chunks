@@ -187,7 +187,8 @@ class MainActivity : ComponentActivity() {
     private val credentialActions = RemoteCredentialActionQueue()
 
     override fun onDestroy() {
-        val finished = isFinishing && !isChangingConfigurations && credentialActions.isSettled()
+        val finished = isFinishing && !isChangingConfigurations && credentialActions.isSettled() &&
+            io.github.gamesbyian.chunks.discovery.IntakeEdits.settled()
         super.onDestroy()
         LocalIntakeContinuation.closed(applicationContext, intakeToken, finished)
     }
