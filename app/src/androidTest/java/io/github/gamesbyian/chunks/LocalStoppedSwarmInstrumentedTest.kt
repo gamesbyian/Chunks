@@ -492,9 +492,9 @@ class LocalStoppedSwarmInstrumentedTest {
                         assertArrayEquals(first, a.readBytes())
                         assertFalse(requireNotNull(engine.status(locator)).stopped)
                         assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { true })
-                        assertEquals(32768L, LocalActiveMerge.recoveredBytes(storage, engine, running) { true })
+                        assertEquals(LocalActiveMerge.Recovery.Verified(32768L), LocalActiveMerge.recover(storage, engine, running) { true })
                         assertEquals("unchanged", canary.readText())
-                        return
+                        return@use locator
                     }
                     if (startPartial) {
                         val leftKey = source.key.identity.legacyLocator()
@@ -646,6 +646,28 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
                 assertTrue(engine.list().all { it.stopped })
                 target.key.identity.legacyLocator()
+            }
+            if (activeMerge) {
+                LocalTorrentEngine(config).use { cold ->
+                    cold.start()
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    while (cold.hasVerifiedPiece(hash, 0) != true) {
+                        check(System.nanoTime() < deadline)
+                        Thread.sleep(50)
+                    }
+                    val target = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(hash)))
+                    fun recovery() = LocalActiveMerge.recover(storage, cold, target) { true }
+                    assertEquals(LocalActiveMerge.Recovery.Verified(32768L), recovery())
+                    val receipt = requireNotNull(File(storage, "active-piece-imports").listFiles()).single()
+                    val intent = receipt.readLines().first() + "\n"
+                    receipt.writeText(intent)
+                    assertEquals(LocalActiveMerge.Recovery.CompleteUnattributed, recovery())
+                    assertEquals(intent, receipt.readText())
+                    assertArrayEquals(bytes, b.readBytes())
+                    assertArrayEquals(first, a.readBytes())
+                }
+                return
             }
             assertArrayEquals(expectedBytes, File(folder, "data.bin").readBytes())
             LocalTorrentEngine(config).use { seed ->

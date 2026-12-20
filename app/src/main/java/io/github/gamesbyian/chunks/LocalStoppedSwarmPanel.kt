@@ -431,7 +431,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             pending = candidate
             mapped = member
         }
-        if (ACTIVE_IMPORT_QUALIFIED && access != null && history.isEmpty()) {
+        if (ACTIVE_IMPORT_QUALIFIED && access != null) {
             ActiveImportReceipt(engine, observation, access)
         }
         history.forEach { Text(it) }
@@ -871,14 +871,18 @@ private fun ActiveImportReceipt(engine: io.github.gamesbyian.chunks.engine.Local
         result = null
         val bytes = withContext(Dispatchers.IO) {
             try {
-                LocalActiveMerge.recoveredBytes(app.noBackupFilesDir.canonicalFile, engine, row) {
+                LocalActiveMerge.recover(app.noBackupFilesDir.canonicalFile, engine, row) {
                     access.current() && LocalEngineHolder.current() === engine
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
-        if (bytes != null && access.current()) result = if (bytes == 0L)
-            "File complete after an interrupted import. Recovered bytes unknown." else "Active import · $bytes verified bytes"
+        if (access.current()) result = when (bytes) {
+            LocalActiveMerge.Recovery.NeedsRecheck -> "Import unconfirmed. Stop and recheck the file. No retry occurred."
+            LocalActiveMerge.Recovery.CompleteUnattributed -> "File complete after an interrupted import. Recovered bytes unknown."
+            is LocalActiveMerge.Recovery.Verified -> "Active import · ${bytes.bytes} verified bytes"
+            null -> null
+        }
     }
     result?.let { Text(it) }
 }

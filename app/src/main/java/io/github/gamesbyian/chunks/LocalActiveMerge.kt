@@ -132,19 +132,29 @@ internal object LocalActiveMerge {
     }
 
     /** Cold readback can establish completion but cannot attribute an interrupted write to the donor. */
-    fun recoveredBytes(root: File, engine: LocalTorrentEngine, target: UnifiedTransferObservation,
-                       current: () -> Boolean): Long? {
+    sealed interface Recovery {
+        data class Verified(val bytes: Long) : Recovery
+        data object CompleteUnattributed : Recovery
+        data object NeedsRecheck : Recovery
+    }
+
+    fun recover(root: File, engine: LocalTorrentEngine, target: UnifiedTransferObservation,
+                       current: () -> Boolean): Recovery? {
+        if (!current() || !Files.isDirectory(directory(root), LinkOption.NOFOLLOW_LINKS)) return null
         val row = engine.readVerifiedFileInventory(target.key.identity.legacyLocator(), 1) ?: return null
         if (!current() || !target.matchesLocalLifecycle(row.status)) return null
         val entry = row.files.singleOrNull() ?: return null
         val file = File(row.status.savePath, entry.path)
         val scope = backingScope(target, file, pin(file))
-        val lines = ExclusiveFsyncJournal.readCompleteLines(directory(root).resolve(scope.take(32) + ".log")) ?: return null
-        val intent = lines.firstOrNull() ?: return null
+        val path = directory(root).resolve(scope.take(32) + ".log")
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        val lines = ExclusiveFsyncJournal.readCompleteLines(path) ?: return Recovery.NeedsRecheck
+        val intent = lines.firstOrNull() ?: return Recovery.NeedsRecheck
         val fields = intent.split(" ")
         if (fields.size != 7 || fields.first() != scope ||
-            !confirmed(engine, target, file, scope, fields[5], current)) return null
-        if (lines != listOf(intent, "VERIFIED " + id(intent))) return 0
+            !confirmed(engine, target, file, scope, fields[5], current)) return Recovery.NeedsRecheck
+        if (lines != listOf(intent, "VERIFIED " + id(intent))) return Recovery.CompleteUnattributed
         return fields[3].toLongOrNull()?.takeIf { it in 1L..entry.sizeBytes }
+            ?.let { Recovery.Verified(it) } ?: Recovery.NeedsRecheck
     }
 }
