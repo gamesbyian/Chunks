@@ -386,9 +386,13 @@ private fun BandwidthEditReview(
     } else {
         val value = when (chosen) {
             BandwidthTarget.Unlimited -> "unlimited"
+            is BandwidthTarget.Stored -> "${chosen.bytesPerSecond / step} $stepName (saved only)"
             is BandwidthTarget.Limit -> rate(chosen.bytesPerSecond)
         }
-        Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
+        if (chosen is BandwidthTarget.Stored) {
+            Text("Restore the ${fieldName(field)} on $label to $value? The normal limit stays off. " +
+                "Alternative speeds and their schedule stay unchanged.")
+        } else Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks." + restartNote?.let { " $it" }.orEmpty())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }

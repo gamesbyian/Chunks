@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.gamesbyian.chunks.create.SharedCreateDocument
+import io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft
 
 internal sealed interface ExternalIntakeDelivery {
     class Add(val source: ExternalAddSource) : ExternalIntakeDelivery
@@ -51,14 +52,28 @@ internal class LocalAddAttemptOwner : ViewModel() {
     var incomingDelivery by mutableStateOf<ExternalIntakeDelivery?>(null)
         private set
 
-    /** An archive entry carries no grant to archive or delete the containing snapshot. */
-    fun stageSnapshotSource(source: PendingLocalAdd): Boolean {
-        if (source.originalDocument != null || source.watchedOrigin != null || source.proposedFiles != null ||
-            incomingDelivery != null || pendingSharedDocument.value != null || readingSharedDocument.value != null ||
+    private fun snapshotSlotOccupied() =
+        incomingDelivery != null || pendingSharedDocument.value != null || readingSharedDocument.value != null ||
             pendingSharedMagnet.value != null || handoff.staged != null || remoteHandoff != null ||
             sourceDraft.value.isNotBlank() || reviewedTorrent.value != null || aliasDraft.value.isNotBlank() ||
             protocolAttempt.profileId != null || session.attemptedTicket != null ||
-            session.originalDocument.deleting || session.originalDocument.deletion != null) return false
+            session.originalDocument.deleting || session.originalDocument.deletion != null
+
+    fun stageSnapshotSource(source: SnapshotAddDraft): Boolean = when (source) {
+        is SnapshotAddDraft.Definition -> stageSnapshotSource(source.reviewed)
+        is SnapshotAddDraft.Magnet -> if (snapshotSlotOccupied()) false else {
+            remoteSessions.clearPendingSourceSelection()
+            sourceDraft.value = source.link
+            routingPersonChoiceFor.value = source.hash
+            addDestination.value = UniversalAddRouteTarget.Local
+            true
+        }
+    }
+
+    /** An archive entry carries no grant to archive or delete the containing snapshot. */
+    fun stageSnapshotSource(source: PendingLocalAdd): Boolean {
+        if (source.originalDocument != null || source.watchedOrigin != null || source.proposedFiles != null ||
+            snapshotSlotOccupied()) return false
         adoptSharedDocument(source, forAuthenticatedRemote = false)
         routingPersonChoiceFor.value = source.preview.routingKey()
         addDestination.value = UniversalAddRouteTarget.Local

@@ -6,6 +6,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -468,6 +470,31 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun torrentSetCannotClearCapsEvenIfTheyAppearAfterReview() = runBlocking {
+        for (value in listOf(51237, -1, "0", null, false)) for (down in listOf(true, false)) {
+            val fixture = Fixture()
+            val rpc = fixture.client()
+            val before = rpc.transfers()
+            val hash = "a".repeat(40)
+            if (down) fixture.downCap = value else fixture.upCap = value
+            val after = rpc.transfers()
+            assertFalse(after.permitsSelection(after.jobs.first()))
+            assertTrue(after.permitsLifecycle(after.jobs.first()))
+            for (snapshot in listOf(before, after)) {
+                val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+                assertEquals(snapshot === after, client.rateLimitsBlockSelection(hash))
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { error("unexpected lease") }) {
+                    assertTrue(client.changeSequential(hash, true) is ClientOperationOutcome.Refused)
+                    try {
+                        client.setFilePriorities(hash, mapOf(0 to ClientFilePriority.HIGH)) { true }
+                        fail("No priority edit may clear a transfer rate")
+                    } catch (_: ClientRefusedException) {}
+                }
+            }
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun sequentialRequiresNativeFlagExactReviewAndIndependentQueueReadback() = runBlocking {
         for (case in listOf("on", "off", "missing", "string", "active", "stale", "ignored", "lost", "changed")) {
             val fixture = Fixture(lostAcknowledgement = case == "lost", changeBystander = case == "changed")
@@ -521,6 +548,8 @@ class BiglyBtQueueRpcTest {
         var autoStart: Any = true
         var suffix = false
         var started = false
+        var downCap: Any? = 0
+        var upCap: Any? = 0
         var sequential: Any? = false
         var registrationTime = 1L
         var ignoreLifecycle = false
@@ -667,6 +696,8 @@ class BiglyBtQueueRpcTest {
             put("isPrivate", false)
             put("error", 0)
             put("isForced", false)
+            put("speedLimitDownload", downCap)
+            put("speedLimitUpload", upCap)
             put("sequential", if (letter == 'A') sequential else false)
             put("status.biglybt", 70)
             val selected = if (letter == 'A') 50L * wanted.count { it } else 100L
