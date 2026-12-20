@@ -29,6 +29,7 @@ import org.json.JSONObject
  */
 internal object FeedAutoIntake {
     const val MAX_PER_CHECK = 3
+    val intervals = listOf(1, 3, 6, 12, 24)
     const val INTERVAL_MS = 60L * 60_000
     const val MAX_BASELINE = 1000
     const val MAX_JOURNAL = 200
@@ -76,8 +77,12 @@ internal object FeedAutoIntake {
         /** Explicit Local enrollment. Never infer permission from a saved profile ID alone. */
         val localDownloads: Boolean = false,
         val localFiles: Boolean = false,
-        val localBackground: Boolean = false
-    )
+        val localBackground: Boolean = false,
+        val intervalHours: Int = 1
+    ) {
+        init { require(intervalHours in intervals) }
+        val intervalMillis get() = intervalHours * INTERVAL_MS
+    }
 
     enum class State(val wire: String, val description: String, val open: Boolean = false) {
         SUBMITTING("submitting", "Submission recorded, awaiting confirmation", open = true),
@@ -285,13 +290,14 @@ internal object FeedAutoIntake {
         }
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
-            .put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
+            .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
-                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true, o.opt("localBackground") == true)
+                baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true, o.opt("localBackground") == true,
+                if (o.has("intervalHours")) o.get("intervalHours") as Int else 1)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -312,9 +318,12 @@ internal object FeedAutoIntake {
         }
     }
 
+    /** The exact job exists even if its current state cannot confirm either Start or Stop. */
+    data class ObservedJob(val started: Boolean?)
+
     interface Target {
         suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
-        suspend fun started(hash: String): Boolean?
+        suspend fun observe(hash: String): ObservedJob?
     }
 
     /** Dependencies of one check, replaceable in tests. */
@@ -339,8 +348,8 @@ internal object FeedAutoIntake {
                 object : Target {
                     override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?) =
                         ops.add(request, beforeAdd = beforeAdd)
-                    override suspend fun started(hash: String): Boolean? = ops.client.torrent(hash)
-                        ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.runState?.started
+                    override suspend fun observe(hash: String): ObservedJob? = ops.client.torrent(hash)
+                        ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.let { ObservedJob(it.runState.started) }
                 }
             }
         }
@@ -377,7 +386,7 @@ internal object FeedAutoIntake {
             }
             for (rule in due) {
                 if (rule.feedId in full) {
-                    store.advance(rule, rule.copy(nextDueMillis = clock() + INTERVAL_MS))
+                    store.advance(rule, rule.copy(nextDueMillis = clock() + rule.intervalMillis))
                     continue
                 }
                 val now = clock()
@@ -390,7 +399,7 @@ internal object FeedAutoIntake {
                     ?.takeIf { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
                 if (sub == null || filterText == null) {
                     // The feed or its filter changed: nothing is added until the person reviews the rule again.
-                    store.advance(rule, rule.copy(nextDueMillis = now + INTERVAL_MS, failures = rule.failures + 1))
+                    store.advance(rule, rule.copy(nextDueMillis = now + rule.intervalMillis, failures = rule.failures + 1))
                     continue
                 }
                 val guard = sourceGuard(sub)
@@ -407,7 +416,7 @@ internal object FeedAutoIntake {
                 when (val result = fetch(sub, ticket, ::authorized)) {
                     FeedFetch.Stopped -> return sent
                     is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1,
-                        nextDueMillis = now + DiscoveryWatchPolicy.backoff(INTERVAL_MS, rule.failures + 1)))
+                        nextDueMillis = now + DiscoveryWatchPolicy.backoff(rule.intervalMillis, rule.failures + 1)))
                     // The per-check limit covers every feed bound to this client.
                     is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, MAX_PER_CHECK - sent, ::authorized)
                 }
@@ -427,7 +436,7 @@ internal object FeedAutoIntake {
             val now = clock()
             if (baseline == null) {
                 // First check: record the feed as it is. Nothing already listed is added.
-                store.advance(rule, rule.copy(baseline = digests.distinct(), nextDueMillis = now + INTERVAL_MS, failures = 0))
+                store.advance(rule, rule.copy(baseline = digests.distinct(), nextDueMillis = now + rule.intervalMillis, failures = 0))
                 return 0
             }
             val known = baseline.toHashSet()
@@ -502,7 +511,7 @@ internal object FeedAutoIntake {
             // Items left for a later check stay outside the baseline. Everything the feed still lists stays known.
             val kept = digests.filter { it !in deferred }.distinct()
             val next = (kept + baseline).distinct().take(maxOf(MAX_BASELINE, kept.size))
-            store.advance(rule, rule.copy(baseline = next, nextDueMillis = now + INTERVAL_MS, failures = 0))
+            store.advance(rule, rule.copy(baseline = next, nextDueMillis = now + rule.intervalMillis, failures = 0))
             return sent
         }
 
@@ -515,7 +524,7 @@ internal object FeedAutoIntake {
                 if (!ownerCurrent()) return
                 if (store.journalOrNull()?.singleOrNull { it.key == record.key } != record) continue
                 val observed = try {
-                    ops.started(record.hash)
+                    ops.observe(record.hash)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -525,7 +534,7 @@ internal object FeedAutoIntake {
                 // This single later observation cannot prove which operation created the job.
                 val next = when {
                     observed == null -> if (record.state == State.SUBMITTING) State.UNCERTAIN else continue
-                    observed == record.started -> State.OBSERVED
+                    observed.started == record.started -> State.OBSERVED
                     else -> State.PENDING
                 }
                 if (next != record.state) store.settleObserved(record, next, clock())
