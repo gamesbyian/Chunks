@@ -81,6 +81,8 @@ Choose **Compare this with another collection…** to keep that review in memory
 
 For a GitHub or Gitea release, open **Discover → Check a public Chunks release**. Scan or paste the release URL. Get the expected author login from a trusted source. The publisher can also copy the **Release SHA-256** after checking the listing. Enter it separately to require the same URL, author, title, body and magnet before Add. It cannot verify file bytes. **Check release** compares the public tag with the numeric release details. Confirm the magnet with the sender before opening Add.
 
+**Check release again** compares the latest public version with the first confirmed version for that address and login in this dialog. A change to the title or description can leave the torrent topics intact. If the topics change, verify the new hashes with the sender. Editing the URL or login clears the comparison. A supplied release checksum must match before copying the current magnet or digest or opening Add.
+
 ### Publish, revise or withdraw a release with a token
 
 In **Prepare a Gitea or GitHub release**, a checked listing can offer one signed change. Type an access token for that action only. Gitea requires `write:repository` and `read:user` scopes. For GitHub, use a token that can write releases in that repository. The token goes only to the repository's Gitea host or `api.github.com`. It is cleared when the change starts and is never saved, copied or restored.
