@@ -256,6 +256,8 @@ internal fun RemoteFilesOnThisDevice(
     var busy by remember(hash, clientId) { mutableStateOf(false) }
     var status by remember(hash, clientId) { mutableStateOf<String?>(null) }
     var found by remember(hash, clientId) { mutableStateOf<List<MappingCheck.Found>>(emptyList()) }
+    var mediaRoot by remember(hash, clientId) { mutableStateOf<Pair<RemotePathRule, String>?>(null) }
+    var reviewing by remember(hash, clientId) { mutableStateOf<MappingCheck.Found?>(null) }
     val draft = folderPicker.draft
     LaunchedEffect(clientId, generation) { rules = withContext(Dispatchers.IO) { store.read(clientId) } }
 
@@ -272,7 +274,7 @@ internal fun RemoteFilesOnThisDevice(
         val saved = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
         fun find(allPieces: Boolean) {
             if (busy || !current) return
-            busy = true; status = null; found = emptyList()
+            busy = true; status = null; found = emptyList(); mediaRoot = null; reviewing = null
             scope.launch {
                 try {
                     val (torrent, metainfo) = readTransfer()
@@ -290,7 +292,10 @@ internal fun RemoteFilesOnThisDevice(
                                 if (stillMapped()) result else changed
                             }
                         }) {
-                            is MappingCheck.Verified -> { found = check.files; status = "Found ${check.files.size} " +
+                            is MappingCheck.Verified -> {
+                                if (allPieces && dir != null) mediaRoot = rule to dir
+                                found = check.files
+                                status = "Found ${check.files.size} " +
                                 (if (check.files.size == 1) "file" else "files") +
                                 if (allPieces) " here. All ${check.pieces} v1 pieces match the torrent."
                                 else " here; ${check.pieces} pieces match the torrent." }
@@ -317,7 +322,18 @@ internal fun RemoteFilesOnThisDevice(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (current && !busy && found.isNotEmpty()) key(clientId, hash, found) {
-            MappedFileResults(found, copyOwner) { file ->
+            val binding = mediaRoot
+            val selected = reviewing
+            val canReview = binding != null && copyOwner != null
+            if (binding != null && selected != null && copyOwner != null && selected in found) {
+                val (rule, directory) = binding
+                MappedMediaReview(selected, copyOwner, { reviewing = null }) { allowed ->
+                    RemotePathMapper.mediaSnapshot(rule, directory, treeFactory(context, rule.treeUri), selected) {
+                        allowed() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                    }
+                }
+            }
+            MappedFileResults(found, copyOwner, if (canReview) ({ file -> reviewing = file }) else null) { file ->
                 val open = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.node.uri), file.node.mime ?: "*/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 try { context.startActivity(open) } catch (_: ActivityNotFoundException) {
@@ -418,6 +434,7 @@ private const val MAX_LISTED = 20
 
 @Composable
 internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: DetailCopyOwner? = null,
+                               inspect: ((MappingCheck.Found) -> Unit)? = null,
                                open: (MappingCheck.Found) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
@@ -451,6 +468,11 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
             file.payloadSha256?.let { digest ->
                 Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
                 CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
+                if (inspect != null && file.mediaEligible()) {
+                    OutlinedButton(modifier = button, onClick = { inspect(file) }) {
+                        Text("Review media · ${file.path}")
+                    }
+                }
             }
         }
     }
