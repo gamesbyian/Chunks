@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /** Only the private Downloads read cache. Never resolves a path from a remote filename or caller input. */
