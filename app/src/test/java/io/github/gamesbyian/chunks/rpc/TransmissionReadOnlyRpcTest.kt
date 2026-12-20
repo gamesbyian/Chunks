@@ -88,6 +88,28 @@ class TransmissionReadOnlyRpcTest {
         }
     }
 
+    @Test fun activeMapsNeedMatchingStatusAndVerifiedTotals() = runBlocking {
+        val partial = stoppedPieceReport()
+        val complete = stoppedPieceReport(valid = 34768, bits = "4A==")
+        fun String.status(code: Int) = replace("\"status\":0", "\"status\":$code")
+        for (version in TransmissionClient.pieceMapVersions) {
+            suspend fun read(first: String, second: String = first): List<Int>? {
+                val wire = Scripted(legacyTorrents(first), legacyTorrents(second))
+                return TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), wire)
+                    .readPieceMap(hashA, version)?.ranges?.map { it.downloaded }
+            }
+            assertEquals(listOf(1, 0, 1), read(partial.status(4)))
+            assertEquals(listOf(1, 1, 1), read(complete.status(6)))
+            assertNull(read(partial.status(4), partial))
+            assertNull(read(complete.status(6), complete))
+            assertNull(read(partial.status(6)))
+            assertNull(read(complete.status(4)))
+            assertNull(read(partial.status(3)))
+            assertNull(read(complete.status(5)))
+            assertNull(read(partial.status(4).replace("\"haveUnchecked\":0", "\"haveUnchecked\":1")))
+        }
+    }
+
     @Test fun pieceReportRefusesUncheckedPiecesInvalidPaddingAndChangedRegistration() = runBlocking {
         val row = stoppedPieceReport()
         val cases = listOf(
