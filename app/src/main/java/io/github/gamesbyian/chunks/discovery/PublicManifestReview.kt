@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Read a single picker grant. Never follow a URL or retain the source for cleanup. */
-internal fun readPublicCollection(input: InputStream, current: () -> Boolean): List<PublicShareManifest.Preview>? =
+internal fun readPublicCollection(input: InputStream, current: () -> Boolean): PublicShareManifest.CollectionPreview? =
     input.use { stream ->
         val bytes = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
@@ -63,7 +63,7 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     var hosted by remember(ticket) { mutableStateOf(false) }
     var reading by remember(ticket) { mutableStateOf(false) }
     var error by remember(ticket) { mutableStateOf<String?>(null) }
-    var rows by remember(ticket) { mutableStateOf<List<PublicShareManifest.Preview>?>(null) }
+    var rows by remember(ticket) { mutableStateOf<PublicShareManifest.CollectionPreview?>(null) }
     fun current() = permission === ticket && gate.stillAllowed(ticket) &&
         !DiscoveryResults.changingEnabled.value && lifecycle.currentState == Lifecycle.State.RESUMED
     val resolver = LocalContext.current.applicationContext.contentResolver
@@ -76,6 +76,7 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
             error = if (uri != null && picked == null) "Choose a readable Android document." else null
         }
     }
+    var expected by remember(ticket) { mutableStateOf("") }
     val entries = rows
     AlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -124,20 +125,23 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                 }
                 error?.let { Text(it) }
             } else {
-                if (hosted) snapshotDigest(text)?.let { digest ->
-                    Text("Snapshot matches the SHA-256 in the link. Compare it with the sender.")
-                    Text(digest)
-                }
-                Text("Sender, contents and availability are unverified. Confirm the complete hash with the sender before adding.")
+                if (hosted && snapshotDigest(text) != null) Text("Snapshot matches the SHA-256 in the link.")
+                Text("Collection SHA-256 · ${entries.digest}")
+                OutlinedTextField(expected, { expected = it.take(65) }, singleLine = true,
+                    label = { Text("Sender’s collection SHA-256 (optional)") }, modifier = Modifier.fillMaxWidth(),
+                    isError = !entries.accepts(expected))
+                if (expected.isNotEmpty()) Text(if (entries.accepts(expected)) "Collection matches the supplied SHA-256."
+                    else "Incomplete or different SHA-256. Check the exact export with the sender.")
+                Text("The comparison stays on this device. It covers the collection text including formatting. Sender, torrent contents and availability are unverified.")
                 entries.forEachIndexed { index, item ->
                     HorizontalDivider()
                     Text("Item ${index + 1} of ${entries.size}")
                     Text(item.title, style = MaterialTheme.typography.titleMedium)
                     if (item.description.isNotEmpty()) Text(item.description)
                     Text(item.magnet)
-                    OutlinedButton(modifier = button, onClick = {
+                    OutlinedButton(modifier = button, enabled = entries.accepts(expected), onClick = {
                         gate.publishIfAllowed(ticket) {
-                            if (current() && rows === entries) {
+                            if (current() && rows === entries && entries.accepts(expected)) {
                                 permission = null
                                 onReview(ExternalAddSource.Magnet(item.magnet))
                             }

@@ -49,10 +49,23 @@ internal class PublicShareManifest private constructor(
     // Untrusted input can only leave this parser as a recipient preview, never a publishable entry.
     class Preview internal constructor(val title: String, val description: String, val magnet: String)
 
+    class CollectionPreview(items: List<Preview>, val digest: String) : Iterable<Preview> by items {
+        val size = items.size
+        fun accepts(expected: String) = expected.isEmpty() ||
+            (expected.matches(Regex("[0-9a-fA-F]{64}")) && expected.equals(digest, ignoreCase = true))
+    }
+
     companion object {
         const val MAX_INPUT = 256 * 1024
 
-        fun previews(text: String): List<Preview>? {
+        fun previews(text: String): CollectionPreview? {
+            val items = parseItems(text) ?: return null
+            val bytes = try { text.encodeToByteArray(throwOnInvalidSequence = true) }
+                catch (_: java.nio.charset.CharacterCodingException) { return null }
+            return CollectionPreview(items, io.github.gamesbyian.chunks.storage.sha256(bytes))
+        }
+
+        private fun parseItems(text: String): List<Preview>? {
             if (text.length !in 1..MAX_INPUT) return null
             return try {
                 if (text.startsWith("<?xml")) return atomPreviews(text)
