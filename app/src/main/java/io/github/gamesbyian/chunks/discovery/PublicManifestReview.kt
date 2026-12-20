@@ -257,6 +257,9 @@ internal class SharedChanges(before: PublicShareManifest.CollectionPreview, afte
     private fun sameText(a: PublicShareManifest.Preview, b: PublicShareManifest.Preview) =
         a.title == b.title && a.description == b.description
 
+    fun earlierRevision(item: PublicShareManifest.Preview) = earlier[item.magnet]?.takeUnless { sameText(it, item) }
+    fun isNew(item: PublicShareManifest.Preview) = item.magnet !in earlier
+
     fun label(item: PublicShareManifest.Preview): String {
         val old = earlier[item.magnet] ?: return "New torrent identity"
         return if (sameText(old, item)) "Same torrent and text" else "Same torrent · revised text"
@@ -282,17 +285,24 @@ internal fun SharedCollectionItems(entries: PublicShareManifest.CollectionPrevie
         }
     }
     var query by remember(entries) { mutableStateOf("") }
-    var start by remember(entries, query) { mutableStateOf(0) }
-    val matches = remember(entries, query) {
+    var filter by remember(changes) { mutableIntStateOf(0) }
+    if (changes != null) {
+        FilterChip(filter == 1, { filter = if (filter == 1) 0 else 1 }, { Text("Only new identities") })
+        FilterChip(filter == 2, { filter = if (filter == 2) 0 else 2 }, { Text("Only revised text") })
+    }
+    var start by remember(entries, query, changes, filter) { mutableStateOf(0) }
+    val matches = remember(entries, query, changes, filter) {
         val term = query.trim()
         entries.withIndex().filter { (_, item) ->
+            if (filter == 1 && changes?.isNew(item) != true) return@filter false
+            if (filter == 2 && changes?.earlierRevision(item) == null) return@filter false
             term.isEmpty() || item.title.contains(term, true) || item.description.contains(term, true) ||
                 item.magnet.contains(term, true)
         }
     }
     val end = minOf(start + 5, matches.size)
     val button = Modifier.heightIn(min = 48.dp)
-    if (entries.size > 1) {
+    if (entries.size > 1 || filter != 0) {
         ClearableTransferSearchField(query, { query = it.take(256) }, "Search title, description or hash",
             semanticTag = "shared.collection.search")
         Text(if (matches.isEmpty()) "No shared items match." else "Showing ${start + 1}–$end of ${matches.size} shared items",
@@ -308,7 +318,24 @@ internal fun SharedCollectionItems(entries: PublicShareManifest.CollectionPrevie
             changes?.let { Text(it.label(item)) }
             Text(item.title, style = MaterialTheme.typography.titleMedium)
             if (item.description.isNotEmpty()) Text(item.description)
+            changes?.earlierRevision(item)?.let { old ->
+                var expanded by remember(old) { mutableStateOf(false) }
+                TextButton(onClick = { expanded = !expanded }, modifier = button) {
+                    Text(if (expanded) "Hide earlier text" else "Compare earlier text for item ${index + 1}")
+                }
+                if (expanded) {
+                    if (old.title != item.title) Text("Earlier title · ${old.title}")
+                    if (old.description != item.description) Text("Earlier description · ${old.description.ifEmpty { "(empty)" }}")
+                }
+            }
             Text(item.magnet)
+            OutlinedButton(modifier = button, enabled = accepted, onClick = { clipboard.copy(item.title) }) {
+                Text("Copy title for item ${index + 1}")
+            }
+            if (item.description.isNotEmpty()) OutlinedButton(modifier = button, enabled = accepted,
+                onClick = { clipboard.copy(item.description) }) {
+                Text("Copy description for item ${index + 1}")
+            }
             OutlinedButton(modifier = button, enabled = accepted, onClick = { clipboard.copy(item.magnet) }) {
                 Text("Copy magnet for item ${index + 1}")
             }
