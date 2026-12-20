@@ -27,14 +27,19 @@ internal object LocalSelectedFileSearch {
         // Never choose among alternatives, even when one path already has the declared name.
         val together = matches.filter { it.relative != it.review.window.path }.takeIf {
             it.size >= 2 && outside == 0 && matches.distinctBy { match -> match.relative }.size == matches.size &&
-                matches.distinctBy { match -> match.review.window.index }.size == matches.size
+                matches.distinctBy { match -> match.review.window.index }.size == matches.size &&
+                LocalFileReattachment.coversSiblings(it)
         }
     }
 
     fun check(resolver: ContentResolver, documents: List<Uri>, owner: LocalFolderOwner,
               port: () -> LocalDetailsPort?, cancelled: () -> Boolean): Report? {
         if (documents.size !in 1..MAX_FILES || documents.distinct().size != documents.size || cancelled()) return null
-        val reviews = LocalRenamedFileCheck.capture(port(), owner.identity.legacyLocator(), owner = owner) ?: return null
+        val hash = owner.identity.legacyLocator()
+        val independent = LocalRenamedFileCheck.capture(port(), hash, owner = owner) ?: return null
+        val shared = if (owner.identity.v2 != null || documents.size < 2) emptyList()
+            else LocalRenamedFileCheck.capture(port(), hash, withSibling = true, owner = owner) ?: return null
+        val reviews = independent + shared
         val seen = mutableSetOf<Pair<Long, Long>>()
         val inputs = documents.map { uri ->
             if (uri.scheme != ContentResolver.SCHEME_CONTENT || cancelled()) return null
@@ -45,34 +50,49 @@ internal object LocalSelectedFileSearch {
             if (!seen.add(pin.dev to pin.inode)) return null
             uri to pin
         }
-        // Count all same-size alternatives before reading payload. Do not silently truncate
-        // an ambiguous set, or hash the same large file an unbounded number of times.
-        val pairs = inputs.flatMap { (_, pin) -> reviews.filter { it.window.length == pin.size } }
-        if (pairs.size > MAX_PAIRS || pairs.sumOf { it.window.length } > MAX_PASS) return null
+        // Count complete windows including neighbours before reading. Try every
+        // assignment of equal-sized documents, never infer order from the picker.
+        val checks = mutableListOf<Pair<LocalRenamedFileCheck.Review, List<Int>>>()
+        var budget = MAX_PASS
+        for (review in reviews) {
+            val window = review.window
+            val lengths = listOf(window.length) + window.siblings.map { it.fileLength }
+            var assignments = listOf(emptyList<Int>())
+            for (length in lengths) {
+                val candidates = inputs.indices.filter { inputs[it].second.size == length }
+                assignments = assignments.flatMap { prefix ->
+                    candidates.filterNot { it in prefix }.map { prefix + it }
+                }
+            }
+            for (assignment in assignments) {
+                if (checks.size >= MAX_PAIRS || window.spanLength > budget) return null
+                checks += review to assignment
+                budget -= window.spanLength
+            }
+        }
         val matches = mutableListOf<LocalFileReattachment.Offer>()
         var outside = 0
-        for ((uri, pin) in inputs) {
-            for (review in reviews) {
-                if (pin.size != review.window.length) continue
-                if (cancelled()) return null
-                var offer: LocalFileReattachment.Offer? = null
-                val result = LocalRenamedFileCheck.check(resolver, uri, review, port, expected = pin,
-                    matched = { fd, pins ->
-                        offer = LocalFileReattachment.offer(review, listOf(uri), port(), fd, pins, cancelled)
-                    }, cancelled = cancelled)
-                when (result) {
-                    LocalRenamedFileCheck.Result.MATCH -> {
-                        val found = offer
-                        if (found == null) outside++ else matches += found
-                    }
-                    LocalRenamedFileCheck.Result.MISMATCH -> Unit
-                    else -> return null
+        for ((review, assignment) in checks) {
+            if (cancelled()) return null
+            val chosen = assignment.map { inputs[it].first }
+            val expected = assignment.map { inputs[it].second }
+            var offer: LocalFileReattachment.Offer? = null
+            val result = LocalRenamedFileCheck.check(resolver, chosen.first(), review, port, chosen.drop(1),
+                expected.first(), expected.drop(1), matched = { fd, pins ->
+                    offer = LocalFileReattachment.offer(review, chosen, port(), fd, pins, cancelled)
+                }, cancelled = cancelled)
+            when (result) {
+                LocalRenamedFileCheck.Result.MATCH -> {
+                    val found = offer
+                    if (found == null) outside++ else matches += found
                 }
+                LocalRenamedFileCheck.Result.MISMATCH -> Unit
+                else -> return null
             }
         }
         if (cancelled() || matches.any { !it.review.current(port()) ||
                 !LocalReattachmentBackingProof.stillCurrent(it.place, it.relative, it.pins.first()) }) return null
-        return Report(matches, pairs.size, outside)
+        return Report(matches, checks.size, outside)
     }
 }
 
@@ -107,7 +127,7 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
                 if (permitted.current() && fence.isCurrent(revision)) {
                     report = found
                     message = if (found == null) "Could not complete the search. Check the transfer and choose fewer distinct files."
-                    else "Checked ${found.checked} same-size pairs. Matches in this folder · ${found.matches.size}. " +
+                    else "Checked ${found.checked} file combinations. Matches in this folder · ${found.matches.size}. " +
                         "Other matching documents without a confirmed path · ${found.outside}."
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -117,7 +137,7 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
         work?.start()
     }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Choose up to 8 local documents. Check all same-size pairs with independently verifiable files, up to 32 pairs and 256 MiB per pass. Review unique matches together or confirm individual files.")
+    Text("Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. Check up to 32 file combinations and 256 MiB per pass. Review unique matches together or confirm individual files.")
     OutlinedButton({
         if (permitted.current() && !fence.blocksMutations()) {
             report = null
@@ -142,7 +162,10 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
             choose(together)
         }
     }, touch, enabled = enabled) { Text("Review ${together.size} matches together") }
+    if (together == null && matches.any { it.review.window.siblings.isNotEmpty() })
+        Text("Shared pieces need a unique match for every neighbour. Select all changed files together or check with sibling documents.")
     for (offer in matches) {
+        if (offer.review.window.siblings.isNotEmpty()) continue
         val ambiguous = matches.count { it.relative == offer.relative || it.review.window.index == offer.review.window.index } > 1
         if (ambiguous) Text("Multiple matches. Review the intended file and path.")
         OutlinedButton({
