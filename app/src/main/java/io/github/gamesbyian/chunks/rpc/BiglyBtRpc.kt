@@ -447,7 +447,7 @@ internal class BiglyBtRpc(
             val boundary = context[ClientOperationWriteBoundary]
             val refused = ClientOperationOutcome.Refused(hash, "Refresh the stopped BiglyBT queue before editing")
             if (boundary == null || context[RemoteWriteOwnerFence] == null ||
-                !snapshot.permitsLifecycle(row) || !snapshot.permitsSelection(row) ||
+                !snapshot.permitsSequential(row) ||
                 row.sequential != !desired) return@withContext refused
 
             fun matches(fresh: Snapshot, expected: Job): Boolean =
