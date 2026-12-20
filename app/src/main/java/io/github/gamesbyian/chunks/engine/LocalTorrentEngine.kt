@@ -7149,8 +7149,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken), null)
 
     @Synchronized
-    internal fun removeQueuePayload(review: LocalTransferStatus, scope: LocalQueueDeletion.Scope): LocalDeleteDataReceipt =
-        dispatchDelete(prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken), scope)
+    internal fun removeQueuePayload(review: LocalTransferStatus, scope: LocalQueueDeletion.Scope): LocalDeleteDataReceipt {
+        val prepared = prepareQueueDelete(review)
+        if (prepared !is DeletePreparation.Ready || prepared.owner != scope.owner ||
+            review.nativeReviewToken != scope.registration)
+            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The queue owner changed")
+        // The dispatch check independently recaptures every file identity and size.
+        return dispatchDelete(prepared, scope.copy(owner = null, registration = null))
+    }
+
+    private fun prepareQueueDelete(review: LocalTransferStatus): DeletePreparation {
+        val blocked = DeletePreparation.Blocked("Cannot verify the reviewed queue owner")
+        if (!review.metadataKnown || review.identityUnresolved || review.nativeReviewToken.isBlank()) return blocked
+        val live = readVerifiedInfohashes(review.infoHash) ?: return blocked
+        val owner = live.identity
+        if (owner.v1 != review.infoHash || live.nativeRegistration != review.nativeReviewToken ||
+            owner.takeIf { it.v2 != null } != review.verifiedV2Identity) return blocked
+        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+        return if (ready is DeletePreparation.Ready && ready.owner != owner) blocked else ready
+    }
 
     private fun dispatchDelete(prepared: DeletePreparation, scope: LocalQueueDeletion.Scope?): LocalDeleteDataReceipt {
         return when (prepared) {
@@ -7180,9 +7197,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Only unchanged ordinary files with independently comparable filesystem identities. */
     @Synchronized
     internal fun queueDeletionScope(review: LocalTransferStatus): LocalQueueDeletion =
-        when (val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+        when (val ready = prepareQueueDelete(review)) {
             is DeletePreparation.Blocked -> LocalQueueDeletion.Blocked(ready.reason)
-            is DeletePreparation.Ready -> LocalQueueDeletion.capture(ready.targets)
+            is DeletePreparation.Ready -> when (val files = LocalQueueDeletion.capture(ready.targets)) {
+                is LocalQueueDeletion.Blocked -> files
+                is LocalQueueDeletion.Scope -> files.copy(owner = ready.owner, registration = review.nativeReviewToken)
+            }
         }
 
     private fun fullDeleteTargets(review: LocalTransferStatus): DeletePreparation.Ready? {

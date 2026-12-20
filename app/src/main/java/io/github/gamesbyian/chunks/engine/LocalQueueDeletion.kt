@@ -13,7 +13,9 @@ internal sealed interface LocalQueueDeletion {
         override fun toString() = "Reviewed file (redacted)"
     }
 
-    data class Scope(val files: List<Entry>, val bytes: Long) : LocalQueueDeletion {
+    data class Scope(val files: List<Entry>, val bytes: Long,
+                     val owner: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
+                     val registration: String? = null) : LocalQueueDeletion {
         override fun toString() = "Reviewed deletion (redacted)"
     }
 
