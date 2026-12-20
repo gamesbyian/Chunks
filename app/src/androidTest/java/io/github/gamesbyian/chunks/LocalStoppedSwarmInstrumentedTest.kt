@@ -168,9 +168,9 @@ class LocalStoppedSwarmInstrumentedTest {
             val bytes = kotlin.random.Random(344).nextBytes(65_536)
             val unrelated = if (v1 && !shared) kotlin.random.Random(42).nextBytes(16_384) else "unrelated".toByteArray()
             val sibling = File(set, "a.bin").apply { writeBytes(unrelated) }
-            val original = File(set, "b.bin")
+            val original = File(set, "b.bin").apply { writeBytes(bytes) }
             val source = if (mapped) File(set, "renamed.bin") else original
-            val memberPath = "set/" + source.name.apply { writeBytes(bytes) }
+            val memberPath = "set/" + source.name
             val target = File(right, "copy.bin").apply { writeBytes(bytes) }
             val donor = if (v1) orderedV1(unrelated, bytes) else TorrentBuilder().path(set).pieceSize(16_384)
                 .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }
