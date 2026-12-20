@@ -230,6 +230,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return NativeNetwork(port, null, null, pex, null, null, null, NativeNetwork.Limit(true, peers),
             unlimitedPeersExpressible = false, uploadSlotsPerTorrent = slots(3), downloadSlotsPerTorrent = slots(4),
             seedPeerLimit = seedPeers, seedPeerMinimum = minimum,
+            normalMinimum = slots(7), seedInheritsMinimum = single(reply[6]) == -1L,
             transferDefaults = true)
     }
 

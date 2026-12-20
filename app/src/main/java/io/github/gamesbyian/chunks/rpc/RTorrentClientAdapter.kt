@@ -52,7 +52,11 @@ internal class RTorrentClientAdapter(
         try {
             when {
                 field == NetworkField.PEX && target is NetworkTarget.Switch -> remote.setNetworkValue(target.on, null)
-                field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count ->
+                field == NetworkField.NORMAL_MINIMUM && target is NetworkTarget.Count &&
+                    ClientNetworkEditor.representable(reviewed, field, target) == null ->
+                    remote.call("throttle.min_peers.normal.set", listOf("", target.count))
+                field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count &&
+                    ClientNetworkEditor.representable(reviewed, field, target) == null ->
                     remote.setNetworkValue(null, target.count)
                 field == NetworkField.SEED_PEERS && ClientNetworkEditor.representable(reviewed, field, target) == null -> {
                     val count = when (target) {

@@ -1,0 +1,53 @@
+package io.github.gamesbyian.chunks.rpc
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class TransmissionTransferRatesTest {
+    @Test fun onlyReviewedFieldChangesWithNoReplayOrSilentReenable() = runBlocking {
+        val hash = "b".repeat(40)
+        val writes = mutableListOf<JSONObject>()
+        val row = JSONObject("""{"hashString":"$hash","magnetLink":"magnet:?xt=urn:btih:$hash","totalSize":1,
+            "status":0,"id":5,"downloadDir":"/data","addedDate":50,"downloadLimit":100,"uploadLimit":100,
+            "downloadLimited":false,"uploadLimited":false,"honorsSessionLimits":true}""")
+        val client = TransmissionClient(RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"),
+            TransmissionReadOnlyRpc.Wire { request ->
+                if (request.csrfSession == null) return@Wire TransmissionReadOnlyRpc.Response(409,
+                    mapOf("X-Transmission-Session-Id" to listOf("fixture-token")), "")
+                val body = JSONObject(request.body.decodeToString())
+                val args = body.getJSONObject("arguments")
+                val result = when (body.getString("method")) {
+                    "session-get" -> """{"version":"4.1.5 (004527f8d1)","units":{"speed-bytes":1000}}"""
+                    "torrent-get" -> """{"torrents":[$row]}"""
+                    "torrent-set" -> {
+                        assertEquals("""["$hash"]""", args.remove("ids").toString())
+                        writes.add(args)
+                        for (key in args.keys()) row.put(key, args.get(key))
+                        "{}"
+                    }
+                    else -> error("Unexpected call")
+                }
+                TransmissionReadOnlyRpc.Response(200, emptyMap(), """{"result":"success","arguments":$result}""")
+            })
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            suspend fun change(field: String, rate: Long) =
+                client.changeStoppedRate(client.stoppedRates(hash), field, rate)
+            val stale = client.stoppedRates(hash)
+            row.put("id", 6)
+            assertTrue(client.changeStoppedRate(stale, "upload", 24000) is ClientOperationOutcome.Refused)
+            assertTrue(change("upload", 24576) is ClientOperationOutcome.Refused)
+            assertTrue(change("upload", 24000) is ClientOperationOutcome.Verified)
+            assertTrue(change("stored-upload", 100000) is ClientOperationOutcome.Refused)
+            assertTrue(change("upload", 0) is ClientOperationOutcome.Verified)
+            assertTrue(change("stored-upload", 100000) is ClientOperationOutcome.Verified)
+            assertEquals(listOf(2, 1, 1), writes.map { it.length() })
+            assertEquals(24, writes[0].getInt("uploadLimit"))
+            assertFalse(writes[1].getBoolean("uploadLimited"))
+            assertEquals(100, writes[2].getInt("uploadLimit"))
+            assertFalse(row.getBoolean("uploadLimited"))
+        }
+    }
+}

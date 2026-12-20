@@ -70,6 +70,26 @@ class PortableNativeSettingsUiTest {
         assertEquals(1, starts)
     }
 
+    @Test fun stoppedTransferRestoreCanChangeDormantValueWithoutEnablingIt() {
+        val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
+        val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true)
+        val writes = mutableListOf<Pair<String, Long>>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
+            }
+        } }
+        rule.onNodeWithText("Copy or compare transfer limits").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(format, mapOf("stored-download" to 24000L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Stored download rate: 24000 B/s").performScrollTo().performClick()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Apply saved stored download · 24 kB/s").performScrollTo().performClick()
+        assertEquals(listOf("stored-download" to 24000L), writes)
+    }
+
     @Test fun transferRestoreUsesOnlyTheReviewedDirectionAndRequiresApply() {
         val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
         val review = QBittorrentClient.CapReview(0L) { error("The form cannot issue RPCs") }

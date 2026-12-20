@@ -56,11 +56,16 @@ class RTorrentRemoteFixtureTest {
         val downloads = java.util.concurrent.atomic.AtomicLong(50)
         val downloadSetter = "<methodName>throttle.max_downloads.set</methodName>"
         val seed = java.util.concurrent.atomic.AtomicLong(-1)
+        val minimum = java.util.concurrent.atomic.AtomicLong(100)
         val seedSetter = "<methodName>throttle.max_peers.seed.set</methodName>"
         Fixture { request, auth ->
             when {
                 auth == null -> Reply(401, "Credentials required")
                 "system.client_version" in request -> Reply(200, result("<string>0.9.8</string>"))
+                "<methodName>throttle.min_peers.normal.set</methodName>" in request -> {
+                    minimum.set(if ("<i8>17</i8>" in request) 17L else 100L)
+                    Reply(200, result("<int>0</int>"))
+                }
                 seedSetter in request -> {
                     seed.set(when {
                         "<i8>151</i8>" in request -> 151L
@@ -80,7 +85,7 @@ class RTorrentRemoteFixtureTest {
                 "system.multicall" in request && "throttle.max_uploads" in request && "throttle.max_downloads" in request -> {
                     val rows = listOf("<int>1</int>", "<int>200</int>", "<string>6881-6999</string>",
                         "<int>${slots.get()}</int>", "<int>${downloads.get()}</int>",
-                        "<int>${seed.get()}</int>", "<int>-1</int>", "<int>100</int>").joinToString("") {
+                        "<int>${seed.get()}</int>", "<int>-1</int>", "<int>${minimum.get()}</int>").joinToString("") {
                         "<value><array><data><value>$it</value></data></array></value>"
                     }
                     Reply(200, result("<array><data>$rows</data></array>"))
@@ -119,6 +124,15 @@ class RTorrentRemoteFixtureTest {
             assertTrue(editor.apply(live, seedField, NetworkTarget.Count(152)) is SettingEditOutcome.ChangedSinceReview)
             assertTrue(editor.apply(requireNotNull(client.nativeNetwork()), seedField, NetworkTarget.Inherit)
                 is SettingEditOutcome.Verified)
+            assertEquals(live, client.nativeNetwork())
+            val min = NetworkField.NORMAL_MINIMUM
+            assertTrue(editor.apply(live, min, NetworkTarget.Count(201)) is SettingEditOutcome.Refused)
+            assertTrue(editor.apply(live, NetworkField.PEERS_PER_TORRENT, NetworkTarget.Count(99)) is SettingEditOutcome.Refused)
+            assertTrue(editor.apply(live, min, NetworkTarget.Count(17)) is SettingEditOutcome.Verified)
+            val reduced = requireNotNull(client.nativeNetwork())
+            assertEquals(17L, reduced.seedPeerMinimum)
+            assertTrue(editor.apply(live, min, NetworkTarget.Count(19)) is SettingEditOutcome.ChangedSinceReview)
+            assertTrue(editor.apply(reduced, min, NetworkTarget.Count(100)) is SettingEditOutcome.Verified)
             assertEquals(live, client.nativeNetwork())
             assertEquals(2, fixture.methods.count { seedSetter in it })
             assertEquals(1, fixture.methods.count { setter in it })
