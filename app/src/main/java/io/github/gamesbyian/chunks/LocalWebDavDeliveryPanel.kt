@@ -148,7 +148,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                 }, {
                     startCurrent() && choices === available && engine() === available.first.first().engine && review == null
-                }, delivered = { id, result ->
+                }, selectionEnabled = enabled, delivered = { id, result ->
                     sessionResults = sessionResults + (id to result)
                 }) { member ->
                     if (review == null && choices === available && startCurrent() && member in available.first) {
