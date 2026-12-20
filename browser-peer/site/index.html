@@ -138,6 +138,14 @@
       </p>
       <button id="start">Connect to this swarm</button>
     </section>
+    <fieldset id="finishRepair" hidden>
+      <legend>Optional peer recovery</legend>
+      <p>To fill gaps from peers, review the same copies with a trusted WSS address. Connecting shares matching pieces publicly, even before the final file SHA-256 is known. You can also stop and try other files offline.</p>
+      <label>WebTorrent signaling address
+        <input id="repairTracker" type="url" autocomplete="off" placeholder="wss://tracker.example.org/announce" />
+      </label>
+      <button id="reviewRepair">Recheck copies and review peer recovery</button>
+    </fieldset>
     <p id="status" role="status">No connection started.</p>
     <button id="pause" hidden>Disconnect and keep checked pieces on this page</button>
     <button id="disconnect" hidden>Stop sharing and keep downloads available</button>
