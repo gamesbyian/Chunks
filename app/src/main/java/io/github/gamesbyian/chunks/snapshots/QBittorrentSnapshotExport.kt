@@ -74,8 +74,10 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
         }) { Text("Choose transfers for snapshot") }
     } else {
         if (list.isNotEmpty()) SnapshotSelection(list, chosen, !busy) {
-            chosen = it
-            originals = false
+            if (!busy) {
+                chosen = it
+                originals = false
+            }
         }
         OutlinedButton(enabled = !busy, onClick = {
             candidates = null
@@ -96,13 +98,15 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
         val subset = if (candidates == null) null else chosen
         if (subset != null && subset.isEmpty()) return@OutlinedButton
         val withOriginals = originals
+        fun stillChosen() = current() && originals == withOriginals &&
+            candidates === list && (subset == null || chosen == subset)
         busy = true
         prepared = null
         progress = "Reading qBittorrent transfers…"
         scope.launch {
             try {
                 val rows = withContext(Dispatchers.IO) { client.torrents() }
-                if (!current()) {
+                if (!stillChosen()) {
                     progress = stale
                     return@launch
                 }
@@ -119,12 +123,12 @@ internal fun QBittorrentSnapshotExport(label: String, client: QBittorrentClient,
                 }
                 val result = if (!withOriginals) null else SnapshotRemoteMetainfoCaptureV1.collect(capture,
                     readOriginal = { v1 -> withContext(Dispatchers.IO) { client.metainfo(v1) } },
-                    stillCurrent = { current() && originals == withOriginals },
+                    stillCurrent = ::stillChosen,
                     onProgress = { done, total -> progress = "Checking definitions $done of $total…" })
                 val bytes = result?.archive ?: withContext(Dispatchers.Default) { capture.toArchive() }
                 val verified = withContext(Dispatchers.Default) { SnapshotManifestV1.decode(bytes) }
                 check(verified.manifest.source == SnapshotManifestV1.Source.QBITTORRENT)
-                if (!current()) {
+                if (!stillChosen()) {
                     progress = stale
                     return@launch
                 }
