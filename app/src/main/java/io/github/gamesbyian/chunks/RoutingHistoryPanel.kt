@@ -14,7 +14,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTarget, source: ClientOperations,
                                  hash: String, reverse: Boolean, enabled: Boolean, current: () -> Boolean) {
-    val revision by RoutingHistory.revision.collectAsState()
+    val revision = RoutingHistory.revision.collectAsState().value
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
