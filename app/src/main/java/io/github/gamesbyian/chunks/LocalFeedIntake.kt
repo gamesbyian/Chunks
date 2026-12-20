@@ -73,7 +73,15 @@ internal class LocalFeedTarget(
         return LocalUniversalAddAdapter.observedPayloadStarted(row)?.let { FeedAutoIntake.ObservedJob(it) }
     }
 
-    override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome {
+    override suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome =
+        submit(request, eligible, beforeAdd, folder = false)
+
+    override suspend fun addFolder(request: ClientAddRequest, eligible: () -> Boolean,
+                                    beforeAdd: suspend () -> String?): ClientOperationOutcome =
+        submit(request, eligible, beforeAdd, folder = true)
+
+    private suspend fun submit(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?,
+                               folder: Boolean): ClientOperationOutcome {
         val hash = request.source.infoHash
         fun refused(reason: String) = ClientOperationOutcome.Refused(hash, reason)
         fun defer() = refused("Client session unavailable")
@@ -82,10 +90,11 @@ internal class LocalFeedTarget(
         val uri = (request.source as? ClientAddSource.Magnet)?.uri
         val magnet = uri?.let { MagnetDraftCheck.inspect(it) as? MagnetDraftCheck.Valid }
         val document = (request.source as? ClientAddSource.TorrentFile)?.bytes
-        val reviewed = document?.let { localFeedDocument(it, hash) }
+        if (folder && (document == null || request.startNow)) return refused("Unsupported Local folder")
+        val reviewed = document?.let { localFeedDocument(it, hash, folder) }
         val intent = when {
             document != null -> {
-                // Reuse the strict canonical info-only single-file subset. Never forward
+                // Reuse the strict canonical info-only file and flat folder definitions. Never forward
                 // tracker, web seed, private, resume or client extension instructions.
                 if (reviewed == null) return refused("Unsupported Local document")
                 LocalUniversalAddAdapter.torrentIntent(reviewed, place, "", request.startNow, false)
@@ -134,6 +143,9 @@ internal class LocalFeedTarget(
                                         LocalAddResult.Refused("Local intake stopped")
                                     } else if (document != null) {
                                         val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
+                                        if (folder && (!WatchedAddSchedule.destinationClear(place.root, root,
+                                                requireNotNull(reviewed).preview.name) || !eligible()))
+                                            return@synchronized LocalAddResult.Refused("Folder exists or permission ended")
                                         boundary.enter()
                                         val added = engine.addStoppedChecked(frozen, root).also(returned::set)
                                         if (request.startNow && added is LocalAddResult.AddedStopped &&
@@ -159,7 +171,7 @@ internal class LocalFeedTarget(
             }
             if (submission !is UniversalAddSubmission.RunResult.Ran) return defer()
             val run = submission.run
-            if (!run.writeMayHaveHappened) return defer()
+            if (!run.writeMayHaveHappened) return if (folder) refused("Folder Add refused") else defer()
             if (run !is UniversalAddRun.Completed) return ClientOperationOutcome.Uncertain(hash, "Check Local transfers")
             if (run.result is LocalAddResult.Refused) return refused("Local Add refused")
             if (!minimized) LocalEngineService.start(context)
@@ -172,8 +184,8 @@ internal class LocalFeedTarget(
     }
 }
 
-private fun localFeedDocument(bytes: ByteArray, hash: String): PendingLocalAdd? = runCatching {
-    val plan = TorrentMetainfoReader.browserDefinition(bytes)
+private fun localFeedDocument(bytes: ByteArray, hash: String, folder: Boolean): PendingLocalAdd? = runCatching {
+    val plan = if (folder) TorrentMetainfoReader.routingFolder(bytes) else TorrentMetainfoReader.browserDefinition(bytes)
     require(plan.infoHashV1 == hash && plan.name.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,179}")))
     PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
 }.getOrNull()

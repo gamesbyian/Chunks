@@ -90,7 +90,8 @@ internal object FeedAutoIntake {
         val localFileStart: Boolean = false,
         val window: CompletionHours? = null,
         val conditions: LocalTransferConditions = LocalTransferConditions(),
-        val localClosed: Boolean = false
+        val localClosed: Boolean = false,
+        val localFolders: Boolean = false
     ) {
         init {
             require(intervalHours in intervals && conditions.activityWindow == null)
@@ -324,7 +325,7 @@ internal object FeedAutoIntake {
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
             .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("localFolders", r.localFolders).put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -335,7 +336,7 @@ internal object FeedAutoIntake {
                 if (o.has("device")) o.getJSONObject("device").let { d ->
                     LocalTransferConditions(d.get("wifi") as Boolean, d.get("unmetered") as Boolean,
                         d.get("charging") as Boolean, (d.get("battery") as Int).takeUnless { it == 0 })
-                } else LocalTransferConditions(), o.opt("localClosed") == true)
+                } else LocalTransferConditions(), o.opt("localClosed") == true, o.opt("localFolders") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -362,6 +363,9 @@ internal object FeedAutoIntake {
 
     interface Target {
         suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
+        suspend fun addFolder(request: ClientAddRequest, eligible: () -> Boolean,
+                              beforeAdd: suspend () -> String?): ClientOperationOutcome =
+            ClientOperationOutcome.Refused(request.source.infoHash, "Unsupported Local folder")
         suspend fun observe(hash: String): ObservedJob?
     }
 
@@ -530,7 +534,10 @@ internal object FeedAutoIntake {
                     }
                     ClientAddSource.TorrentFile(bytes)
                 }
-                val start = rule.start && gate.autoStartAllowed &&
+                val folder = rule.localDownloads && source is ClientAddSource.TorrentFile &&
+                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(source.bytes).files.isNotEmpty()
+                if (folder && (!rule.localFiles || !rule.localFolders)) continue
+                val start = !folder && rule.start && gate.autoStartAllowed &&
                     (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {
@@ -542,9 +549,9 @@ internal object FeedAutoIntake {
                 var attempted = false
                 val outcome = try {
                     fun eligible() = selected() && (!start || gate.autoStartAllowed)
-                    ops.add(ClientAddRequest(source, null, startNow = start), ::eligible) {
-                        if (!eligible()) STOPPED else { attempted = true; null }
-                    }
+                    val request = ClientAddRequest(source, null, startNow = start)
+                    suspend fun boundary(): String? = if (!eligible()) STOPPED else { attempted = true; null }
+                    if (folder) ops.addFolder(request, ::eligible, ::boundary) else ops.add(request, ::eligible, ::boundary)
                 } catch (cancel: CancellationException) {
                     if (attempted) store.settle(key, State.UNCERTAIN, clock()) else store.withdraw(record)
                     throw cancel
