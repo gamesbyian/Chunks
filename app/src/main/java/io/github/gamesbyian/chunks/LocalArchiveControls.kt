@@ -244,13 +244,10 @@ internal fun LocalArchiveTransferActions(
         }
         task.invokeOnCompletion { secret?.fill(0) }
     }
-    androidx.compose.material3.OutlinedTextField(
-        value = password, onValueChange = { password = it }, singleLine = true, enabled = !busy,
-        label = { Text(if (encrypted) "Archive password required" else "Archive password if needed") },
+    SecurePasswordInput(
+        value = password, onValueChange = { password = it }, enabled = !busy,
+        label = if (encrypted) "Archive password required" else "Archive password if needed",
         isError = password.isNotEmpty() && !valid,
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD))
     Text("Use 1–64 printable ASCII characters. Chunks clears the field after each attempt. Enter it again to save a file.")
     Text("Review up to 32 files before saving. Chunks needs free space for about twice the extracted size: a private checked copy and the saved file. Large archives can take several minutes. Original volumes stay available for seeding.",

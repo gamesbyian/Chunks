@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues|browser-sharing|cross-seed-copy|ssl-torrent|sftp-delivery|local-intake|plex-batch|local-layout) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues|browser-sharing|cross-seed-copy|ssl-torrent|secret-input|sftp-delivery|local-intake|plex-batch|local-layout) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -232,6 +232,11 @@ fi
 if [[ "$scope" == plex-batch ]]; then
     cases=('LocalSingleLibraryMediaStoreCopyInstrumentedTest#reviewedPlexBatchPreservesSeedingAndPairsSubtitle'
            'LocalSingleLibraryMediaStoreCopyInstrumentedTest#cancelledFlatBatchKeepsFirstVerifiedCopyAndReportsUnpublishedRemainder')
+fi
+if [[ "$scope" == secret-input ]]; then
+    cases=('SecurePasswordInputInstrumentedTest#passwordDefaultsHiddenAndEyeTogglesWithoutChangingCredentials'
+           'SecurePasswordInputInstrumentedTest#enlargedTextKeepsPasswordToggleOperableAndRespectsDisable'
+           'SecurePasswordInputInstrumentedTest#serviceKeyKeepsCursorAndHidesAgainAfterPause')
 fi
 if [[ "$scope" == local-intake ]]; then
     cases=('InstalledLocalIntakeTest#onlyNewAuthorizedTrackerlessMagnetsReachTheLocalEngineOnce')

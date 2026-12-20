@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -194,8 +193,8 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                     enabled = !active, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 OutlinedTextField(username, { if (it.length <= 256) username = it }, label = { Text("WebUI username") },
                     enabled = !active, singleLine = true)
-                OutlinedTextField(password, { if (it.length <= 512) password = it }, label = { Text("WebUI password") },
-                    enabled = !active, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebUI password",
+                    enabled = !active)
             }
             if (active) Text("Checking the BiglyBT queue…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

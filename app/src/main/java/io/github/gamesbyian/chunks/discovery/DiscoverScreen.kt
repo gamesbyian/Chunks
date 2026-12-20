@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.SecurePasswordInput
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -1141,9 +1142,8 @@ private fun FeedsSection(
                         if (indexer && replacing == sub.id) {
                             Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
                                 "to that site.", style = MaterialTheme.typography.bodySmall)
-                            OutlinedTextField(value = newKey, onValueChange = { newKey = it.take(200) }, singleLine = true,
-                                label = { Text("New API key") },
-                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            SecurePasswordInput(value = newKey, onValueChange = { newKey = it.take(200) },
+                                label = "New API key",
                                 modifier = Modifier.fillMaxWidth().testTag("chunks.discover.new_key"))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { onReplaceKey(sub, newKey.trim()) { replacing = null; newKey = "" } },
@@ -1173,11 +1173,8 @@ private fun FeedsSection(
         OutlinedTextField(value = url, onValueChange = { url = it.take(4096) },
             label = { Text(if (indexerForm) "Torznab API address (https://…/api)" else "Feed address (https://…)") },
             singleLine = true, modifier = Modifier.fillMaxWidth().testTag("chunks.discover.feed_url"))
-        if (indexerForm) OutlinedTextField(value = apiKey, onValueChange = { apiKey = it.take(200) },
-            label = { Text("API key") }, singleLine = true,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
+        if (indexerForm) SecurePasswordInput(value = apiKey, onValueChange = { apiKey = it.take(200) },
+            label = "API key",
             modifier = Modifier.fillMaxWidth().testTag("chunks.discover.api_key"))
         val feedDraft = newFeedSignIn.takeUnless { indexerForm }
         if (!indexerForm) {

@@ -302,8 +302,7 @@ internal fun DownloadSignInOptions(
         androidx.compose.material3.OutlinedTextField(name, { name = it.trim() },
             label = { androidx.compose.material3.Text(if (kind == DownloadSignIn.Kind.HEADER) "Header name, e.g. Authorization" else "Cookie name") },
             singleLine = true, enabled = !busy, modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.name"))
-        androidx.compose.material3.OutlinedTextField(value, { value = it }, label = { androidx.compose.material3.Text("Value") },
-            singleLine = true, enabled = !busy, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        SecurePasswordInput(value, { value = it }, label = "Value", enabled = !busy,
             modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.value"))
         androidx.compose.material3.OutlinedTextField(days, { days = it.filter(Char::isDigit).take(4) },
             label = { androidx.compose.material3.Text("Stop using it after this many days (optional)") }, singleLine = true, enabled = !busy,

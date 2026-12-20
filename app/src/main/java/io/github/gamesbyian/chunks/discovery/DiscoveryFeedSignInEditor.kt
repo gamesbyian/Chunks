@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.SecurePasswordInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.DownloadSignIn
 
@@ -47,9 +47,8 @@ internal fun FeedSignInFields(draft: FeedSignInDraft, onChange: (FeedSignInDraft
         label = { Text(if (draft.kind == DownloadSignIn.Kind.HEADER) "Header name" else "Cookie name") }, singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().testTag("chunks.discover.feed_signin_name"))
-    OutlinedTextField(value = draft.value, onValueChange = { onChange(draft.copy(value = it.take(4096))) },
-        label = { Text("Sign-in value") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+    SecurePasswordInput(value = draft.value, onValueChange = { onChange(draft.copy(value = it.take(4096))) },
+        label = "Sign-in value",
         modifier = Modifier.fillMaxWidth().testTag("chunks.discover.feed_signin_value"))
     OutlinedTextField(value = draft.lifetimeDays, onValueChange = { onChange(draft.copy(lifetimeDays = it.filter(Char::isDigit).take(4))) },
         label = { Text("Expires after this many days (optional)") }, singleLine = true,

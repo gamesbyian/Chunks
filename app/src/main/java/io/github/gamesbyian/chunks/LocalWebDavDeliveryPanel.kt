@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -212,9 +211,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { username = it.take(128); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("WebDAV username") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it.take(512); status = null }, enabled = !busy, singleLine = true,
-                    label = { Text("WebDAV password") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                SecurePasswordInput(password, { password = it.take(512); status = null }, enabled = !busy,
+                    label = "WebDAV password",
                     modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = {
                     if (busy || !startCurrent()) return@OutlinedButton
