@@ -52,8 +52,8 @@ internal object PortableNativeSettings {
         LOCAL_QUEUE("local-queue", "Local Device queue"),
         RTORRENT_BANDWIDTH("rtorrent-bandwidth", "rTorrent bandwidth"),
         TRANSMISSION_BANDWIDTH("transmission-bandwidth", "Transmission bandwidth"),
-        TRANSMISSION_TRANSFER("transmission-transfer", "Transmission transfer limits"),
-        DELUGE_TRANSFER("deluge-transfer", "Deluge transfer limits"),
+        TRANSMISSION_TRANSFER("transmission-transfer", "Transmission transfer settings"),
+        DELUGE_TRANSFER("deluge-transfer", "Deluge transfer settings"),
         QBITTORRENT_TRANSFER("qbittorrent-transfer", "qBittorrent transfer limits"),
         QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
         DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth")
@@ -100,6 +100,7 @@ internal object PortableNativeSettings {
             val deluge = client == Client.DELUGE_TRANSFER
             fun count(label: String) = Field(label, { it in 1..65_535L || deluge && it == -1L },
                 { if (it == -1L) "Unlimited" else it.toString() })
+            put("sequential", Field("Sequential download", { it in 0L..1L }, { if (it == 1L) "On" else "Off" }))
             put("peers", count("Transfer peer limit"))
             if (deluge) put("upload-slots", count("Transfer upload slots"))
             val step = if (client == Client.TRANSMISSION_TRANSFER) 1000L else 1024L

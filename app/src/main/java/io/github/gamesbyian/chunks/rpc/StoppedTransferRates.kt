@@ -8,7 +8,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class StoppedTransferRates(
     val generation: Any, val hash: String, private val added: Long, private val path: String, private val size: Long,
     val values: Map<String, Long>, private val transmissionId: Long? = null, val honorsSession: Boolean? = null,
-    val counts: Map<String, Long> = emptyMap()
+    val counts: Map<String, Long> = emptyMap(),
+    val sequential: Boolean? = null
 ) {
     val step = if (transmissionId == null) 1024L else 1000L
     val allowsUnlimitedCount get() = transmissionId == null
@@ -26,6 +27,10 @@ internal data class StoppedTransferRates(
     }
 
     fun proposed(field: String, target: Long): StoppedTransferRates? {
+        if (field == "sequential") {
+            if (target !in 0L..1L || sequential == null || sequential == (target == 1L)) return null
+            return copy(sequential = target == 1L)
+        }
         if (field in counts) {
             if (target == counts[field] ||
                 target !in 1..ClientNetworkEditor.MAX_PEERS && !(allowsUnlimitedCount && target == -1L)) return null
@@ -40,7 +45,7 @@ internal data class StoppedTransferRates(
 
     suspend fun change(field: String, target: Long, read: suspend () -> StoppedTransferRates,
         write: suspend (beforeWrite: () -> Unit) -> Unit): ClientOperationOutcome {
-        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped transfer and its limits again.")
+        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped transfer and its settings again.")
         val context = currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary] ?: return refused()
         val expected = proposed(field, target) ?: return refused()
@@ -54,11 +59,11 @@ internal data class StoppedTransferRates(
                 sent = true
             }
             if (sent && read() == expected) ClientOperationOutcome.Verified(hash, null)
-            else ClientOperationOutcome.Pending(hash, null, "The transfer limits were not confirmed.")
+            else ClientOperationOutcome.Pending(hash, null, "The transfer settings were not confirmed.")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the transfer limits before continuing.") else refused()
+            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the transfer settings before continuing.") else refused()
         }
     }
 

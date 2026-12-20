@@ -44,6 +44,8 @@ class DelugeReviewedQueueTest {
         var download = -1.0
         var peers = -1
         var slots = -1
+        var sequential = false
+        var edgePieces = false
 
         override suspend fun exchange(request: DelugeReadOnlyRpc.Request): DelugeReadOnlyRpc.Response {
             val rpc = JSONObject(request.body.toString(Charsets.UTF_8))
@@ -126,7 +128,9 @@ class DelugeReviewedQueueTest {
                 "core.get_torrent_status" -> {
                     assertEquals(second, args.getString(0))
                     result("""{"hash":"$second","time_added":123,"save_path":"/data","state":"Paused",
-                        "total_size":1,"max_connections":$peers,"max_upload_slots":$slots,"max_download_speed":$download,"max_upload_speed":-1}""")
+                        "num_pieces":2,"total_wanted":32768,"is_finished":false,
+                        "sequential_download":$sequential,"prioritize_first_last_pieces":$edgePieces,
+                        "total_size":32768,"max_connections":$peers,"max_upload_slots":$slots,"max_download_speed":$download,"max_upload_speed":-1}""")
                 }
                 "core.set_torrent_options" -> {
                     assertEquals("""["$second"]""", args.getJSONArray(0).toString())
@@ -134,6 +138,7 @@ class DelugeReviewedQueueTest {
                     val option = args.getJSONObject(1)
                     val name = option.keys().next()
                     when (name) {
+                        "sequential_download" -> sequential = option.get(name) as Boolean
                         "max_connections" -> peers = option.getInt(name)
                         "max_upload_slots" -> slots = option.getInt(name)
                         "max_download_speed" -> download = option.getDouble(name)
@@ -197,7 +202,17 @@ class DelugeReviewedQueueTest {
                 assertEquals(if (field == "upload-slots") 17 else -1, wire.slots)
                 assertTrue(count(-1) is ClientOperationOutcome.Verified)
             }
-            assertEquals(6, wire.writes.size)
+            val transfer = client.stoppedRates(second)
+            wire.edgePieces = true
+            assertTrue(client.changeStoppedRate(transfer, "sequential", 1) is ClientOperationOutcome.Refused)
+            assertTrue(client.stoppedRates(second).sequential == null)
+            wire.edgePieces = false
+            for (flag in listOf(1L, 0L)) {
+                assertTrue(client.changeStoppedRate(client.stoppedRates(second), "sequential", flag)
+                    is ClientOperationOutcome.Verified)
+                assertEquals(flag == 1L, wire.sequential)
+            }
+            assertEquals(8, wire.writes.size)
         }
     }
 

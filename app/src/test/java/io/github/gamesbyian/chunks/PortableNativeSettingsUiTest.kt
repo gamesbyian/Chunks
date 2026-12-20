@@ -80,7 +80,7 @@ class PortableNativeSettingsUiTest {
                 StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
             }
         } }
-        rule.onNodeWithText("Copy or compare transfer limits").performScrollTo().performClick()
+        rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()
         rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
             .performTextReplacement(PortableNativeSettings.export(format, mapOf("stored-download" to 24000L)))
         rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
@@ -94,14 +94,21 @@ class PortableNativeSettingsUiTest {
         val format = PortableNativeSettings.Client.TRANSMISSION_TRANSFER
         val values = mapOf("upload" to 0L, "download" to 0L, "stored-upload" to 100000L, "stored-download" to 100000L)
         val shown = io.github.gamesbyian.chunks.rpc.StoppedTransferRates(Any(), "a".repeat(40), 1, "/data", 1, values, 1, true,
-            counts = mapOf("peers" to 50L))
+            counts = mapOf("peers" to 50L), sequential = false)
         val writes = mutableListOf<Pair<String, Long>>()
         rule.setContent { ChunksTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 StoppedRateForm(shown, format, "Lab", { true }, {}) { key, value -> writes.add(key to value) }
             }
         } }
-        rule.onNodeWithText("Copy or compare transfer limits").performScrollTo().performClick()
+        rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(format, mapOf("peers" to 17L, "sequential" to 1L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Sequential download: On").performScrollTo().performClick()
+        rule.onNodeWithText("Apply saved sequential download · On").assertExists()
+        rule.onNodeWithText("Cancel saved change").performScrollTo().performClick()
+        rule.onNodeWithText("Copy or compare transfer settings").performScrollTo().performClick()
         rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
             .performTextReplacement(PortableNativeSettings.export(format, mapOf("peers" to 17L)))
         rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
