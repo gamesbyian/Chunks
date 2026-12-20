@@ -119,16 +119,29 @@ class PublicShareAtomDiscoveryTest {
         val original = reviews.first()
         val revised = original.revise("Updated", "Summary", original.reviewedAt.plusSeconds(30))
         val reader = HostedAtom()
-        assertEquals(HostedAtom.Check.Changes(setOf(reviews[1].shareId), setOf(reviews[2].shareId),
-            mapOf(original.shareId to listOf("title", "description", "date"))),
-            reader.changes(atom(original, reviews[1]), atom(revised, reviews[2])))
+        val changes = reader.changes(atom(original, reviews[1]), atom(revised, reviews[2])) as HostedAtom.Check.Changes
+        assertEquals(setOf(reviews[1].shareId), changes.missing)
+        assertEquals(setOf(reviews[2].shareId), changes.additional)
+        assertEquals(mapOf(original.shareId to listOf("title", "description", "date")), changes.revised)
+        val pair = changes.details.getValue(original.shareId)
+        assertEquals("Public timestamp is later", pair.chronology())
+        assertEquals("Public timestamp is earlier", HostedAtom.Difference(pair.published, pair.selected).chronology())
+        assertEquals(original.description, pair.selected?.description)
+        assertEquals("Updated", pair.published?.title)
+        assertNull(changes.details.getValue(reviews[1].shareId).published)
+        assertNull(changes.details.getValue(reviews[2].shareId).selected)
+        assertFalse(changes.toString().contains("Updated"))
         val summaryOnly = original.revise(original.title, "New summary", original.reviewedAt)
-        assertEquals(HostedAtom.Check.Changes(emptySet(), emptySet(), mapOf(original.shareId to listOf("description"))),
-            reader.changes(atom(original), atom(summaryOnly)))
+        val textChange = reader.changes(atom(original), atom(summaryOnly)) as HostedAtom.Check.Changes
+        assertEquals(mapOf(original.shareId to listOf("description")), textChange.revised)
+        assertEquals("Text differs at the same timestamp", textChange.details.getValue(original.shareId).chronology())
         assertEquals(HostedAtom.Check.Different,
             reader.changes(bytes, xml.replace("term=\"public\"", "term=\"private\"").encodeToByteArray()))
-        assertEquals(HostedAtom.Check.Changes(emptySet(), emptySet(), emptyMap()),
-            reader.changes(bytes, PublicShareManifest.collectionBytes(reviews.reversed(), PublicShareExportFormat.ATOM)))
+        val moved = reader.changes(bytes, PublicShareManifest.collectionBytes(reviews.reversed(),
+            PublicShareExportFormat.ATOM)) as HostedAtom.Check.Changes
+        assertTrue(moved.revised.isEmpty() && moved.missing.isEmpty() && moved.additional.isEmpty())
+        assertEquals(reviews.size, moved.details.getValue(original.shareId).published?.position)
+        assertNull(moved.details.getValue(original.shareId).chronology())
         assertEquals(HostedAtom.Check.Different, reader.changes(bytes, "<!DOCTYPE feed>".encodeToByteArray()))
         val parsed = FeedParser.parse(bytes) as FeedParse.Parsed
         assertEquals("Chunks public shares", parsed.feedTitle)
