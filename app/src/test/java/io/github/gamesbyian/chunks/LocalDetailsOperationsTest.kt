@@ -60,6 +60,7 @@ class LocalDetailsOperationsTest {
 
     private class FakePort(var current: LocalTransferStatus?) : LocalDetailsPort {
         val calls = CopyOnWriteArrayList<String>()
+        var grouped = false
         var dataPreview: LocalDeleteDataPreview = LocalDeleteDataPreview.Reviewed(2)
         var dataReceipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Folder changed")
         val fileList = listOf(LocalTransferFile(0, "Show S01/e01.mkv", 5, 5, true),
@@ -68,13 +69,17 @@ class LocalDetailsOperationsTest {
         override fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion {
             check(review == current)
             calls += "check"
-            val file = LocalQueueDeletion.Entry(review.savePath + "/episode.mkv", 10, "file-key")
+            val files = if (grouped) listOf(
+                LocalQueueDeletion.Entry(review.savePath + "/a/episode.mkv", 4, "first"),
+                LocalQueueDeletion.Entry(review.savePath + "/b/episode.mkv", 6, "second")
+            ) else listOf(LocalQueueDeletion.Entry(review.savePath + "/episode.mkv", 10, "file-key"))
             return LocalVerifiedDeletion(requireNotNull(review.verifiedV2Identity), review.nativeReviewToken,
-                LocalQueueDeletion.Scope(listOf(file), 10))
+                LocalQueueDeletion.Scope(files, 10))
         }
         override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt {
             check(review == current && approval.identity == review.verifiedV2Identity &&
-                approval.registration == review.nativeReviewToken && approval.scope.files.single().bytes == 10L)
+                approval.registration == review.nativeReviewToken && approval.scope.files.map { it.bytes } ==
+                    (if (grouped) listOf(4L, 6L) else listOf(10L)))
             calls += "delete-verified"
             return dataReceipt
         }
@@ -317,10 +322,15 @@ class LocalDetailsOperationsTest {
         assertEquals(null, changedDuringRead.readV2Diagnostics(observed))
     }
 
-    @Test fun pureV2RemovalNeedsASeparateFileReviewAndNeverReplaysAnUncertainRequest() {
+    @Test fun pureV2RemovalNeedsASeparateFileReviewAndNeverReplaysAnUncertainRequest() = pureRemoval(false)
+
+    @Test fun pureV2RemovalShowsEveryPathAndSizeAndRequiresFreshApprovalAfterCancel() = pureRemoval(true)
+
+    private fun pureRemoval(grouped: Boolean) {
         val full = hash + "cd".repeat(12)
         val row = status.copy(verifiedV2Identity = TorrentIdentity(null, full))
         val port = FakePort(row).apply { dataReceipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
+        port.grouped = grouped
         val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
         rule.setContent {
             ChunksTheme {
@@ -336,7 +346,12 @@ class LocalDetailsOperationsTest {
             rule.onNodeWithText("Infohash: $full").assertExists()
             rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertDoesNotExist()
             rule.onNodeWithText("Check file for deletion").performScrollTo().performClick()
-            waitText("episode.mkv (10 bytes)")
+            if (grouped) {
+                waitText("Permanently delete all 2 files (10 bytes)")
+                rule.onNodeWithText("${row.savePath}/a/episode.mkv · 4 bytes").assertExists()
+                rule.onNodeWithText("${row.savePath}/b/episode.mkv · 6 bytes").assertExists()
+                rule.onNodeWithText("Remove transfer and permanently delete all listed files").assertExists()
+            } else waitText("episode.mkv (10 bytes)")
         }
         review()
         rule.onNodeWithText("Cancel").performScrollTo().performClick()
