@@ -453,6 +453,16 @@ class FeedAutoIntakeTest {
         assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
+    @Test fun cannotChooseTheSmallerOfTwoContradictoryOnePieceLayouts() {
+        val prefix = "d4:infod5:filesld6:lengthi1048576e4:pathl5:x.bineee"
+        val suffix = "4:name4:test12:piece lengthi2097152e6:pieces20:01234567890123456789ee"
+        val parser = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+        assertEquals(1048576L, parser.preview((prefix + suffix).encodeToByteArray()).sizeBytes)
+        assertThrows(IllegalArgumentException::class.java) {
+            parser.preview((prefix + "6:lengthi1048577e" + suffix).encodeToByteArray())
+        }
+    }
+
     @Test fun verifiedPayloadLimitExcludesMagnetsAndOversizedDefinitionsBeforeAdd() {
         val saved = store.rules().getValue(feed.id)
         assertThrows(IllegalArgumentException::class.java) { saved.copy(maxPayloadMiB = 1) }
