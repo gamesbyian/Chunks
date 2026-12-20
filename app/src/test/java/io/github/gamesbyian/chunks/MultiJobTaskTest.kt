@@ -67,6 +67,48 @@ class MultiJobTaskTest {
         assertThrows(IllegalArgumentException::class.java) { task.copy(checkpoint = saved.copy(job = 2)) }
     }
 
+    @Test fun manualStepsPreserveExactJobAndHistoryWithoutInventingDeliveryOrVerification() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val required = ManualMilestone(jobs[1].key, "Confirm recipient", true)
+        val optional = ManualMilestone(jobs[0].key, "Check artwork", false)
+        val started = task.copy(marked = true).add(required).add(optional)
+        assertFalse(started.marked)
+        assertFalse(started.ready)
+        assertThrows(IllegalArgumentException::class.java) { started.copy(marked = true) }
+        val done = started.toggle(required, 123)
+        assertTrue(done.ready)
+        assertFalse(done.marked)
+        assertThrows(IllegalArgumentException::class.java) { done.toggle(required, 124) }
+        val marked = done.copy(marked = true)
+        MultiJobStore(root).save(emptyList(), listOf(marked))
+        val restored = MultiJobStore(root).read().single()
+        assertEquals(marked, restored)
+        val reopened = restored.toggle(restored.milestones.first(), 122)
+        assertFalse(reopened.marked)
+        assertEquals(listOf(true to 123L, false to 122L), reopened.milestones.first().changes)
+        assertTrue(reopened.jobs.all { it.verifiedAt == null })
+        assertThrows(IllegalArgumentException::class.java) { reopened.copy(jobs = jobs.take(1)) }
+        assertThrows(IllegalArgumentException::class.java) { reopened.copy(archived = true).toggle(optional, 123) }
+    }
+
+    @Test fun versionTwoUpgradePreservesOriginalJobOrderAndTimestamps() {
+        val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
+        val original = task.copy(archived = true, updatedAt = 2222L)
+        val store = MultiJobStore(root)
+        store.save(emptyList(), listOf(original))
+        val file = File(root, "multi-job-tasks")
+        val v3 = file.readBytes()
+        // Version two ends before the empty milestone count and checksum.
+        val old = v3.copyOf(v3.size - 36)
+        java.nio.ByteBuffer.wrap(old).putInt(2)
+        file.writeBytes(old + java.security.MessageDigest.getInstance("SHA-256").digest(old))
+        val prior = store.read()
+        assertEquals(original, prior.single())
+        val updated = task.add(ManualMilestone(jobs[1].key, "Ask recipient", true))
+        store.save(prior, listOf(updated))
+        assertEquals(updated, MultiJobStore(root).read().single())
+    }
+
     @Test fun firstFormatOpensWithoutInventingAProgressSampleOrCreationTime() {
         val root = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().noBackupFilesDir
         val bytes = java.io.ByteArrayOutputStream()
