@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.boundLocalDetailTarget
+import io.github.gamesbyian.chunks.restoreCombinedDetailTarget
 import io.github.gamesbyian.chunks.definitionRecoveryTarget
 import io.github.gamesbyian.chunks.AnnotationType
 import io.github.gamesbyian.chunks.TransferAnnotation
@@ -478,7 +480,19 @@ class LocalV2DiskCheckTest {
             assertNull(receiver.definitionRecoveryTarget(detail))
             val bound = requireNotNull(receiver.exactStatus(identity))
             assertEquals(row.nativeReviewToken, bound.nativeReviewToken)
-            assertEquals(identity, UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key.identity)
+            val destination = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, bound).key
+            assertEquals(identity, destination.identity)
+            val saved = listOf(detail.key.environment.value, detail.key.storedIdentity())
+            fun follow(next: LocalTransferStatus) =
+                restoreCombinedDetailTarget(boundLocalDetailTarget(saved, listOf(row), listOf(next)))
+            assertEquals(destination, follow(bound))
+            assertNull(follow(bound.copy(nativeReviewToken = "replacement")))
+            assertNull(follow(bound.copy(savePath = place.path)))
+            assertNull(follow(bound.copy(identityUnresolved = true)))
+            assertNull(follow(bound.copy(verifiedV2Identity = identity.copy(v1 = null))))
+            assertNull(boundLocalDetailTarget(saved, listOf(row), listOf(bound, bound)))
+            assertNull(boundLocalDetailTarget(saved, listOf(row.copy(identityUnresolved = false)), listOf(bound)))
+            assertNull(boundLocalDetailTarget(saved, emptyList(), listOf(bound)))
             assertTrue(receiver.stoppedBindingTrackers(row).isEmpty())
             receiver.close()
             val restored = requireNotNull(engine(state).exactStatus(identity))

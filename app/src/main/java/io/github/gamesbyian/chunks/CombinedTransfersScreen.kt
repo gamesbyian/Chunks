@@ -745,6 +745,9 @@ internal fun CombinedTransfersScreen(
                     }
                     // A read sampled before or during a local command cannot clear its readback latch.
                     if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
+                        if (savedDetailTarget != null && localConfirmed && !localFrame.stale && mayRestoreLocal.value()) {
+                            boundLocalDetailTarget(savedDetailTarget, localFrame.entries, list)?.let { savedDetailTarget = it }
+                        }
                         localFrame = LocalInventoryFrame(list, stale = false)
                         localConfirmed = true
                         localObservedAt = System.currentTimeMillis()
@@ -1390,6 +1393,8 @@ internal fun CombinedTransfersScreen(
         }
         Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
+        // A newly verified pair starts a fresh panel, including every remembered dialog.
+        key(focusedKey) {
         UnifiedTransferDetailPanel(
             detail = details,
             privateOwnerScope = renameScope,
@@ -1692,6 +1697,7 @@ internal fun CombinedTransfersScreen(
                     onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })
             }
         )
+        }
         }
         if (showNavigationFooter) AuthenticatedTransfersFooter(
             optionsOpen = null,
