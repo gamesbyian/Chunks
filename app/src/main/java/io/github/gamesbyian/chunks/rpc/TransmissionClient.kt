@@ -822,8 +822,8 @@ internal class TransmissionClient(
         }
 
     companion object {
-        const val DOWNLOAD_ADMISSION_VERSION = "4.1.5 (004527f8d1)"
-        val admissionVersions = setOf(DOWNLOAD_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
+        const val NON_REMOVAL_ADMISSION_VERSION = "4.1.5 (004527f8d1)"
+        val admissionVersions = setOf(NON_REMOVAL_ADMISSION_VERSION, "4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
         private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         private val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",

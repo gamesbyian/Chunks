@@ -187,11 +187,11 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                     Text("${selected.size} selected of ${plan.active.size} active", Modifier.semantics {
                         liveRegion = LiveRegionMode.Polite
                     })
-                    if (plan.downloadsOnly) Text("This version supports download-only queues here. Registration removal is unavailable.")
+                    if (plan.stopOnly) Text("Stop can free a slot. Registration removal is unavailable on this version.")
                     if (!plan.ready) Text("Changes unavailable. Check slow-job exemptions, forced jobs, waiting jobs and limits.")
                     else if (chosen == null) {
                         Text("Pause and Stop both hold until resumed. These jobs are already managed." +
-                            if (plan.downloadsOnly) "" else " Remove unregisters a job. Deleting data needs a separate Details review.")
+                            if (plan.stopOnly) "" else " Remove unregisters a job. Deleting data needs a separate Details review.")
                         OutlinedButton(onClick = { selected = plan.active.map { it.hash }.toSet(); removals = emptySet() }, modifier = touch) {
                             Text("Select all for Stop")
                         }
@@ -214,7 +214,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                                 Checkbox(checked, onCheckedChange = null)
                                 Text(if (row.hash in removals) "Remove, keep files" else "Pause / Stop")
                             }
-                            if (checked && !plan.downloadsOnly) {
+                            if (checked && !plan.stopOnly) {
                                 val remove = row.hash in removals
                                 val change = if (remove) "Switch to Stop" else "Switch to Remove, keep files"
                                 OutlinedButton(onClick = {

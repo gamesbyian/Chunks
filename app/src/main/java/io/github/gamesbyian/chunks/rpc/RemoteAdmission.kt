@@ -46,11 +46,10 @@ internal class RemoteAdmission private constructor(
     private val maxDownloads = limits.downloads.ceiling()
     private val maxSeeds = limits.seeds.ceiling()
     private val categoryFull = if (target.seed) seeds.toLong() == maxSeeds else downloads.toLong() == maxDownloads
-    // These builds have download-only Stop, Wait and Force evidence. Never extend
-    // registration removal or mixed/seed pressure handling by version proximity.
-    val downloadsOnly = version == TransmissionClient.DOWNLOAD_ADMISSION_VERSION ||
-        version == QBittorrentClient.DOWNLOAD_ADMISSION_VERSION
-    val ready = (!downloadsOnly || jobs.none { it.seed }) && countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&
+    // Registration removal needs independent evidence even when a Stop can release the same slot.
+    val stopOnly = version == TransmissionClient.NON_REMOVAL_ADMISSION_VERSION ||
+        version == QBittorrentClient.NON_REMOVAL_ADMISSION_VERSION
+    val ready = countsSlow && total > 0 && active.size <= total && downloads <= maxDownloads && seeds <= maxSeeds &&
         (if (target.seed) maxSeeds else maxDownloads) > 0 && (categoryFull || active.size.toLong() == total) &&
         jobs.all { it.state == State.STOPPED || it.state == State.ACTIVE } && target.state == State.STOPPED
 
@@ -63,7 +62,7 @@ internal class RemoteAdmission private constructor(
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
 
     fun permits(mode: Mode, stops: Set<String>, removals: Set<String> = emptySet()) =
-        ready && (!downloadsOnly || removals.isEmpty()) && stops.containsAll(removals) && when (mode) {
+        ready && (!stopOnly || removals.isEmpty()) && stops.containsAll(removals) && when (mode) {
         Mode.WAIT -> stops.isEmpty() && canWait
         Mode.FORCE -> stops.isEmpty() && canForce
         Mode.MAKE_ROOM -> stops.isNotEmpty() && active.map { it.hash }.containsAll(stops) &&

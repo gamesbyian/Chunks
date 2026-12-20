@@ -222,6 +222,12 @@ class QBittorrentQueueOrderTest {
         assertTrue(download.permits(mode, setOf(a)))
         assertTrue(download.permits(mode, setOf(a, b), setOf(b)))
 
+        val restricted = RemoteAdmission.read(owner, session, c, NativeQueue(true, cap, cap, NativeQueue.Limit(true, 2)),
+            true, org.json.JSONArray("[${seed(c, "stoppedUP")},${row(a, 1, "downloading")},${seed(b)}]"), "v5.1.0")
+        assertTrue(restricted.permits(mode, setOf(b)))
+        assertFalse(restricted.permits(mode, setOf(a)))
+        assertFalse(restricted.permits(mode, setOf(b), setOf(b)))
+        assertFalse(restricted.canWait || restricted.canForce)
         val seedTarget = read(c, "[${seed(c, "stoppedUP")},${row(a, 1, "downloading")},${seed(b)}]")
         assertFalse(seedTarget.permits(mode, setOf(a)))
         assertTrue(seedTarget.permits(mode, setOf(b)))
@@ -251,7 +257,7 @@ class QBittorrentQueueOrderTest {
         val wire = Wire(full(), full(), full(), full(), queued, queued, version = "v5.1.0")
         val client = client(wire)
         val plan = requireNotNull(client.reviewAdmission(c))
-        assertTrue(plan.canWait && plan.canForce && plan.downloadsOnly)
+        assertTrue(plan.canWait && plan.canForce && plan.stopOnly)
         assertTrue(plan.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(a)))
         withContext(ClientOperationWriteBoundary { }) {
             assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.MAKE_ROOM, setOf(a), emptySet(), setOf(a))
