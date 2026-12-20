@@ -84,11 +84,11 @@ internal class LocalFeedTarget(
         val document = (request.source as? ClientAddSource.TorrentFile)?.bytes
         val reviewed = document?.let { localFeedDocument(it, hash) }
         val intent = when {
-            document != null && !request.startNow -> {
+            document != null -> {
                 // Reuse the strict canonical info-only single-file subset. Never forward
                 // tracker, web seed, private, resume or client extension instructions.
                 if (reviewed == null) return refused("Unsupported Local document")
-                LocalUniversalAddAdapter.torrentIntent(reviewed, place, "", false, false)
+                LocalUniversalAddAdapter.torrentIntent(reviewed, place, "", request.startNow, false)
             }
             magnet != null && magnet.infoHash == hash -> {
                 val fields = magnet.normalized.substringAfter('?').split('&')
@@ -135,7 +135,17 @@ internal class LocalFeedTarget(
                                     } else if (document != null) {
                                         val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
                                         boundary.enter()
-                                        engine.addStoppedChecked(frozen, root).also(returned::set)
+                                        val added = engine.addStoppedChecked(frozen, root).also(returned::set)
+                                        if (request.startNow && added is LocalAddResult.AddedStopped &&
+                                            added.status.infoHash == hash && eligible()) {
+                                            engine.setRegisteredStarted(added.status, true) {
+                                                LocalAddExecution.addCapacityHold(engine, added.status)
+                                                    ?: if (LocalEngineHolder.current() === engine &&
+                                                        (!minimized || engine.list().any { !it.stopped }) &&
+                                                        downloads() == place && eligible()) null else "Local intake stopped"
+                                            }
+                                        }
+                                        added
                                     } else {
                                         val normalized = requireNotNull(magnet).normalized
                                         boundary.enter()

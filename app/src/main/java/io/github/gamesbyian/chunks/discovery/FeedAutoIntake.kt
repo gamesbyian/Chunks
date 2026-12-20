@@ -78,7 +78,9 @@ internal object FeedAutoIntake {
         val localDownloads: Boolean = false,
         val localFiles: Boolean = false,
         val localBackground: Boolean = false,
-        val intervalHours: Int = 1
+        val intervalHours: Int = 1,
+        /** A separate permission. Old links and a magnet Start grant never imply this. */
+        val localFileStart: Boolean = false
     ) {
         init { require(intervalHours in intervals) }
         val intervalMillis get() = intervalHours * INTERVAL_MS
@@ -291,13 +293,13 @@ internal object FeedAutoIntake {
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
-            .put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
+            .put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
 
         private fun decodeRule(id: String, o: JSONObject): Rule {
             val baseline = o.optJSONArray("baseline")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             return Rule(id, o.getString("binding"), o.getString("filter"), o.getString("profile"), o.getBoolean("start"),
                 baseline, o.getLong("due"), o.getInt("failures"), o.optBoolean("links", false), o.opt("localDownloads") == true, o.opt("localFiles") == true, o.opt("localBackground") == true,
-                if (o.has("intervalHours")) o.get("intervalHours") as Int else 1)
+                if (o.has("intervalHours")) o.get("intervalHours") as Int else 1, o.opt("localFileStart") == true)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -472,7 +474,8 @@ internal object FeedAutoIntake {
                     }
                     ClientAddSource.TorrentFile(bytes)
                 }
-                val start = rule.start && gate.autoStartAllowed && !(rule.localDownloads && source is ClientAddSource.TorrentFile)
+                val start = rule.start && gate.autoStartAllowed &&
+                    (!rule.localDownloads || source !is ClientAddSource.TorrentFile || (rule.localFiles && rule.localFileStart))
                 val record = Record(key, rule.feedId, rule.profileId, hash, State.SUBMITTING, clock(), start)
                 if (!selected() || !store.begin(record)) {
                     deferred += digest

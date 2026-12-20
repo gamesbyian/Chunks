@@ -36,6 +36,11 @@ class InstalledLocalIntakeTest {
         val bytes = "d4:info${info}e".toByteArray()
         val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
         val fileHash = requireNotNull(preview.infoHashV1)
+        fun variant(name: String) = "d4:info${info.replace("feed.bin", name)}e".toByteArray()
+        val opted = variant("live.bin")
+        val gated = variant("held.bin")
+        val optedHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(opted).infoHashV1)
+        val gatedHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(gated).infoHashV1)
         val trackerInfo = info.replace("feed.bin", "deny.bin")
         val trackerBytes = "d8:announce16:https://t.test/a4:info${trackerInfo}e".toByteArray()
         val trackerHash = requireNotNull(TorrentMetainfoReader.reviewLocalFile(trackerBytes).infoHashV1)
@@ -52,8 +57,12 @@ class InstalledLocalIntakeTest {
                     { _, _, _ -> feedReads++; FeedFetch.Fetched(FeedParse.Parsed("Feed", items, false), now) }, clock = { now },
                     fetchLink = { url, _ ->
                         reads++
-                        val source = if (url.endsWith("tracker.torrent"))
-                            trackerBytes else bytes
+                        val source = when {
+                            url.endsWith("tracker.torrent") -> trackerBytes
+                            url.endsWith("live.torrent") -> opted
+                            url.endsWith("held.torrent") -> gated
+                            else -> bytes
+                        }
                         TorrentLinkResult.Fetched(source, TorrentMetainfoReader.reviewLocalFile(source), "fixture")
                     })
                 return runner.tickLocal({ active && (!minimized || lease?.current() == true) }, target, minimized)
@@ -112,6 +121,24 @@ class InstalledLocalIntakeTest {
             assertFalse(store.journal().single { it.hash == fileHash }.started)
             tick()
             assertEquals(added.nativeReviewToken, engine.status(fileHash)?.nativeReviewToken)
+            assertTrue(store.setRule(rule.copy(localFiles = true, localFileStart = true), feed.id))
+            tick()
+            assertTrue(gate.setAutoStart(false))
+            items = items + link("held", gatedHash)
+            tick()
+            assertTrue(requireNotNull(engine.status(gatedHash)).stopped)
+            assertFalse(store.journal().single { it.hash == gatedHash }.started)
+            assertTrue(gate.setAutoStart(true))
+            items = items + link("live", optedHash)
+            tick()
+            val running = requireNotNull(engine.status(optedHash))
+            assertTrue(store.journal().single { it.hash == optedHash }.started)
+            assertEquals(true, LocalUniversalAddAdapter.observedPayloadStarted(running))
+            assertTrue(requireNotNull(engine.status(gatedHash)).stopped)
+            engine.pause(optedHash)
+            tick()
+            assertTrue(requireNotNull(engine.status(optedHash)).stopped)
+            assertEquals(running.nativeReviewToken, engine.status(optedHash)?.nativeReviewToken)
             val before = feedReads
             assertTrue(store.setRule(rule, feed.id))
             assertEquals(0, tick(minimized = true))
