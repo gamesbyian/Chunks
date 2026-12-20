@@ -29,7 +29,7 @@ internal object ActivePiecePauseFixture {
     }
 
     /** A separate desktop process can die at the dispatch boundary. Cold verification never retries. */
-    fun exercise(root: File, family: Int, recovering: Boolean = false, afterDispatch: () -> Unit = {}) {
+    fun exercise(root: File, family: Int, recovering: Boolean = false, contention: Boolean = false, afterDispatch: () -> Unit = {}) {
         val payload = ByteArray(WIDTH * 4).also { java.util.Random(379L + family).nextBytes(it) }
         val donor = File(root, "episode-$family.bin")
         if (!recovering) donor.writeBytes(payload)
@@ -89,7 +89,10 @@ internal object ActivePiecePauseFixture {
                 // Attempt a bad duplicate of a verified piece. Native default flags must
                 // leave it intact. Never dispatch this negative control on a user job.
                 handle.addPiece(0, ByteArray(WIDTH))
-                handle.addPiece(1, payload.copyOfRange(WIDTH, 2 * WIDTH))
+                if (contention) {
+                    val hash = (id.v1 ?: requireNotNull(id.v2)).take(40)
+                    compete(session.swig().listen_port(), hash, payload, handle)
+                } else handle.addPiece(1, payload.copyOfRange(WIDTH, 2 * WIDTH))
                 await("active native import $family") { handle.havePiece(1) }
                 assertFalse(paused())
                 val flushed = CountDownLatch(1)
@@ -110,7 +113,7 @@ internal object ActivePiecePauseFixture {
                 handle.pause()
                 await("pause after dispatch $family") { paused() && handle.havePiece(2) }
                 assertEquals(listOf(true, true, true, false), pieces())
-                assertEquals(0L, status().totalPayloadDownload())
+                if (!contention) assertEquals(0L, status().totalPayloadDownload())
             } finally { session.stop() }
         }
         if (!recovering) sessionRun(false)
@@ -119,5 +122,60 @@ internal object ActivePiecePauseFixture {
         assertArrayEquals(payload, donor.readBytes())
         assertArrayEquals(expected, target.readBytes())
         assertEquals("unchanged", spare.readText())
+    }
+
+    /** Like LocalEndGameWireTest, offer just one piece over a controlled loopback socket. */
+    private fun compete(port: Int, hash: String, payload: ByteArray, handle: TorrentHandle) {
+        java.net.Socket("127.0.0.1", port).use { peer ->
+            peer.soTimeout = 8000
+            val input = java.io.DataInputStream(peer.getInputStream())
+            val out = java.io.DataOutputStream(peer.getOutputStream())
+            val key = hash.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            out.write(byteArrayOf(19) + "BitTorrent protocol".toByteArray() + ByteArray(8) +
+                key + ByteArray(20) { (it + 47).toByte() })
+            val reply = ByteArray(68)
+            input.readFully(reply)
+            assertArrayEquals(key, reply.copyOfRange(28, 48))
+            out.write(byteArrayOf(0, 0, 0, 2, 5, 64, 0, 0, 0, 1, 1))
+            val block = 16384
+            fun request(): Int {
+                while (true) {
+                    val size = input.readInt()
+                    require(size in 0..65536)
+                    if (size == 0) continue
+                    if (input.readUnsignedByte() != 6) {
+                        input.readFully(ByteArray(size - 1))
+                        continue
+                    }
+                    assertEquals(13, size)
+                    assertEquals(1, input.readInt())
+                    val start = input.readInt()
+                    assertEquals(block, input.readInt())
+                    require(start in 0 until WIDTH && start % block == 0)
+                    return start
+                }
+            }
+            fun send(start: Int, bytes: ByteArray) {
+                out.writeInt(9 + block)
+                out.writeByte(7)
+                out.writeInt(1)
+                out.writeInt(start)
+                out.write(bytes)
+                out.flush()
+            }
+            val first = request()
+            send(first, payload.copyOfRange(WIDTH + first, WIDTH + first + block))
+            val pending = request()
+            assertNotEquals(first, pending)
+            fun downloaded() = handle.status(TorrentHandle.QUERY_NAME).totalPayloadDownload()
+            await("partial peer delivery") { downloaded() == block.toLong() }
+            assertFalse(handle.havePiece(1))
+            handle.addPiece(1, payload.copyOfRange(WIDTH, WIDTH * 2))
+            await("import alongside peer blocks") { handle.havePiece(1) }
+            // Return a stale, corrupt response to a request predating the native import.
+            send(pending, ByteArray(block))
+            await("late peer traffic") { downloaded() == 2L * block }
+            assertTrue(handle.havePiece(1))
+        }
     }
 }
