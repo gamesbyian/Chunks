@@ -178,8 +178,8 @@ internal class LocalCapacityStartReview(
                 unavailable[row.infoHash] = "Wait for active metadata fetches to finish before reviewing file deletion."
                 return@mapNotNull null
             }
-            if (row.verifiedV2Identity != null) {
-                unavailable[row.infoHash] = "Queue deletion requires a v1-only transfer. You can remove this transfer and keep its files."
+            if (row.verifiedV2Identity?.let { it.v1 == null } == true) {
+                unavailable[row.infoHash] = "For pure v2 use the stopped file check in Details. You can remove this transfer and keep its files."
                 return@mapNotNull null
             }
             when (val result = engine.queueDeletionScope(row)) {
@@ -277,7 +277,8 @@ internal class LocalCapacityStartReview(
                             val retired = drained(key)
                             receipts[index] = "$label · job absence ${if (retired) "confirmed" else "unconfirmed"} · files $absence"
                             receipt.dispatch == LocalDeleteDataDispatch.REQUESTED && retired &&
-                                absence == LocalDeleteDataReadback.ABSENT
+                                absence == LocalDeleteDataReadback.ABSENT &&
+                                (row.verifiedV2Identity == null || !readLocalQueueMembership(engine, receiptKey(row).hash))
                         }
                     }
                     if (confirmed) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN

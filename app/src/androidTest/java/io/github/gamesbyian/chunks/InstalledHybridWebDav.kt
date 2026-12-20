@@ -73,9 +73,13 @@ internal fun checkHybridWebDav(context: Context, source: LocalWebDavDelivery.Sou
         check(journal.verified(source.scope, place.scope).isEmpty())
     } else {
         check(verbs == listOf("PROPFIND") && outcome.name == requireNotNull(before).name)
-        check(LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed) { false } is LocalWebDavDelivery.Outcome.Refused)
+        check(LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed, requireNotNull(before)) { false } is LocalWebDavDelivery.Outcome.Refused)
         check(verbs == listOf("PROPFIND"))
-        val verified = LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed) { true }
+        val receipt = requireNotNull(before)
+        check(LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed, receipt.copy(name = "other.bin")) { true }
+            is LocalWebDavDelivery.Outcome.Refused)
+        check(verbs == listOf("PROPFIND"))
+        val verified = LocalWebDavDelivery.checkPrior(context, source, delivery, reviewed, receipt) { true }
         check(verified is LocalWebDavDelivery.Outcome.Verified && verified.name == outcome.name)
         check(verbs == listOf("PROPFIND", "GET"))
         check(journal.findPending(source.scope, place.scope) == null)

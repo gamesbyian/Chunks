@@ -38,9 +38,12 @@ data class LocalPeerTuning(
     val optimisticSeconds: Int = 30,
     val minimumKiB: Int = 10,
     val maximumKiB: Int = 500,
-    val bufferFactor: Int = 50
+    val bufferFactor: Int = 50,
+    val reconnectSeconds: Int = 60,
+    val failureLimit: Int = 3
 ) {
     init {
+        require(reconnectSeconds in 1..reconnectRange.last && failureLimit in failureRange)
         require(minimumKiB in minimumKiBRange)
         require(maximumKiB in maximumKiBRange)
         require(bufferFactor in bufferFactorRange)
@@ -59,6 +62,8 @@ data class LocalPeerTuning(
     }
 
     fun applyTo(pack: SettingsPack) {
+        pack.setInteger(int_types.min_reconnect_time.swigValue(), reconnectSeconds)
+        pack.setInteger(int_types.max_failcount.swigValue(), failureLimit)
         pack.setInteger(int_types.handshake_timeout.swigValue(), handshakeSeconds)
         pack.setInteger(int_types.inactivity_timeout.swigValue(), inactiveSeconds)
         pack.setInteger(int_types.unchoke_interval.swigValue(), unchokeSeconds)
@@ -86,6 +91,9 @@ data class LocalPeerTuning(
     }
 
     companion object {
+        // Loopback fixtures can override the delay to one second. Keep normal edits conservative.
+        val reconnectRange = 10..600
+        val failureRange = 1..10
         val handshakeSecondsRange = 5..60
         val inactiveSecondsRange = 60..1800
         val unchokeSecondsRange = 10..120
@@ -146,7 +154,9 @@ data class LocalPeerTuning(
             pack.getInteger(int_types.optimistic_unchoke_interval.swigValue()),
             pack.getInteger(int_types.send_buffer_low_watermark.swigValue()).exactKiB(),
             pack.getInteger(int_types.send_buffer_watermark.swigValue()).exactKiB(),
-            pack.getInteger(int_types.send_buffer_watermark_factor.swigValue())
+            pack.getInteger(int_types.send_buffer_watermark_factor.swigValue()),
+            pack.getInteger(int_types.min_reconnect_time.swigValue()),
+            pack.getInteger(int_types.max_failcount.swigValue())
         )
     }
 }

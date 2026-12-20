@@ -26,14 +26,19 @@ import org.robolectric.annotation.Config
 class LocalCapacityDialogTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun destructiveSelectionNeedsItsOwnReviewAndCanStillBeCancelled() {
+    @Test fun destructiveSelectionNeedsItsOwnReviewAndCanStillBeCancelled() = destructiveReview(null)
+
+    @Test fun hybridDeletionShowsBothDigestsAtSeparatePermanentConsent() =
+        destructiveReview(TorrentIdentity("a".repeat(40), "d".repeat(64)))
+
+    private fun destructiveReview(identity: TorrentIdentity?) {
         val row = LocalTransferStatus("a".repeat(40), "Active", LocalTransferState.DOWNLOADING, false,
-            0, 100, 0, 0, 0, 0, "/fixture", null, nativeReviewToken = "active")
-        val target = row.copy(name = "Target", infoHash = "b".repeat(40), stopped = true, nativeReviewToken = "target")
+            0, 100, 0, 0, 0, 0, "/fixture", null, nativeReviewToken = "active", verifiedV2Identity = identity)
+        val target = row.copy(name = "Target", infoHash = "b".repeat(40), stopped = true, nativeReviewToken = "target", verifiedV2Identity = null)
         val plan = LocalStartCapacity(target, listOf(row, target),
             LocalQueueActivity(1, 2, -1, 1, false, false, emptyList()), setOf(target.infoHash))
         val request = LocalCapacityStartReview.Request(plan, mapOf(row.infoHash to
-            LocalQueueDeletion.Scope(listOf(LocalQueueDeletion.Entry("/fixture/test.bin", 100, 1)), 100)))
+            LocalQueueDeletion.Scope(listOf(LocalQueueDeletion.Entry("/fixture/test.bin", 100, 1)), 100, identity, row.nativeReviewToken)))
         val responses = mutableListOf<LocalCapacityStartReview.Approval?>()
         rule.setContent { ChunksTheme { LocalCapacityPrompt(request) { responses += it } } }
         fun click(text: String) {
@@ -60,6 +65,8 @@ class LocalCapacityDialogTest {
         click("Remove and delete data")
         click("Review Make room and start")
         click("Review permanent deletion")
+        if (identity != null) rule.onNode(hasScrollToIndexAction()).performScrollToNode(
+            hasText("Delete files for v1 · ${identity.v1}\nv2 · ${identity.v2}"))
         for (label in listOf("Folder · /fixture", "Files · 1 · 100 bytes at review", "/fixture/test.bin", "100 bytes"))
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
         assertTrue(responses.isEmpty())
