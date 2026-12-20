@@ -65,6 +65,15 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
             RoutingHistory.Seen.TARGET_ONLY -> "Only the destination reported this job"
             else -> "Neither client reported this job"
         }
+        entry.check?.let { check ->
+            check.source?.let { Text("Original job · ${it.name.lowercase()}") }
+            check.destination?.let { Text("Destination job · ${it.name.lowercase()}") }
+            if (entry.evidence != null) Text(when (check.directory) {
+                RoutingHistory.Directory.UNKNOWN -> "Destination folder unconfirmed"
+                RoutingHistory.Directory.SAME -> "Reported destination folder matches the approved path"
+                RoutingHistory.Directory.DIFFERENT -> "Reported destination path differs. Review it in Details."
+            })
+        }
         Text("$state · ${Date(entry.checkedAt)}. Separate reads cannot prove a move or where files are stored.")
     }
     OutlinedButton(enabled = enabled && !running, modifier = Modifier.heightIn(min = 48.dp), onClick = {
@@ -75,9 +84,9 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
                     val otherClient = other.createOperations().client
                     val from = if (reverse) otherClient else source.client
                     val to = if (reverse) source.client else otherClient
-                    val state = RoutingHistory.inspect(hash, current, { from.torrent(hash) }, { to.torrent(hash) })
+                    val state = RoutingHistory.inspect(hash, current, { from.torrent(hash) }, { to.torrent(hash) }, entry.evidence)
                     failed = state == null || !current() || !withContext(Dispatchers.IO) {
-                        current() && history.update(entry, seen = state)
+                        current() && history.update(entry, state)
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
