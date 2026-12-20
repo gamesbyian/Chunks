@@ -39,10 +39,12 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ReleasePublishControls(repo: String, author: String, tag: String, page: Int, entry: PublicShareManifest,
                                     checked: Result?, enabled: Boolean, current: () -> Boolean,
-                                    onWorking: (Boolean) -> Unit, onSettled: (Result) -> Unit) {
+                                    onWorking: (Boolean) -> Unit, publishOnly: Boolean = false,
+                                    onSettled: (Result) -> Unit) {
     // A withdrawn release is a hidden draft. Never offer to publish the same tag again from here.
     var withdrew by remember(repo, author, tag, entry) { mutableStateOf(false) }
-    val action = when (checked) {
+    var outcomeConsumed by remember(repo, author, tag, entry) { mutableStateOf(false) }
+    val action = if (publishOnly && (checked != Result.TAG_NOT_FOUND || outcomeConsumed)) null else when (checked) {
         Result.TAG_NOT_FOUND -> Action.PUBLISH.takeIf { !withdrew }
         Result.TITLE, Result.BODY, Result.BOTH -> Action.REVISE
         Result.MATCH -> Action.WITHDRAW
@@ -52,7 +54,7 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
     val latest by rememberUpdatedState(current)
     var token by remember(repo, author, tag, entry) { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
-    var reviewing by remember { mutableStateOf<Action?>(null) }
+    var reviewing by remember(repo, author, tag, page, entry, checked) { mutableStateOf<Action?>(null) }
     var outcome by remember(repo, author, tag, entry) { mutableStateOf<Outcome?>(null) }
     outcome?.let { Text(it.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (action == null && !working) return
@@ -91,7 +93,8 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
             reviewing = null
             val key = token
             token = ""
-            if (working || !latest() || key.isEmpty()) return@TextButton
+            if (!enabled || working || review != action || !latest() || key.isEmpty()) return@TextButton
+            if (publishOnly) outcomeConsumed = true
             working = true
             onWorking(true)
             outcome = null

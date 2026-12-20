@@ -165,8 +165,19 @@ class PublicReleasePublisherTest {
         val listing = PublicReleaseListing(pins, transport)
         fun run(action: Action, share: PublicShareManifest, key: String = token) =
             publisher.run(action, repo, "publisher", tag, share, 1, key) { true }
+        val first = PublicPublisherProfile(repo, "publisher")
+        val second = PublicPublisherProfile("https://git.example.test/otherfixture/share", "otherfixture")
+        val selected = linkedMapOf(first to tag, second to "$tag-second")
+        fun compare() = listing.compareProfiles(entry, selected, lookups = selected.keys) { true }
+        assertEquals(selected.mapValues { Result.TAG_NOT_FOUND }, compare())
         assertEquals(Outcome.WRONG_ACCOUNT, run(Action.PUBLISH, entry, other).outcome)
         assertEquals(Outcome.PUBLISHED, run(Action.PUBLISH, entry).outcome)
+        assertEquals(mapOf(first to Result.MATCH, second to Result.TAG_NOT_FOUND), compare())
+        fun publishSecond(key: String) = publisher.run(Action.PUBLISH, second.repository, second.login,
+            selected.getValue(second), entry, 1, key) { true }
+        assertEquals(Outcome.WRONG_ACCOUNT, publishSecond(token).outcome)
+        assertEquals(Outcome.PUBLISHED, publishSecond(other).outcome)
+        assertEquals(selected.mapValues { Result.MATCH }, compare())
         println("PROBE published $tag ${listing.inspect(repo, "publisher", tag, entry) { true }}")
         assertEquals(Outcome.NOT_READY, run(Action.PUBLISH, entry).outcome)
         val revised = PublicShareManifest.review(TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("file.bin", listOf(

@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PublisherProfileControls(
     entry: PublicShareManifest, verified: PublicPublisherProfile?, enabled: Boolean, current: () -> Boolean,
-    apply: (PublicPublisherProfile) -> Unit
+    onPublishing: (Boolean) -> Unit, apply: (PublicPublisherProfile) -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -78,7 +78,7 @@ internal fun PublisherProfileControls(
             Text("Save ${verified.login} · ${verified.repository}")
         }
     }
-    if (saved.size >= 2) ComparePublicReleases(entry, saved, enabled, ::active)
+    if (saved.size >= 2) ComparePublicReleases(entry, saved, enabled, ::active, onPublishing)
     if (saved.isEmpty()) Text("No publisher profiles saved.")
     if (saved.size == PublicPublisherProfiles.LIMIT) Text("Remove a profile to save another.")
     for (row in saved) {

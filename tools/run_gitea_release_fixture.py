@@ -39,7 +39,7 @@ def provision(container):
 
     env = {}
     for login, repo, key in [('publisher', 'shares', 'CHUNKS_GITEA_PUBLISH_TOKEN'),
-                             ('otherfixture', None, 'CHUNKS_GITEA_OTHER_TOKEN'),
+                             ('otherfixture', 'share', 'CHUNKS_GITEA_OTHER_TOKEN'),
                              ('chunksfixture', 'share', 'CHUNKS_GITEA_FIXTURE_PASSWORD')]:
         password = secrets.token_hex(24)
         created = subprocess.run(['docker', 'exec', '-u', 'git', container, 'gitea', 'admin', 'user', 'create',
@@ -82,7 +82,7 @@ if __name__ == '__main__':
     try:
         environment = provision(container)
         if sys.argv[1:] == ['--check-fixture']:
-            print('Gitea fixture ready with two repositories and three accounts')
+            print('Gitea fixture ready with three repositories and three accounts')
         else:
             subprocess.run(sys.argv[1:], env={**os.environ, **environment}, check=True)
             require_live_results()
