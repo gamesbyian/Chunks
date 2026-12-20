@@ -32,7 +32,7 @@ class WebProxyRouteTest {
                 }
                 Thread(witness).start()
                 if (code == 200) route.probe() else assertThrows(IOException::class.java) { route.probe() }
-                assertEquals(listOf("CONNECT 93.184.216.34:443 HTTP/1.1", "Host: 93.184.216.34"),
+                assertEquals(listOf("CONNECT 93.184.216.34:443 HTTP/1.1", "Host: 93.184.216.34:443"),
                     witness.get(6, TimeUnit.SECONDS))
             }
         }
