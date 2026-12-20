@@ -13,6 +13,7 @@ import java.util.UUID
 /** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    private const val RANGE_FORMAT = 0x43540106
     private const val SIZE_FORMAT = 0x43540105
     private const val MULTIPLE_FORMAT = 0x43540104
     private const val SCOPED_FORMAT = 0x43540103
@@ -92,10 +93,12 @@ internal object LocalCompletionTemplates {
         var finished = false
         try {
             val out = DataOutputStream(stream)
-            val sized = next.any { it.rule.minimumSelectedMiB != null }
+            val ranged = next.any { it.rule.maximumSelectedMiB != null }
+            val sized = ranged || next.any { it.rule.minimumSelectedMiB != null }
             val scoped = sized || next.any { it.selection != null }
             val withEvent = scoped || next.any { it.rule.onError }
             out.writeInt(when {
+                ranged -> RANGE_FORMAT
                 sized -> SIZE_FORMAT
                 next.distinctBy { it.rule }.size != next.size -> MULTIPLE_FORMAT
                 scoped -> SCOPED_FORMAT
@@ -118,6 +121,7 @@ internal object LocalCompletionTemplates {
                 out.writeBoolean(rule.offerHandoff)
                 if (withEvent) out.writeBoolean(rule.onError)
                 if (sized) out.writeInt(rule.minimumSelectedMiB ?: 0)
+                if (ranged) out.writeInt(rule.maximumSelectedMiB ?: 0)
                 if (scoped) {
                     out.writeBoolean(selection != null)
                     if (selection != null) out.write(selection.toByteArray(Charsets.US_ASCII))
@@ -152,7 +156,8 @@ internal object LocalCompletionTemplates {
         }
         return DataInputStream(stream).use { input ->
             val version = input.readInt()
-            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || version == SIZE_FORMAT)
+            val sized = version == SIZE_FORMAT || version == RANGE_FORMAT
+            require(version == FORMAT || version == EVENT_FORMAT || version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || sized)
             val count = input.readUnsignedByte()
             require(count <= LIMIT)
             fun flag() = input.readUnsignedByte().also { require(it <= 1) } == 1
@@ -166,13 +171,14 @@ internal object LocalCompletionTemplates {
                 }
                 val rule = Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
                     input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag(),
-                    minimumSelectedMiB = if (version == SIZE_FORMAT) input.readInt().takeUnless { it == 0 } else null)
-                val selection = if ((version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || version == SIZE_FORMAT) && flag())
+                    minimumSelectedMiB = if (sized) input.readInt().takeUnless { it == 0 } else null,
+                    maximumSelectedMiB = if (version == RANGE_FORMAT) input.readInt().takeUnless { it == 0 } else null)
+                val selection = if ((version == SCOPED_FORMAT || version == MULTIPLE_FORMAT || sized) && flag())
                     ByteArray(64).also { input.readFully(it) }.toString(Charsets.US_ASCII) else null
                 Template(id, rule, selection)
             }
             require(input.read() == -1 && rows.distinctBy { it.id }.size == count &&
-                (if (version == MULTIPLE_FORMAT || version == SIZE_FORMAT) rows.distinctBy { it.rule to it.selection }.size == count
+                (if (version == MULTIPLE_FORMAT || sized) rows.distinctBy { it.rule to it.selection }.size == count
                 else rows.distinctBy { it.rule }.size == count))
             rows
         }

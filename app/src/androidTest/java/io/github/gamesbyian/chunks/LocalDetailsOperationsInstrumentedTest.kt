@@ -500,18 +500,21 @@ class LocalDetailsOperationsInstrumentedTest {
 
     @Test fun hybridCopyChecksReorderedRootsAndBothPieceSignatures() = renamedCopy(true)
 
-    private fun renamedCopy(hybrid: Boolean) {
+    @Test fun mappedPureV2MemberCopiesOnlyItsConfirmedBacking() = renamedCopy(false, mapped = true)
+    @Test fun mappedHybridMemberCopiesOnlyItsConfirmedBacking() = renamedCopy(true, mapped = true)
+
+    private fun renamedCopy(hybrid: Boolean, mapped: Boolean = false) {
         val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
         val to = java.nio.file.Files.createTempDirectory(root.toPath(), "renamed-candidate-").toFile()
         try {
             assertTrue(to.canonicalFile == to)
-            checkRenamedCopy(to, hybrid)
+            checkRenamedCopy(to, hybrid, mapped)
         } finally {
             assertTrue("Retire only the renamed copy fixture", to.deleteRecursively())
         }
     }
 
-    private fun checkRenamedCopy(to: File, hybrid: Boolean) {
+    private fun checkRenamedCopy(to: File, hybrid: Boolean, mapped: Boolean) {
         val dir = File(work.canonicalFile, "season").apply { check(mkdir()) }
         val a = ByteArray(50_001).also { Random(613).nextBytes(it) }
         val b = ByteArray(70_003).also { Random(617).nextBytes(it) }
@@ -528,7 +531,7 @@ class LocalDetailsOperationsInstrumentedTest {
         val candidateBytes = definition(other, 32_768)
         val candidate = SharedTorrentDocument.comparisonStream(candidateBytes.inputStream())
         val identity = candidate.preview.identity
-        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"))
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"), fileRenameRoots = { listOf(work.canonicalFile) })
         val history = io.github.gamesbyian.chunks.engine.LocalFolderHistory(work)
         LocalTorrentEngine(config).use { engine ->
             engine.start()
@@ -536,6 +539,23 @@ class LocalDetailsOperationsInstrumentedTest {
             assertEquals(1_000_000, engine.recheckRegistration(added).status?.progressPpm)
             val hash = added.infoHash
             val port = EngineLocalDetailsPort(engine)
+            val backing = File(dir, if (mapped) "original-a.bin" else "a.bin")
+            if (mapped) {
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+                val deadline = System.nanoTime() + 30_000_000_000L
+                while (engine.status(hash)?.state != io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(60)
+                }
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hash).outcome)
+                val row = requireNotNull(engine.status(hash))
+                val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(sourceIdentity, row.nativeReviewToken, row.savePath)
+                val selected = requireNotNull(engine.files(hash)).single { it.path == "season/a.bin" }
+                val reviewed = requireNotNull(io.github.gamesbyian.chunks.engine.LocalRenameSource.capture(owner, selected))
+                val result = engine.renameFile(reviewed, backing.name)
+                assertTrue("$result", result is io.github.gamesbyian.chunks.engine.LocalFileRelink.Relinked && result.verified)
+                File(dir, "a.bin").writeText("unrelated occupant")
+            }
             val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
             val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
             val ticket = requireNotNull(report.verification) { report.result.name }
@@ -547,6 +567,15 @@ class LocalDetailsOperationsInstrumentedTest {
             assertEquals(mapOf("season/a.bin" to "renamed/nested/last.bin", "season/b.bin" to "renamed/first.bin"),
                 LocalCandidateCopy.renamed(ticket))
             fun copy() = LocalCandidateCopy.run(engine, ticket, to, history, { false }) {}
+            if (mapped) {
+                val held = File(dir, "held")
+                assertTrue(backing.renameTo(held))
+                backing.writeBytes(a)
+                assertEquals("REFUSED", copy().name)
+                assertTrue(requireNotNull(to.list()).isEmpty())
+                assertTrue(backing.delete())
+                assertTrue(held.renameTo(backing))
+            }
             // An existing name the candidate uses is never replaced, and nothing else is written.
             val blocker = File(to, "renamed").apply { check(mkdir()) }
             File(blocker, "first.bin").writeText("keep")
@@ -563,7 +592,8 @@ class LocalDetailsOperationsInstrumentedTest {
             assertArrayEquals(b, File(to, "renamed/first.bin").readBytes())
             assertArrayEquals(a, File(to, "renamed/nested/last.bin").readBytes())
             assertFalse(File(to, "season").exists())
-            assertArrayEquals(a, File(dir, "a.bin").readBytes())
+            assertArrayEquals(a, backing.readBytes())
+            if (mapped) assertEquals("unrelated occupant", File(dir, "a.bin").readText())
             assertArrayEquals(b, File(dir, "b.bin").readBytes())
             assertEquals(listOf(hash), engine.completeIdentityInventory())
             val second = (engine.addStoppedChecked(candidateBytes, to, identity) as LocalAddResult.AddedStopped).status

@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.MediaCandidate
 import io.github.gamesbyian.chunks.media.MediaKind
+import io.github.gamesbyian.chunks.media.MediaRelationBridge
+import io.github.gamesbyian.chunks.model.MediaCreditRole
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.organize.Classifier
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +46,9 @@ internal fun identifiedCollectionSuggestion(match: io.github.gamesbyian.chunks.m
         match.kind == io.github.gamesbyian.chunks.media.MediaKind.GAME -> (match.franchise?.name ?: return null) to "game series"
         match.kind == io.github.gamesbyian.chunks.media.MediaKind.COMIC ||
             match.kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE -> match.title to match.kind.label.lowercase()
-        match.kind == io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM -> (match.creatorRefs.firstOrNull()?.name ?: return null) to "album artist"
+        match.kind == io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM -> (MediaRelationBridge.credits(match).firstOrNull { it.role == MediaCreditRole.PERFORMER }?.displayName ?: return null) to "album artist"
         match.kind == io.github.gamesbyian.chunks.media.MediaKind.BOOK ||
-            match.kind == io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK -> (match.creatorRefs.firstOrNull()?.name ?: return null) to "author"
+            match.kind == io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK -> (MediaRelationBridge.credits(match).firstOrNull { it.role == MediaCreditRole.WRITER }?.displayName ?: return null) to "author"
         else -> return null
     }
     val clean = CollectionMembershipRules.cleanName(name) ?: return null
@@ -58,18 +60,27 @@ internal fun confirmedCollectionChoices(match: MediaCandidate?, registered: List
     if (match == null || match.kind == MediaKind.ADULT) return emptyList()
     val source = match.attribution.providerName
     return buildList<CollectionNameSuggestion> {
-        identifiedCollectionSuggestion(match)?.let { add(it) }
-        val role = when (match.kind) {
-            MediaKind.BOOK, MediaKind.AUDIOBOOK -> "author"
-            MediaKind.MUSIC_ALBUM -> "album artist"
-            else -> null
-        }
-        for (ref in match.creatorRefs.take(8)) {
-            val name = CollectionMembershipRules.cleanName(ref.name) ?: continue
-            val existing = registered.firstOrNull { it.equals(name, ignoreCase = true) }
-            if (role != null || existing != null) {
-                add(CollectionNameSuggestion(existing ?: name, "Confirmed ${role ?: "credit"} from $source."))
+        fun registeredName(name: String) = registered.firstOrNull { it.equals(name, ignoreCase = true) }
+        identifiedCollectionSuggestion(match)?.let { add(it.copy(collection = registeredName(it.collection) ?: it.collection)) }
+        // A provider may give the same person several IDs. Group only for the editor label,
+        // retaining each role without asserting that matching names establish identity.
+        val credits = MediaRelationBridge.credits(match).mapNotNull { credit ->
+            val clean = CollectionMembershipRules.cleanName(credit.displayName) ?: return@mapNotNull null
+            val role = when (credit.role) {
+                MediaCreditRole.ACTOR -> "cast"
+                MediaCreditRole.WRITER -> if (match.kind in setOf(MediaKind.BOOK, MediaKind.AUDIOBOOK)) "author" else "writer"
+                MediaCreditRole.PERFORMER -> if (match.kind == MediaKind.MUSIC_ALBUM) "album artist" else "performer"
+                MediaCreditRole.BIOGRAPHICAL_SUBJECT -> "subject"
             }
+            (registeredName(clean) ?: clean) to role
+        }.groupBy { it.first.lowercase(java.util.Locale.ROOT) }
+        for (group in credits.values.sortedByDescending { it.first().first in registered }.take(8)) {
+            val roles = group.map { it.second }.distinct().joinToString(", ")
+            add(CollectionNameSuggestion(group.first().first, "Confirmed $roles from $source."))
+        }
+        for (topic in match.creatorRefs.filter { it.id.startsWith("wikidata:topic:") }.take(2)) {
+            val existing = registeredName(topic.name) ?: continue
+            add(CollectionNameSuggestion(existing, "Subject from $source matches this Collection."))
         }
         for (genre in match.genres.take(8)) {
             val existing = registered.firstOrNull { it.equals(genre.trim(), ignoreCase = true) } ?: continue

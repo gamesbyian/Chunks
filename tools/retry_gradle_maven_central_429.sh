@@ -80,6 +80,12 @@ PINS
 PINS
     fi
   fi
+  if [[ ! -e "$work/kotlinx-coroutines-bom.gradle" ]] &&
+     grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1\.8\.1/kotlinx-coroutines-bom-1\.8\.1\.pom'\. Received status code 429 " "$build_log"; then
+    stage_fixture org.jetbrains.kotlinx kotlinx-coroutines-bom 1.8.1 pom <<'PINS' || :
+563e4aa29fa8fe09a6e1746d0a5b51308f7c7dedc468dc5a0ca810a485877030  kotlinx-coroutines-bom-1.8.1.pom
+PINS
+  fi
   if [[ ! -e "$work/kotlinx-coroutines-core-jvm.gradle" ]] &&
      grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1\.8\.1/kotlinx-coroutines-core-jvm-1\.8\.1\.(pom|module|jar)'\. Received status code 429 " "$build_log"; then
     stage_fixture org.jetbrains.kotlinx kotlinx-coroutines-core-jvm 1.8.1 pom module jar <<'PINS' || :

@@ -284,8 +284,11 @@ jobs:
         if: env.CHUNKS_INTEROP_SCOPE == 'prowlarr'
         run: |
           source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
-          gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
+            --tests io.github.gamesbyian.chunks.discovery.DiscoveryFeedTest \
             --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest
+          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
       - name: Require the real Prowlarr journey to have run
         if: env.CHUNKS_INTEROP_SCOPE != 'clients'
         run: |

@@ -231,7 +231,7 @@ the reviewed-qbit-queue comparison route.
 
 Connected profiles use the existing client settings entry, privacy gate and
 `ClientSettingEdit`. A fresh authenticated registration and the same daemon
-session before and after the read are required. Keep only the three required shared controls, the optional open file limit and up to fifteen reported
+session before and after the read are required. Keep only the three required shared controls, the optional open file limit and up to twenty reported
 [defaults for new jobs](SETTINGS-REGISTRY.md#aria2-defaults-for-future-additions)
 from `getGlobalOption`. Other keys may include private data.
 Never display or copy the option dictionary. No credentials, queue or process
@@ -435,3 +435,21 @@ requires consecutive matching reads before continuing. A lost response may
 leave earlier changes in effect. Refresh before deciding what to do next.
 The daemon has no atomic compare-and-write operation or immutable registration
 nonce. Identical re-registration within the same timestamp remains ambiguous.
+
+### Moving several settings sections together
+
+In Client settings for Transmission, qBittorrent, Deluge or rTorrent,
+open **Transfer several settings sections**. Wait for the sections you
+want to finish reading, check the report and copy it. The readings are
+separate observations. A section being edited or unavailable may be absent.
+
+On the destination, open the same panel for the same client family,
+paste the report and choose **Load sections for comparison**. Check
+which sections are available. Open the individual settings transfer
+control below and compare that loaded section. Review and confirm each
+change separately. A saved rate or limit cannot authorize a write.
+
+Only existing numeric settings reports participate. Profiles, credentials,
+folders and individual torrent overrides stay out. Clear loaded sections
+to remove the grouped comparison. Already opened individual comparisons
+remain until you close them.

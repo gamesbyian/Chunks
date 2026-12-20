@@ -13,8 +13,12 @@ class RemoteCapabilitiesTest {
         fun settings(version: String, listed: Set<String>?) = RemoteCapabilities.panel(RemoteProbe(version, listed))
             .filter { it.feature.operation == null }
         val checks = settings("0.9.8", methods)
-        assertEquals(16, checks.size)
+        assertEquals(18, checks.size)
         for (direction in listOf("uploads", "downloads")) {
+            val global = "throttle.max_$direction.global.set"
+            assertEquals(listOf(global), checks.single { global in it.feature.methods }.missing)
+            assertEquals(listOf("throttle.global_up.max_rate"), settings("0.16.17", methods + global - "throttle.global_up.max_rate")
+                .single { global in it.feature.methods }.missing)
             val setter = "throttle.min_$direction.set"
             val maximum = "throttle.max_$direction"
             assertEquals(listOf(setter), checks.single { setter in it.feature.methods }.missing)

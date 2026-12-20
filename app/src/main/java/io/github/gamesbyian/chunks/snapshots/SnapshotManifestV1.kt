@@ -197,7 +197,7 @@ internal object SnapshotManifestV1 {
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
         require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
-        require(source != Source.QBITTORRENT || version <= 2L) { "Unsupported qBittorrent schema" }
+        require(source != Source.QBITTORRENT || version <= 2L || version == 4L || version == 6L) { "Unsupported qBittorrent schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
         require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
@@ -294,7 +294,15 @@ internal object SnapshotManifestV1 {
             }
         }
         if (manifest.source == Source.QBITTORRENT) {
-            require(manifest.bep52.isEmpty() && manifest.items.all {
+            val identifiers = mutableSetOf<String>()
+            if (manifest.bep52.isNotEmpty()) require(manifest.items.isEmpty() && manifest.bep52.all {
+                it.hasDefinition && it.displayAlias == null && it.sourceDirectoryHint == null &&
+                    it.filePriorities?.let { levels -> levels.size < 2 || SnapshotFilePriorities.Level.LOW in levels ||
+                        levels.all { level -> level == SnapshotFilePriorities.Level.SKIP } } != true &&
+                    identifiers.add(requireNotNull(it.identity.v2).take(40)) &&
+                    it.identity.v1?.let(identifiers::add) != false
+            }) { "Expected distinct verified qBittorrent definitions" }
+            require(manifest.items.all {
                 it.settings?.displayAlias == null && it.magnet == null && it.sourceDirectoryHint == null &&
                     (it.recovery == Recovery.INVENTORY || it.recovery == Recovery.METAINFO)
             }) { "This client snapshot supports only v1 inventory, verified definitions and file priorities" }
@@ -309,7 +317,7 @@ internal object SnapshotManifestV1 {
         val seen = HashSet<String>()
         val digests = HashSet<String>()
         for (row in manifest.bep52) {
-            require(manifest.source == Source.LOCAL && digests.add(requireNotNull(row.identity.v2)) &&
+            require(manifest.source in setOf(Source.LOCAL, Source.QBITTORRENT) && digests.add(requireNotNull(row.identity.v2)) &&
                 seen.add(row.identity.legacyLocator())) { "Ambiguous BEP 52 inventory" }
             safeText(row.originalName, MAX_NAME, "original torrent name")
             require(row.originalName != "." && row.originalName != "..")

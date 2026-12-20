@@ -14,6 +14,28 @@ class MediaAutomationPreferencesTest {
     private fun bound(v1: String?, v2: String) = MediaTransferKey.of(
         UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, TorrentIdentity(v1, v2)))
 
+    @Test fun aLocalHybridCannotInheritPermissionAcrossAnIndependentV2OptOut() {
+        val file = Files.createTempDirectory("local-media-block").resolve("preferences.json").toFile()
+        val digest = "b".repeat(64)
+        val hybrid = bound("a".repeat(40), digest)
+        fun open() = FileMediaAutomationPreferences(file)
+        for (topic in listOf(digest, digest.take(40))) {
+            val old = MediaTransferKey("local|$topic")
+            file.writeText("""{"v":1,"excluded":["${local.value}","${old.value}"],"exceptions":["${hybrid.value}"]}""")
+            assertTrue(open().isExcluded(hybrid))
+            assertFalse(open().isExcluded(remote))
+            open().setExcluded(hybrid, false)
+            assertFalse(open().isExcluded(hybrid))
+            assertTrue(open().isExcluded(old))
+            assertTrue(open().isExcluded(local))
+            open().setExcluded(old, true)
+            assertTrue(open().isExcluded(hybrid))
+            open().setExcluded(local, false)
+            assertTrue(open().isExcluded(hybrid))
+            assertFalse(open().isExcluded(bound("a".repeat(40), "d".repeat(64))))
+        }
+    }
+
     @Test fun remoteTopicOptOutSurvivesHybridBindingWithoutGrantingAnotherAccountAccess() {
         val file = Files.createTempDirectory("remote-media-block").resolve("preferences.json").toFile()
         val profile = "e".repeat(64)

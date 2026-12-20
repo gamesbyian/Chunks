@@ -29,6 +29,7 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,6 +56,54 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun missingTierRepairRequiresFullV2IdentityAndSurvivesColdWithoutStarting() {
+        for (pure in listOf(true, false)) {
+            val state = temp.newFolder("missing-$pure")
+            val root = temp.newFolder("files-$pure")
+            val file = File(root, "sample.bin").apply { writeBytes(ByteArray(32769) { it.toByte() }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val id = reader.inspectV2(bytes).identity
+            val stripped = reader.trackerlessV2Copy(bytes, id)
+            val key = id.legacyLocator()
+            val a = "http://127.0.0.1:1/announce/private-passkey"
+            val b = "https://127.0.0.1:2/announce?token=another-passkey"
+            val original = "d13:announce-listll${a.length}:${a}el${b.length}:${b}ee".toByteArray() +
+                stripped.copyOfRange(1, stripped.size)
+            assertEquals(id, reader.reviewLocalFile(original).identity)
+            val local = engine(state)
+            val row = (local.addStoppedChecked(stripped, root, id) as LocalAddResult.AddedStopped).status
+            val other = id.copy(v2 = requireNotNull(id.v2).dropLast(1) + if (id.v2!!.last() == '1') "2" else "1")
+            for (changed in listOf(row.copy(nativeReviewToken = "expired"), row.copy(savePath = state.path),
+                row.copy(verifiedV2Identity = other), row.copy(verifiedV2Identity = null))) {
+                assertEquals(LocalTrackerRepairOutcome.REFUSED, local.repairMissingTrackers(changed, original))
+            }
+            assertEquals(LocalTrackerRepairOutcome.REFUSED, local.repairMissingTrackers(row, original) { false })
+            assertTrue(requireNotNull(local.trackerEntries(key)).isEmpty())
+            assertEquals(LocalTrackerRepairOutcome.VERIFIED, local.repairMissingTrackers(row, original))
+            assertEquals(LocalTrackerRepairOutcome.REFUSED, local.repairMissingTrackers(row, original))
+            fun verify(device: LocalTorrentEngine) {
+                val restored = requireNotNull(device.exactStatus(id))
+                assertTrue(restored.stopped)
+                assertEquals(0L, restored.payloadDownloadedBytes)
+                val trackers = requireNotNull(device.trackerEntries(key))
+                assertEquals(listOf(0, 1), trackers.map { it.tier })
+                assertEquals(listOf("http", "https"), trackers.map { it.scheme })
+                assertFalse(trackers.toString().contains("passkey"))
+                assertArrayEquals(ByteArray(32769) { it.toByte() }, file.readBytes())
+            }
+            verify(local)
+            local.close()
+            engines.remove(local)
+            val cold = engine(state)
+            verify(cold)
+            cold.close()
+            engines.remove(cold)
+        }
+    }
 
     @Test fun offlineSavedMagnetBindsV1AndHybridWithOriginalSelectionAndOrder() {
         for (mode in 0..3) {

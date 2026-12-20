@@ -75,8 +75,8 @@ internal suspend fun networkEditJourney(client: TorrentClient, stage: (String) -
             current = set(current, field, NetworkTarget.Switch(on))
         }
         ClientNetworkEditor.limitOf(current, field)?.let { limit ->
-            current = set(current, field, NetworkTarget.Count(limit.count.coerceAtLeast(1) + 11))
-            if (current.unlimitedPeersExpressible && limit.limited) current = set(current, field, NetworkTarget.Unlimited)
+            current = set(current, field, NetworkTarget.Count(if (field == NetworkField.ATTEMPTS_PER_SECOND) (if (limit.count == 17L) 20L else 17L) else limit.count.coerceAtLeast(1) + 11))
+            if (current.unlimitedPeersExpressible && limit.limited && field != NetworkField.ATTEMPTS_PER_SECOND) current = set(current, field, NetworkTarget.Unlimited)
             current = set(current, field, if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)
         }
     }

@@ -87,7 +87,7 @@ object MediaRelationBridge {
      * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show,
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
-    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(32).mapNotNull { c ->
+    internal fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(32).mapNotNull { c ->
         if (c.id.startsWith("wikidata:performer:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "wikidata")
             return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:performer:"),
                 MediaCreditRole.PERFORMER, c.name) }.getOrNull()

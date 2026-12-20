@@ -572,6 +572,8 @@ class TransferRowArtworkTest {
             franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), genres = listOf("Science Fiction", "Drama"))
         c.choose(k, film)
         assertEquals("Blade Runner Blade Runner Collection Harrison Ford Hampton Fancher Science Fiction Drama", c.searchableTitles()[k])
+        c.choose(k, film.copy(creatorRefs = (1..12).map { MediaCreatorRef("tmdb:cast:$it", "Guest $it") }))
+        assertTrue(requireNotNull(c.searchableTitles()[k]).contains("Guest 12"))
         c.useCategoryArt(k, MediaKind.MOVIE)
         assertNull(c.searchableTitles()[k])
     }

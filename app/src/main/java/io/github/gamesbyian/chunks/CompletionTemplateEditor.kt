@@ -24,12 +24,14 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     var group by remember { mutableStateOf(base.match) }
     var battery by remember { mutableStateOf(base.minimumBatteryPercent?.toString().orEmpty()) }
     var sizeText by remember { mutableStateOf(base.minimumSelectedMiB?.toString().orEmpty()) }
+    var upperText by remember { mutableStateOf(base.maximumSelectedMiB?.toString().orEmpty()) }
+    val upper = upperText.minimumSelectionMiB()
     val size = sizeText.minimumSelectionMiB()
     var offer by remember { mutableStateOf(base.offerHandoff) }
     val level = battery.toIntOrNull()?.takeIf { it in 1..100 }
     val validBattery = battery.isEmpty() || level != null
-    val valid = validBattery && (sizeText.isEmpty() || size != null)
-    val conditions = charging || unmetered || wifi || level != null || size != null
+    val valid = validBattery && validSelectionRange(sizeText, upperText)
+    val conditions = charging || unmetered || wifi || level != null || size != null || upper != null
     val button = Modifier.heightIn(min = 48.dp)
     if (active != null) {
         Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
@@ -39,6 +41,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             wifi = preset.requireWifi
             unmetered = preset.requireUnmetered
             group = preset.match
+            upperText = preset.maximumSelectedMiB?.toString().orEmpty()
             sizeText = preset.minimumSelectedMiB?.toString().orEmpty()
             battery = preset.minimumBatteryPercent?.toString().orEmpty()
             offer = preset.offerHandoff
@@ -53,7 +56,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
         label = { Text("Minimum battery percent") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         supportingText = { Text("Enter 1 to 100 or leave blank.") })
-    SelectionSizeField(sizeText, enabled) { sizeText = it }
+    SelectionSizeFields(sizeText, upperText, enabled, { sizeText = it }, { upperText = it })
     if (conditions) Rule.Match.entries.forEach { choice ->
         FilterChip(group == choice, { group = choice }, { Text(choice.label) }, modifier = button, enabled = enabled)
     }
@@ -61,7 +64,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (offer) Text("A separate confirmation is required to send to an app or webhook.")
     if (valid) {
         val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
-            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError, minimumSelectedMiB = size)
+            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError, minimumSelectedMiB = size, maximumSelectedMiB = upper)
         Text(rule.templateDescription())
         if (test != null) OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
         if (conditions) CompletionScenario(rule, enabled)
@@ -85,12 +88,27 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
 
 internal fun String.minimumSelectionMiB() = toIntOrNull()?.takeIf { it > 0 }
 
+internal fun validSelectionRange(low: String, high: String): Boolean {
+    val minimum = if (low.isEmpty()) 1 else low.minimumSelectionMiB() ?: return false
+    val maximum = if (high.isEmpty()) Int.MAX_VALUE else high.minimumSelectionMiB() ?: return false
+    return minimum <= maximum
+}
+
 @Composable
-internal fun SelectionSizeField(text: String, enabled: Boolean, change: (String) -> Unit) {
+internal fun SelectionSizeFields(low: String, high: String, enabled: Boolean,
+                                 changeLow: (String) -> Unit, changeHigh: (String) -> Unit) {
+    SelectionSizeField(low, "Minimum", enabled, changeLow)
+    SelectionSizeField(high, "Maximum", enabled, changeHigh)
+    if (!validSelectionRange(low, high)) Text("Use whole MiB. The maximum must be at least the minimum.")
+    else if (low.isNotEmpty() && high.isNotEmpty()) Text("Both limits apply together as one condition, including both endpoints.")
+}
+
+@Composable
+private fun SelectionSizeField(text: String, label: String, enabled: Boolean, change: (String) -> Unit) {
     val invalid = text.isNotEmpty() && text.minimumSelectionMiB() == null
     OutlinedTextField(text, { if (it.all { c -> c in '0'..'9' }) change(it) },
         singleLine = true, enabled = enabled, isError = invalid,
-        label = { Text("Minimum selected size in MiB") },
+        label = { Text("$label selected size in MiB") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        supportingText = { Text(if (invalid) "Enter 1 to 2147483647." else "Total of wanted files. Leave blank for any size.") })
+        supportingText = { Text(if (invalid) "Enter 1 to 2147483647." else "Total of wanted files. Leave blank to omit this limit.") })
 }
