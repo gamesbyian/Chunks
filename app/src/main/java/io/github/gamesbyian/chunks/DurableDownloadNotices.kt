@@ -90,6 +90,18 @@ internal object DurableDownloadNotices {
             State.WAITING, System.currentTimeMillis()))
     }
 
+    @Synchronized fun revise(context: Context, expected: Entry, rule: LocalCompletionWatches.Rule,
+                             current: () -> Boolean): Boolean {
+        if (expected.state !in setOf(State.WAITING, State.PAUSED) || expected.rule.onError != rule.onError ||
+            expected.rule == rule || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
+        val rows = read(context)?.toMutableList() ?: return false
+        val index = rows.indexOf(expected)
+        if (index < 0 || !current()) return false
+        // Invalidate in-flight observation even if a later edit restores the original conditions.
+        rows[index] = expected.copy(rule = rule, at = maxOf(expected.at + 1, System.currentTimeMillis()))
+        return save(context, rows)
+    }
+
     @Synchronized fun pause(context: Context, expected: Entry): Boolean =
         expected.state == State.WAITING && transition(context, expected, State.PAUSED) != null
 
