@@ -97,9 +97,12 @@ internal object FeedAutoIntake {
         val perCheck: Int = MAX_PER_CHECK,
         val utcDays: Int = 127,
         val paused: Boolean = false,
-        val revision: String = ""
+        val revision: String = "",
+        /** Keep old exclusions while a resumed rule waits for a fresh record-only check. */
+        val priorBaseline: List<String>? = null
     ) {
         init {
+            require(priorBaseline == null || baseline == null)
             require(utcDays in 1..127 && perCheck in 1..MAX_PER_CHECK)
             require(intervalHours in intervals && conditions.activityWindow == null)
         }
@@ -242,13 +245,26 @@ internal object FeedAutoIntake {
         }
 
         /** A pause/resume cycle must never revive work queued before the pause. */
-        fun togglePause(expected: Rule): Boolean = synchronized(LOCK) {
+        fun togglePause(expected: Rule, skipListed: Boolean = false): Boolean = synchronized(LOCK) {
+            if (skipListed && !expected.paused) return@synchronized false
             val all = rulesOrNull() ?: return@synchronized false
             val id = expected.feedId
             if (all[id] != expected) return@synchronized false
-            val next = expected.copy(paused = !expected.paused, revision = java.util.UUID.randomUUID().toString())
+            val next = expected.copy(paused = !expected.paused, revision = java.util.UUID.randomUUID().toString(),
+                baseline = if (skipListed) null else expected.baseline,
+                priorBaseline = if (skipListed) expected.baseline ?: expected.priorBaseline else expected.priorBaseline)
             val updated = all + (id to next)
             writeRules(updated, if (next.paused) updated else all) && rules()[id] == next
+        }
+
+        /** Postponing cannot shorten an existing backoff, change the baseline or revive queued work. */
+        fun postponeDay(expected: Rule, now: Long): Boolean = synchronized(LOCK) {
+            val all = rulesOrNull() ?: return@synchronized false
+            if (expected.paused || all[expected.feedId] != expected || now !in 1..Long.MAX_VALUE - 24 * INTERVAL_MS ||
+                expected.nextDueMillis >= now + 24 * INTERVAL_MS) return@synchronized false
+            val next = expected.copy(nextDueMillis = now + 24 * INTERVAL_MS, revision = java.util.UUID.randomUUID().toString())
+            val updated = all + (expected.feedId to next)
+            writeRules(updated, all) && rules()[expected.feedId] == next
         }
 
         /** Saves the outcome of a check only if the rule was not edited or removed meanwhile. */
@@ -374,6 +390,7 @@ internal object FeedAutoIntake {
                     .put("unmetered", c.requireUnmetered).put("charging", c.requireCharging)
                     .put("battery", c.minimumBatteryPercent ?: 0))
             }
+            .apply { r.priorBaseline?.let { put("priorBaseline", JSONArray(it)) } }
             .put("paused", r.paused).put("revision", r.revision)
             .put("utcDays", r.utcDays).put("perCheck", r.perCheck).put("intervalHours", r.intervalHours).put("profile", r.profileId).put("start", r.start).put("due", r.nextDueMillis).put("failures", r.failures)
             .put("localFolders", r.localFolders).put("localClosed", r.localClosed).put("localFileStart", r.localFileStart).put("localBackground", r.localBackground).put("localFiles", r.localFiles).put("links", r.links).put("localDownloads", r.localDownloads).apply { r.baseline?.let { put("baseline", JSONArray(it)) } }
@@ -391,7 +408,10 @@ internal object FeedAutoIntake {
                 if (o.has("perCheck")) o.get("perCheck") as Int else MAX_PER_CHECK,
                 if (o.has("utcDays")) o.get("utcDays") as Int else 127,
                 if (o.has("paused")) o.get("paused") as Boolean else false,
-                if (o.has("revision")) o.get("revision") as String else "")
+                if (o.has("revision")) o.get("revision") as String else "",
+                if (o.has("priorBaseline")) o.getJSONArray("priorBaseline").let { a ->
+                    (0 until a.length()).map { a.getString(it) }
+                } else null)
         }
 
         private fun encodeRecord(r: Record) = JSONObject().put("key", r.key).put("feed", r.feedId).put("profile", r.profileId)
@@ -550,7 +570,10 @@ internal object FeedAutoIntake {
             val now = clock()
             if (baseline == null) {
                 // First check: record the feed as it is. Nothing already listed is added.
-                store.advance(rule, rule.copy(baseline = digests.distinct(), nextDueMillis = now + rule.intervalMillis, failures = 0))
+                val present = digests.distinct()
+                val exclusions = (present + rule.priorBaseline.orEmpty()).distinct().take(maxOf(MAX_BASELINE, present.size))
+                store.advance(rule, rule.copy(baseline = exclusions, priorBaseline = null,
+                    nextDueMillis = now + rule.intervalMillis, failures = 0))
                 return 0
             }
             val known = baseline.toHashSet()

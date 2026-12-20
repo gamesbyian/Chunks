@@ -278,6 +278,39 @@ class FeedAutoIntakeTest {
         assertEquals(0, fetches)
     }
 
+    @Test fun postponementAndSkipResumeKeepOldExclusionsAndDoNotReplayTheBacklog() {
+        val client = Client()
+        entries = listOf(entry(1))
+        assertEquals(0, tick(client))
+        val original = store.rules().getValue(feed.id)
+        assertFalse(store.togglePause(original, skipListed = true))
+        assertTrue(store.postponeDay(original, now))
+        assertFalse(store.postponeDay(original, now))
+        val later = FeedAutoIntake.Store(context).rules().getValue(feed.id)
+        assertFalse(store.postponeDay(later, now))
+        assertFalse(store.advance(original, original))
+        entries = listOf(entry(2))
+        now += 23 * FeedAutoIntake.INTERVAL_MS
+        assertEquals(0, tick(client))
+        assertEquals(1, fetches)
+        assertTrue(store.togglePause(later))
+        val paused = store.rules().getValue(feed.id)
+        assertTrue(store.togglePause(paused, skipListed = true))
+        assertFalse(store.togglePause(paused))
+        val reset = FeedAutoIntake.Store(context).rules().getValue(feed.id)
+        assertEquals(original.baseline, reset.priorBaseline)
+        assertNull(reset.baseline)
+        assertEquals(later.nextDueMillis, reset.nextDueMillis)
+        now += FeedAutoIntake.INTERVAL_MS
+        assertEquals(0, tick(client))
+        assertEquals(2, fetches)
+        assertNull(store.rules().getValue(feed.id).priorBaseline)
+        entries = listOf(entry(1), entry(2), entry(3))
+        now += FeedAutoIntake.INTERVAL_MS
+        assertEquals(1, tick(client))
+        assertEquals(listOf(hash(3)), client.adds.map { it.source.infoHash })
+    }
+
     @Test fun pausePreservesTheBaselineAndRevokesQueuedChecksEvenAfterResume() {
         val client = Client()
         entries = listOf(entry(1))
