@@ -268,6 +268,45 @@ class LocalDonorGroupTest {
         }
     }
 
+    @Test fun runningZeroPieceTargetNeedsACompleteDonorAndSeparateStoppedReview() {
+        DesktopLibtorrent.ensureLoaded()
+        val bytes = kotlin.random.Random(311).nextBytes(65536)
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("empty-state"))
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fun create(name: String, full: Boolean): Pair<LocalTransferStatus, File> {
+                val root = temp.newFolder(name)
+                val file = File(root, "$name.bin").apply { writeBytes(bytes) }
+                val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+                if (!full) file.writeBytes(ByteArray(bytes.size))
+                val owner = TorrentMetainfoReader.inspectV2(definition).identity
+                val added = engine.addStoppedChecked(definition, root, owner) as LocalAddResult.AddedStopped
+                return requireNotNull(engine.recheckRegistration(added.status).status) to file
+            }
+            val (source, original) = create("donor", true)
+            val (target, file) = create("empty", false)
+            val started = requireNotNull(engine.toggleReviewed(target).status)
+            assertFalse(started.stopped)
+            assertEquals(0L, started.doneBytes)
+            val active = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, started)
+            val donor = requireNotNull(LocalStoppedSwarmReview.source(engine, source.infoHash))
+            val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, active,
+                verify = listOf(donor)) { true }).single()
+            assertEquals(bytes.size, match.bytes)
+            assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(active, donor, 16384L) { true })
+            assertEquals(LocalSwarmHandoff.READY, engine.stopForSwarmReview(active, donor, match.bytes.toLong()) { true })
+            val row = requireNotNull(engine.status(target.infoHash))
+            assertTrue(row.stopped)
+            assertFalse(engine.checkpointStoppedReconstruction(row, List(4) { false }))
+            val review = requireNotNull(LocalStoppedSwarmReview.review(engine, donor,
+                requireNotNull(LocalStoppedSwarmReview.job(row)), { true }) {})
+            assertTrue(review.completeTarget)
+            assertArrayEquals(bytes, LocalStoppedSwarmReview.prepare(engine, review, { false }) {})
+            assertArrayEquals(ByteArray(bytes.size), file.readBytes())
+            assertArrayEquals(bytes, original.readBytes())
+        }
+    }
+
     @Test fun combinedCheckRejectsStaleOrCorruptSourcesAndKeepsOriginals() {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(88).nextBytes(65536)
