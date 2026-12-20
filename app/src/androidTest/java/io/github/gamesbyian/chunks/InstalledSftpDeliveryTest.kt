@@ -625,6 +625,10 @@ class InstalledSftpDeliveryTest {
             val offered = requireNotNull(cache.review { true })
             assertEquals(saved, offered.size)
             assertFalse(cache.discard(offered) { false })
+            var checks = 0
+            assertFalse(cache.discard(offered) { ++checks < 5 })
+            assertEquals(5, checks)
+            assertEquals(saved, requireNotNull(cache.review { true }).size)
             val stage = java.io.File(context.cacheDir,
                 "sftp-${RetrievalCheckpoint.sftpId(verified, requireNotNull(LocalSftpDelivery.owner(verified)))}.part")
             java.io.RandomAccessFile(stage, "rw").use { val changed = it.read() xor 255; it.seek(0); it.write(changed) }

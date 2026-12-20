@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,7 +37,7 @@ internal class RetrievalCheckpoint private constructor(
         if (expected.checkpoint !== this) return@synchronized false
         val fresh = read(current) ?: return@synchronized false
         if (expected.size != fresh.size || expected.inode != fresh.inode || expected.device != fresh.device ||
-            expected.modified != fresh.modified || expected.digest != fresh.digest || !current()) return@synchronized false
+            expected.modified != fresh.modified || expected.digest != fresh.digest || !current() || !valid() || !current()) return@synchronized false
         file.delete() && !file.exists()
     }
 
@@ -65,6 +66,22 @@ internal class RetrievalCheckpoint private constructor(
 @Composable
 internal fun ReviewReadCache(record: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean,
                              checkpoint: () -> RetrievalCheckpoint?) {
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    val allowed by rememberUpdatedState(enabled)
+    key(record, enabled, foreground, visibility) {
+        val fence = remember { LocalMutationFence.revision.snapshot() }
+        CheckpointControls(record, enabled, {
+            allowed && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+                visibility == TransferPrivacyRuntime.visibilityRevision &&
+                LocalMutationFence.revision.isCurrent(fence) && current()
+        }, checkpoint)
+    }
+}
+
+@Composable
+private fun CheckpointControls(record: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean,
+                               checkpoint: () -> RetrievalCheckpoint?) {
     val scope = rememberCoroutineScope()
     var review by remember(record) { mutableStateOf<RetrievalCheckpoint.Review?>(null) }
     var busy by remember(record) { mutableStateOf(false) }
