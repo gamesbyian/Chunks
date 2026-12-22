@@ -5,8 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.gamesbyian.chunks.create.PublicShareManifest
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
+import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +16,37 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h2400dp")
 class SharedCollectionItemsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun retainedComparisonUsesAllTopicsAndNeverStoresItemTextOrLinks() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val dir = context.noBackupFilesDir
+        val store = SavedCollectionComparison
+        val one = "magnet:?xt=urn:btih:" + "d".repeat(40)
+        val hybrid = one + "&xt=urn:btmh:1220" + "e".repeat(64)
+        val other = "magnet:?xt=urn:btih:" + "f".repeat(40)
+        fun sample(topic: String, text: String, letter: String) =
+            store.capture(PublicShareManifest.CollectionPreview(listOf(
+                PublicShareManifest.Preview("first", "original", topic),
+                PublicShareManifest.Preview("second", text, other)), letter.repeat(64)), java.time.Instant.EPOCH)
+        val saved = sample(one, "Earlier description", "a")
+        val next = sample(hybrid, "Updated description", "b")
+        assertFalse(store.replace(dir, null, saved) { false })
+        assertNull(store.read(dir))
+        assertTrue(store.replace(dir, null, saved) { true })
+        val restored = requireNotNull(store.read(dir))
+        assertEquals(saved, restored)
+        val record = restored.encode().decodeToString()
+        assertFalse(record.contains("magnet") || record.contains("first") || record.contains("Earlier description"))
+        val result = restored.differences(next)
+        assertTrue(result.contains("New identities · 1 · items 1"))
+        assertTrue(result.contains("Revised title or description · 1 · items 2"))
+        assertTrue(result.contains("No longer listed · 1"))
+        assertFalse(store.replace(dir, null, next) { true })
+        assertTrue(store.replace(dir, saved, next) { true })
+        assertFalse(store.replace(dir, saved, null) { true })
+        assertTrue(store.replace(dir, next, null) { true })
+        assertNull(store.read(dir))
+    }
 
     @Test fun comparisonUsesFullTopicsAndOnlyOffersNewCollectionForAdd() {
         val v1 = "magnet:?xt=urn:btih:" + "b".repeat(40)
