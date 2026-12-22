@@ -161,7 +161,7 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                 }) { Text(if (from == null && dav == null) "Choose completed file" else "Review SFTP destination") }
             } else if (!finished && rows != null) {
                 SftpFolderApproval(rows, "$user · $address\n$pin", busy, dav, destination = { sftpDestination(it, user, pin, route) },
-                    approve = { secret, download, sibling, requirements ->
+                    approve = { secret, download, sibling, requirements, selected ->
                     val guard = requirements.guard(context)
                     if (!busy && !finished && current() && rows === batch) {
                         busy = true
@@ -174,15 +174,15 @@ internal fun SftpDialog(transfer: LocalTransferStatus, engine: () -> LocalTorren
                                         engine() === rows.first().review.source.engine && guard.permits() && current()
                                     var verified = 0
                                     fun report(count: Int) {
-                                        if (active()) status = "Verified $count of ${rows.size} files"
+                                        if (active()) status = "Verified $count of ${selected.size} files"
                                     }
                                     if (dav != null) LocalSftpDelivery.davSync(context, dav, rows, secret, true, ::report, ::active)
                                     else if (sibling != null) LocalSftpDelivery.siblingSync(context, rows, sibling, secret, true, ::report, ::active)
                                     else if (download) SftpRetrieval.copyFolder(context, rows, secret, { report(++verified) }, ::active)
-                                    else LocalSftpDelivery.sync(context, rows, secret, true, ::report, ::active)
+                                    else LocalSftpDelivery.sync(context, rows, secret, true, ::report, selected, ::active)
                                 }
-                                status = "$count of ${rows.size} copies verified" + (if (download) " in Downloads." else " on SFTP.") +
-                                    if (count < rows.size) " Reopen to check individual receipts before continuing." else ""
+                                status = "$count of ${selected.size} copies verified" + (if (download) " in Downloads." else " on SFTP.") +
+                                    if (count < selected.size) " Reopen to check individual receipts before continuing." else ""
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
@@ -423,26 +423,40 @@ internal fun sftpDestination(address: String, user: String, pin: String, lease: 
 @Composable
 private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: String, busy: Boolean,
                                dav: List<LocalSftpDelivery.FromDav>?, destination: (String) -> SftpDelivery,
-                               approve: (String, Boolean, List<LocalSftpDelivery.Member>?, FolderRequirements) -> Unit, back: () -> Unit, current: () -> Boolean) {
+                               approve: (String, Boolean, List<LocalSftpDelivery.Member>?, FolderRequirements, Set<String>) -> Unit, back: () -> Unit, current: () -> Boolean) {
     var secret by remember(rows) { mutableStateOf("") }
     var dedicated by remember(rows) { mutableStateOf(false) }
     var sibling by remember(rows) { mutableStateOf(false) }
+    val all = rows.map { it.review.source.scope }.toSet()
+    var selection by remember(rows) { mutableStateOf(all) }
+    val shown = selection
+    val chosen = rows.filter { it.review.source.scope in shown }
     Text(target)
     var requirements by remember(rows) { mutableStateOf(FolderRequirements()) }
     FolderConditions(requirements, busy) { requirements = it }
     if (sibling) {
         SiblingApproval(rows, busy, destination, current, { sibling = false }) { password, targets ->
-            approve(password, false, targets, requirements)
+            approve(password, false, targets, requirements, all)
         }
         return
     }
-    Text("Copy missing files and recheck saved files · ${rows.size} members · ${rows.sumOf { it.review.source.size }} bytes")
-    FolderNetworkReview(FolderTransferCost.from(rows.map { it.review.source.size to (it.verified != null) }, dav != null))
+    Text("Copy missing files and recheck saved files · ${chosen.size} of ${rows.size} members · ${chosen.sumOf { it.review.source.size }} bytes")
+    if (chosen.isNotEmpty()) FolderNetworkReview(FolderTransferCost.from(chosen.map { it.review.source.size to (it.verified != null) }, dav != null))
     Text("Each file uses this password for separate connections to the same account. New uploads require another sign-in for verification. Local files stay in place. An interrupted copy stops the batch. Reopen and resolve that file separately before continuing.")
     rows.forEachIndexed { index, it ->
         if (dav != null) Text("WebDAV · ${dav[index].receipt.name} · SHA-256 ${dav[index].receipt.digest}")
+        val id = it.review.source.scope
+        if (dav == null) OutlinedCard(Modifier.toggleable(id in shown, enabled = !busy, role = Role.Checkbox) { include ->
+            if (!busy && selection == shown) {
+                selection = if (include) shown + id else shown - id
+                dedicated = false
+                secret = ""
+            }
+        }) {
+            Text((if (id in shown) "Included" else "Excluded") + " · " + it.review.source.memberPath, Modifier.padding(12.dp))
+        }
         Text("${it.review.source.memberPath} · ${it.review.source.size} bytes\n" +
-            (if (it.verified == null) "Create " else "Recheck ") + it.name)
+            (if (id !in shown) "Skip " else if (it.verified == null) "Create " else "Recheck ") + it.name)
     }
     SecurePasswordInput(secret, { secret = it }, enabled = !busy, label = "SFTP password for this batch")
     OutlinedCard(Modifier.toggleable(dedicated, enabled = !busy, role = Role.Checkbox) { dedicated = it }) {
@@ -450,14 +464,15 @@ private fun SftpFolderApproval(rows: List<LocalSftpDelivery.Member>, target: Str
             " · This account is dedicated to this installation. No other person, app or process can change this folder or its parents.",
             Modifier.padding(12.dp))
     }
-    OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-        if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, false, null, requirements)
+    OutlinedButton(enabled = !busy && dedicated && shown.isNotEmpty() && secret.length in 1..512, onClick = {
+        if (dedicated && selection == shown && shown.isNotEmpty() && secret.length in 1..512)
+            approve(secret.also { secret = "" }, false, null, requirements, shown)
     }) { Text("Sync these files once") }
-    if (dav == null && rows.all { it.verified != null }) {
+    if (dav == null && shown == all && rows.all { it.verified != null }) {
         Text("Or copy all listed files from SFTP to shared Downloads as separate SFTP.bin files with unique names. " +
             "Other apps may see them. Already published copies are verified in place. Interrupted reads can resume while the private cache remains.")
         OutlinedButton(enabled = !busy && dedicated && secret.length in 1..512, onClick = {
-            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null, requirements)
+            if (dedicated && secret.length in 1..512) approve(secret.also { secret = "" }, true, null, requirements, all)
         }) { Text("Copy or resume ${rows.size} SFTP files to Downloads") }
         OutlinedButton(enabled = !busy, onClick = {
             secret = ""
