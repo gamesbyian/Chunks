@@ -332,9 +332,11 @@ class TransferMediaController(
     }
 
     private fun carryOnLookupThread(hash: String, origin: String, destination: String, current: () -> Boolean): CarriedArt {
-        if (!current() || origin == destination || !hash.matches(Regex("[a-f0-9]{40}"))) return CarriedArt.UNCONFIRMED
-        fun key(id: String) = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
-            io.github.gamesbyian.chunks.model.EnvironmentId(id), hash))
+        // [hash] is a v1 hash, or the complete stored identity of a v2 or hybrid job.
+        fun restore(id: String) = runCatching { io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
+            io.github.gamesbyian.chunks.model.EnvironmentId(id), hash) }.getOrNull()?.takeIf { it.storedIdentity() == hash }
+        if (!current() || origin == destination || restore(origin) == null) return CarriedArt.UNCONFIRMED
+        fun key(id: String) = MediaTransferKey.of(requireNotNull(restore(id)))
         val source = key(origin)
         val target = key(destination)
         val existing = store.get(source) ?: return CarriedArt.NONE
