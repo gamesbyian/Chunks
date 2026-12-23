@@ -1,5 +1,7 @@
 # App-wide text selection and copying
 
+**Owner-authorized implementation convergence (2026-12-22):** The existing InformationClipboard owner is the shared authority for actual sensitive copy. Close O197's direct offerIdentityMagnet bypass and any affected exact current client/identity/permission route through that owner, not another raw clipboard utility or parallel selection mode. Preserve native editable-field behavior separately. See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22). No additional release scope.
+
 Owner-approved 2026-12-07. Normative Android product and interaction contract; implementation is partial and acceptance is pending. Information that a person might reasonably need elsewhere must be selectable or directly copyable. No screenshot/OCR dependency. Apply to existing and future Local and remote clients, including expanded protocol support. The [work queue](WORK-QUEUE.md) alone orders implementation.
 
 ## Behavior and interaction
