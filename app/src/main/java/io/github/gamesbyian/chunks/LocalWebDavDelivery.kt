@@ -155,11 +155,11 @@ internal object LocalWebDavDelivery {
         }
         if (prior != null) return Outcome.Held(prior.name)
         if (source.size > MAX_DAV_UPLOAD_BYTES)
-            return sendStreamed(journal, source, delivery, place, includeName, current, missingOnly, progress)
+            return sendStreamed(journal, source, delivery, place, includeName, current, missingOnly, progress = progress)
         val captured = try { read(source, current) } catch (_: Exception) { null }
             ?: return Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
         return publish(journal, source, delivery, place, held(delivery, place, captured.captured), captured.sha256,
-            includeName, current, missingOnly, progress)
+            includeName, current, missingOnly, progress = progress)
     }
 
     private fun held(delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace, bytes: ByteArray):
@@ -179,7 +179,7 @@ internal object LocalWebDavDelivery {
                 if (again == digest) outcome = publish(journal, source, delivery, place,
                     { name, sent, allowed -> delivery.create(place, name, input, source.size, sent,
                         periodically(current, allowed)) },
-                    digest, includeName, current, missingOnly, progress)
+                    digest, includeName, current, missingOnly, progress = progress)
             }
         } catch (_: Exception) {
             // A failure after publication keeps that publication's own result.
@@ -188,7 +188,7 @@ internal object LocalWebDavDelivery {
     }
 
     /** Permission is checked for every block; the full source check rebuilds proof, so at most every two seconds. */
-    private fun periodically(permitted: () -> Boolean, full: () -> Boolean): () -> Boolean {
+    internal fun periodically(permitted: () -> Boolean, full: () -> Boolean): () -> Boolean {
         var checked: Long? = null
         return {
             val now = System.nanoTime()
@@ -221,6 +221,8 @@ internal object LocalWebDavDelivery {
               checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
+        // What a copy that was cut off left behind goes first, even if its receipt now forbids another attempt.
+        if (source.size > MAX_DAV_UPLOAD_BYTES) relayStage(context, record, to).delete()
         if (!to.place.relayDestination() || from.place.sameFolder(to.place) ||
             source.size != record.size || !current()) return refused
         fun active() = current() && matches(source) &&
@@ -241,17 +243,23 @@ internal object LocalWebDavDelivery {
                             from: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending,
                             to: WebDavDelivery.ReviewedPlace, checkpoint: (Long) -> Unit, current: () -> Boolean,
                             active: () -> Boolean): Outcome {
-        val key = "relay-v1:${to.place.scope}:${record.place}:${record.source}:${record.id}:${record.digest}"
-        val stage = java.io.File(context.cacheDir, "dav-${io.github.gamesbyian.chunks.storage.sha256(key.toByteArray())}.part")
+        val stage = relayStage(context, record, to)
         return try {
             if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current) || !active())
-                Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
+                Outcome.Refused("The saved source copy could not be verified, or there is not room for twice its size. " +
+                    "No upload was requested.")
             else stage.inputStream().use { input ->
                 publish(journal, source, to.owner, to, { name, sent, allowed ->
                     to.owner.create(to, name, input, source.size, sent, periodically(current, allowed))
-                }, record.digest, false, active, true) {}
+                }, record.digest, false, active, true, readback = periodically(current, active)) {}
             }
         } finally { stage.delete() }
+    }
+
+    private fun relayStage(context: Context, record: LocalWebDavReceiptJournal.Pending,
+                           to: WebDavDelivery.ReviewedPlace): java.io.File {
+        val key = "relay-v1:${to.place.scope}:${record.place}:${record.source}:${record.id}:${record.digest}"
+        return java.io.File(context.cacheDir, "dav-${io.github.gamesbyian.chunks.storage.sha256(key.toByteArray())}.part")
     }
 
     internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,
@@ -280,15 +288,17 @@ internal object LocalWebDavDelivery {
     private fun publish(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
                         place: WebDavDelivery.ReviewedPlace, create: (String, (Long) -> Unit, () -> Boolean) -> String?,
                         digest: String, includeName: Boolean,
-                        current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome =
-        publishOnce(journal, source, delivery, place, create, digest, includeName, current, missingOnly, progress).also {
+                        current: () -> Boolean, missingOnly: Boolean, readback: () -> Boolean = current,
+                        progress: (Progress) -> Unit): Outcome =
+        publishOnce(journal, source, delivery, place, create, digest, includeName, current, missingOnly, readback, progress).also {
             if (it is Outcome.Verified) recordDelivered(journal, source, place.place.scope)
         }
 
     private fun publishOnce(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
                         place: WebDavDelivery.ReviewedPlace, create: (String, (Long) -> Unit, () -> Boolean) -> String?,
                         digest: String, includeName: Boolean,
-                        current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {
+                        current: () -> Boolean, missingOnly: Boolean, readback: () -> Boolean,
+                        progress: (Progress) -> Unit): Outcome {
         fun ownSource() = current() && matches(source)
         if (!ownSource()) return Outcome.Refused("The source changed before delivery.")
         val id = UUID.randomUUID().toString().replace("-", "")
@@ -311,7 +321,7 @@ internal object LocalWebDavDelivery {
                     it.append(JSONObject().put("etag", tag).toString())
                     progress(Progress.ReadBack(0))
                     if (delivery.verify(place, name, source.size, digest, tag,
-                            { n -> progress(Progress.ReadBack(n)) }, current)) {
+                            { n -> progress(Progress.ReadBack(n)) }, readback)) {
                         it.append(LocalWebDavReceiptJournal.CONFIRMED)
                         Outcome.Verified(name)
                     } else Outcome.Held(name)

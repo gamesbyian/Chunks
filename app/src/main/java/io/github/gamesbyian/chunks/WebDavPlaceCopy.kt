@@ -56,6 +56,8 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
     val allowed by rememberUpdatedState(enabled)
     var busy by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
+    // A large copy takes long enough for the screen to time out, which would end it.
+    KeepScreenOnWhile(busy)
     var address by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var secret by remember(address, username) { mutableStateOf("") }

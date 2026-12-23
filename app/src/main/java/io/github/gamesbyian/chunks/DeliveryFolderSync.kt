@@ -42,13 +42,14 @@ internal class DeliveryFolderSync(
             val existing = prior.receipt
             if (!prior.missing) {
                 if (existing == null || existing.digest != receipt.digest ||
-                    !to.owner.verify(to, existing.name, existing.size, existing.digest, existing.etag, current = ::active) ||
+                    !to.owner.verify(to, existing.name, existing.size, existing.digest, existing.etag,
+                        current = LocalWebDavDelivery.periodically(current, ::active)) ||
                     !target.unchanged(listOf(prior)) || !active())
                     return result("Stopped. Review pending or conflicting destination receipts before continuing.")
                 completed += "${source.memberPath} → ${existing.name} · already present"
                 continue
             }
-            when (val outcome = LocalWebDavDelivery.relay(context, source, destination, receipt, to, current = ::active)) {
+            when (val outcome = LocalWebDavDelivery.relay(context, source, destination, receipt, to, current = current)) {
                 is LocalWebDavDelivery.Outcome.Verified -> completed += "${source.memberPath} → ${outcome.name}"
                 is LocalWebDavDelivery.Outcome.Held ->
                     return result("Check ${outcome.name} at the destination before continuing. Do not resend.")
