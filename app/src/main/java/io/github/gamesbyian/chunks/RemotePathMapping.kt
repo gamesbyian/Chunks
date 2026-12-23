@@ -604,7 +604,7 @@ internal object RemotePathMapper {
         MappingCheck.Reason.NO_FOLDER_REPORTED -> "The client did not report a full folder for this transfer."
         MappingCheck.Reason.NO_METAINFO -> "The client did not give Chunks this transfer's torrent, so its pieces cannot be checked."
         MappingCheck.Reason.METAINFO_MISMATCH -> "The torrent the client gave does not match this transfer."
-        MappingCheck.Reason.FOLDER_UNAVAILABLE -> "Chunks can no longer read the folder you chose. Choose it again."
+        MappingCheck.Reason.FOLDER_UNAVAILABLE -> "Chunks can no longer read the folder you chose. Choose it again, or sign in if it uses SFTP."
         MappingCheck.Reason.MISSING -> "Nothing named ${check.detail} is in the folder you chose."
         MappingCheck.Reason.ONLY_DIFFERENT_CASE -> "${check.detail} exists only with different capital letters. Chunks matches names exactly."
         MappingCheck.Reason.AMBIGUOUS -> "The folder you chose lists ${check.detail} more than once."
