@@ -629,6 +629,8 @@ internal object LocalCompletionNotices {
         } catch (_: Exception) {
             // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }
+        try { StandingDownloadNotices.observe(context, rows, engineCurrent, readCompletion) { post(it, false) } }
+        catch (_: Exception) { /* As above. This rule cannot hold back the others. */ }
         val placements = mutableListOf<LocalCompletionWatches.Placement>()
         val webhooks = mutableListOf<LocalCompletionWatches.WebhookDelivery>()
         watches.observe(rows, readCompletion, queuePlacement = { placements.add(it) }, queueWebhook = { webhooks.add(it) },
