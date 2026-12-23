@@ -31,6 +31,8 @@ internal data class UniversalAddClientCapabilities(
     val artworkChoice: Boolean,
     /** The global original-.torrent Keep/Archive/Delete policy is applied after a verified new Add. */
     val originalSourcePolicy: Boolean,
+    /** A saved Smart Seeding rule can be chosen for this transfer in the Add form. */
+    val seedingRuleAtAdd: Boolean = false,
     val stoppedOnly: Boolean = false
 ) {
     /** Engine-neutral explanation when this client cannot take the reviewed source, or null. */
@@ -49,13 +51,15 @@ internal data class UniversalAddClientCapabilities(
         val LOCAL = UniversalAddClientCapabilities(
             magnet = true, torrentFile = true, stoppedAdd = true, customFolder = true,
             fileChoices = true, priorityLevels = BOTH_LEVELS, finishInOrderAtAdd = true,
-            displayName = true, artworkChoice = true, originalSourcePolicy = true)
+            displayName = true, artworkChoice = true, originalSourcePolicy = true,
+            seedingRuleAtAdd = true)
 
         /** An authenticated rTorrent account through its stopped-first load and checked priorities. */
         val RTORRENT = UniversalAddClientCapabilities(
             magnet = true, torrentFile = true, stoppedAdd = true, customFolder = true,
             fileChoices = true, priorityLevels = setOf(ClientFilePriority.HIGH), finishInOrderAtAdd = true,
-            displayName = true, artworkChoice = true, originalSourcePolicy = true)
+            displayName = true, artworkChoice = true, originalSourcePolicy = true,
+            seedingRuleAtAdd = true)
 
         /**
          * A typed remote profile from its own authenticated
@@ -79,7 +83,10 @@ internal data class UniversalAddClientCapabilities(
                 // Stored under the exact profile's ProtocolAliasScope after a verified new Add.
                 displayName = true,
                 artworkChoice = true,
-                originalSourcePolicy = true, stoppedOnly = stoppedOnly)
+                originalSourcePolicy = true,
+                seedingRuleAtAdd = session?.kind in setOf(TorrentClientKind.TRANSMISSION,
+                    TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE),
+                stoppedOnly = stoppedOnly)
         }
     }
 }
