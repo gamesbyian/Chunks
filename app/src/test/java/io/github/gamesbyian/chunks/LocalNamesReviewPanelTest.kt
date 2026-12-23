@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -18,7 +20,9 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.AliasReviewPlanner
 import io.github.gamesbyian.chunks.model.AliasReviewWrite
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,7 +87,7 @@ class LocalNamesReviewPanelTest {
             } } }
         }
         rule.onNodeWithText("Review transfer names on this device").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("2 suggestions").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("2 suggestions on this page").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("A named transfer is skipped", rule.onAllNodesWithText("Other.Show.S01E01.720p.mkv").fetchSemanticsNodes().isEmpty())
         rule.onNodeWithText("Review 0 selected").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Select proposed name for Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv").performClick()
@@ -96,5 +100,46 @@ class LocalNamesReviewPanelTest {
         rule.onNodeWithText("Undo last batch (1)").performScrollTo().performClick()
         rule.waitUntil(5_000) { store.get(scope, "1".repeat(40)) == null }
         assertEquals(AliasReviewPlanner.MAX_REVIEW_ITEMS, 100)
+    }
+
+    @Test fun typedClientReviewBindsFullIdentitiesToOneProfileAndSurvivesDisposal() {
+        val store = TransferAliasStore(context)
+        val environment = EnvironmentId("a".repeat(64))
+        val profile = ProtocolAliasScope.of(environment.value)
+        val other = ProtocolAliasScope.of("b".repeat(64))
+        val pair = TorrentIdentity("a".repeat(40), "b".repeat(64))
+        val key = UnifiedTransferKey.verified(environment, pair)
+        val rows = listOf(TransferNameRow(key, "Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv"),
+            TransferNameRow(UnifiedTransferKey.of(environment, "2".repeat(40)), "A.Movie.2024.1080p.mkv"))
+        val state = TransferNamesReviewState()
+        val stale = mutableStateOf(true)
+        val shown = mutableStateOf(true)
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (shown.value) ClientNamesReviewPanel("Box", environment, profile, rows, stale.value, store, state, scope, 1L) { true }
+            } } }
+        }
+        rule.onNodeWithText("Review transfer names on Box").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("2 suggestions on this page").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Select shown").performScrollTo().performClick()
+        rule.onNodeWithText("Review 2 selected").assertIsNotEnabled()
+        shown.value = false
+        rule.waitForIdle()
+        stale.value = false
+        shown.value = true
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Review 2 selected").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Review 2 selected").performScrollTo().performClick()
+        rule.onNodeWithText("Save names").performScrollTo().performClick()
+        rule.waitUntil(5_000) { state.undoable.size == 2 }
+        assertEquals("Celebrity Jeopardy S04E02", store.get(profile, key.storedIdentity()))
+        assertNull("A single digest is not the pair", store.get(profile, pair.v1!!))
+        assertNull(store.get(other, key.storedIdentity()))
+        // A later edit makes the whole Undo refuse.
+        assertTrue(store.save(profile, "2".repeat(40), "Edited"))
+        rule.onNodeWithText("Undo last batch (2)").performScrollTo().performClick()
+        rule.waitUntil(5_000) { state.undoable.isEmpty() }
+        assertEquals("Celebrity Jeopardy S04E02", store.get(profile, key.storedIdentity()))
+        assertEquals("Edited", store.get(profile, "2".repeat(40)))
     }
 }
