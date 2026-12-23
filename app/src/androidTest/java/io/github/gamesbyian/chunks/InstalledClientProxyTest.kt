@@ -9,9 +9,14 @@ import io.github.gamesbyian.chunks.rpc.ClientTrust
 import io.github.gamesbyian.chunks.rpc.ClientTrustLookup
 import io.github.gamesbyian.chunks.rpc.ClientTrustSource
 import io.github.gamesbyian.chunks.rpc.ClientTrusts
+import io.github.gamesbyian.chunks.rpc.ProxySignIn
+import io.github.gamesbyian.chunks.rpc.ProxySignInLookup
+import io.github.gamesbyian.chunks.rpc.ProxySignInSource
+import io.github.gamesbyian.chunks.rpc.ProxySignIns
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import java.io.IOException
+import java.net.Authenticator
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -45,7 +50,7 @@ class InstalledClientProxyTest {
             thread(isDaemon = true) { client.use { try {
                 val head = StringBuilder()
                 while (!head.endsWith("\r\n\r\n")) { val next = it.getInputStream().read(); if (next < 0) return@use; head.append(next.toChar()) }
-                asked += head.lines().first()
+                asked += head.toString()
                 it.getOutputStream().apply { write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); flush() }
             } catch (_: IOException) { } } } } }
         return try { use(server.localPort) } finally { server.close() }
@@ -91,14 +96,57 @@ class InstalledClientProxyTest {
             ClientTrusts.routes = routes
         }
     }
+
+    /** The platform's own stack asks for the sign-in, so this also proves that nothing but the proxy receives it. */
+    @Test fun aProxySignInReachesOnlyThatProxyOnAndroid() {
+        val source = ClientTrusts.source; val signIns = ProxySignIns.source
+        Authenticator.setDefault(ProxySignIns.authenticator)
+        try {
+            ClientTrusts.source = ClientTrustSource { ClientTrustLookup.Saved(trust) }
+            for (socks in listOf(false, true)) TunnelProxy(socks, login = "gate:pa ss:wörd").use { proxy -> serving { port ->
+                val account = requireNotNull(ClientAccount.of("https://127.0.0.1:$port/x", "user"))
+                val route = requireNotNull(ClientRoute.parse("${if (socks) "socks5" else "http"}://127.0.0.1:${proxy.port}"))
+                fun saved(password: String) = ProxySignInSource {
+                    if (it == route.text) ProxySignInLookup.Saved(requireNotNull(ProxySignIn.of("gate", password))) else ProxySignInLookup.None }
+
+                ProxySignIns.source = ProxySignInSource { ProxySignInLookup.None }
+                assertTrue(runCatching { ClientTrusts.check(account, route) }.isFailure)
+                assertTrue("nothing was offered", proxy.logins.none { "gate" in it })
+                ProxySignIns.source = ProxySignInSource { ProxySignInLookup.Unreadable }
+                assertTrue(runCatching { ClientTrusts.check(account, route) }.isFailure)
+                proxy.logins.clear()
+
+                ProxySignIns.source = saved("wrong")
+                assertTrue(runCatching { ClientTrusts.check(account, route) }.isFailure)
+                assertTrue("a refused password is not repeated without end", proxy.logins.size in 1..8)
+                assertTrue(proxy.targets.isEmpty())
+
+                ProxySignIns.source = saved("pa ss:wörd")
+                assertEquals("CN=proxied-server", ClientTrusts.check(account, route))
+                assertEquals("gate:pa ss:wörd", proxy.logins.last())
+                assertTrue("the server heard nothing", asked.none { "proxy-auth" in it.lowercase() })
+
+                // A login prompt from a server, or from another proxy, is never answered.
+                assertEquals(null, ProxySignIns.answer(false, false, "127.0.0.1", InetAddress.getByName("127.0.0.1"), proxy.port))
+                assertEquals(null, ProxySignIns.answer(!socks, socks, "127.0.0.1", InetAddress.getByName("127.0.0.1"), proxy.port))
+                assertEquals(null, ProxySignIns.answer(socks, !socks, "127.0.0.1", InetAddress.getByName("127.0.0.1"), port))
+            } }
+        } finally {
+            Authenticator.setDefault(null)
+            ClientTrusts.source = source
+            ProxySignIns.source = signIns
+        }
+    }
 }
 
 /** A minimal proxy that only tunnels, recording each requested target and everything it was sent before the tunnel. */
-private class TunnelProxy(private val socks: Boolean, private val refuse: Boolean = false) : AutoCloseable {
+private class TunnelProxy(private val socks: Boolean, private val refuse: Boolean = false, private val login: String? = null) : AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port get() = server.localPort
     val targets: MutableList<Int> = Collections.synchronizedList(mutableListOf<Int>())
     val heard: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
+    /** Each name:password this proxy was given. */
+    val logins: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
 
     init { thread(isDaemon = true) { while (true) { val client = try { server.accept() } catch (_: IOException) { break }
         thread(isDaemon = true) { client.use { try { serve(it) } catch (_: IOException) { } } } } } }
@@ -107,15 +155,32 @@ private class TunnelProxy(private val socks: Boolean, private val refuse: Boolea
         val input = client.getInputStream(); val output = client.getOutputStream()
         fun read() = input.read().also { if (it < 0) throw IOException("closed") }
         val target = if (socks) {
-            check(read() == 5); repeat(read()) { read() }
-            output.write(byteArrayOf(5, 0))
+            check(read() == 5); val methods = List(read()) { read() }
+            if (login == null) output.write(byteArrayOf(5, 0))
+            else {
+                if (2 !in methods) { output.write(byteArrayOf(5, -1)); return }
+                output.write(byteArrayOf(5, 2)); check(read() == 1)
+                fun part() = String(ByteArray(read()) { read().toByte() })
+                val given = part() + ":" + part()
+                logins += given
+                output.write(byteArrayOf(1, if (given == login) 0 else 1))
+                if (given != login) return
+            }
             check(read() == 5 && read() == 1); read()
             when (read()) { 1 -> repeat(4) { read() }; 3 -> repeat(read()) { read() }; else -> repeat(16) { read() } }
             read() * 256 + read()
         } else {
-            val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) head.append(read().toChar())
-            heard += head.toString()
+            fun head() = StringBuilder().apply { while (!endsWith("\r\n\r\n")) append(read().toChar()) }.toString().also { heard += it }
+            var head = head()
+            while (login != null) {
+                val given = Regex("Proxy-Authorization: Basic (\\S+)", RegexOption.IGNORE_CASE).find(head)?.groupValues?.get(1)
+                    ?.let { String(Base64.getDecoder().decode(it)) }
+                if (given != null) logins += given
+                if (given == login) break
+                output.write("HTTP/1.1 407 Sign in\r\nProxy-Authenticate: Basic realm=\"gate\"\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                output.flush()
+                head = head()
+            }
             head.toString().substringBefore(" HTTP/").substringAfterLast(':').toInt()
         }
         targets += target

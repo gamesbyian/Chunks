@@ -152,6 +152,7 @@ internal data class ClientRoute(val socks: Boolean, val host: String, val port: 
     fun proxy(): Proxy {
         val address = InetSocketAddress(host, port)
         if (address.isUnresolved) throw UnknownHostException("The proxy's name could not be found")
+        ProxySignIns.expect(this, address)
         return Proxy(if (socks) Proxy.Type.SOCKS else Proxy.Type.HTTP, address)
     }
 
