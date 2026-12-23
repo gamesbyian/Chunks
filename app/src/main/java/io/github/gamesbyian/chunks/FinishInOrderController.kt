@@ -48,6 +48,18 @@ internal class FinishInOrderStore(
         !prefs.contains(key(owner)) && save(owner, record)
     }
 
+    /**
+     * A new registration may take a new order when nothing is saved, or when the saved one has finished: that one
+     * belonged to an earlier copy of the job. An unfinished, paused, interrupted or unreadable one still blocks.
+     */
+    fun openForNewAdd(owner: String): Boolean = absent(owner) || get(owner)?.let {
+        it.finished && it.pending.isEmpty() && it.suspendedReason == null
+    } == true
+
+    fun saveForNewAdd(owner: String, record: FinishInOrderRecord): Boolean = synchronized(policyLock) {
+        openForNewAdd(owner) && save(owner, record)
+    }
+
     /** Runner writes never recreate a policy the user has just turned off. */
     fun update(infoHash: String, record: FinishInOrderRecord): Boolean = synchronized(policyLock) {
         prefs.contains(key(infoHash)) && save(infoHash, record)
