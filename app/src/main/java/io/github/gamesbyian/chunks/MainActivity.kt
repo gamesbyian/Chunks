@@ -6,7 +6,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.activity.compose.setContent
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.FlowRow
@@ -134,12 +133,12 @@ import kotlinx.coroutines.withContext
 
 // Local aliases for the shared ChunksColors tokens (see ChunksTheme.kt).
 // Panels filled with an accent always carry Ink (near-black) text.
-internal val Ink = ChunksColors.OnAccent
-internal val Cream = ChunksColors.Background
-internal val Lilac = ChunksColors.Purple
-internal val Lime = ChunksColors.Green
-internal val Coral = ChunksColors.Orange
-internal val Blue = ChunksColors.Cyan
+internal val Ink get() = ChunksColors.OnAccent
+internal val Cream get() = ChunksColors.Background
+internal val Lilac get() = ChunksColors.Purple
+internal val Lime get() = ChunksColors.Green
+internal val Coral get() = ChunksColors.Orange
+internal val Blue get() = ChunksColors.Cyan
 
 internal const val SAVED_DOCUMENT_REVIEW = "chunks.add.document-review-present"
 internal const val INTERRUPTED_DOCUMENT_REVIEW =
@@ -200,9 +199,8 @@ class MainActivity : ComponentActivity() {
         ProtocolOperationReceipts.install(applicationContext)
         // F01.18: saved download sign-ins, each sent only to its own site when a link is fetched.
         DownloadSignInSource.install(applicationContext)
-        // The near-black Compose surface extends behind the system status bar,
-        // so the status bar icons must be light.
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+        // Read before the first frame so a saved light theme never flashes dark.
+        AppThemePreference.load(applicationContext)
         // An Android share is a one-shot event. After an Activity recreation,
         // the original launch Intent is still attached to this Activity, but
         // its source may already have been consumed or superseded. Replaying
@@ -215,7 +213,8 @@ class MainActivity : ComponentActivity() {
             localAddAttemptOwner.sharedTorrentError.value = INTERRUPTED_DOCUMENT_REVIEW
         }
         setContent {
-            ChunksTheme {
+            ChunksSystemBars(window)
+            ChunksTheme(AppThemePreference.current) {
                 // One process-wide media controller for rows, details and settings alike.
                 val mediaController = androidx.compose.runtime.remember {
                     io.github.gamesbyian.chunks.media.ChunksMedia.get(applicationContext).controller

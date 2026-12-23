@@ -783,8 +783,7 @@ private fun LocalDetailsRemove(
     val scope = rememberCoroutineScope()
     val shown = reviewed
     if (shown == null) {
-        OutlinedButton(
-            onClick = {
+        val openReview = {
                 reading = true
                 problem = null
                 scope.launch {
@@ -815,9 +814,14 @@ private fun LocalDetailsRemove(
                     }
                     reading = false
                 }
-            },
+                Unit
+            }
+        OutlinedButton(
+            onClick = openReview,
             enabled = !locked && !reading,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE)
+                .then(rowReviewTarget(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, infoHash,
+                    TransferRowReview.REMOVE, !locked && !reading, openReview))
         ) { Text("Remove from this device…") }
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         return

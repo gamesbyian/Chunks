@@ -3097,7 +3097,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
-                    LocalOptionsShortcut.TRANSFER_NAMES -> Unit // Opens Appearance, where the review lives.
+                    LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME -> Unit // Opens Appearance, where both live.
                     LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
@@ -3816,6 +3816,7 @@ internal fun LocalEngineScreen(
             AppNotificationOptions(resumeTick, onDiscover)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE) {
+            AppThemeOptions()
             LocalNamesReviewPanel(transfers, inventoryStale || busy, aliasStore, aliasRevision) { aliasRevision++ }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(value = showEnvironmentColours,

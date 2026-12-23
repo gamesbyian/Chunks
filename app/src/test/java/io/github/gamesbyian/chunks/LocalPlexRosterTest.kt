@@ -38,11 +38,10 @@ class LocalPlexRosterTest {
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
             engine.start()
             // A hybrid added without its full identity stays unresolved and is refused.
-            assertFalse(complete(engine, engine.addStopped(torrent(v1 = false), root)).allWanted)
-        }
-        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder())).use { engine ->
-            engine.start()
-            val files = complete(engine, engine.addStoppedChecked(torrent(v1 = true), root))
+            val unresolved = temp.newFolder()
+            source.copyRecursively(File(unresolved, "Source"))
+            assertFalse(complete(engine, engine.addStopped(torrent(v1 = false), unresolved)).allWanted)
+            val files = complete(engine, engine.addStopped(torrent(v1 = true), root))
             assertTrue(files.allWanted)
             val paths = files.files.map { it.outputPath }
             val proposed = requireNotNull(LocalMultiLibraryMediaStoreCopy.plexNames("Source", paths, paths))

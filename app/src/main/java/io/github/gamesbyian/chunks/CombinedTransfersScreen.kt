@@ -1545,7 +1545,8 @@ internal fun CombinedTransfersScreen(
                             onMutationStarted = mutation.begin,
                             onSettled = mutation.settled,
                             environmentLabel = labels[focusedKey.environment],
-                            snapshotRevision = owner.snapshotRevision
+                            snapshotRevision = owner.snapshotRevision,
+                            rowEnvironment = focusedKey.environment.value
                         )
                         // The SAME exact authenticated adapter and lease. File
                         // reads are explicit, bounded and privacy-gated; the
@@ -1682,7 +1683,7 @@ internal fun CombinedTransfersScreen(
             similar = { transfer ->
                 SimilarTransfersHost(transfer, sources,
                     environmentLabel = { labels[it] },
-                    environmentColor = { id -> hueFor(id)?.let { Color(it.argb) } ?: ChunksColors.Outline },
+                    environmentColor = { id -> hueFor(id)?.let { it.displayColor } ?: ChunksColors.Outline },
                     onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })
             }
         )
@@ -1761,6 +1762,12 @@ internal fun CombinedTransfersScreen(
     }
     val textSelection = remember(batchIdentity, query.scope, query.filter, query.search) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(textSelection.value) { textSelection.value = false }
+    // Presentation only. Leaving the list closes the revealed row.
+    val swipedRow = remember(batchIdentity) { mutableStateOf<String?>(null) }
+    fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) {
+        TransferRowReviewRequest.open(row.key, review)
+        savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+    }
     val showTransferRow: @Composable (UnifiedTransferObservation) -> Unit = { row ->
         val source = sourcesByEnvironment[row.key.environment]
         if (textSelection.value) {
@@ -1775,7 +1782,9 @@ internal fun CombinedTransfersScreen(
                         TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
                         TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
                 })
-        } else {
+        } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
+            enabled = !batchControls.selecting && !batchControls.findingFiles,
+            onReview = { openRowReview(row, it) }) {
             CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
                 visibleEnvironmentLabel = rowLabels[row.key.environment],
                 source = source,
@@ -1790,7 +1799,10 @@ internal fun CombinedTransfersScreen(
                     val id = rowKeyText(row.key)
                     expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                 }),
-                quickControls = if (batchControls.selecting || batchControls.findingFiles) null else ({ quickControlsFor(row) }),
+                quickControls = if (batchControls.selecting || batchControls.findingFiles) null else ({
+                    quickControlsFor(row)
+                    TransferRowReviewButtons(row.displayName) { openRowReview(row, it) }
+                }),
                 presentation = query.rowPresentation)
         }
     }

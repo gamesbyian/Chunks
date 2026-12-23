@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.view.WindowCompat
+import io.github.gamesbyian.chunks.AppTheme
+import io.github.gamesbyian.chunks.AppThemePreference
 import io.github.gamesbyian.chunks.MainActivity
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -60,6 +63,25 @@ class LocalContrastSweepTest {
                 n.config.getOrNull(SemanticsProperties.Text)?.joinToString()?.take(70)
         }
         assertTrue("$tag measured nothing", measured > 3)
+    }
+
+    /** The same surfaces after choosing Light where the owner would, without a restart. */
+    @Test fun lightThemeAppliesAtOnceAndReadsAtAA() {
+        rule.onNodeWithContentDescription("Options").performClick()
+        rule.onNodeWithTag(io.github.gamesbyian.chunks.OptionsCategory.APPEARANCE.tag).performScrollTo().performClick()
+        rule.onNode(hasText("Light")).performScrollTo().performClick()
+        rule.waitUntil(5_000) { AppThemePreference.current == AppTheme.LIGHT }
+        rule.waitForIdle()
+        assertTrue(WindowCompat.getInsetsController(rule.activity.window, rule.activity.window.decorView)
+            .isAppearanceLightStatusBars)
+        sweep("light-appearance")
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+        sweep("light-add")
+        rule.activityRule.scenario.recreate()
+        rule.waitForIdle()
+        assertTrue("The choice survives recreation", AppThemePreference.current == AppTheme.LIGHT)
+        sweep("light-recreated")
+        assertTrue("Text below 4.5:1: $failures", failures.isEmpty())
     }
 
     @Test fun localInventoryAddAndOptionsReadAtAA() {
