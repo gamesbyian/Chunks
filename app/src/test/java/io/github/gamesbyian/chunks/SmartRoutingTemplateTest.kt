@@ -49,7 +49,7 @@ class SmartRoutingTemplateTest {
         compose.onNode(hasSetTextAction() and hasText("Routing template text")).performScrollTo()
             .performTextReplacement(requireNotNull(SmartRoutingTemplate.encode(original)))
         compose.onNodeWithText("Review imported routing template").performScrollTo().performClick()
-        compose.onNodeWithText("Minimum classification confidence: 92%").assertExists()
+        compose.onNodeWithTag("chunks.smart_routing.confidence").assertTextContains("92")
         compose.onNodeWithText("Add rule").performScrollTo().assertIsNotEnabled()
         assertEquals(1L, (store.read() as SmartRoutingPolicyStore.Read.Ready).revision)
         compose.onNodeWithText("Wood").performScrollTo().performClick()

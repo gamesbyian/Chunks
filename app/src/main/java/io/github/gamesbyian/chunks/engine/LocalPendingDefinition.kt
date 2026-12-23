@@ -49,7 +49,7 @@ internal class LocalPendingDefinition private constructor(
     class Snapshot(val paths: List<String>, val resume: ByteArray, val wanted: Set<Int>,
                    private val trackers: List<Pair<String, Int>>, private val seeds: Set<String>) {
         fun confirms(handle: org.libtorrent4j.TorrentHandle) =
-            sameTrackerGroups(trackers, handle.trackers().map { it.url() to it.tier() }) &&
+            sameTrackerGroups(trackers, handle.trackerRoster()) &&
                 handle.urlSeeds().toSet() == seeds
     }
 

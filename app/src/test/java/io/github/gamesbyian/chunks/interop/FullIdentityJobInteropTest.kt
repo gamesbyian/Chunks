@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.interop
 
+import io.github.gamesbyian.chunks.BatchQueueEdge
+import io.github.gamesbyian.chunks.StoppedBatchQueue
+import io.github.gamesbyian.chunks.planBatchQueue
+import io.github.gamesbyian.chunks.runBatchQueues
 import io.github.gamesbyian.chunks.tickProtocolRemotePolicies
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -251,7 +255,7 @@ class FullIdentityJobInteropTest {
         assertNull("$removed", a.torrent(hash))
     }
 
-    @Test fun aReviewedSelectionRemovesThisDevicesV1JobAndLeavesItsFullIdentityJobForDetails() = runBlocking {
+    @Test fun aReviewedSelectionOrdersAndRemovesThisDevicesV1AndFullIdentityJobs() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         ProtocolOperationReceipts.install(context)
         val device = local()
@@ -267,17 +271,41 @@ class FullIdentityJobInteropTest {
         val full = TorrentMetainfoReader.inspectV2(bytes).identity
         withContext(RemoteWriteOwnerFence { true }) { device.addFullStopped(full, bytes) {} }
         val job = requireNotNull(device.torrent(hash))
-        val rows = listOf(
-            UnifiedTransferObservation(UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, hash), job.name, job.name,
-                null, null, false, null, null, null),
-            UnifiedTransferObservation(UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, full), "full", "full",
-                null, null, false, null, null, null))
-        val lines = removeSelectedJobs(context, rows, mapOf(EnvironmentSnapshots.LOCAL to TypedRemoveTarget(
-            "this device", { ClientOperations(device) }, removesFullIdentity = false) { true })) { true }
+        val fullJob = requireNotNull(device.fullJob(full))
+        val registration = fullJob.registration as io.github.gamesbyian.chunks.rpc.LocalJobRegistration
+        val token = registration.token
+        val v1Row = UnifiedTransferObservation(UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, hash), job.name, job.name,
+            null, null, false, null, null, null, localRegistration = requireNotNull(job.localRegistration).token)
+        val fullRow = UnifiedTransferObservation(UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, full), fullJob.name,
+            fullJob.name, null, null, false, null, null, null, localRegistration = token,
+            reportedSaveFolder = registration.place)
+
+        // Queue priority: the v2 job goes ahead of the v1 job and back, each from one reviewed native order.
+        suspend fun order(row: UnifiedTransferObservation, edge: BatchQueueEdge): List<String> {
+            val queue = StoppedBatchQueue(device, EnvironmentSnapshots.LOCAL.value, device.queueRoster())
+            return runBatchQueues(listOf(planBatchQueue(EnvironmentSnapshots.LOCAL, "This device", queue, listOf(row), edge) { true }),
+                ProtocolOperationReceipts.owner) { true }
+        }
+        val locator = full.legacyLocator()
+        assertEquals(2, device.queueRoster().position(locator))
+        val front = order(fullRow, BatchQueueEdge.FRONT)
+        assertEquals("$front", 1, device.queueRoster().position(locator))
+        val v1Front = order(v1Row, BatchQueueEdge.FRONT)
+        assertEquals("$v1Front", 2, device.queueRoster().position(locator))
+        val stale = order(fullRow.copy(localRegistration = "f".repeat(token.length)), BatchQueueEdge.FRONT)
+        assertEquals("$stale", 2, device.queueRoster().position(locator))
+
+        val rows = listOf(v1Row, fullRow)
+        val targets = mapOf(EnvironmentSnapshots.LOCAL to TypedRemoveTarget("this device", { ClientOperations(device) }) { true })
+        // Another registration of the same torrent is never removed on this review.
+        val other = removeSelectedJobs(context, rows.map { it.copy(localRegistration = "f".repeat(token.length)) }, targets) { true }
+        assertNotNull("$other", device.torrent(hash))
+        assertNotNull("$other", device.fullJob(full))
+        val lines = removeSelectedJobs(context, rows, targets) { true }
         assertNull("$lines", device.torrent(hash))
-        assertNotNull("$lines", device.fullJob(full))
+        assertNull("$lines", device.fullJob(full))
         assertEquals("$lines", listOf("${job.name}: Removed from this device; files kept.",
-            "full: Not removed. Remove it in Details."), lines)
+            "${fullJob.name}: Removed from this device; files kept."), lines)
     }
 
     @Test fun finishInOrderMovesARunningFullIdentityJobThroughItsFilesAndKeepsAPersonsChoice() = runBlocking {
