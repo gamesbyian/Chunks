@@ -153,6 +153,69 @@ class LocalSpaceHoldServiceInstrumentedTest {
         }
     }
 
+    /** The real service measures a saved folder limit and holds only the download that cannot fit. */
+    @Test fun savedFolderLimitHoldsOnlyTheDownloadThatDoesNotFit() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("chunksSpaceHold") == "1")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
+        val store = LocalSpaceGuardStore(context)
+        val previous = store.read()
+        assertFalse(previous.settings.enabled || previous.settings.enforceLimits)
+        val engine = LocalEngineHolder.get(context)
+        assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+        val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        val caps = LocalCapPreferenceStore(context)
+        assertEquals(null, caps.get(root))
+        val sources = Files.createTempDirectory(context.cacheDir.toPath(), "local-limit-").toFile()
+        val target = File(root, "limit-fixture")
+        val hashes = ArrayList<String>()
+        try {
+            assertTrue(target.mkdir())
+            // Existing real blocks count toward the limit.
+            File(target, "existing.bin").writeBytes(ByteArray(512 * 1024) { it.toByte() })
+            val measured = LocalAllocatedFolderProbe.measureRoots(listOf(root))
+            assertTrue(measured.complete)
+            val used = requireNotNull(measured.allocatedBytes)
+            assertTrue(used >= 512 * 1024)
+            fun download(name: String, bytes: Int): String {
+                val source = File(sources, name).apply { writeBytes(ByteArray(bytes) { (it * 17 + bytes).toByte() }) }
+                val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                val hash = (engine.addStopped(torrent, target) as LocalAddResult.AddedStopped).status.infoHash
+                hashes += hash
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+                await("$name to download") { engine.status(hash)?.state == LocalTransferState.DOWNLOADING }
+                return hash
+            }
+            val small = download("limit-small.bin", 64 * 1024)
+            val large = download("limit-large.bin", 1024 * 1024)
+            assertTrue(caps.set(root, used + 256 * 1024))
+            assertTrue(LocalStorageLimits.anySaved(context))
+            assertTrue(store.setSettings(LocalSpaceGuardPolicy.Settings(enforceLimits = true)))
+            LocalEngineService.start(context)
+            await("the service to hold the download that does not fit") {
+                engine.status(large)?.stopped == true &&
+                    LocalSpaceGuardStore(context).read().marks[large] == LocalSpaceGuardPolicy.Mark.HELD
+            }
+            assertEquals(mapOf(large to LocalSpaceGuardPolicy.Mark.HELD), LocalSpaceGuardStore(context).read().marks)
+            assertEquals(false, engine.status(small)?.stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(large).outcome)
+            await("the service to respect the explicit Resume") {
+                engine.status(large)?.stopped == false &&
+                    LocalSpaceGuardStore(context).read().marks[large] == LocalSpaceGuardPolicy.Mark.OVERRIDE
+            }
+        } finally {
+            context.stopService(Intent(context, LocalEngineService::class.java))
+            hashes.forEach { engine.removeKeepingData(it) }
+            caps.set(root, null)
+            store.setSettings(previous.settings)
+            store.writeMarks(previous.marks, previous.lastFreeBytes)
+            context.getSystemService(NotificationManager::class.java).cancel(LocalSpaceGuardText.NOTIFICATION_ID)
+            target.deleteRecursively()
+            sources.deleteRecursively()
+        }
+    }
+
     private fun await(outcome: String, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (!condition()) {
