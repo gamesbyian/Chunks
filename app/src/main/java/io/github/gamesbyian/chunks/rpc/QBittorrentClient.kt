@@ -733,10 +733,18 @@ internal class QBittorrentClient(
     /** Separate consent from search. No raw export leaves this adapter. */
     suspend fun trackerlessShareCopy(
         expected: QBittorrentReportedIdentity, sessionVersion: String
+    ): ByteArray? = shareCopy(expected, sessionVersion) { TorrentMetainfoReader.trackerlessV2Copy(it, expected.identity) }
+
+    /** The same two-read copy keeping only tracker and web seed addresses, for an explicit share with them. */
+    suspend fun addressedShareCopy(expected: QBittorrentReportedIdentity, sessionVersion: String): ByteArray? =
+        shareCopy(expected, sessionVersion) { TorrentMetainfoReader.addressedV2Copy(it, expected.identity) }
+
+    private suspend fun shareCopy(
+        expected: QBittorrentReportedIdentity, sessionVersion: String, copy: (ByteArray) -> ByteArray
     ): ByteArray? = optionalRead {
         var first: ByteArray? = null
         val report = stableFileReport(expected, sessionVersion, allowSkipped = true, observation = true) { bytes ->
-            val stripped = TorrentMetainfoReader.trackerlessV2Copy(bytes, expected.identity)
+            val stripped = copy(bytes)
             first?.let { require(it.contentEquals(stripped)) }
             first = stripped
         }

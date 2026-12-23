@@ -122,6 +122,10 @@ object TorrentMetainfoReader {
     internal fun trackerlessV2Copy(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
         checkedV2Copy(bytes, expected, forRegistration = false)
 
+    /** The same proven definition with its tracker and web seed addresses; every other outer field is dropped. */
+    internal fun addressedV2Copy(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
+        checkedV2Copy(bytes, expected, forRegistration = false, addresses = true)
+
     /** Keep original tracker tiers for registration. Never forward resume state or path overrides. */
     internal fun checkedRemoteV2Document(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
         checkedV2Copy(bytes, expected, forRegistration = true)
@@ -142,7 +146,7 @@ object TorrentMetainfoReader {
     }
 
     private fun checkedV2Copy(bytes: ByteArray, expected: TorrentIdentity, forRegistration: Boolean,
-                              scheduled: Boolean = false): ByteArray {
+                              scheduled: Boolean = false, addresses: Boolean = false): ByteArray {
         val definition = inspectV2(bytes)
         require(expected.v2 != null && definition.identity == expected)
         val reader = Reader(bytes, canonicalBinaryKeys = true)
@@ -187,14 +191,19 @@ object TorrentMetainfoReader {
         }
         val copy = java.io.ByteArrayOutputStream(bytes.size).apply {
             write('d'.code)
-            for (key in listOf("info", "piece layers")) {
+            // Bencoded dictionary order.
+            for (key in listOf("announce", "announce-list", "info", "piece layers", "url-list")) {
+                val outer = key == "announce" || key == "announce-list" || key == "url-list"
+                if (outer && (!addresses || key !in reader.rootEntries)) continue
                 val range = reader.rootEntries.getValue(key)
                 write(bytes, range.first, range.last - range.first + 1)
             }
             write('e'.code)
         }.toByteArray()
         val checked = reviewLocalFile(copy)
-        require(checked.identity == expected && checked.trackerCount == 0 && checked.trackerHosts.isEmpty())
+        require(checked.identity == expected)
+        if (addresses) require(shareAddresses(copy) != null)
+        else require(checked.trackerCount == 0 && checked.trackerHosts.isEmpty())
         return copy
     }
 
