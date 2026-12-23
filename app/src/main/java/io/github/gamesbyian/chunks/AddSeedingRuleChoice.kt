@@ -28,18 +28,21 @@ internal const val ADD_SEEDING_RULE_TAG = "chunks.add.seeding_rule"
 @Composable
 internal fun AddSeedingRuleChoice(environment: String, selected: String?, enabled: Boolean, onSelect: (String?) -> Unit) {
     val context = LocalContext.current.applicationContext
-    val rules by produceState(emptyList<Pair<String, String>>(), environment) {
-        value = withContext(Dispatchers.IO) { SeedingAddChoice.rulesFor(context, environment).map { it.id to it.name } }
+    val options by produceState(emptyList<SeedingAddChoice.Option>(), environment) {
+        value = withContext(Dispatchers.IO) { SeedingAddChoice.options(context, environment) }
     }
-    if (rules.isEmpty()) return
+    if (options.isEmpty()) return
     Column(Modifier.fillMaxWidth().testTag(ADD_SEEDING_RULE_TAG)) {
         Text("Seeding rule", style = MaterialTheme.typography.titleSmall)
-        for ((id, name) in listOf<Pair<String?, String>>(null to "Automatic (saved rules and default)") + rules) {
+        for ((id, name, limits) in options) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                 selected = selected == id, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(id) }),
                 verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = selected == id, enabled = enabled, onClick = null)
-                Text(name, modifier = Modifier.padding(start = 8.dp))
+                Column(Modifier.padding(start = 8.dp)) {
+                    Text(name)
+                    Text(limits, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
