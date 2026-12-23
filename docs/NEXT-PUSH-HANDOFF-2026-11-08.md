@@ -16,7 +16,7 @@ These are flexible co-ordination boundaries, not permanent roles or staffing rul
 
 ## Verification and closeout
 
-Compile, run affected checks, and merge safe behavior. Consequential operations retain independent real positive/negative proof and review. Update the existing outcome register for changed dispositions and owning PR/issue for actual results.
+Compile, run affected checks, and merge safe behavior. After integration, update only the [affected functional score rows](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#functional-completion-measurement-active-baseline-2026-12-22) alongside changed residuals/evidence, citing the actual production PR or commit. Run `python3 tools/v1_functional_progress.py` for the headline; no new CI or routine comprehensive audit. Consequential operations retain independent real positive/negative proof and review. Update the existing outcome register for changed dispositions and owning PR/issue for actual results.
 
 
 <!-- Compatibility for existing citations. These anchors identify reference material, not active tasks. -->
