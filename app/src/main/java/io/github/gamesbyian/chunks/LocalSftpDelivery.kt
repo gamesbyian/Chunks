@@ -204,7 +204,9 @@ internal object LocalSftpDelivery {
         val verified = review.destination.forOwner(checkNotNull(owner(prior))).readBack(password, prior.id, payload.captured) {
             current() && LocalWebDavDelivery.matches(source) && current()
         }
-        return verified && unchanged() && LocalWebDavDelivery.matches(source) && current() && receipts.confirm(prior)
+        return verified && unchanged() && LocalWebDavDelivery.matches(source) && current() && receipts.confirm(prior).also {
+            if (it) LocalWebDavDelivery.recordDelivered(receipts, source, place)
+        }
     }
 
     sealed class Origin(val source: LocalWebDavDelivery.Source, val receipt: LocalWebDavReceiptJournal.Pending,
@@ -220,7 +222,13 @@ internal object LocalSftpDelivery {
 
     @Synchronized
     fun deliver(context: Context, review: Review, password: String, soleWriter: Boolean,
-             from: Origin?, report: (SftpDelivery.Phase, Int) -> Unit = { _, _ -> }, allowed: () -> Boolean): Boolean {
+             from: Origin?, report: (SftpDelivery.Phase, Int) -> Unit = { _, _ -> }, allowed: () -> Boolean): Boolean =
+        deliverOnce(context, review, password, soleWriter, from, report, allowed).also {
+            if (it) LocalWebDavDelivery.recordDelivered(journal(context), review.source, scope(review.destination))
+        }
+
+    private fun deliverOnce(context: Context, review: Review, password: String, soleWriter: Boolean,
+             from: Origin?, report: (SftpDelivery.Phase, Int) -> Unit, allowed: () -> Boolean): Boolean {
         fun current() = allowed() && (from == null || from.active())
         if (!soleWriter) return false
         val source = review.source

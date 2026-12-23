@@ -2,6 +2,11 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.LocalWebDavDelivery
+import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.LocalPinnedPayloadRead
 import io.github.gamesbyian.chunks.storage.sha256
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -115,7 +120,43 @@ class LocalWebDavSourceTest {
             }
             assertTrue(LocalWebDavDelivery.reviewSources(engine, row.copy(nativeReviewToken = "expired")).isEmpty())
             assertTrue(LocalWebDavDelivery.reviewSources(engine, row.copy(savePath = folder.absolutePath)).isEmpty())
+            onlyAWholeDeliveryToOnePlaceIsReported(selected, other)
         }
+    }
+
+    /** O118: a saved task may only advance once every file has a confirmed receipt at the same place. */
+    private fun onlyAWholeDeliveryToOnePlaceIsReported(first: LocalWebDavDelivery.Source, second: LocalWebDavDelivery.Source) {
+        val seen = ArrayList<Pair<TransferActionKind, TransferActionResult>>()
+        val previous = TransferActionLog.sink
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            private val kinds = ArrayList<TransferActionKind>()
+            override fun requested(environment: String, identity: String, kind: TransferActionKind,
+                                   origin: TransferActionOrigin): Long = kinds.apply { add(kind) }.size.toLong()
+            override fun settled(id: Long, result: TransferActionResult) { seen += kinds[id.toInt() - 1] to result }
+        }
+        try {
+            val journal = LocalWebDavReceiptJournal(temp.newFolder().toPath().resolve("receipts"))
+            var next = 0
+            fun receipt(source: LocalWebDavDelivery.Source, place: String, confirmed: Boolean) {
+                val id = "%032x".format(++next)
+                requireNotNull(journal.tryBegin(id, LocalWebDavReceiptJournal.Intent(source.scope, place,
+                    source.destinationName(id, false), source.size, "d".repeat(64)))).use {
+                    it.append("{\"etag\":\"\\\"tag\\\"\"}")
+                    if (confirmed) it.append(LocalWebDavReceiptJournal.CONFIRMED)
+                }
+                LocalWebDavDelivery.recordDelivered(journal, source, place)
+            }
+            val here = "a".repeat(64)
+            val elsewhere = "b".repeat(64)
+            receipt(first, here, true)
+            receipt(second, elsewhere, true)
+            assertTrue("Files split over two places are not one delivery", seen.isEmpty())
+            receipt(second, here, false)
+            assertTrue("An unread file is not delivered", seen.isEmpty())
+            assertTrue(journal.confirm(requireNotNull(journal.findPending(second.scope, here))))
+            LocalWebDavDelivery.recordDelivered(journal, second, here)
+            assertEquals(listOf(TransferActionKind.DELIVER to TransferActionResult.VERIFIED), seen)
+        } finally { TransferActionLog.sink = previous }
     }
 
     @Test fun verifiesSingleFileAgainstTheExactNativeOwnerAndBothHybridHashes() {
