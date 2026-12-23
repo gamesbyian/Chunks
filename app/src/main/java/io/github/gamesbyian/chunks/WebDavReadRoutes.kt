@@ -1,0 +1,162 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.WebDavPlace
+import java.io.IOException
+import java.io.InputStream
+
+/** A reviewed HTTPS folder read through WebDAV. It only lists and reads. */
+internal class WebDavReadTree(
+    private val place: WebDavPlace, private val server: WebDavDelivery, private val current: () -> Boolean
+) : MappedTree {
+    private fun path(node: MappedTree.Node) = if (node.id.isEmpty()) emptyList() else node.id.split('/')
+
+    private fun node(path: List<String>, name: String, folder: Boolean, size: Long?) = path.joinToString("/").let {
+        MappedTree.Node(it, name, folder, size, "webdav:$it", null)
+    }
+
+    override fun root(): MappedTree.Node? {
+        if (server.entry(place, emptyList(), current) != WebDavDelivery.Entry.FOLDER) return null
+        return node(emptyList(), place.collection.path.trimEnd('/').substringAfterLast('/'), true, null)
+    }
+
+    override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing {
+        checkActive()
+        val parent = path(folder)
+        val listing = server.list(place, parent, rowLimit, current)
+        checkActive()
+        return MappedTree.Listing(listing.rows.map { node(parent + it.name, it.name, it.folder, it.size) },
+            listing.seen, listing.truncated)
+    }
+
+    override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream =
+        server.read(place, path(file), offset, length, current)
+}
+
+/**
+ * WebDAV as another way to reach a client's files, saved as an ordinary path rule that holds the address and account
+ * but no password. A sign-in lives in memory until the person ends it, removes the folder, or Chunks closes.
+ */
+internal object WebDavReadRoutes {
+    private class SignIn(val tree: MappedTree) { @Volatile var open = true }
+    private val signIns = HashMap<String, SignIn>()
+    private val changes = mutableIntStateOf(0)
+
+    @androidx.annotation.VisibleForTesting
+    internal var server: () -> WebDavDelivery = { WebDavDelivery() }
+
+    fun isWebDav(value: String) = value.startsWith("webdav:")
+
+    fun route(folder: String, user: String): String? {
+        val address = folder.trim().let { if (it.endsWith('/')) it else "$it/" }
+        // The same review the sign-in uses, with a stand-in password, so only a usable address is saved.
+        return LocalFolderDeliveries.DavRoute(address, user.trim()).takeIf { it.place("x") != null }?.encode()
+    }
+
+    fun label(value: String): String? = LocalFolderDeliveries.DavRoute.of(value)?.let { "${it.user} · ${it.folder}" }
+
+    fun signedIn(value: String): Boolean {
+        changes.intValue
+        return synchronized(signIns) { value in signIns }
+    }
+
+    fun signIn(value: String, password: String): Boolean {
+        if (password.length !in 1..512) return false
+        val place = LocalFolderDeliveries.DavRoute.of(value)?.place(password) ?: return false
+        signOut(value)
+        lateinit var entry: SignIn
+        entry = SignIn(WebDavReadTree(place, server()) { entry.open })
+        synchronized(signIns) { signIns[value] = entry }
+        changes.intValue++
+        return true
+    }
+
+    fun signOut(value: String) {
+        val old = synchronized(signIns) { signIns.remove(value) } ?: return
+        old.open = false
+        changes.intValue++
+    }
+
+    fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
+
+    private object SignedOut : MappedTree {
+        override fun root(): MappedTree.Node? = null
+        override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing =
+            throw IOException("Sign in first")
+        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException("Sign in first")
+    }
+}
+
+/** A rule or file reached through a signed-in server instead of a folder on this device. */
+internal fun isServerRoute(value: String) = SftpReadRoutes.isSftp(value) || WebDavReadRoutes.isWebDav(value)
+
+internal fun signOutServerRoute(value: String) {
+    if (SftpReadRoutes.isSftp(value)) SftpReadRoutes.signOut(value) else WebDavReadRoutes.signOut(value)
+}
+
+@Composable
+internal fun WebDavReadSignIn(route: String, enabled: Boolean) {
+    val label = WebDavReadRoutes.label(route) ?: return
+    var password by remember(route) { mutableStateOf("") }
+    if (WebDavReadRoutes.signedIn(route)) {
+        OutlinedButton(onClick = { WebDavReadRoutes.signOut(route) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Sign out of $label") }
+        return
+    }
+    SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebDAV password", enabled = enabled)
+    OutlinedButton(onClick = { WebDavReadRoutes.signIn(route, password); password = "" },
+        enabled = enabled && password.isNotEmpty(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Sign in to $label") }
+}
+
+@Composable
+internal fun WebDavReadSetup(enabled: Boolean, test: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    if (!open) {
+        OutlinedButton(onClick = { open = true }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav")) {
+            Text("Use WebDAV instead…")
+        }
+        return
+    }
+    var folder by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val route = WebDavReadRoutes.route(folder, user)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("WebDAV", style = MaterialTheme.typography.titleSmall)
+        Text("Chunks only reads. It keeps the address and account. The password stays in memory until you sign out or " +
+            "Chunks closes. HTTPS with a certificate this device trusts is required.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(folder, { if (it.length <= 1400) { password = ""; folder = it } }, enabled = enabled, singleLine = true,
+            label = { Text("The same folder's HTTPS address") },
+            modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.folder"))
+        OutlinedTextField(user, { if (it.length <= 128) { password = ""; user = it } }, enabled = enabled, singleLine = true,
+            label = { Text("WebDAV account") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.user"))
+        SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "WebDAV password", enabled = enabled)
+        OutlinedButton(onClick = {
+            if (route != null && WebDavReadRoutes.signIn(route, password)) test(route)
+            password = ""
+        }, enabled = enabled && route != null && password.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav.test")) {
+            Text("Sign in, test with this transfer and save")
+        }
+    }
+}

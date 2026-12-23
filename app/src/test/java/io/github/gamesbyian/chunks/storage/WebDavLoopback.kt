@@ -89,6 +89,6 @@ internal class WebDavLoopback : TorrentLinkTransport {
     }
 
     private companion object {
-        val PROPERTIES = """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>""".encodeToByteArray()
+        val PROPERTIES = """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/></D:prop></D:propfind>""".encodeToByteArray()
     }
 }

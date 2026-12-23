@@ -247,7 +247,11 @@ internal fun RemoteFilesOnThisDevice(
     transfer: suspend (String) -> ClientTorrent? = { client.torrent(it) },
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree = { c, uri ->
-        if (SftpReadRoutes.isSftp(uri)) SftpReadRoutes.tree(uri) else SafMappedTree(c, Uri.parse(uri)) },
+        when {
+            SftpReadRoutes.isSftp(uri) -> SftpReadRoutes.tree(uri)
+            WebDavReadRoutes.isWebDav(uri) -> WebDavReadRoutes.tree(uri)
+            else -> SafMappedTree(c, Uri.parse(uri))
+        } },
     clock: () -> Long = System::currentTimeMillis,
     copyOwner: DetailCopyOwner? = null,
     folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() }
@@ -410,16 +414,20 @@ internal fun RemoteFilesOnThisDevice(
         }
         saved.forEach { rule ->
             val sftp = SftpReadRoutes.place(rule.treeUri)
-            Text(if (sftp == null) "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
-                else "$clientLabel's ${rule.remoteRoot} is read over SFTP from ${sftp.label}, checked with ${rule.proof.pieces} pieces.",
-                style = MaterialTheme.typography.bodySmall)
+            val webDav = WebDavReadRoutes.label(rule.treeUri)
+            Text(when {
+                sftp != null -> "$clientLabel's ${rule.remoteRoot} is read over SFTP from ${sftp.label}, checked with ${rule.proof.pieces} pieces."
+                webDav != null -> "$clientLabel's ${rule.remoteRoot} is read over WebDAV from $webDav, checked with ${rule.proof.pieces} pieces."
+                else -> "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
+            }, style = MaterialTheme.typography.bodySmall)
             if (sftp != null) SftpReadSignIn(rule.treeUri, sftp, enabled = current && !busy)
+            if (webDav != null) WebDavReadSignIn(rule.treeUri, enabled = current && !busy)
             TextButton(onClick = {
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         store.remove(clientId, rule.remoteRoot)
-                        if (!SftpReadRoutes.isSftp(rule.treeUri)) AndroidTreeReadGrants.releaseUnused(context, Uri.parse(rule.treeUri))
-                        else if (!store.treeInUse(rule.treeUri)) SftpReadRoutes.signOut(rule.treeUri)
+                        if (!isServerRoute(rule.treeUri)) AndroidTreeReadGrants.releaseUnused(context, Uri.parse(rule.treeUri))
+                        else if (!store.treeInUse(rule.treeUri)) signOutServerRoute(rule.treeUri)
                     }
                     found = emptyList(); status = "${rule.remoteRoot} is no longer mapped."; generation++
                 }
@@ -445,7 +453,7 @@ internal fun RemoteFilesOnThisDevice(
                                 .takeIf { store.add(clientId, it) } else null
                         }
                         val (check, stored) = withContext(Dispatchers.IO) {
-                            if (SftpReadRoutes.isSftp(tree)) test()
+                            if (isServerRoute(tree)) test()
                             else AndroidTreeReadGrants.whileUsing(context, Uri.parse(tree)) { test() }
                         }
                         when (check) {
@@ -459,8 +467,8 @@ internal fun RemoteFilesOnThisDevice(
                     }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
                 } catch (error: Exception) { status = "Not saved. " + clientFailure(error) }
-                if (SftpReadRoutes.isSftp(tree)) withContext(Dispatchers.IO) {
-                    if (!store.treeInUse(tree)) SftpReadRoutes.signOut(tree)
+                if (isServerRoute(tree)) withContext(Dispatchers.IO) {
+                    if (!store.treeInUse(tree)) signOutServerRoute(tree)
                 }
                 busy = false
             }
@@ -473,9 +481,9 @@ internal fun RemoteFilesOnThisDevice(
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { }
             }
         }, enabled = current, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.setup")) {
-            Text("Set up a folder or SFTP…")
+            Text("Set up a folder, SFTP or WebDAV…")
         } else {
-            Text("If $clientLabel's files are also reachable here, through a shared folder or SFTP, Chunks can find them. " +
+            Text("If $clientLabel's files are also reachable here, through a shared folder, SFTP or WebDAV, Chunks can find them. " +
                 "Names are matched exactly, and the folder is only saved after this transfer's pieces match.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
@@ -491,6 +499,7 @@ internal fun RemoteFilesOnThisDevice(
                 Text("Test with this transfer and save")
             }
             SftpReadSetup(draft.remoteRoot, enabled = current && !busy) { testAndSave(it) }
+            WebDavReadSetup(enabled = current && !busy && draft.remoteRoot.isNotBlank()) { testAndSave(it) }
             TextButton(onClick = { draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     }
@@ -531,8 +540,8 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
     for (index in matches.subList(start, end)) {
         val file = files[index]
         key(index) {
-            // Only a document on this device can be passed on as it is. SFTP files go through checked bytes.
-            if (!SftpReadRoutes.isSftp(file.node.uri)) OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
+            // Only a document on this device can be passed on as it is. Server files go through checked bytes.
+            if (!isServerRoute(file.node.uri)) OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
                 Text("Open ${file.path}")
             }
             if (handOff != null && file.checkedBytes != null) {

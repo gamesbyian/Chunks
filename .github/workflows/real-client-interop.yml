@@ -408,6 +408,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
             --tests io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavEntryTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavReadTreeTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
             --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'
@@ -433,5 +434,8 @@ jobs:
           assert len(list(rules.iter('testcase'))) == 2
           assert not any(case.find(tag) is not None for case in rules.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_FOLDER:' in (rules.findtext('system-out') or '')
+          read = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavReadTreeTest.xml')).getroot()
+          assert not any(case.find(tag) is not None for case in read.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert 'CHUNKS_WEBDAV_READ:' in (read.findtext('system-out') or '')
           print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran with reopened folder and changed version')
           PY
