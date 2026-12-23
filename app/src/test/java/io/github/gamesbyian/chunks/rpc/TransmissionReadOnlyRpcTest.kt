@@ -68,6 +68,7 @@ class TransmissionReadOnlyRpcTest {
             }
             val known = row(""","$ratio":1.25,"$added":1700000000}""")
             assertEquals(1_250L, known.ratioThousandths)
+            assertEquals(25L, known.remainingWantedBytes)
             assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
             for (extra in listOf("}", ""","$ratio":-2,"$added":0}""", ""","$ratio":"x","$added":[]}""")) {
                 val unknown = row(extra)

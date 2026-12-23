@@ -105,13 +105,10 @@ data class UnifiedTransferObservation(
     val qbittorrentRegistration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity? = null,
     /** Keep unresolved Local rows navigable without promoting the locator to a persisted owner. */
     val localIdentityUnresolved: Boolean = false,
-    val qbittorrentLookupActive: Boolean = false
+    val qbittorrentLookupActive: Boolean = false,
+    /** Bytes still to download for the chosen files only. Null when a client reports just the full size. */
+    val remainingWantedBytes: Long? = null
 ) {
-    /** Bytes still needed, only when the client reports both size and completed bytes. */
-    internal val remainingBytes: Long? get() = sizeBytes?.let { size ->
-        completedPayloadBytes?.takeIf { it <= size }?.let { size - it }
-    }
-
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
 
     init {
@@ -122,6 +119,7 @@ data class UnifiedTransferObservation(
         require(uploadBytesPerSecond == null || uploadBytesPerSecond >= 0)
         require(peers == null || peers >= 0)
         require(completedPayloadBytes == null || completedPayloadBytes >= 0)
+        require(remainingWantedBytes == null || remainingWantedBytes >= 0)
     }
 }
 
@@ -178,7 +176,7 @@ sealed class EnvironmentViewScope {
     data class Only(val ids: Set<EnvironmentId>) : EnvironmentViewScope()
 }
 
-enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING, ATTENTION, UNFINISHED, TRACKER_ERROR }
+enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING, ATTENTION, BELOW_FULL, TRACKER_ERROR }
 
 internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): Boolean = when (this) {
     UnifiedTransferFilter.ALL -> true
@@ -189,8 +187,10 @@ internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): B
         (item.downloadBytesPerSecond ?: 0) > 0 ||
         (item.uploadBytesPerSecond ?: 0) > 0
     UnifiedTransferFilter.ATTENTION -> item.hasError
-    // Unreported progress or tracker results never match: unknown is not a finding.
-    UnifiedTransferFilter.UNFINISHED -> item.progressPpm?.let { it < 1_000_000 } == true
+    // Unreported progress or tracker results never match: unknown is not a finding. During a check, progress
+    // describes the check itself. A magnet without its file list has nothing downloaded yet.
+    UnifiedTransferFilter.BELOW_FULL -> item.metadataPending == true ||
+        item.checkingExistingData != true && item.progressPpm?.let { it < 1_000_000 } == true
     UnifiedTransferFilter.TRACKER_ERROR -> item.trackers?.let { it.failing > 0 } == true
 }
 enum class UnifiedSortKey {
@@ -199,7 +199,7 @@ enum class UnifiedSortKey {
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
 enum class TransferRowField {
-    SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, COMPLETED_BYTES, REMAINING_BYTES, CONNECTED_SEEDS,
+    SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, REMAINING_BYTES, CONNECTED_SEEDS,
     SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH
 }
 enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
@@ -273,6 +273,9 @@ object UnifiedTransferObservations {
             trackers = item.trackers?.let { TrackerFacts.of(it.total, it.working, it.updating, it.failing) },
             stopsAfterCheck = item.stopsAfterCheck,
             completedPayloadBytes = item.doneBytes.takeIf { item.metadataKnown && it in 0..item.wantedBytes },
+            remainingWantedBytes = (item.wantedBytes - item.doneBytes).takeIf {
+                item.metadataKnown && item.state != LocalTransferState.CHECKING && item.doneBytes in 0..item.wantedBytes
+            },
             localPayloadTraffic = LocalPayloadTraffic.from(item),
             localRegistration = item.nativeReviewToken.takeIf(String::isNotBlank),
             localIdentityUnresolved = item.identityUnresolved || !item.metadataKnown
@@ -377,7 +380,7 @@ object UnifiedTransferCatalog {
         UnifiedSortKey.UPLOAD_SPEED -> item.uploadBytesPerSecond
         UnifiedSortKey.PEERS -> item.peers?.toLong()
         UnifiedSortKey.RATIO -> item.ratioThousandths
-        UnifiedSortKey.REMAINING -> item.remainingBytes
+        UnifiedSortKey.REMAINING -> item.remainingWantedBytes
         UnifiedSortKey.SEEDS -> item.swarm?.connectedSeeds?.toLong()
         UnifiedSortKey.AVAILABILITY -> item.swarm?.availabilityThousandths?.toLong()
         UnifiedSortKey.NAME -> null

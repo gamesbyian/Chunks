@@ -264,11 +264,13 @@ class DelugeReadOnlyRpcTest {
             return io.github.gamesbyian.chunks.model.RemoteProtocolObservations.deluge(
                 io.github.gamesbyian.chunks.model.EnvironmentId("exact-daemon"), inventory).single()
         }
-        val known = observed(",\"ratio\":2.5,\"time_added\":1700000000.25")
+        val known = observed(",\"ratio\":2.5,\"time_added\":1700000000.25,\"total_remaining\":12")
         assertEquals(2_500L, known.ratioThousandths)
         assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
+        assertEquals("Wanted files only, not total size less total done", 12L, known.remainingWantedBytes)
         for (extra in listOf("", ",\"ratio\":-1.0,\"time_added\":0", ",\"ratio\":null,\"time_added\":\"x\"")) {
             assertEquals(null, observed(extra).ratioThousandths)
+            assertEquals(null, observed(extra).remainingWantedBytes)
             assertEquals(null, observed(extra).addedAtEpochMillis)
         }
     }

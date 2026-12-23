@@ -49,6 +49,7 @@ class QBittorrentReadOnlyRpcTest {
             client(Scripted(loginOk(), ok("v5.0.0"), ok("2.11"), ok("[" + row(hash).trim().dropLast(1) + extra + "]"))).inspect()).single()
         val known = observed(""","ratio":0.5,"added_on":1700000000}""")
         assertEquals(500L, known.ratioThousandths)
+        assertEquals("Selected size less completed", 60L, known.remainingWantedBytes)
         assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
         for (extra in listOf("}", ""","ratio":9999,"added_on":-1}""", ""","ratio":-1,"added_on":"x"}""")) {
             assertEquals(null, observed(extra).ratioThousandths)

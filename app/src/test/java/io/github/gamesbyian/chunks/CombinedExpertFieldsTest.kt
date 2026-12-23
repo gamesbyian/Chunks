@@ -36,7 +36,7 @@ class CombinedExpertFieldsTest {
     private val server = EnvironmentId("server-1")
     private fun row(env: EnvironmentId) = UnifiedTransferObservation(UnifiedTransferKey.of(env, "a".repeat(40)),
         "Sample", "Sample", null, null, null, null, null, null)
-    private val full = row(device).copy(sizeBytes = 100, completedPayloadBytes = 40, peers = 7, reportedSaveFolder = "/data",
+    private val full = row(device).copy(sizeBytes = 100, remainingWantedBytes = 60, peers = 7, reportedSaveFolder = "/data",
         swarm = SwarmHealthFacts("Test", 7, 3, 20, 9, null, 1250), trackers = TrackerFacts.of(3, 1, 0, 1))
     private fun source(env: EnvironmentId, vararg rows: UnifiedTransferObservation) =
         EnvironmentTransferSnapshot(env, EnvironmentAvailability.LIVE, true, 1L, rows.toList())
@@ -44,11 +44,21 @@ class CombinedExpertFieldsTest {
     @Test fun everyFieldShowsTheClientsOwnValueAndUnknownIsNeverZero() {
         rule.setContent { CombinedExpertRowFields(full, TransferRowField.entries.toSet()) }
         rule.onNodeWithText(listOf("Exact size · 100 bytes", "Connected peers · 7", "Added date · Not reported",
-            "Completed bytes · 40 bytes", "Remaining bytes · 60 bytes", "Connected seeds · 3", "Tracker-reported seeds · 20",
-            "Tracker-reported leechers · 9", "Availability · 1.25 copies",
+            "Remaining bytes · 60 bytes", "Connected seeds · 3", "Tracker-reported seeds · 20",
+            "Tracker-reported leechers · 9", "Available copies · 1.25",
             "Tracker status · 1 working, 0 updating, 1 failing, 1 not contacted", "Save folder · /data",
             "Info hash · " + "a".repeat(40)).joinToString("\n")).assertIsDisplayed()
         assertEquals(listOf(TransferRowField.INFO_HASH), TransferRowField.entries.filter { it.reported(row(server)) != null })
+    }
+
+    @Test fun aLocalLocatorIsNeverShownAsAnInfoHash() {
+        assertNull(TransferRowField.INFO_HASH.reported(row(device).copy(localIdentityUnresolved = true)))
+    }
+
+    @Test fun sortAndFieldChoicesNeverShareALabel() {
+        val sorts = CombinedSortChoices.map { it.second }
+        val shown = TransferRowField.entries.map { it.label() }
+        assertEquals(emptyList<String>(), (sorts + shown).groupBy { it }.filterValues { it.size > 1 }.keys.toList())
     }
 
     @Test fun missingFactsNameOnlyClientsThatReportNone() {

@@ -419,7 +419,7 @@ internal val CombinedSortChoices = listOf(
     UnifiedSortKey.PROGRESS to "Progress", UnifiedSortKey.SIZE to "Size",
     UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
     UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.RATIO to "Ratio",
-    UnifiedSortKey.REMAINING to "Remaining", UnifiedSortKey.SEEDS to "Connected seeds",
+    UnifiedSortKey.REMAINING to "Remaining", UnifiedSortKey.SEEDS to "Seeds",
     UnifiedSortKey.AVAILABILITY to "Availability")
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {

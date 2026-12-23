@@ -97,31 +97,31 @@ internal fun TransferRowField.reported(row: UnifiedTransferObservation): String?
     TransferRowField.SIZE_BYTES -> row.sizeBytes?.let { "$it bytes" }
     TransferRowField.CONNECTED_PEERS -> row.peers?.toString()
     TransferRowField.ADDED_DATE -> row.addedAtEpochMillis?.let { DateFormat.getDateInstance().format(Date(it)) }
-    TransferRowField.COMPLETED_BYTES -> row.completedPayloadBytes?.let { "$it bytes" }
-    TransferRowField.REMAINING_BYTES -> row.remainingBytes?.let { "$it bytes" }
+    TransferRowField.REMAINING_BYTES -> row.remainingWantedBytes?.let { "$it bytes" }
     TransferRowField.CONNECTED_SEEDS -> row.swarm?.connectedSeeds?.toString()
     TransferRowField.SWARM_SEEDS -> row.swarm?.trackerReportedSeeds?.toString()
     TransferRowField.SWARM_LEECHERS -> row.swarm?.trackerReportedLeechers?.toString()
     TransferRowField.AVAILABILITY -> row.swarm?.availabilityThousandths?.let {
-        String.format(java.util.Locale.US, "%.2f copies", it / 1_000.0)
+        String.format(java.util.Locale.US, "%.2f", it / 1_000.0)
     }
     TransferRowField.TRACKERS -> row.trackers?.let {
         "${it.working} working, ${it.updating} updating, ${it.failing} failing, ${it.notContacted} not contacted"
     }
     TransferRowField.SAVE_FOLDER -> row.reportedSaveFolder
-    TransferRowField.INFO_HASH -> row.key.identity.v1 ?: row.key.identity.v2 ?: row.key.infoHash
+    // An unresolved local magnet has only a local locator, which is not an info hash.
+    TransferRowField.INFO_HASH -> if (row.localIdentityUnresolved) null
+        else row.key.identity.v1 ?: row.key.identity.v2 ?: row.key.infoHash
 }
 
 internal fun TransferRowField.label() = when (this) {
     TransferRowField.SIZE_BYTES -> "Exact size"
     TransferRowField.CONNECTED_PEERS -> "Connected peers"
     TransferRowField.ADDED_DATE -> "Added date"
-    TransferRowField.COMPLETED_BYTES -> "Completed bytes"
     TransferRowField.REMAINING_BYTES -> "Remaining bytes"
     TransferRowField.CONNECTED_SEEDS -> "Connected seeds"
     TransferRowField.SWARM_SEEDS -> "Tracker-reported seeds"
     TransferRowField.SWARM_LEECHERS -> "Tracker-reported leechers"
-    TransferRowField.AVAILABILITY -> "Availability"
+    TransferRowField.AVAILABILITY -> "Available copies"
     TransferRowField.TRACKERS -> "Tracker status"
     TransferRowField.SAVE_FOLDER -> "Save folder"
     TransferRowField.INFO_HASH -> "Info hash"
@@ -134,7 +134,7 @@ internal fun UnifiedTransferFilter.label() = when (this) {
     UnifiedTransferFilter.COMPLETE -> "Complete"
     UnifiedTransferFilter.TRANSFERRING -> "Transferring"
     UnifiedTransferFilter.ATTENTION -> "Needs attention"
-    UnifiedTransferFilter.UNFINISHED -> "Unfinished"
+    UnifiedTransferFilter.BELOW_FULL -> "Below 100%"
     UnifiedTransferFilter.TRACKER_ERROR -> "Tracker error"
 }
 
