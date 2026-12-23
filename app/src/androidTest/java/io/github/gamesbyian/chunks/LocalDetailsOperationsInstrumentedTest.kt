@@ -478,8 +478,13 @@ class LocalDetailsOperationsInstrumentedTest {
             assertFalse(java.nio.file.Files.isSameFile(file.toPath(), out.toPath()))
             assertEquals(listOf(hash), engine.completeIdentityInventory())
             assertTrue(history.read(source.owner()).any { it.contains(requireNotNull(identity.v2)) && it.contains("matched") })
-            val added = (engine.addStoppedChecked(definition, to, identity) as LocalAddResult.AddedStopped).status
-            assertEquals(1_000_000, engine.recheckRegistration(added).status?.progressPpm)
+            val seed = LocalCandidateSeed.Copy(requireNotNull(ticket.definition), ticket.candidateIdentity, to)
+            assertEquals("SEEDING", kotlinx.coroutines.runBlocking { LocalCandidateSeed.run(engine, seed, true) }.name)
+            val added = requireNotNull(engine.exactStatus(identity))
+            assertEquals(io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING, added.state)
+            assertEquals(0L, added.payloadDownloadedBytes)
+            assertTrue(requireNotNull(engine.exactStatus(hash)).stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setRegisteredStarted(added, false).outcome)
             assertEquals("REFUSED", copy().name)
         }
         LocalTorrentEngine(config).use { cold ->
