@@ -1,5 +1,7 @@
 # User-directed file operations and destination conflicts
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 ## Replace one independent Downloads copy
 
 In Options → Downloads & storage → Review Downloads export receipts, check the target export. If a second recent receipt matches its file type and is at least as large, choose **Review replacing this Downloads copy**. Select a different source, inspect both names, sizes and SHA-256 values and confirm **Replace target contents now** for equal sizes or **Replace and enlarge target now** for a larger source. Cancel keeps both. Chunks requires a running Local engine to check for transfer ownership. This operation uses the primary MediaStore Downloads provider only.
