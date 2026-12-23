@@ -49,6 +49,73 @@ class RemotePathMappingInteropTest {
         journey("qbittorrent", client, File(remoteDir).absolutePath) { hash, _ -> client.metainfo(hash) }
     }
 
+    /** Real qBittorrent lists these jobs by a shortened v2 hash; the check is bound to the full identity it reports. */
+    @Test fun aRealClientsV2AndHybridFilesAreProvenAndReadBack() = runBlocking {
+        val url = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
+        val remoteDir = System.getenv("CHUNKS_INTEROP_QBITTORRENT_PAYLOAD_DIR").orEmpty()
+        assumeTrue("Needs the local qBittorrent daemon", url.isNotBlank() && remoteDir.isNotBlank())
+        val user = System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty()
+        val pass = System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty()
+        val client = QBittorrentClient(RemoteCredentials(url, user, pass))
+        for (v2Only in listOf(true, false)) {
+            val name = "chunks-typed-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+            val files = linkedMapOf("disc 1/a.bin" to ByteArray(150_000).also(SecureRandom()::nextBytes),
+                "b.bin" to ByteArray(70_003).also(SecureRandom()::nextBytes))
+            val torrent = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name,
+                files.map { (f, b) -> TorrentMetainfoBuilder.Entry(f.split('/'), b.size.toLong()) { b.inputStream() } },
+                pieceLength = 16 * 1024, hybrid = !v2Only), v2Only).torrent
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            val locator = requireNotNull(identity.v2).take(40)
+            val jobDir = File(File(remoteDir).absolutePath, name)
+            files.forEach { (f, b) -> File(jobDir, "$name/$f").apply { parentFile!!.mkdirs() }.writeBytes(b) }
+            var cookie = ""
+            fun post(path: String, type: String, body: ByteArray): String =
+                (java.net.URL("${url.trimEnd('/')}/api/v2/$path").openConnection() as java.net.HttpURLConnection).run {
+                    requestMethod = "POST"; doOutput = true
+                    setRequestProperty("Content-Type", type); setRequestProperty("Referer", url)
+                    if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
+                    outputStream.use { it.write(body) }
+                    getHeaderField("Set-Cookie")?.let { cookie = it.substringBefore(';') }
+                    inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                }
+            fun form(vararg fields: Pair<String, String>) = fields.joinToString("&") { "${it.first}=${java.net.URLEncoder.encode(it.second, "UTF-8")}" }.toByteArray()
+            val formType = "application/x-www-form-urlencoded"
+            post("auth/login", formType, form("username" to user, "password" to pass))
+            try {
+                val added = post("torrents/add", "multipart/form-data; boundary=x7", (
+                    "--x7\r\nContent-Disposition: form-data; name=\"savepath\"\r\n\r\n${jobDir.absolutePath}\r\n" +
+                    "--x7\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"a.torrent\"\r\n" +
+                    "Content-Type: application/x-bittorrent\r\n\r\n").toByteArray() + torrent + "\r\n--x7--\r\n".toByteArray())
+                assertEquals("Ok.", added)
+                val total = files.values.sumOf { it.size.toLong() }
+                suspend fun row() = client.torrents().singleOrNull { it.reportedBep52?.identity == identity }
+                var job = row()
+                for (i in 0 until 120) {
+                    if (job?.runState == ClientRunState.SEEDING && job.completedBytes == job.totalBytes) break
+                    delay(500); job = row()
+                }
+                val registration = requireNotNull(requireNotNull(job).reportedBep52)
+                val listed = requireNotNull(client.reportedTransfer(registration))
+                val share = File(temp.root, "typed-on-device-$v2Only")
+                Files.createSymbolicLink(share.toPath(), File(remoteDir).toPath())
+                val tree = FileMappedTree(share)
+                val check = RemotePathMapper.check(File(remoteDir).absolutePath, tree, listed, client.metainfo(locator),
+                    allPieces = true, registered = registration.identity)
+                assertTrue("$check total=${listed.totalBytes} payload=$total", check is MappingCheck.Verified)
+                for (file in (check as MappingCheck.Verified).files) {
+                    val expected = files.getValue(file.path.removePrefix("$name/"))
+                    val source = requireNotNull(file.checkedBytes)(tree) { true }
+                    assertTrue(file.path, source.read(0, expected.size).contentEquals(expected))
+                }
+                println("CHUNKS_REMOTE_PATH_MAPPING: client=qbittorrent identity=${if (v2Only) "v2" else "hybrid"} " +
+                    "pieces_matched=${check.pieces} files=${check.files.size} read_back=true")
+            } finally {
+                runCatching { post("torrents/delete", formType, form("hashes" to locator, "deleteFiles" to "false")) }
+                jobDir.deleteRecursively()
+            }
+        }
+    }
+
     /**
      * rTorrent reports a multi-file job's folder as <parent>/<name>; the production adapter turns that back into
      * the Add parent. The original torrent comes from ruTorrent's read-only source export in production; this rig
