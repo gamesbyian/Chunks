@@ -35,7 +35,7 @@ class LocalStoppedMergeReceiptTest {
         for (bad in listOf(partial.replace("101", "111"), partial.replace("101", "1?1"),
             partial.replace("49152", "32768"), partial.replace("16384", "-1"),
             partial.replace(owner.encode(), source.encode()), partial.replace(digest, "bad"),
-            full.replace(source.encode(), "unknown"), full.replace("65536", "8388609"))) {
+            full.replace(source.encode(), "unknown"), full.replace("65536", "1073741825"))) {
             assertNull(read(bad, "SWITCH"))
         }
     }

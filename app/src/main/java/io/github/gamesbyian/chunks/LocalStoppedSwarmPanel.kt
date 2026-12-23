@@ -82,7 +82,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         observation.started == null || observation.localRegistration.isNullOrBlank()) return
     val engine = LocalEngineHolder.current() ?: return
     val allowed by rememberUpdatedState(owner.current)
-    if (observation.started == true || (observation.sizeBytes ?: 0) > io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+    if (observation.started == true || (observation.sizeBytes ?: 0) > io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT) {
         if (observation.hasError || observation.localQueueWait != null || observation.metadataPending == true || observation.localIdentityUnresolved ||
             observation.progressPpm == 1_000_000 || observation.checkingExistingData == true) return
         key(observation.key, observation.localRegistration, observation.reportedSaveFolder, engine, owner.generation) {
@@ -204,7 +204,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     work?.start()
                 }
             }, current = ::current)
-            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination can be a single file that has not started yet. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Choose a stopped source or enter the full hash of a complete Local seed up to 1 GiB total. A running seed stays active. Both jobs must be public. The chosen source file and destination can each be up to 1 GiB, with at most 2,048 destination pieces. The destination can be a single file that has not started yet. Either file may be shorter than declared. Only whole verified pieces on disk count. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
@@ -300,7 +300,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
                             if (current()) approval = result?.takeIf { it.recoverable }
                             if (current()) message = if (result == null)
-                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
+                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations, stale piece data or a destination of more than 2,048 pieces."
                             else if (result.evidence.present == 0 && !result.recoverable)
                                 "The destination has no verified pieces. The source cannot supply the whole file. No bytes recovered."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
@@ -389,6 +389,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
     val receipt = mergeReceipt(observation.key, token)
     val app = LocalContext.current.applicationContext
     val run = activeMerges[receipt]
+    KeepScreenOnWhile(run != null && run.importCount == null)
     DisposableEffect(receipt) {
         onDispose {
             if (LocalDetailsRuns.running[receipt] != true) {
@@ -428,7 +429,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             history = withContext(Dispatchers.IO) {
                 try {
                     LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine,
-                        observation.key.identity, token, place) { candidate = it } +
+                        observation.key.identity, token, place, { !isActive }) { candidate = it } +
                         LocalMemberRecovery.history(app.noBackupFilesDir.canonicalFile, engine, observation) { member = it }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
@@ -491,7 +492,7 @@ private fun MetadataSourceSearch(
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Search up to 32 stopped Local sources for matching piece hashes. For a multi-file download, choose one incomplete file with independent piece boundaries. Public jobs only, up to 1 GiB, 8,192 pieces and 32 files with all files wanted. This search reads no payload and changes no files.")
     Text("Public BEP 38 links can put a source in the search first. A shared collection or similar torrent link alone cannot establish a piece match.")
-    Text("Enter a full hash or paste a magnet to check one source anywhere in the list. A complete seed selected by its full identity can stay active. An incomplete running source needs its own Stop. Only files up to 8 MiB can be read for comparison. Only the hashes are kept.")
+    Text("Enter a full hash or paste a magnet to check one source anywhere in the list. A complete seed selected by its full identity can stay active. An incomplete running source needs its own Stop. Files up to 1 GiB can be read for comparison. Only the hashes are kept.")
     OutlinedTextField(value = source, onValueChange = {
         val parsed = LocalStoppedSwarmReview.sourceInput(it)
         invalid = parsed == null
@@ -560,8 +561,13 @@ private fun MetadataSourceSearch(
             else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
     }
     if (!matches.isNullOrEmpty()) key(matches, request, member) {
-        SourceByteChecks(matches, observation, engine, target, if (target == null) choose else null,
-            if (target == null) chooseGroup else null, if (target != null || (observation.sizeBytes ?: 0L) <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) stop else null, current)
+        // Matching still works past the piece limit; nothing that would end in a copy is offered.
+        val rebuildable = matches.all { it.rebuildable }
+        if (!rebuildable) Text("This file has too many pieces to copy. Chunks can rebuild up to 2,048 pieces.")
+        SourceByteChecks(matches, observation, engine, target, choose.takeIf { rebuildable && target == null },
+            chooseGroup.takeIf { rebuildable && target == null },
+            stop.takeIf { rebuildable && (target != null || (observation.sizeBytes ?: 0L) <=
+                io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT) }, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }
@@ -593,12 +599,13 @@ private fun SourceByteChecks(
     val touch = Modifier.heightIn(min = 48.dp)
     val allowed by rememberUpdatedState(current)
     val limit = LocalStoppedSwarmReview.MAX_BYTE_CHECKS
-    val canCombine = matches.count { it.source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT } > 1
+    val canCombine = matches.count { it.source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT } > 1
     var group by remember { mutableStateOf(emptyList<LocalStoppedSwarmReview.Job>()) }
     var checking by remember { mutableStateOf<List<LocalStoppedSwarmReview.Job>?>(null) }
     var report by remember { mutableStateOf<String?>(null) }
     var verified by remember { mutableStateOf(emptyMap<LocalStoppedSwarmReview.Job, LocalStoppedSwarmReview.Suggestion>()) }
     val selected = checking
+    KeepScreenOnWhile(selected != null)
     if (selected != null) LaunchedEffect(selected) {
         val confirmed = withContext(Dispatchers.IO) {
             val task = currentCoroutineContext()
@@ -630,18 +637,19 @@ private fun SourceByteChecks(
     val usefulGroup = report != null && selected == null && verified.size > 1 &&
         verified.values.all { it.additional > 0 } &&
         LocalStoppedSwarmReview.distinctFiles(verified.keys) &&
-        verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT
+        verified.keys.sumOf { it.readSize } <= 2L * io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT
     if (target != null && observation.started == false && report != null && selected == null &&
+        matches.all { it.rebuildable } &&
         verified.isNotEmpty() && verified.values.all { it.additional > 0 && it.coverage.matched == it.coverage.missing } &&
-        target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT.toLong()) {
+        target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT.toLong()) {
         key(verified, target) {
             StoppedMemberRecoveryPanel(engine, observation, target, verified.keys.toList(), current)
         }
     }
     val fullGroup = usefulGroup && verified.values.all { it.coverage.matched == it.coverage.missing }
     if (target != null && stop != null && report != null && selected == null && verified.isNotEmpty() &&
-        target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT.toLong() &&
-        verified.keys.sumOf { it.readSize } <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT &&
+        target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
+        verified.keys.sumOf { it.readSize } <= 2L * io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT &&
         verified.values.all { it.stopEvidence?.member == target && it.additional > 0 && it.coverage.matched == it.coverage.missing }) {
         val checked = verified.values.toList()
         Text("Stop the whole download · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
@@ -686,9 +694,11 @@ private fun SourceByteChecks(
         val source = hint.source
         if (source.seeding) Text("Seeding source. A byte check flushes its cache and leaves it running.")
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
-        if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+        if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT) {
             val match = verified[source]
-            if (target == null && stop != null && report != null &&
+            // Active import holds both files in memory, so it stays with small ones.
+            if (target == null && stop != null && report != null && source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT &&
+                (observation.sizeBytes ?: 0L) <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT &&
                 selected == null && match != null && match.inProgressPieces == 0 &&
                 match.bytes == match.coverage.missing && match.stopEvidence != null) {
                 key(match) { ActivePieceImport(engine, observation, match, current) }
@@ -786,7 +796,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
                         catch (_: Exception) { null }
                     }
                     if (allowed()) review = result
-                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh." else ""
+                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. Chunks can rebuild up to 2,048 pieces." else ""
                 } finally { task = null }
             }
             task?.start()
