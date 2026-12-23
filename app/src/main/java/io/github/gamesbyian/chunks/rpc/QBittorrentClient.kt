@@ -24,7 +24,7 @@ import org.json.JSONObject
  */
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
-    private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire
+    private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials

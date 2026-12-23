@@ -24,7 +24,7 @@ import org.json.JSONObject
  */
 internal class TransmissionClient(
     credentials: RemoteCredentials,
-    private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire
+    private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials

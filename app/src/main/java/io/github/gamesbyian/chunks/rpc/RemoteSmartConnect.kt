@@ -91,7 +91,8 @@ object RemoteSmartConnect {
                 "Chunks stopped after the login was refused so repeated guesses cannot lock your account.")
             Category.TLS -> listOf(
                 "Open the same address in your device's browser and check that it shows a valid padlock.",
-                "If your server uses a self-signed certificate, Chunks cannot connect to it yet; it will not bypass certificate checks.")
+                "If your server uses its own certificate, open Private certificate below and enter its fingerprint or add its authority. " +
+                    "Chunks never skips certificate checks.")
             Category.NETWORK -> listOf(
                 "Check the hostname for typos and that the local device is online.",
                 "If the host is only reachable on a home network or VPN, connect to that network first.")
