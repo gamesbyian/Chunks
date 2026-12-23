@@ -9,6 +9,11 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.seedingIdentity
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
@@ -307,6 +312,8 @@ internal object LocalFolderDeliveryRunner {
                 if (bytes - shown !in 0L until PROGRESS_STEP) LocalFolderDeliveries.sent[rule.owner] = bytes
             }
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
+            TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value, row.localRecordIdentity(), TransferActionKind.DELIVER,
+                TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
             LocalFolderDeliveries.finished(app, rule.owner)
         } catch (conflict: SftpFolderDelivery.Conflict) {
             stop(app, rule, conflict.message ?: "The server's files differ.")

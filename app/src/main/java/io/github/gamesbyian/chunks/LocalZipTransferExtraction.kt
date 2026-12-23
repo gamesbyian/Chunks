@@ -180,7 +180,19 @@ internal object LocalZipTransferExtraction {
     }
 
     fun save(context: Context, engine: LocalTorrentEngine, reviewed: Review, verified: Inspection.Verified,
-             chosen: Set<String>, authorized: () -> Boolean): Outcome {
+             chosen: Set<String>, authorized: () -> Boolean): Outcome =
+        saveChosen(context, engine, reviewed, verified, chosen, authorized).also {
+            val saved = when (it) {
+                is Outcome.Saved -> it.saved
+                is Outcome.NeedsAttention -> it.saved
+                else -> 0
+            }
+            recordSavedFiles(engine, reviewed.hash, io.github.gamesbyian.chunks.model.TransferActionKind.EXTRACT, saved,
+                all = it is Outcome.Saved && it.unverified == 0 && it.saved + it.previously == it.requested)
+        }
+
+    private fun saveChosen(context: Context, engine: LocalTorrentEngine, reviewed: Review, verified: Inspection.Verified,
+                           chosen: Set<String>, authorized: () -> Boolean): Outcome {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         val wanted = verified.members.filter { it.path in chosen && it.supported }
         if (wanted.isEmpty() || wanted.size != chosen.size) return Outcome.Refused("Choose supported files to save.")

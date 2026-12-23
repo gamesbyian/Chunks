@@ -88,6 +88,13 @@ internal object LocalSingleLibraryMediaStoreCopy {
     private fun copyNewFile(
         context: Context, engine: LocalTorrentEngine, infoHash: String, expectedNativeReviewToken: String?,
         plex: PlexReview?, cancelled: () -> Boolean
+    ): Result = copyFile(context, engine, infoHash, expectedNativeReviewToken, plex, cancelled).also {
+        recordSavedFiles(engine, infoHash, io.github.gamesbyian.chunks.model.TransferActionKind.PUBLISH, if (it.state == State.COPIED) 1 else 0, all = true)
+    }
+
+    private fun copyFile(
+        context: Context, engine: LocalTorrentEngine, infoHash: String, expectedNativeReviewToken: String?,
+        plex: PlexReview?, cancelled: () -> Boolean
     ): Result {
         if (cancelled()) return blocked("Cancelled before destination creation.")
         val transfer = try { engine.status(infoHash) } catch (_: Exception) { null }

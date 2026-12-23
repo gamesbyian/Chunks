@@ -14,7 +14,8 @@ enum class TransferActionKind(val label: String) {
     LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILE("Rename a file"),
     TRACKERS("Edit trackers"), WEB_SEEDS("Edit web seeds"), ANNOUNCE("Ask trackers for peers"),
     LIMIT("Transfer limit"), QUEUE("Queue order"), COPY_JOB("Copy job"), RETIRE_SOURCE("Finish job move"),
-    OPTION("Transfer option"), METADATA("Fetch metadata"), SMART_SEEDING("Smart Seeding"), FINISH_IN_ORDER("Finish in Order")
+    OPTION("Transfer option"), METADATA("Fetch metadata"), SMART_SEEDING("Smart Seeding"), FINISH_IN_ORDER("Finish in Order"),
+    DELIVER("Send files to your server"), PUBLISH("Copy files to Downloads"), EXTRACT("Extract archive files")
 }
 
 /** Verified means a fresh read showed the effect. Accepted means only that the client took the request. */
@@ -28,7 +29,7 @@ enum class TransferActionResult(val label: String) {
 enum class TransferActionOrigin(val label: String) {
     PERSON("you"), RETRY("retry after an error"), STALL("stall watch"), CONDITIONS("transfer conditions"),
     STORAGE("storage hold"), DATA_LIMIT("data limit"), SEEDING("Smart Seeding"), ORDER("Finish in Order"),
-    SERVICE("engine service"), FEED("automatic intake")
+    SERVICE("engine service"), FEED("automatic intake"), DELIVERY("folder delivery"), ARCHIVES("automatic extraction")
 }
 
 /** Names the rule behind the commands a coroutine sends. */
@@ -108,6 +109,15 @@ object TransferActionLog {
             settle(id, result(value))
             return value
         } finally { nested.remove() }
+    }
+
+    /**
+     * Reports file work that has its own journal and has already finished, so nothing is recorded for a pass that
+     * found everything done before. [identity] is null when the exact transfer is not proven.
+     */
+    fun finished(environment: String, identity: String?, kind: TransferActionKind, result: TransferActionResult,
+                 by: TransferActionOrigin? = null) {
+        if (identity != null) settle(request(environment, identity, kind, by), result)
     }
 
     /** The one action that the separate file writes of a reviewed change belong to. */

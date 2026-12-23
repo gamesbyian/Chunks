@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,17 @@ internal class TransferActionStore(
     fun of(environment: String, identities: Set<String>): List<TransferAction> {
         val keys = identities.mapNotNull { runCatching { privateTransferRecordKey(environment, it) }.getOrNull() }
         return read().filter { it.transfer in keys }
+    }
+
+    /** The records of many transfers in one pass, each oldest first. Transfers without any are left out. */
+    fun of(keys: Collection<UnifiedTransferKey>): Map<UnifiedTransferKey, List<TransferAction>> {
+        val rows = read().groupBy { it.transfer }
+        if (rows.isEmpty()) return emptyMap()
+        return keys.associateWith { key ->
+            key.actionIdentities().flatMap { identity ->
+                runCatching { rows[privateTransferRecordKey(key.environment.value, identity)] }.getOrNull().orEmpty()
+            }.sortedBy { it.id }
+        }.filterValues { it.isNotEmpty() }
     }
 
     /** False when Android did not confirm the change. */

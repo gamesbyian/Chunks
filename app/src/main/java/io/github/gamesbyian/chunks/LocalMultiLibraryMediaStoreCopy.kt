@@ -132,6 +132,14 @@ internal object LocalMultiLibraryMediaStoreCopy {
     fun copyReviewed(
         context: Context, engine: LocalTorrentEngine, reviewed: Review, skipped: Set<String>,
         cancelled: () -> Boolean
+    ): Result = copyFiles(context, engine, reviewed, skipped, cancelled).also {
+        recordSavedFiles(engine, reviewed.infoHash, io.github.gamesbyian.chunks.model.TransferActionKind.PUBLISH, it.published.size,
+            all = it.state == State.COPIED)
+    }
+
+    private fun copyFiles(
+        context: Context, engine: LocalTorrentEngine, reviewed: Review, skipped: Set<String>,
+        cancelled: () -> Boolean
     ): Result {
         val exclusions = skipped.toSet()
         val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
