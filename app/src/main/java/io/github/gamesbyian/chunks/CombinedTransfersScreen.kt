@@ -1763,9 +1763,12 @@ internal fun CombinedTransfersScreen(
         val owningSource = sourcesByEnvironment[key.environment]
         val known = row.started
         val live = owningSource?.availability == EnvironmentAvailability.LIVE
+        val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment))
+        val typedReady = live && owningSource?.canClaimCompleteLiveInventory == true &&
+            typed.singleOrNull()?.let(protocolOwnerCurrent) == true
         val block = when {
             known == null -> "This transfer's running state is not known yet. Refresh before changing it."
-            lifecycleEligible(key, live) -> null
+            lifecycleEligible(key, live) || typedReady -> null
             key.environment != EnvironmentSnapshots.LOCAL && key.environment != serverId ->
                 "Connect to this remote client in Connections to control its transfers."
             key.environment == EnvironmentSnapshots.LOCAL && !inventory.localRunning ->
@@ -1787,6 +1790,8 @@ internal fun CombinedTransfersScreen(
                     val lifecycle = server?.lifecycle
                     val capturedServer = server
                     val targetServer = serverId
+                    ProtocolOperationReceipts.install(context)
+                    val typedReceipts = ProtocolOperationReceipts.owner
                     batchScope.launch {
                         if (latestBatchIdentity.value != owner) return@launch
                         try {
@@ -1797,10 +1802,14 @@ internal fun CombinedTransfersScreen(
                                     localStart = capacityDialog.startHandler(context, setOf(key), queueResults) {
                                         latestBatchIdentity.value == owner
                                     },
-                                    reviewStillCurrent = { latestBatchIdentity.value == owner })
+                                    reviewStillCurrent = { latestBatchIdentity.value == owner },
+                                    typed = combinedTypedLifecycle(typed, snapshot, typedReceipts) {
+                                        latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
+                                    })
                             }
                             if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
                         } finally {
+                            if (latestBatchIdentity.value == owner) typed.forEach { protocolSources.reload(it.environment) }
                             if (latestBatchIdentity.value == owner) batchControls.quickRunning = null
                         }
                     }
@@ -2185,9 +2194,8 @@ internal fun CombinedTransfersScreen(
                     val lifecycle = server?.lifecycle
                     val capturedServer = server
                     val targetServer = serverId
-                    val chosenProfiles = protocolProfiles.filter { profile ->
-                        profile.environment in protocolAllowed && chosen.any { it.environment == profile.environment }
-                    }
+                    val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
+                        chosen.mapTo(mutableSetOf()) { it.environment })
                     ProtocolOperationReceipts.install(context)
                     val typedReceipts = ProtocolOperationReceipts.owner
                     batchScope.launch {
