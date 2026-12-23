@@ -64,8 +64,8 @@ internal fun LocalRemoveArchiveCleanup(infoHash: String, locked: Boolean, engine
 /** The same sets each archive review offers cleanup for. */
 internal fun cleanupOrigins(port: LocalDetailsPort, infoHash: String): List<LocalArchiveSourceCleanup.Origin> {
     val rar = port.archiveReview(infoHash)?.let { review ->
-        if (review.full != null) emptyList() else review.candidates.filter {
-            it.form != RarVolumeCandidates.Form.MIXED && it.volumes.size >= 2 && it.allListedComplete &&
+        review.candidates.filter {
+            it.form != RarVolumeCandidates.Form.MIXED && it.allListedComplete &&
                 !it.ambiguous && it.missingCount == 0
         }.map { LocalArchiveSourceCleanup.Origin.Rar(review, it) }
     }.orEmpty()
@@ -73,8 +73,7 @@ internal fun cleanupOrigins(port: LocalDetailsPort, infoHash: String): List<Loca
         review.zips.filter(LocalZipTransferExtraction::complete).map { LocalArchiveSourceCleanup.Origin.Zip(review, it) }
     }.orEmpty()
     val sevenZip = port.sevenZipReview(infoHash)?.let { review ->
-        if (review.full != null) emptyList()
-        else review.groups.filter { it.canExtract }.map { LocalArchiveSourceCleanup.Origin.SevenZip(review, it) }
+        review.groups.filter { it.canExtract }.map { LocalArchiveSourceCleanup.Origin.SevenZip(review, it) }
     }.orEmpty()
     return rar + zip + sevenZip
 }
