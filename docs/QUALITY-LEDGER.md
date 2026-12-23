@@ -2,6 +2,8 @@
 
 **Evidence index, not a status log.** The original 1,058,524-byte ledger is preserved byte-for-byte in [QUALITY-LEDGER-HISTORY-2026-11-25.md](QUALITY-LEDGER-HISTORY-2026-11-25.md), Git blob `ea43be8dc3ac990f37f6f8ee6d97fe054b8e5b36` from [main d03a781a](https://github.com/gamesbyian/Chunks/blob/d03a781a4275d90726c0c2ac7155ff942736eb07/docs/QUALITY-LEDGER.md). Search that dated archive by PR number, run ID, source SHA, test name, client or date; raw historical failures and their qualifications remain intact. Do not reinterpret historical accepted/pending statements as current status.
 
+Current progress is maintained in the [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md); use the [December 22 dispatch reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) to distinguish missing implementation from qualification. Do not reinterpret archived evidence as an active assignment.
+
 ## Locate evidence
 
 | Scope | Evidence entry point |
