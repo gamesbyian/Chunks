@@ -46,6 +46,7 @@ internal fun LocalArchiveSourceCleanupAction(
 internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.Origin, engine: () -> LocalDetailsPort?) {
     val zip = origin is LocalArchiveSourceCleanup.Origin.Zip
     val sevenZip = origin is LocalArchiveSourceCleanup.Origin.SevenZip
+    val unfinished = origin is LocalArchiveSourceCleanup.Origin.Interrupted
     val app = LocalContext.current.applicationContext
     var busy by remember(origin) { mutableStateOf(false) }
     var stop by remember(origin) { mutableStateOf<AtomicBoolean?>(null) }
@@ -55,9 +56,12 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
     val scope = androidx.compose.runtime.key(origin) { rememberCoroutineScope() }
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Delete archive after extraction", style = MaterialTheme.typography.titleSmall,
+        Text(if (unfinished) "Finish deleting an extracted archive" else "Delete archive after extraction", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
-        Text(if (zip) "For a stopped transfer: checks this ZIP against Extract all having saved and verified every " +
+        Text(if (unfinished) "You confirmed deleting this archive, but it did not finish. The transfer already skips it. For a " +
+            "stopped transfer: checks what is left of it, and its extracted files in Downloads/Chunks Exports, again. " +
+            "Checking changes nothing."
+            else if (zip) "For a stopped transfer: checks this ZIP against Extract all having saved and verified every " +
             "file inside it in Downloads/Chunks Exports. Checking reads the ZIP and changes nothing."
             else if (sevenZip) "For a stopped transfer: checks every volume of this 7z set against every file inside it " +
             "having been saved and verified in Downloads/Chunks Exports. Checking reads the volumes and changes nothing."
@@ -83,6 +87,8 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                     engine()?.checkZipCleanup(app, origin.review, origin.file) { flag.get() || !task.isActive }
                                 is LocalArchiveSourceCleanup.Origin.SevenZip ->
                                     engine()?.checkSevenZipCleanup(app, origin.review, origin.group) { flag.get() || !task.isActive }
+                                is LocalArchiveSourceCleanup.Origin.Interrupted ->
+                                    engine()?.checkInterruptedCleanup(app, origin) { flag.get() || !task.isActive }
                             }
                         }
                         if (flag.get()) message = "Check stopped. Nothing was deleted."
@@ -110,13 +116,13 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
             }
             ArchiveSpaceReview(found)
             val count = found.volumes.size
-            val what = if (zip) "this ZIP" else if (count == 1) "this archive" else "these $count volumes"
+            val what = if (unfinished) "that archive" else if (zip) "this ZIP" else if (count == 1) "this archive" else "these $count volumes"
             Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports: extracted " +
                 "from exactly $what and still reads back intact.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Text("Deleting ${if (zip) "the ZIP" else if (count == 1) "the archive" else "the $count archive volumes"} removes ${Units.bytes(found.bytes)} of logical data. Actual space freed may differ. " +
-                "This transfer then skips ${if (zip) "it" else "them"} and can no longer seed ${if (zip) "it" else "them"}; pieces shared with its other files may download again. The transfer " +
+                "This transfer ${if (unfinished) "already" else "then"} skips ${if (zip) "it" else "them"} and can no longer seed ${if (zip) "it" else "them"}; pieces shared with its other files may download again. The transfer " +
                 "stays stopped and its other files and the extracted output are kept. This cannot be undone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (!confirming) OutlinedButton(
@@ -140,7 +146,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                             null -> "This transfer is no longer on this device. Nothing was deleted."
                                             is LocalArchiveSourceCleanup.Removal.Refused -> done.reason + "."
                                             is LocalArchiveSourceCleanup.Removal.Partial -> "${done.removed} of ${done.total} " +
-                                                "archive files confirmed deleted. ${done.reason}. Check the skipped files before retrying."
+                                                "archive files confirmed deleted. ${done.reason}. To finish, open Remove and find archives to delete after extraction."
                                             is LocalArchiveSourceCleanup.Removal.Removed ->
                                                 (if (zip) "Deleted the ZIP" else "Deleted ${done.files} archive volumes") +
                                                     " (${Units.bytes(done.bytes)}). The transfer skips " +

@@ -9,6 +9,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 class ChunksApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // The RAR and 7z decoders run isolated: Android refuses them saved preferences, so reading any
+        // here would end the process before it decodes. They use no network, history or screen.
+        if (android.os.Process.isIsolated()) return
         WebTraffic.initialize(this)
         // Before any client connection, including one from background work.
         io.github.gamesbyian.chunks.rpc.ClientTrusts.source = PrivateCertificateStore.shared(this)

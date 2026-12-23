@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -476,7 +477,6 @@ internal object LocalCompletionNotices {
     private const val NOTICE_ID = 4129
     private const val ERROR_NOTICE_ID = 4130
     private const val FILE_NOTICE_ID = 4131
-    private const val EVERY_NOTICE_ID = 4132
     private const val EVERY_COUNT = "chunks.finished.count"
     // Service polls use a single lane. Do not walk a large incomplete file list on every tick.
     private var nextPartialCheck = 0L
@@ -575,7 +575,7 @@ internal object LocalCompletionNotices {
     }
 
     fun withdraw(context: Context) {
-        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID, FILE_NOTICE_ID, EVERY_NOTICE_ID))
+        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID, FILE_NOTICE_ID, StandingDownloadNotices.noticeId, StandingErrorNotices.noticeId))
             try { context.getSystemService(NotificationManager::class.java).cancel(id) }
         catch (_: RuntimeException) { /* Withdrawal failure cannot prevent locking. */ }
     }
@@ -595,24 +595,27 @@ internal object LocalCompletionNotices {
     }
 
     /** Its own notice, so it neither replaces nor is replaced by a chosen download's. Unread counts add up. */
-    private fun postEvery(context: Context, finished: Int): Boolean {
+    private fun postEvery(context: Context, notices: StandingDownloadRule, added: Int): Boolean {
         if (!allowed(context)) return false
         return try {
             val manager = context.getSystemService(NotificationManager::class.java)
-            val unread = manager.activeNotifications.firstOrNull { it.id == EVERY_NOTICE_ID }
+            val unread = manager.activeNotifications.firstOrNull { it.id == notices.noticeId }
                 ?.notification?.extras?.getInt(EVERY_COUNT, 0) ?: 0
-            val count = unread + finished
+            val count = unread + added
+            val error = notices === StandingErrorNotices
             val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
-                .setContentTitle("Chunks downloads finished")
-                .setContentText(if (count == 1) "1 download finished on this device." else "$count downloads finished on this device.")
+                .setContentTitle(if (error) "Chunks transfer errors" else "Chunks downloads finished")
+                .setContentText(if (error) {
+                    if (count == 1) "1 transfer on this device reported an error." else "$count transfer errors on this device."
+                } else if (count == 1) "1 download finished on this device." else "$count downloads finished on this device.")
                 .addExtras(android.os.Bundle().apply { putInt(EVERY_COUNT, count) })
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(if (error) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setContentIntent(PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .setAutoCancel(true).build()
-            TransferPrivacyPolicyStore(context).postIfLocalVisible { manager.notify(EVERY_NOTICE_ID, notification) }
+            TransferPrivacyPolicyStore(context).postIfLocalVisible { manager.notify(notices.noticeId, notification) }
         } catch (_: RuntimeException) { false }
     }
 
@@ -653,8 +656,10 @@ internal object LocalCompletionNotices {
         } catch (_: Exception) {
             // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }
-        try { StandingDownloadNotices.observe(context, rows, engineCurrent, readCompletion) { postEvery(context, it) } }
+        try { StandingDownloadNotices.observe(context, rows, engineCurrent, readCompletion) { postEvery(context, StandingDownloadNotices, it) } }
         catch (_: Exception) { /* As above. This rule cannot hold back the others. */ }
+        try { StandingErrorNotices.observe(context, rows, engineCurrent, readFailure) { postEvery(context, StandingErrorNotices, it) } }
+        catch (_: Exception) { /* As above. */ }
         val placements = mutableListOf<LocalCompletionWatches.Placement>()
         val webhooks = mutableListOf<LocalCompletionWatches.WebhookDelivery>()
         watches.observe(rows, readCompletion, queuePlacement = { placements.add(it) }, queueWebhook = { webhooks.add(it) },
@@ -663,6 +668,38 @@ internal object LocalCompletionNotices {
         publishHistory(context)
         placements.forEach { place(context, it, engineCurrent, readCompletion) }
         webhooks.forEach { dispatchWebhook(context, it, engineCurrent, readCompletion) }
+        dispatchStandingWebhook(context, rows, engineCurrent, readCompletion)
+    }
+
+    private val standingLane = java.util.concurrent.atomic.AtomicBoolean()
+    private var nextStandingCheck = 0L
+
+    /** Standing webhook rules for this device, checked off the engine poll lane and never twice at once. */
+    private fun dispatchStandingWebhook(
+        context: Context, rows: List<LocalTransferStatus>, engineCurrent: () -> Boolean,
+        readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        if (now < nextStandingCheck || !activityVisible(context) || !standingLane.compareAndSet(false, true)) return
+        nextStandingCheck = now + 15_000L
+        try {
+            webhookLane.execute {
+                try {
+                    val byHash = rows.associateBy { it.infoHash }
+                    CompletionHandoff.runner(context).tickDevice(rows.map {
+                        CompletionHandoff.Runner.DeviceTransfer(it.infoHash, LocalCompletionWatches.completed(it), LocalCompletionWatches.canWatch(it))
+                    }, { engineCurrent() && activityVisible(context) }) { row ->
+                        val key = LocalCompletionWatches.key(byHash.getValue(row.hash))
+                        key.generation.isNotBlank() && readCompletion(key)?.let {
+                            LocalCompletionWatches.key(it.status) == key && it.selectedFiles.isNotEmpty() &&
+                                LocalCompletionWatches.completed(it.status) && it.verifiedFilesComplete
+                        } == true
+                    }
+                } catch (_: Exception) {
+                    // Nothing leaves before its record is saved, so a failed check is simply repeated.
+                } finally { standingLane.set(false) }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) { standingLane.set(false) }
     }
 
     private val webhookLane = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
