@@ -1,5 +1,7 @@
 # BitTorrent protocol and client expansion
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 Owner-authorized protocol and client requirements, adopted 2026-12-07 and governed by the unified completion decision 2026-12-09. E1–E4 are dependency-ordered engineering work packages within the same Android product goal, not later release scope. [WORK-QUEUE](WORK-QUEUE.md) sets execution order. Qualify additional adapters in independent increments; do not advertise an unqualified capability.
 
 ## E1. BitTorrent v2 and hybrid support
