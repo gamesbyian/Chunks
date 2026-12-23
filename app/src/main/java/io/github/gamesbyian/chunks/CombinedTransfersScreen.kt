@@ -1350,6 +1350,12 @@ internal fun CombinedTransfersScreen(
                                             ?.qbittorrentRegistration == registration
                                 } == true
                         }
+                        FullIdentityJobMove(profile.id, profile.label, registration.identity,
+                            { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
+                            protocolMoveTargets + listOfNotNull(localMoveTarget), current = true,
+                            onChanged = { protocolSources.reload(profile.environment) }) {
+                            protocolOwnerCurrent(profile)
+                        }
                     }
                     return@controls
                 }
@@ -1511,6 +1517,13 @@ internal fun CombinedTransfersScreen(
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
                     // A queue command temporarily invalidates inventory. Keep its exact-session
                     // host and registration-scoped result across that refresh, even after settlement.
+                    if (focusedKey.identity.v2 != null && localMoveSession) FullIdentityJobMove(
+                        EnvironmentSnapshots.LOCAL.value, "this device", focusedKey.identity,
+                        { localClientOperations().client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
+                        outbound, current = current && localMoveReadable, onChanged = {}) {
+                        latestDetailScope.value.focus == focusedKey && latestDetailScope.value.localMayShow &&
+                            LocalEngineHolder.current() === localSource
+                    }
                     val unfinishedMove = rememberUnfinishedClientMove(EnvironmentSnapshots.LOCAL.value, focusedKey.infoHash)
                     val legacyQueueRegistration = localQueueRegistration.takeIf { focusedKey.identity.v2 == null }
                     if (legacyQueueRegistration != null || (localMoveSession && moveReceipt != null) ||

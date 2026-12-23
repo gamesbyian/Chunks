@@ -1,0 +1,125 @@
+package io.github.gamesbyian.chunks.interop
+
+import io.github.gamesbyian.chunks.LocalClientPlaces
+import io.github.gamesbyian.chunks.LocalTorrentClient
+import io.github.gamesbyian.chunks.LocalWriteFence
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.ResumeHostOsShadow
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
+import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.security.SecureRandom
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+
+/**
+ * Full-identity job Copy/Move against two real disposable qBittorrent 5.1/5.3 daemons
+ * (CHUNKS_INTEROP_QB5_URL and CHUNKS_INTEROP_QB5B_URL, sharing QB5_USER/QB5_PASS)
+ * and the real Local engine. Job-only: no payload is downloaded or deleted.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class FullIdentityJobInteropTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { it.close() } }
+
+    private fun env(name: String) = System.getenv("CHUNKS_INTEROP_$name").orEmpty()
+
+    private fun local(): LocalTorrentClient {
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder())).also { it.start(); engines += it }
+        val place = temp.newFolder()
+        return LocalTorrentClient({ engine }, places = object : LocalClientPlaces {
+            override fun defaultDirectory() = place.canonicalPath
+            override fun resolve(directory: String?) = place.canonicalFile
+        }, fence = LocalWriteFence.singleWriter)
+    }
+
+    private fun definition(v2Only: Boolean): ByteArray {
+        val random = SecureRandom()
+        val name = "chunks-full-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+        val files = listOf("a.bin" to ByteArray(96 * 1024), "b.bin" to ByteArray(70 * 1024 + 5))
+            .onEach { random.nextBytes(it.second) }
+        return TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name,
+            files.map { (f, b) -> TorrentMetainfoBuilder.Entry(listOf(f), b.size.toLong()) { b.inputStream() } },
+            trackerTiers = listOf(listOf("http://127.0.0.1:9/announce")), pieceLength = 16 * 1024,
+            hybrid = !v2Only), v2Only = v2Only).torrent
+    }
+
+    @Test fun copiesAndMovesPureV2AndHybridJobsBetweenRealDaemonsAndThisDevice() = runBlocking {
+        val first = env("QB5_URL")
+        val second = env("QB5B_URL")
+        assumeTrue("Two real qBittorrent 5.x daemons are not configured", first.isNotEmpty() && second.isNotEmpty())
+        fun remote(url: String) = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS")))
+        val a = remote(first)
+        val b = remote(second)
+        val device = local()
+        withContext(RemoteWriteOwnerFence { true }) {
+            for (v2Only in listOf(true, false)) {
+                val bytes = definition(v2Only)
+                val id = TorrentMetainfoReader.inspectV2(bytes).identity
+                var writes = 0
+                val seeded = a.addFullStopped(id, bytes) { writes++ }
+                assertTrue("seed v2Only=$v2Only: $seeded", seeded is ClientOperationOutcome.Verified)
+                assertEquals(id.storedIdentity(), seeded.hash)
+                assertEquals(1, writes)
+                move("a to b", a, b, id)
+                move("b to device", b, device, id)
+                move("device to a", device, a, id)
+                // A duplicate destination and a re-added source are refused without a write.
+                assertTrue(b.addFullStopped(id, bytes) {} is ClientOperationOutcome.Verified)
+                val duplicate = FullIdentityJobTransfer(a, b).copy(id, { error("No write expected") })
+                assertTrue("$duplicate", duplicate is FullIdentityJobTransfer.CopyResult.Refused)
+                val reviewed = requireNotNull(a.fullJob(id))
+                assertTrue(a.removeFullJob(reviewed) {} is ClientOperationOutcome.Verified)
+                Thread.sleep(1100) // qBittorrent reports whole seconds.
+                assertTrue(a.addFullStopped(id, bytes) {} is ClientOperationOutcome.Verified)
+                val stale = FullIdentityJobTransfer(a, b).retireSource(reviewed, { error("No journal expected") })
+                assertTrue("$stale", stale is ClientOperationOutcome.Refused)
+                assertNotNull(a.fullJob(id))
+            }
+        }
+    }
+
+    private suspend fun move(label: String, source: FullIdentityJobPort, target: FullIdentityJobPort,
+                             id: io.github.gamesbyian.chunks.model.TorrentIdentity) {
+        val transfer = FullIdentityJobTransfer(source, target)
+        val copied = transfer.copy(id, {})
+        assertTrue("$label copy: $copied", copied is FullIdentityJobTransfer.CopyResult.Copied)
+        assertNotNull("$label registered", target.fullJob(id))
+        assertNotNull("$label source kept", source.fullJob(id))
+        var journaled = 0
+        val retired = transfer.retireSource((copied as FullIdentityJobTransfer.CopyResult.Copied).source,
+            { journaled++; true })
+        assertTrue("$label retire: $retired", retired is ClientOperationOutcome.Verified)
+        assertEquals(1, journaled)
+        assertNull("$label source removed", source.fullJob(id))
+        assertNotNull(target.fullJob(id))
+    }
+}

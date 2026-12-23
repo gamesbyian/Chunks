@@ -183,7 +183,9 @@ internal fun finishableClientMoves(store: TransferMoveStore, connections: Map<St
     return store.all(TransferMove.Direction.CLIENT_TO_CLIENT).mapNotNull { record ->
         val source = byScope[record.serverScopeDigest]
         val target = byScope[record.targetScopeDigest]
-        if (record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || target == null) null
+        // A full-identity Move is finished in its own Details; batch removal is v1 only.
+        if (record.fullIdentity != null ||
+            record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || target == null) null
         else Triple(record, source, target)
     }
 }

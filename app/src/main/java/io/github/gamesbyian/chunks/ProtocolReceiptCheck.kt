@@ -35,7 +35,7 @@ internal suspend fun checkRetainedProtocolReceipt(
     val localProfile = receipt.ticket.key.profileId == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value
     if (localProfile != (operations?.client is LocalTorrentClient)) return ProtocolReceiptCheck.NOT_CHECKABLE
     val present = try {
-        if (receipt.ticket.kind.reportedQBittorrent) {
+        if (receipt.ticket.kind.reportedQBittorrent || receipt.ticket.kind.fullJob && !localProfile) {
             val client = operations?.client as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
                 ?: return ProtocolReceiptCheck.NOT_CHECKABLE
             if (aria != null || bigly != null || !client.ownsProfile(receipt.ticket.key.profileId))
@@ -60,7 +60,8 @@ internal suspend fun checkRetainedProtocolReceipt(
         } else if (hash.length != 40 && receipt.ticket.key.profileId ==
             io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) {
             val local = operations?.client as? LocalTorrentClient ?: return ProtocolReceiptCheck.NOT_CHECKABLE
-            if (aria != null || !receipt.ticket.kind.localQueueReadback) return ProtocolReceiptCheck.NOT_CHECKABLE
+            if (aria != null || !receipt.ticket.kind.localQueueReadback && !receipt.ticket.kind.fullJob)
+                return ProtocolReceiptCheck.NOT_CHECKABLE
             local.queueMembership(hash)
         } else if (aria != null) {
             // An absent job has no registration from which to construct operations.
