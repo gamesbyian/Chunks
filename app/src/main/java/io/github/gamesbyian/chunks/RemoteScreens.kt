@@ -942,6 +942,13 @@ internal fun ConnectionScreen(
             Text(credentialNotice, style = MaterialTheme.typography.bodySmall)
         }
         if (connectedSessionName == null) item {
+            // A greyed-out Connect must say what is missing; the username label alone reads as if
+            // a client without authentication could be connected with both fields empty.
+            if (!loading && endpoint.isNotBlank() && !canSubmitConnection) Text(
+                if (chosenBackend == RemoteBackendKind.BIGLYBT && !isRTorrentForm)
+                    "Enter the WebUI username and password to connect."
+                else "Enter the client's password to connect.",
+                style = MaterialTheme.typography.bodySmall)
             Button(
                 onClick = submitConnect,
                 enabled = !loading && canSubmitConnection && validName,
