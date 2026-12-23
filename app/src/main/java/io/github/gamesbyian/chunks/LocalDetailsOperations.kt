@@ -375,7 +375,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
     override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, password: CharArray?, authorized: () -> Boolean) =
-        LocalZipTransferExtraction.inspect(context, engine, review, file, password, authorized)
+        LocalZipTransferExtraction.inspect(context, engine, review, file, password, authorized = authorized)
     override fun saveZipMembers(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, password: CharArray?,
         authorized: () -> Boolean) = LocalZipTransferExtraction.save(context, engine, review, verified, chosen, password, authorized)

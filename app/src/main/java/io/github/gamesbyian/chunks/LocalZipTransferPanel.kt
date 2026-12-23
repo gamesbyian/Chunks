@@ -80,7 +80,7 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
             androidx.compose.runtime.key(current) {
                 LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
                     "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
-                        "names, when Auto-extract archives is on. Other files stay available here.")
+                        "names, when Auto-extract archives is on. Opening ZIPs inside a ZIP has its own switch there. Other files stay available here.")
             }
             if (current.zips.size > 1) {
                 Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
@@ -108,7 +108,8 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
     // Typed only when the ZIP asks for it, held only by this open card, and gone when it closes.
     var password by remember { mutableStateOf("") }
     val asksPassword = inspection.let { it is LocalZipTransferExtraction.Inspection.NeedsPassword ||
-        it is LocalZipTransferExtraction.Inspection.Verified && it.encrypted }
+        it is LocalZipTransferExtraction.Inspection.Verified &&
+            (it.encrypted || it.members.any { member -> member.locked || member.inner?.password == true }) }
     Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
     Text(Units.bytes(file.sizeBytes) + if (LocalZipTransferExtraction.complete(file)) " · verified complete"
         else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
@@ -174,34 +175,45 @@ private fun LocalZipPassword(value: String, busy: Boolean, change: (String) -> U
 private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Verified, busy: Boolean,
                             outcome: LocalZipTransferExtraction.Outcome?, save: (Set<String>) -> Unit) {
     val members = verified.members
-    val supported = members.filter { it.supported }
+    val supported = LocalZipTransferExtraction.outputs(members) { it.supported }
+    // Everything the button saves is all there is: nothing else is unsupported, unopened or left inside an inner ZIP.
+    val everything = LocalZipTransferExtraction.outputs(members) { true }.size == supported.size
     Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and " +
         (if (verified.encrypted) "integrity codes, " else "CRCs, ") +
-        Units.bytes(members.sumOf { it.size }) + " in total. Saving creates new files in Downloads/Chunks Exports " +
+        Units.bytes(members.filter { it.archives.isEmpty() }.sumOf { it.size }) + " in total" +
+        (if (members.any { it.archives.isNotEmpty() }) ", not counting what inner ZIPs unpack to." else ".") + " Saving creates new files in Downloads/Chunks Exports " +
         "under each file's own name; folders inside the ZIP are not recreated and the ZIP is kept.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (supported.isNotEmpty()) {
         val forecast by androidx.compose.runtime.produceState<String?>(null, verified, outcome) {
             val room = kotlinx.coroutines.withContext(Dispatchers.IO) { LocalZipTransferExtraction.downloadsSpace() }
-            value = LocalZipTransferExtraction.forecast(verified.file.sizeBytes, supported.sumOf { it.size }, room)
+            value = LocalZipTransferExtraction.forecast(verified.file.sizeBytes, supported.sumOf { it.size }, room,
+                LocalZipTransferExtraction.innerStaging(members, supported))
         }
         Text(forecast ?: "Checking Downloads space…", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.save-all"),
-            onClick = { save(supported.map { it.path }.toSet()) }) {
-            Text(if (supported.size == members.size) "Extract all ${members.size} files"
+            onClick = { save(supported.map { it.key }.toSet()) }) {
+            Text(if (everything) "Extract all ${supported.size} files"
                 else "Extract all supported files · ${supported.size} of ${members.size}")
         }
     } else Text("None of these files is a supported document, video or subtitle.")
     members.take(SHOWN_MEMBERS).forEachIndexed { position, member ->
-        Text(member.path + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
+        Text(member.shownPath + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
+        member.inner?.let { Text(zipInsideText(it), style = MaterialTheme.typography.bodySmall) }
         if (member.supported) {
             if (member.requestedName != member.name) Text("Saved as ${member.requestedName}; commas become underscores.")
             OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
-                onClick = { save(setOf(member.path)) }) { Text("Extract now · file ${position + 1} · ${member.requestedName}") }
+                onClick = { save(setOf(member.key)) }) { Text("Extract now · file ${position + 1} · ${member.requestedName}") }
         }
     }
     if (members.size > SHOWN_MEMBERS) Text("${members.size - SHOWN_MEMBERS} more files are included in Extract all.")
     outcome?.let { Text(zipOutcomeText(it), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+private fun zipInsideText(inner: LocalZipTransferExtraction.Inner): String = when {
+    inner.password -> "A ZIP protected by a password. Enter it above and review again to see its files."
+    inner.problem != null -> "A ZIP inside this ZIP. ${inner.problem}"
+    else -> "A ZIP inside this ZIP · ${inner.files} file${if (inner.files == 1) "" else "s"}, listed next."
 }
 
 internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String = when (outcome) {

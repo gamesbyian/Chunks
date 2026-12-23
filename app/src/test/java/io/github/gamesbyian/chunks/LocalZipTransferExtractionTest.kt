@@ -66,6 +66,76 @@ class LocalZipTransferExtractionTest {
             catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.reason == "Review was cancelled." })
     }
 
+    private fun inner(outer: File, clock: () -> Long = { 0L }, damage: Boolean = false) =
+        LocalZipTransferExtraction.Nested(outer.length(), { bytes, source, use ->
+            val copy = folder.newFile().apply { writeBytes(source().use { it.readBytes() }) }
+            assertEquals(bytes, copy.length())
+            use(copy, if (damage) "0".repeat(64) else sha(copy.readBytes()))
+        }, clock)
+
+    private fun all(outer: File, password: String? = null, clock: () -> Long = { 0L }, damage: Boolean = false) =
+        LocalZipTransferExtraction.decodeAll(outer, password?.toCharArray(), inner(outer, clock, damage)) { false }
+
+    @Test fun zipsInsideTheZipAreDecodedUnderOneBudgetAndNeverRefuseTheirNeighbours() {
+        val text = "episode notes\n".repeat(40).toByteArray()
+        val deep = zip(listOf("deep.txt" to text)).readBytes()
+        val part = zip(listOf("a.mkv" to text, "Subs/a.srt" to text, "deep.zip" to deep)).readBytes()
+        val outer = zip(listOf("part.zip" to part, "broken.zip" to ByteArray(500) { 7 },
+            "Evil.zip" to zip(listOf("../evil.txt" to text)).readBytes(), "readme.txt" to text), stored = true)
+        val members = all(outer)
+        assertEquals(listOf("part.zip", "part.zip › a.mkv", "part.zip › Subs/a.srt", "part.zip › deep.zip", "part.zip › deep.zip › deep.txt",
+            "broken.zip", "Evil.zip", "readme.txt"), members.map { it.shownPath })
+        assertEquals(LocalZipTransferExtraction.Inner(3, null), members[0].inner)
+        assertEquals(LocalZipTransferExtraction.Inner(1, null), members[3].inner)
+        assertTrue(members[5].inner!!.problem != null && members[6].inner!!.problem != null)
+        assertEquals(sha(text), members[4].sha256)
+        assertEquals("every file has its own key", members.size, members.map { it.key }.toSet().size)
+        assertEquals("the outer ZIP alone reads as before", listOf("part.zip", "broken.zip", "Evil.zip", "readme.txt"),
+            LocalZipTransferExtraction.decodeAll(outer) { false }.map { it.path })
+
+        // A depth past the limit, a stopped clock and a changed copy each close only the inner ZIP.
+        val deeper = zip(listOf("one.zip" to zip(listOf("two.zip" to zip(listOf("three.zip" to deep)).readBytes())).readBytes()), stored = true)
+        assertTrue(all(deeper).single { it.path == "three.zip" }.inner!!.problem!!.contains("too deeply"))
+        var time = 0L
+        val late = all(outer, clock = { time.also { time += 11L * 60 * 1_000_000_000 } })
+        assertEquals(listOf("part.zip", "broken.zip", "Evil.zip", "readme.txt"), late.map { it.path })
+        assertTrue(all(outer, damage = true).none { it.archives.isNotEmpty() })
+        // The totals are shared: 600 files fit twice on their own but not together, and a smaller ZIP still does.
+        fun many(count: Int) = zip((1..count).map { "$it.txt" to byteArrayOf(1) }).readBytes()
+        val wide = all(zip(listOf("a.zip" to many(600), "b.zip" to many(600), "c.zip" to many(400)), stored = true))
+        assertEquals(listOf(600, 0, 400), wide.mapNotNull { it.inner?.files })
+        assertEquals(listOf(true, false, true), wide.mapNotNull { it.inner }.map { it.problem == null })
+        // Cancelling anywhere refuses the whole review.
+        var polls = 0
+        assertTrue(try { LocalZipTransferExtraction.decodeAll(outer, null, inner(outer)) { polls++ > 12 }; false }
+            catch (refusal: LocalZipTransferExtraction.Refusal) { refusal.reason == "Review was cancelled." })
+    }
+
+    @Test fun anInnerZipGivesWayToItsFilesOnlyWhenAllOfThemQualify() {
+        val text = "x".repeat(50).toByteArray()
+        val whole = zip(listOf("a.txt" to text, "b.srt" to text)).readBytes()
+        val mixed = zip(listOf("c.txt" to text, "Folder/d.txt" to text)).readBytes()
+        val members = all(zip(listOf("whole.zip" to whole, "mixed.zip" to mixed, "e.txt" to text), stored = true))
+        fun chosen(rule: (LocalZipTransferExtraction.Member) -> Boolean) = LocalZipTransferExtraction.outputs(members, rule).map { it.shownPath }
+        assertEquals(listOf("whole.zip › a.txt", "whole.zip › b.srt", "mixed.zip", "e.txt"), chosen { it.requestedName == it.path })
+        assertEquals(listOf("whole.zip › a.txt", "whole.zip › b.srt", "mixed.zip › c.txt", "mixed.zip › Folder/d.txt", "e.txt"), chosen { true })
+        assertEquals(listOf("whole.zip › a.txt", "whole.zip › b.srt", "e.txt"), chosen { !it.path.endsWith(".zip") && it.requestedName == it.path })
+        assertEquals(whole.size.toLong(), LocalZipTransferExtraction.innerStaging(members, members.filter { it.path == "a.txt" }))
+        assertEquals(0L, LocalZipTransferExtraction.innerStaging(members, members.filter { it.path == "e.txt" }))
+    }
+
+    @Test fun aProtectedInnerZipAsksForThePasswordWithoutHidingTheRest() {
+        val outer = zip(listOf("locked.zip" to java.util.Base64.getDecoder().decode(AES_ZIP), "open.txt" to notes), stored = true)
+        for (tried in listOf(null, "wrong horse")) {
+            val members = all(outer, tried)
+            assertEquals(listOf("locked.zip", "open.txt"), members.map { it.path })
+            assertTrue(members[0].inner!!.password)
+        }
+        val open = all(outer, "correct horse")
+        assertEquals(listOf(false, true, true, false), open.map { it.locked })
+        assertEquals(sha(notes), open[1].sha256)
+    }
+
     private fun saved(base64: String) = folder.newFile().apply { writeBytes(java.util.Base64.getDecoder().decode(base64)) }
     private val notes = (0 until 40).joinToString("") { "line $it\n" }.toByteArray()
 
