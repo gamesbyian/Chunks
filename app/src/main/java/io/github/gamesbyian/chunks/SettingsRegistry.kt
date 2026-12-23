@@ -204,6 +204,15 @@ internal object SettingsRegistry {
         dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly,
         requireWifi, requireUnmetered, requireCharging, minimumBattery)
 
+    /** Download then upload limit for each kind of network, in [LocalNetworkKind] order. */
+    val networkSpeed: List<SettingDescriptor> = LocalNetworkKind.entries.flatMap { kind ->
+        listOf("Download", "Upload").map { direction ->
+            SettingDescriptor("speed.network.${kind.name.lowercase(java.util.Locale.ROOT)}.${direction.lowercase(java.util.Locale.ROOT)}",
+                "$direction limit · ${kind.label}", SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.SEEDING,
+                setOf("speed", "bandwidth", "throttle", "network", "wifi", "metered", "vpn"))
+        }
+    }
+
     val descriptors: List<SettingDescriptor> = listOf(
         SettingDescriptor(
             "artwork.automaticLookup", "Automatically identify transfers",
@@ -222,7 +231,7 @@ internal object SettingsRegistry {
         ),
         appTheme, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
-    ) + queueTuning + peerTuning + storageAndAdd
+    ) + queueTuning + peerTuning + storageAndAdd + networkSpeed
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
 
@@ -233,7 +242,7 @@ internal object SettingsRegistry {
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
         SettingsPageDefinition(OptionsCategory.SEEDING,
-            listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id) + (queueTuning + peerTuning).map { it.id }),
+            listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id) + (queueTuning + peerTuning + networkSpeed).map { it.id }),
         SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id)),
         SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id)),
         SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })

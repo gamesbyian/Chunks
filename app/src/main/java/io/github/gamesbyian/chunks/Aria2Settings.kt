@@ -102,6 +102,8 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                 }
             }
         }
+        if (bound != null && !busy && current())
+            Aria2DefaultFolder(profile.label, bound) { current() && bound === registration }
         if (bound != null && !busy && current()) ClientPortFromHere(profile.label, bound, { current() && bound === registration }) {
             profile.host?.let { host -> bound.exactListenPort()?.let { RemotePeerSource.listener(host, it, profile.label) } }
         }
