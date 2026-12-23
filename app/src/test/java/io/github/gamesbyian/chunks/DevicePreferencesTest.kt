@@ -76,7 +76,12 @@ class DevicePreferencesTest {
         "peer.countOverhead" to "off", "peer.limitLan" to "on", "network.remoteRefresh" to RemoteInventoryRefresh.MANUAL.persisted,
         "network.localDht" to "on", "network.localAnonymousMode" to "on", "network.localTrackerPolicy" to "35",
         "network.localPeerExchange" to "blocked", "network.localPeerTransports" to "13/REQUIRE",
-        "network.localWebSeedLimit" to "7", "network.localListenPort" to "51413")
+        "network.localWebSeedLimit" to "7", "network.localListenPort" to "51413",
+        "downloads.originalTorrent" to "keep", "downloads.finishInOrderDefault" to "on",
+        "downloads.lowSpaceGuard" to "on", "downloads.lowSpaceFloor" to "5368709120",
+        "downloads.lowSpaceSavedLimits" to "on", "downloads.dataBudget" to "on",
+        "downloads.dataBudgetLimit" to "21474836480", "downloads.dataBudgetResetDay" to "15",
+        "downloads.dataBudgetMeteredOnly" to "all")
 
     @Test fun everySettingSurvivesExportImportAndResetThroughItsOwnStore() = offMain {
         assertEquals(defaults, DevicePreferences.read(context))

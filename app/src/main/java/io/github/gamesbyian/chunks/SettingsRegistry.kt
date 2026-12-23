@@ -173,6 +173,28 @@ internal object SettingsRegistry {
         setOf("port", "incoming", "listen", "listening", "socket", "tcp", "nat", "router", "forward", "p2p")
     )
 
+    val originalTorrent = SettingDescriptor("downloads.originalTorrent", "Original .torrent file after a verified Add",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("original", "source", "keep", "archive", "delete"))
+    val finishInOrderDefault = SettingDescriptor("downloads.finishInOrderDefault", "Finish in Order on new multi-file Adds",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("order", "episodes", "sequential"))
+    val lowSpaceGuard = SettingDescriptor("downloads.lowSpaceGuard", "Pause downloads when storage runs low",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("storage", "disk", "free space"))
+    val lowSpaceFloor = SettingDescriptor("downloads.lowSpaceFloor", "Free space to keep",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("storage", "disk", "floor"))
+    val lowSpaceSavedLimits = SettingDescriptor("downloads.lowSpaceSavedLimits", "Pause downloads that would pass my storage limits",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("quota", "folder limit"))
+    val dataBudget = SettingDescriptor("downloads.dataBudget", "Pause transfers at a monthly data limit",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "cap", "budget", "mobile"))
+    val dataBudgetLimit = SettingDescriptor("downloads.dataBudgetLimit", "Monthly data limit",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "cap", "budget"))
+    val dataBudgetResetDay = SettingDescriptor("downloads.dataBudgetResetDay", "Data limit reset day",
+        SettingControl.SLIDER, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "month", "billing"))
+    val dataBudgetMeteredOnly = SettingDescriptor("downloads.dataBudgetMeteredOnly", "Networks the data limit counts",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("metered", "mobile", "wifi"))
+
+    val storageAndAdd = listOf(originalTorrent, finishInOrderDefault, lowSpaceGuard, lowSpaceFloor, lowSpaceSavedLimits,
+        dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly)
+
     val descriptors: List<SettingDescriptor> = listOf(
         SettingDescriptor(
             "artwork.automaticLookup", "Automatically identify transfers",
@@ -191,7 +213,7 @@ internal object SettingsRegistry {
         ),
         appTheme, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
-    ) + queueTuning + peerTuning
+    ) + queueTuning + peerTuning + storageAndAdd
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
 
@@ -204,7 +226,8 @@ internal object SettingsRegistry {
         SettingsPageDefinition(OptionsCategory.SEEDING,
             listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id) + (queueTuning + peerTuning).map { it.id }),
         SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id)),
-        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id)),
+        SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })
     )
 
     fun definition(id: String): SettingDescriptor? = byId[id]

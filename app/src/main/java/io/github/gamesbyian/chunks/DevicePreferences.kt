@@ -148,6 +148,25 @@ internal object DevicePreferences {
         LocalEngineHolder.rateLimitsPreferred(context) == reviewed && LocalEngineHolder.setRateLimitsPreferred(context, target)
     }
 
+    private val originalHandling = PreferenceOwner(NOW, { OriginalTorrentHandlingStore(it).default }) { context, reviewed, target ->
+        OriginalTorrentHandlingStore(context).let { it.default == reviewed && it.setDefault(target) }
+    }
+    private val order = PreferenceOwner(NOW, { FinishInOrderStore(it).defaultForNewAdds() }) { context, reviewed, target ->
+        FinishInOrderStore(context).let { it.defaultForNewAdds() == reviewed && it.setDefaultForNewAdds(target) }
+    }
+    private val spaceGuard = PreferenceOwner(NOW, { LocalSpaceGuardStore(it).read().settings }) { context, reviewed, target ->
+        LocalSpaceGuardStore(context).let { it.read().settings == reviewed && it.setSettings(target) }
+    }
+    private val dataBudget = PreferenceOwner(NOW, { LocalDataBudgetStore(it).read().settings }) { context, reviewed, target ->
+        LocalDataBudgetStore(context).let { it.read().settings == reviewed && it.setSettings(target) }
+    }
+
+    /** A byte count within what its store keeps unchanged. */
+    private fun bytes(range: LongRange) = PreferenceCodec<Long>({ it.toString() },
+        { text -> text.toLongOrNull()?.takeIf { it in range } })
+    private fun gibibytes(value: Long) = if (value % LocalSpaceGuardPolicy.GIB == 0L)
+        "${value / LocalSpaceGuardPolicy.GIB} GiB" else "$value bytes"
+
     private fun artwork(id: String, get: (MediaPrivacySettings) -> Boolean, set: (MediaPrivacySettings, Boolean) -> MediaPrivacySettings) =
         DevicePreference(media, requireNotNull(SettingsRegistry.definition(id)), get(MediaPrivacySettings()),
             PreferenceCodec.switch, get, set)
@@ -249,7 +268,29 @@ internal object DevicePreferences {
         DevicePreference(webSeeds, SettingsRegistry.localWebSeedLimit, LocalWebSeedLimit.DEFAULT,
             PreferenceCodec.number(LocalWebSeedLimit.range), { it }, { _, value -> value }),
         DevicePreference(listenPort, SettingsRegistry.localListenPort, 0, PreferenceCodec.number(0..65535),
-            { it }, { _, value -> value }, show = { if (it == 0) "Automatic" else it.toString() })
+            { it }, { _, value -> value }, show = { if (it == 0) "Automatic" else it.toString() }),
+        DevicePreference(originalHandling, SettingsRegistry.originalTorrent, OriginalTorrentHandling.ARCHIVE,
+            PreferenceCodec.choice(OriginalTorrentHandling.entries) { it.name.lowercase() }, { it }, { _, value -> value },
+            show = { it.label }),
+        DevicePreference(order, SettingsRegistry.finishInOrderDefault, false, PreferenceCodec.switch, { it }, { _, value -> value }),
+        DevicePreference(spaceGuard, SettingsRegistry.lowSpaceGuard, false, PreferenceCodec.switch, { it.enabled },
+            { all, on -> all.copy(enabled = on) }),
+        DevicePreference(spaceGuard, SettingsRegistry.lowSpaceFloor, LocalSpaceGuardPolicy.DEFAULT_FLOOR,
+            bytes(256L * 1024 * 1024..1024 * LocalSpaceGuardPolicy.GIB), { it.floorBytes },
+            { all, value -> all.copy(floorBytes = value) }, show = ::gibibytes),
+        DevicePreference(spaceGuard, SettingsRegistry.lowSpaceSavedLimits, false, PreferenceCodec.switch, { it.enforceLimits },
+            { all, on -> all.copy(enforceLimits = on) }),
+        DevicePreference(dataBudget, SettingsRegistry.dataBudget, false, PreferenceCodec.switch, { it.enabled },
+            { all, on -> all.copy(enabled = on) }),
+        DevicePreference(dataBudget, SettingsRegistry.dataBudgetLimit, LocalDataBudgetPolicy.DEFAULT_LIMIT,
+            bytes(256L * 1024 * 1024..10_000 * LocalDataBudgetPolicy.GIB), { it.limitBytes },
+            { all, value -> all.copy(limitBytes = value) }, show = ::gibibytes),
+        DevicePreference(dataBudget, SettingsRegistry.dataBudgetResetDay, 1, PreferenceCodec.number(1..28), { it.resetDay },
+            { all, value -> all.copy(resetDay = value) }, show = { "Day $it" }),
+        DevicePreference(dataBudget, SettingsRegistry.dataBudgetMeteredOnly, true,
+            PreferenceCodec<Boolean>({ if (it) "metered" else "all" }, { text -> when (text) { "metered" -> true; "all" -> false; else -> null } }),
+            { it.meteredOnly }, { all, value -> all.copy(meteredOnly = value) },
+            show = { if (it) "Mobile and other metered data" else "All networks" })
     )
     private val byId = all.associateBy { it.id }
     fun of(id: String): DevicePreference<*, *>? = byId[id]
