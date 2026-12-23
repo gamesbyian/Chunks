@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.interop
 
+import io.github.gamesbyian.chunks.RoutingHistory
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.ClientBatchJob
@@ -41,6 +42,7 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.seeding.RateLimit
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import io.github.gamesbyian.chunks.seeding.SeedingPolicy
 import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
@@ -152,8 +154,10 @@ class FullIdentityJobInteropTest {
         ProtocolOperationReceipts.install(context)
         val receipts = ProtocolOperationReceipts.owner
         val connections = listOf(idA to a, EnvironmentSnapshots.LOCAL.value to device, idB to b).associate { (id, client) ->
-            id to ProtocolMoveTarget(id, id) { ClientOperations(client) }
+            id to ProtocolMoveTarget(id, id, "scope-$id") { ClientOperations(client) }
         }
+        fun history(source: String, identity: TorrentIdentity) = RoutingHistory(context.noBackupFilesDir,
+            "scope-$source", "scope-$idB", identity.storedIdentity())
         val ids = listOf(true, false).map { v2Only ->
             val bytes = definition(v2Only)
             TorrentMetainfoReader.inspectV2(bytes).identity.also { id ->
@@ -169,6 +173,11 @@ class FullIdentityJobInteropTest {
         copyClientJobs(context, receipts, jobs, connections, connections.getValue(idB), false, { true }) { copied += it }
         assertEquals("$copied", listOf(true, true), copied.map { it.done })
         ids.forEach { assertNotNull(b.fullJob(it)) }
+        val sources = listOf(idA, EnvironmentSnapshots.LOCAL.value).zip(ids)
+        copyClientJobs(context, receipts, jobs, connections, connections.getValue(idB), false, { true }) {}
+        sources.forEach { (source, id) ->
+            assertEquals(RoutingHistory.Copy.VERIFIED, history(source, id).read().getOrNull()?.copy)
+        }
         val reviewed = reviewClientMoves(finishableClientMoves(TransferMoveStore(context), connections))
         assertEquals(2, reviewed.size)
         assertTrue(reviewed.none { it.changed })
@@ -178,6 +187,8 @@ class FullIdentityJobInteropTest {
         assertNull(a.fullJob(ids[0]))
         assertNull(device.fullJob(ids[1]))
         ids.forEach { assertNotNull(b.fullJob(it)) }
+        assertEquals(RoutingHistory.Seen.TARGET_ONLY, RoutingHistory.inspectFull({ true },
+            { a.fullJob(ids[0]) }, { b.fullJob(ids[0]) })?.seen)
         assertTrue(finishableClientMoves(TransferMoveStore(context), connections).isEmpty())
         ids.forEach { id ->
             val removed = performFullJobRemove(receipts, idB, b, requireNotNull(b.fullJob(id))) { true }
@@ -234,7 +245,7 @@ class FullIdentityJobInteropTest {
         val environment = RemoteSeeding.protocolEnvironment(profile)
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
         assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(),
-            mapOf(environment to SeedingPolicy(maxSeedSeconds = 1)))))
+            mapOf(environment to SeedingPolicy(maxSeedSeconds = 1, uploadLimit = RateLimit(64 * 1024L, RateLimit.Unit.KIB))))))
         suspend fun seed(v2Only: Boolean): TorrentIdentity {
             val payload = temp.newFolder()
             val bytes = definition(v2Only, payload)
@@ -259,6 +270,9 @@ class FullIdentityJobInteropTest {
         Thread.sleep(2500)
         repeat(4) { tick() }
         later.forEach { assertEquals("new job $it", ClientRunState.STOPPED, a.reportedMagnet(it)?.runState) }
+        later.forEach { assertEquals("limit $it", 64 * 1024L,
+            a.reportedUploadCap(requireNotNull(a.reportedMagnet(it)?.reportedBep52))) }
+        assertEquals(0L, a.reportedUploadCap(requireNotNull(a.reportedMagnet(earlier)?.reportedBep52)))
         assertEquals("present before Smart Seeding saw it", ClientRunState.SEEDING, a.reportedMagnet(earlier)?.runState)
         withContext(RemoteWriteOwnerFence { true }) {
             (later + earlier).forEach { assertTrue(a.removeFullJob(requireNotNull(a.fullJob(it))) {} is ClientOperationOutcome.Verified) }
