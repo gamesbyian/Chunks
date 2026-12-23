@@ -1356,6 +1356,11 @@ internal fun CombinedTransfersScreen(
                             onChanged = { protocolSources.reload(profile.environment) }) {
                             protocolOwnerCurrent(profile)
                         }
+                        ProtocolSeedingExplanation(registration.identity.storedIdentity(), profile.label, profile.id) {
+                            val client = profile.operations?.invoke()?.client
+                                as? io.github.gamesbyian.chunks.rpc.QBittorrentClient ?: return@ProtocolSeedingExplanation null
+                            loadReportedSeedingFacts(context, profile.id, registration, client)
+                        }
                         FullIdentityJobRemove(profile.id, profile.label, registration.identity,
                             { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
                             current = true, onChanged = { protocolSources.reload(profile.environment) }) {
