@@ -75,6 +75,7 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
             act { if (LocalFolderDeliveries.signIn(app, rule.owner, typed)) LocalEngineService.start(app) }
         }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = password.isNotEmpty()) { Text("Sign in and continue") }
     }
+    if (rule.phase == LocalFolderDeliveries.Phase.DONE) FolderDeliveryUpdate(rule)
     if (rule.phase == LocalFolderDeliveries.Phase.REVIEW || rule.phase == LocalFolderDeliveries.Phase.RETRY)
         OutlinedButton({ act { LocalFolderDeliveries.again(app, rule.owner); LocalEngineService.start(app) } },
             Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
@@ -83,6 +84,48 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
     OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(if (rule.unfinished) "End this delivery" else "Clear this result")
     }
+}
+
+/** After a finished delivery: files chosen since, or removed from the server, can be sent to the same folder. */
+@Composable
+private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var open by remember(rule.id) { mutableStateOf(false) }
+    if (!open) {
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.update")) {
+            Text("Update the folder on the server…")
+        }
+        return
+    }
+    var password by remember { mutableStateOf("") }
+    var keep by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Text("Chunks reads the delivered files back again and sends any wanted file that is missing there, including files " +
+        "chosen since. It never replaces or removes anything on the server.", style = MaterialTheme.typography.bodySmall)
+    DeliveryPassword(password) { password = it }
+    KeepPassword(keep) { keep = it }
+    Button({
+        val typed = password
+        password = ""
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try { LocalFolderDeliveries.update(app, rule.owner, typed, keep) } catch (_: java.io.IOException) { false }
+            }
+            if (!saved) message = "The update could not be saved. Nothing was sent."
+            else LocalEngineService.start(app)
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.update_confirm"),
+        enabled = password.isNotEmpty()) { Text("Check and send missing files") }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
+    FilterChip(keep, { change(!keep) }, { Text("Keep the password until this finishes") },
+        modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.keep"))
+    Text(if (keep) "The password is encrypted on this device and erased when the delivery ends, so it can continue after a restart."
+        else "The password stays in memory. After a restart Chunks asks for it again.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -131,9 +174,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     DeliveryPassword(password) { password = it }
     FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
     FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
-    FilterChip(keep, { keep = !keep }, { Text("Keep the password until this finishes") }, modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.keep"))
-    Text(if (keep) "The password is encrypted on this device and erased when the delivery ends, so it can continue after a restart."
-        else "The password stays in memory. After a restart Chunks asks for it again.", style = MaterialTheme.typography.bodySmall)
+    KeepPassword(keep) { keep = it }
     val place = SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({

@@ -117,6 +117,16 @@ internal object LocalFolderDeliveries {
         save(context, rule.copy(phase = Phase.WAITING, note = null, attempts = 0))
     }
 
+    /**
+     * Brings an already delivered folder up to date: every wanted file is read back again, newly wanted or missing
+     * ones are sent, and nothing there is replaced. A new confirmation, because the password was erased.
+     */
+    @Synchronized fun update(context: Context, owner: String, password: String, keepPassword: Boolean): Boolean {
+        val rule = rules[owner]?.takeIf { it.phase == Phase.DONE } ?: return false
+        return confirm(context, rule.copy(phase = Phase.WAITING, state = rule.state.copy(verified = emptySet()),
+            note = null, attempts = 0, id = java.util.UUID.randomUUID().toString()), password, keepPassword)
+    }
+
     /** Ends the rule and its password. Files already on the server stay there. */
     @Synchronized fun forget(context: Context, owner: String) {
         // The record goes first, so an interruption here can never bring an ended delivery back.
@@ -175,6 +185,7 @@ internal object LocalFolderDeliveries {
         .put("folder", rule.folder).put("unmetered", rule.unmetered).put("charging", rule.charging)
         .put("phase", rule.phase.name).put("note", rule.note ?: JSONObject.NULL).put("attempts", rule.attempts)
         .put("remote", rule.state.folder.name).put("part", rule.state.part ?: JSONObject.NULL)
+        .put("partOf", rule.state.partOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
 
     internal fun decode(json: JSONObject): Rule {
@@ -186,7 +197,7 @@ internal object LocalFolderDeliveries {
             if (json.isNull("added")) null else json.getLong("added"), json.getString("route"), json.getString("folder"),
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
-                sent.keys().asSequence().associateWith(sent::getString),
+                if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
                 (0 until verified.length()).map(verified::getString).toSet()),
             text("note"), json.getInt("attempts"), json.getString("id"))
     }
