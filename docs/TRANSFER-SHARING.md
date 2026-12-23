@@ -1,5 +1,7 @@
 # Transfer sharing and metadata export
 
+**Owner-authorized implementation convergence (2026-12-22):** Use the existing full-topic and ordinary reviewed sharing owner with exact verified identity/provenance, separate protocol-specific metainfo parsing, and current InformationClipboard scope/privacy authority for actual magnet/technical-value copy. Do not add a parallel v2 sharing flow or direct raw ClipboardManager bypass (O162/O197). See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 **December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Consult the assigned gate and exact variant in the register, rather than duplicating its dispatch counts here. Dispatch classes do not constitute acceptance or closure. Check current source and the affected row; retain the binding requirements and historical evidence.
 
 ## Deferred Chunks-to-Chunks artwork and metadata accompaniment (owner direction, 2026-11-04)
