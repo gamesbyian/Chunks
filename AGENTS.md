@@ -10,6 +10,8 @@ Choose your own implementation, architecture, decomposition, tools, sequencing a
 
 For functional-progress updates, use the [canonical scoring projection](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#functional-completion-measurement-active-baseline-2026-12-22) and `python3 tools/v1_functional_progress.py`. After integrating changed behavior or discovering material new source evidence, revise only affected score rows with the exact PR/commit and rationale. Do not award progress for branch-only work or tests alone, change scoring scope unilaterally, or hold safe merges on score bookkeeping. No extra CI or blanket audit.
 
+**Converge while delivering:** Follow [existing-owner convergence](docs/ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) for the assigned requirement. Inspect the equivalent Local/legacy/typed/full-topic path before building a new one; extend the existing shared identity, setting, Add, receipt, policy or publication owner so applicable variants receive the same behavior. Preserve genuine protocol, native and provider differences behind their ports. If convergence is unsafe or disproportionate, retain the bounded path and record the specific seam/reason with the affected requirement. No standalone architecture campaign, global hold, new CI, or credit for movement of code alone.
+
 ## Non-negotiable behavior
 
 All adopted requirements remain binding; [specific product and permission boundaries](docs/ACCELERATED-DEVELOPMENT.md#product-and-permission-boundaries) consolidate the detailed operating rules. In particular:
