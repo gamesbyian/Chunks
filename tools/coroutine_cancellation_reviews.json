@@ -320,14 +320,6 @@
   "reason": "aliasStore is a non-suspend (String, String) -> Boolean (saveVerifiedAlias param or TransferAliasStore.saveVerifiedNewAddAlias lambda)."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt",
-  "kind": "runCatching",
-  "fingerprint": "5a94a30f614903d066d175c7",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TransferAliasStore.carryVerifiedMoveAlias is a plain fun."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
   "fingerprint": "2d45f87d1af8fbdd5aabf5c8",
@@ -686,5 +678,29 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "CancellationException is caught first and ensureActive rethrows the caller's own cancellation. Only the write-owner fence ending this run becomes a result: refused before Add, review needed after it. Nothing is resent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientJobCopy.kt",
+  "kind": "runCatching",
+  "fingerprint": "08bdb05db8313a48acba73d5",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "TransferAliasStore.carryVerifiedMoveAlias is a plain fun."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
+  "kind": "broad-catch",
+  "fingerprint": "56a268c19393f60185abf068",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation. A revoked write owner ends only this batch with a reported stop; the receipt keeps a possibly sent removal unresolved. The broad catch records other failures as uncertain."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
+  "kind": "broad-catch",
+  "fingerprint": "7436a4a78f3582e609efee6d",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation. The guarded call is a read-only destination check; a failure only means that destination is not chosen."
  }
 ]

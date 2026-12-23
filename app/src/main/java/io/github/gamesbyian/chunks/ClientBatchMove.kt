@@ -1,0 +1,453 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferMove
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** One selected job as listed when the person reviewed the batch. */
+internal data class ClientBatchJob(val key: UnifiedTransferKey, val name: String, val started: Boolean)
+
+/**
+ * One batch line. [stopped] ends the batch: nothing after an unconfirmed request is attempted.
+ * [attention] lines stay listed even when the item is [done].
+ */
+internal data class ClientBatchResult(val name: String, val text: String, val done: Boolean, val stopped: Boolean = false,
+                                      val attention: Boolean = !done)
+
+/**
+ * Each change to this device's own jobs needs a fresh list before the next one, which the
+ * running screen supplies. False when it did not arrive in time.
+ */
+internal suspend fun awaitLocalList(clientId: String): Boolean =
+    clientId != EnvironmentSnapshots.LOCAL.value || withTimeoutOrNull(20_000) {
+        while (LocalMutationFence.revision.blocksMutations()) delay(100)
+        true
+    } == true
+
+/** Why this job cannot take part, before anything is read or written. */
+internal fun clientBatchRefusal(job: ClientBatchJob, connections: Map<String, ProtocolMoveTarget>,
+                                target: ProtocolMoveTarget, receipts: ProtocolOperationReceiptOwner): String? {
+    val hash = job.key.infoHash
+    val from = job.key.environment.value
+    return when {
+        from == target.id -> "Already on ${target.label}"
+        job.key.identity.v2 != null || !Regex("[0-9a-f]{40}").matches(hash) -> "This torrent format cannot be copied yet"
+        connections[from] == null -> "Its client is not connected"
+        receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(from, hash)) ||
+            receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(target.id, hash)) -> "An earlier request needs checking first"
+        else -> null
+    }
+}
+
+/**
+ * Copies each job to one exact destination, one at a time, through the same receipt, journal
+ * and readback as a single Copy. A verified item is durable on its own, so an interrupted batch
+ * keeps every finished item. The first result that cannot be confirmed stops the batch.
+ */
+internal suspend fun copyClientJobs(
+    context: Context, receipts: ProtocolOperationReceiptOwner, jobs: List<ClientBatchJob>,
+    connections: Map<String, ProtocolMoveTarget>, target: ProtocolMoveTarget, start: Boolean,
+    current: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations = { it.createOperations() },
+    onResult: (ClientBatchResult) -> Unit
+) {
+    for ((index, job) in jobs.withIndex()) {
+        val hash = job.key.infoHash
+        val refusal = clientBatchRefusal(job, connections, target, receipts)
+        val source = connections[job.key.environment.value]
+        if (refusal != null || source == null) {
+            onResult(ClientBatchResult(job.name, refusal ?: "Its client is not connected", done = false))
+            continue
+        }
+        val owner = { current() && source.ownerCurrent() && target.ownerCurrent() }
+        val targetKey = ProtocolOperationReceiptOwner.Key(target.id, hash)
+        val ticket = if (!awaitLocalList(target.id) || !owner()) null else receipts.begin(targetKey,
+            RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET)
+        if (ticket == null) {
+            onResult(notAttempted(job.name, jobs.size - index))
+            return
+        }
+        val line = try {
+            val operations = try { read(source) } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+            if (operations == null) ClientBatchResult(job.name, "Not changed. Could not open its client", done = false)
+            else copyOne(context, receipts, ticket, operations, source, target, job, start && job.started && startsCopies(target), owner)
+        } catch (cancel: CancellationException) {
+            // The write fence cancels when the connection changes. The batch itself is still running.
+            currentCoroutineContext().ensureActive()
+            receipts.cancel(ticket)
+            interrupted(job.name, jobs.size - index, receipts.blocksWrite(targetKey))
+        } finally { receipts.cancel(ticket) }
+        onResult(line)
+        if (line.stopped) return
+    }
+}
+
+/** This device reports a held or metadata-less Start as stopped, so its copies are always added stopped. */
+private fun startsCopies(target: ProtocolMoveTarget) = target.id != EnvironmentSnapshots.LOCAL.value
+
+private suspend fun copyOne(
+    context: Context, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
+    operations: ClientOperations, source: ProtocolMoveTarget, target: ProtocolMoveTarget, job: ClientBatchJob,
+    start: Boolean, owner: () -> Boolean
+): ClientBatchResult {
+    val hash = job.key.infoHash
+    // Settled before the copy record is touched: a repeated batch must not replace an earlier verified one.
+    val present = try { target.createOperations().client.torrent(hash) != null }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { return ClientBatchResult(job.name, "Not changed. Could not read ${target.label} first", done = false) }
+    if (present) return ClientBatchResult(job.name, "Not changed. Already on ${target.label}", done = false)
+    val history = if (source.aliasScope == null || target.aliasScope == null) null
+        else RoutingHistory(context.noBackupFilesDir, source.aliasScope, target.aliasScope, hash)
+    val begun = withContext(Dispatchers.IO) { if (owner()) history?.begin(RoutingHistory.Match.MANUAL) else null }
+    val attempt = performJobCopy(context, receipts, ticket, operations, source.id, target, hash, start, ownerCurrent = owner)
+    val copied = attempt.result as? ClientJobTransfer.CopyResult.Copied
+    // Names, artwork and history are presentation only and never change the Copy's result.
+    var namesKept = true
+    try {
+        val carried = if (copied == null) null
+            else carryJobPresentation(context, hash, source.id, source.aliasScope, target, owner)
+        namesKept = carried?.first != TransferAliasStore.MoveAliasCarry.FAILED
+        if (history != null) {
+            val recorded = settleJobCopyHistory(history, begun, attempt, carried?.first, carried?.second,
+                keepNames = operations.client is LocalTorrentClient, originReviewed = { true }, ownerCurrent = owner)
+            if (!recorded && operations.client is LocalTorrentClient) namesKept = false
+        }
+    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { namesKept = false }
+    val line = describe(job.name, attempt.outcome, "Copied to ${target.label}" +
+        if (copied?.queued == true) " and waiting in its queue" else "")
+    if (copied == null) return line
+    val notes = listOfNotNull(
+        "The move could not be saved. Remove the original job in Details if you want to finish it".takeIf { attempt.record == null },
+        "Its names in Chunks may not have been kept".takeIf { !namesKept })
+    return if (notes.isEmpty()) line else line.copy(text = (listOf(line.text) + notes).joinToString(". "), attention = true)
+}
+
+/** A journaled Move with its original job as just read for this consent. */
+internal class ReviewedClientMove(val record: TransferMove.Record, val source: ProtocolMoveTarget,
+                                  val target: ProtocolMoveTarget, val job: ClientTorrent) {
+    /** It may be a different job that was added again, so it is never chosen without being asked for. */
+    val changed = !TransferMove.sourceIdentityMatches(record, job.name, null, job.downloadDirectory)
+}
+
+/** Moves whose source and destination are both connected now, of every listed client. */
+internal fun finishableClientMoves(store: TransferMoveStore, connections: Map<String, ProtocolMoveTarget>):
+    List<Triple<TransferMove.Record, ProtocolMoveTarget, ProtocolMoveTarget>> {
+    val byScope = connections.values.associateBy { TransferMoveStore.scopeDigest(it.id) }
+    return store.all(TransferMove.Direction.CLIENT_TO_CLIENT).mapNotNull { record ->
+        val source = byScope[record.serverScopeDigest]
+        val target = byScope[record.targetScopeDigest]
+        if (record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || target == null) null
+        else Triple(record, source, target)
+    }
+}
+
+/** Reads every original job for one combined consent. A job that cannot be read is left out. */
+internal suspend fun reviewClientMoves(
+    moves: List<Triple<TransferMove.Record, ProtocolMoveTarget, ProtocolMoveTarget>>,
+    read: (ProtocolMoveTarget) -> ClientOperations = { it.createOperations() }
+): List<ReviewedClientMove> = moves.mapNotNull { (record, source, target) ->
+    val job = try { reviewRecordedSource(record, read(source)) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    job?.let { ReviewedClientMove(record, source, target, it) }
+}
+
+/** Removes only the reviewed original jobs, one at a time, stopping at the first unconfirmed result. */
+internal suspend fun finishClientMoves(
+    context: Context, receipts: ProtocolOperationReceiptOwner, moves: List<ReviewedClientMove>,
+    current: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations = { it.createOperations() },
+    onResult: (ClientBatchResult) -> Unit
+) {
+    val store = TransferMoveStore(context)
+    // One original can have been copied to two clients. It is removed once, for a copy that still exists.
+    val unique = moves.groupBy { it.source.id to it.record.infoHash }.values.toList()
+    for ((index, copies) in unique.withIndex()) {
+        val move = copies.singleOrNull() ?: copies.firstOrNull { copy ->
+            val held = try { read(copy.target).client.torrent(copy.record.infoHash) != null }
+                catch (cancel: CancellationException) { currentCoroutineContext().ensureActive(); false }
+                catch (_: Exception) { false }
+            held && !receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copy.record.infoHash))
+        } ?: copies.first()
+        val hash = move.record.infoHash
+        val sourceKey = ProtocolOperationReceiptOwner.Key(move.source.id, hash)
+        val targetKey = ProtocolOperationReceiptOwner.Key(move.target.id, hash)
+        if (receipts.blocksWrite(sourceKey) || receipts.blocksWrite(targetKey)) {
+            onResult(ClientBatchResult(move.job.name, "Not changed. An earlier request needs checking first", done = false))
+            continue
+        }
+        val owner = { current() && move.source.ownerCurrent() && move.target.ownerCurrent() }
+        val ticket = if (!awaitLocalList(move.source.id) || !owner()) null
+            else receipts.begin(sourceKey, RemoteCredentialLock.capture().toString(), ProtocolOperationKind.RETIRE_SOURCE)
+        if (ticket == null) {
+            onResult(notAttempted(move.job.name, unique.size - index))
+            return
+        }
+        val line = try {
+            val outcome = withContext(RemoteWriteOwnerFence(owner) + ClientOperationWriteBoundary {
+                if (!owner() || !receipts.possibleWrite(ticket))
+                    throw ClientRefusedException("The selected connection changed; source kept")
+            }) {
+                val clients = try { read(move.source) to read(move.target) }
+                    catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+                if (clients == null) ClientOperationOutcome.Refused(hash, "Could not open both clients; source kept")
+                else retireJournaledClientJob(store, move.record, move.source.id, move.target.id) { journal ->
+                    val (source, target) = clients
+                    ClientJobTransfer(source, source.client, target, target.client, move.source.id, move.target.id)
+                        .retireReviewed(hash, move.job, journal) { owner() && !receipts.blocksWrite(targetKey) }
+                }
+            }
+            receipts.complete(ticket, outcome)
+            describe(move.job.name, outcome, "Moved. Original job removed from ${move.source.label}; files kept")
+        } catch (cancel: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            receipts.cancel(ticket)
+            interrupted(move.job.name, unique.size - index, receipts.blocksWrite(sourceKey))
+        } catch (_: Exception) {
+            val outcome = ClientOperationOutcome.Uncertain(hash, "unexpected failure")
+            receipts.complete(ticket, outcome)
+            describe(move.job.name, outcome, "")
+        } finally { receipts.cancel(ticket) }
+        onResult(line)
+        if (line.stopped) return
+    }
+}
+
+/** The connection changed during this item. [sent]: its request may already have gone out. */
+private fun interrupted(name: String, remaining: Int, sent: Boolean) = if (!sent) notAttempted(name, remaining)
+    else ClientBatchResult(name, "Not confirmed. The connection changed" +
+        (if (remaining > 1) ", and ${remaining - 1} more were not attempted" else "") +
+        ". Nothing is repeated. Check this transfer in Details", done = false, stopped = true)
+
+private fun notAttempted(name: String, remaining: Int) = ClientBatchResult(name,
+    if (remaining == 1) "Not attempted. The connection changed or an earlier request needs checking"
+    else "Not attempted, with ${remaining - 1} more. The connection changed or an earlier request needs checking",
+    done = false, stopped = true)
+
+private fun describe(name: String, outcome: ClientOperationOutcome, done: String): ClientBatchResult = when (outcome) {
+    is ClientOperationOutcome.Verified -> ClientBatchResult(name, done, done = true)
+    is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
+    is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
+        "Not confirmed. The batch stopped here and nothing is repeated. Check this transfer in Details", done = false, stopped = true)
+}
+
+/** Outlives the list item and a reconnection, so what a batch did is never lost with either. */
+internal class ClientBatchMoveState {
+    var working by mutableStateOf(false)
+    var results by mutableStateOf<List<ClientBatchResult>>(emptyList())
+    var requested by mutableStateOf(0)
+    /** Results name jobs, so they are shown only while every client involved is connected and visible. */
+    var clients by mutableStateOf<Set<String>>(emptySet())
+}
+
+/**
+ * Copy or move the selected jobs to one other client, then finish moves in one separately
+ * reviewed step. The finish step also offers moves left over from earlier screens.
+ */
+@Composable
+internal fun ClientBatchMovePanel(
+    state: ClientBatchMoveState, jobs: List<ClientBatchJob>, connections: List<ProtocolMoveTarget>, enabled: Boolean,
+    /** Batch identity, privacy and credentials are all still those this panel was drawn for. */
+    current: () -> Boolean, scope: CoroutineScope, onRunning: (Boolean) -> Unit, onChanged: (Set<String>) -> Unit,
+    /** Opens a client for an existing job. Unlike a destination, this never starts the local engine. */
+    read: (ProtocolMoveTarget) -> ClientOperations = { it.createOperations() },
+    receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
+) {
+    val context = LocalContext.current.applicationContext
+    val byId = connections.associateBy { it.id }
+    val results = state.results
+    val ready = enabled && !state.working && !receipts.restoreBlocked
+    fun work(requested: Int, touched: Set<String>, block: suspend (() -> Boolean) -> Unit) {
+        if (state.working || !current()) return
+        state.working = true
+        state.results = emptyList()
+        state.requested = requested
+        state.clients = touched
+        // Captured with this consent: a later sign-in or lock ends the batch, an earlier one does not.
+        val credentials = RemoteCredentialLock.capture()
+        onRunning(true)
+        scope.launch {
+            try { block { current() && RemoteCredentialLock.current(credentials) } } finally {
+                state.working = false
+                onRunning(false)
+                if (current()) onChanged(touched)
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (jobs.isNotEmpty() && connections.any { target -> jobs.any { it.key.environment.value != target.id } })
+            ClientBatchCopy(jobs, connections, byId, ready, receipts) { target, start ->
+                val chosen = jobs
+                work(chosen.size, chosen.mapTo(mutableSetOf(target.id)) { it.key.environment.value }) { owner ->
+                    copyClientJobs(context, receipts, chosen, byId, target, start, owner, read) { state.results += it }
+                }
+            }
+        if (state.working) Text("Working, one job at a time. ${results.size} finished.", style = MaterialTheme.typography.bodySmall)
+        if (results.isNotEmpty() && !byId.keys.containsAll(state.clients))
+            Text("Results of the last batch appear here when all of its clients are connected and unlocked.",
+                style = MaterialTheme.typography.bodySmall)
+        else if (results.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text("${results.count { it.done }} of ${state.requested} done", style = MaterialTheme.typography.titleSmall)
+            // Everything that needs attention is listed; long runs of successes are summarized above.
+            results.filter { it.attention }.forEach {
+                Text("${it.name.take(80)}: ${it.text}.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        FinishClientMoves(byId, ready, read) { moves ->
+            work(moves.distinctBy { it.source.id to it.record.infoHash }.size,
+                moves.flatMapTo(mutableSetOf()) { listOf(it.source.id, it.target.id) }) { owner ->
+                finishClientMoves(context, receipts, moves, owner, read) { state.results += it }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClientBatchCopy(
+    jobs: List<ClientBatchJob>, connections: List<ProtocolMoveTarget>, byId: Map<String, ProtocolMoveTarget>,
+    ready: Boolean, receipts: ProtocolOperationReceiptOwner, onCopy: (ProtocolMoveTarget, Boolean) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    var targetId by remember(jobs) { mutableStateOf<String?>(null) }
+    var start by remember(jobs) { mutableStateOf(false) }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    OutlinedButton(onClick = { open = !open }, enabled = ready,
+        modifier = button.testTag(ChunksSemantics.CLIENT_BATCH_MOVE)) {
+        Text(if (open) "Hide copy or move" else "Copy or move ${jobs.size} selected to another client…")
+    }
+    if (!open) return
+    for (candidate in connections) FilterChip(selected = targetId == candidate.id, enabled = ready,
+        onClick = { targetId = candidate.id }, label = { Text(candidate.label) },
+        modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.CLIENT_BATCH_MOVE + "." + candidate.id))
+    val target = targetId?.let(byId::get) ?: return
+    val refused = jobs.mapNotNull { job -> clientBatchRefusal(job, byId, target, receipts)?.let { job to it } }
+    val count = jobs.size - refused.size
+    Text("Adds $count ${if (count == 1) "job" else "jobs"} to ${target.label} in its default folder, one at a time. " +
+        "Downloaded files are not transferred, and the original jobs are kept until you finish the move separately. " +
+        "The batch stops at the first result it cannot confirm.", style = MaterialTheme.typography.bodySmall)
+    refused.groupBy({ it.second }, { it.first.name }).forEach { (reason, names) ->
+        Text("$reason: ${names.take(5).joinToString { it.take(60) }}" + (if (names.size > 5) " and ${names.size - 5} more" else ""),
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (!startsCopies(target)) Text("Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
+    else FilterChip(selected = start, enabled = ready, onClick = { start = !start }, modifier = Modifier.heightIn(min = 48.dp),
+        label = { Text(if (start) "Start copies of jobs that are started now" else "Add every copy stopped") })
+    Button(onClick = { open = false; onCopy(target, start) }, enabled = ready && count > 0,
+        modifier = button.testTag(ChunksSemantics.CLIENT_BATCH_MOVE_CONFIRM)) {
+        Text("Copy $count to ${target.label}")
+    }
+}
+
+@Composable
+private fun FinishClientMoves(byId: Map<String, ProtocolMoveTarget>, ready: Boolean,
+                              read: (ProtocolMoveTarget) -> ClientOperations, onFinish: (List<ReviewedClientMove>) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val revision by TransferMoveStore.clientRevision.collectAsState()
+    val connected = byId.mapValues { it.value.connectionWitness }
+    val moves by produceState(emptyList<Triple<TransferMove.Record, ProtocolMoveTarget, ProtocolMoveTarget>>(), context, revision, connected) {
+        value = withContext(Dispatchers.IO) { finishableClientMoves(TransferMoveStore(context), byId) }
+    }
+    // Consent belongs to these exact records, connections and just-read jobs.
+    var reviewed by remember(moves) { mutableStateOf<List<ReviewedClientMove>?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    if (moves.isEmpty()) return
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    val originals = moves.distinctBy { it.second.id to it.first.infoHash }.size
+    Text(if (originals == 1) "1 copied job still has its original." else "$originals copied jobs still have their originals.",
+        style = MaterialTheme.typography.titleSmall)
+    val shown = reviewed
+    if (shown == null) OutlinedButton(onClick = {
+        reading = true
+        val chosen = moves
+        scope.launch {
+            try {
+                val found = reviewClientMoves(chosen, read)
+                if (chosen == moves) reviewed = found
+            } finally { reading = false }
+        }
+    }, enabled = ready && !reading, modifier = button.testTag(ChunksSemantics.CLIENT_BATCH_FINISH)) {
+        Text(if (reading) "Reading the original jobs…" else "Review finishing these moves…")
+    } else {
+        if (shown.size < moves.size) Text("${moves.size - shown.size} could not be read and will be left alone.",
+            style = MaterialTheme.typography.bodySmall)
+        ReviewedClientMoves(shown, ready) { reviewed = null; onFinish(it) }
+        OutlinedButton(onClick = { reviewed = null }, modifier = button) { Text("Not now") }
+    }
+}
+
+@Composable
+private fun ReviewedClientMoves(shown: List<ReviewedClientMove>, ready: Boolean, onFinish: (List<ReviewedClientMove>) -> Unit) {
+    var chosen by remember(shown) { mutableStateOf(shown.filterNot { it.changed }.toSet()) }
+    shown.forEachIndexed { index, move ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.CLIENT_BATCH_FINISH + "." + index)
+            .toggleable(move in chosen, enabled = ready, role = Role.Checkbox) { on ->
+                chosen = if (on) chosen + move else chosen - move
+            }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(move in chosen, onCheckedChange = null, enabled = ready)
+            Column(Modifier.padding(start = 8.dp)) {
+                Text(move.job.name.take(120), style = MaterialTheme.typography.bodyMedium)
+                Text("Remove from ${move.source.label}, keep on ${move.target.label}" +
+                    move.job.downloadDirectory?.let { ". Files stay in ${it.take(300)}" }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall)
+                if (move.changed) Text("Its name or folder changed since it was copied. Check that it is the same job.",
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
+            }
+        }
+    }
+    if (shown.isEmpty()) return
+    Text("Removes only the ticked original jobs. Their downloaded files stay where they are and keep using storage. " +
+        "Both clients are checked again before each removal. To stop offering a move, open its original job and choose Keep both jobs.",
+        style = MaterialTheme.typography.bodySmall)
+    Button(onClick = { onFinish(shown.filter { it in chosen }) }, enabled = ready && chosen.isNotEmpty(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.CLIENT_BATCH_FINISH_CONFIRM)) {
+        val originals = chosen.distinctBy { it.source.id to it.record.infoHash }.size
+        Text(if (originals == 1) "Remove 1 original job (keep files)" else "Remove $originals original jobs (keep files)")
+    }
+}

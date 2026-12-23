@@ -37,7 +37,8 @@ internal class ClientJobTransfer(
 
     sealed interface CopyResult {
         val hash: String
-        data class Copied(override val hash: String, val viaMetainfo: Boolean) : CopyResult
+        /** [queued]: registered and asked to start, but still waiting in the destination's own queue. */
+        data class Copied(override val hash: String, val viaMetainfo: Boolean, val queued: Boolean = false) : CopyResult
         data class NotCopied(override val hash: String, val outcome: ClientOperationOutcome) : CopyResult
         data class Refused(override val hash: String, val reason: String) : CopyResult
     }
@@ -120,14 +121,20 @@ internal class ClientJobTransfer(
                     else -> null
                 }
             })
-        if (outcome !is ClientOperationOutcome.Verified)
-            return@withLock CopyResult.NotCopied(exact, outcome)
+        // A queued job is registered exactly as requested. Only when it runs is up to the client.
+        val queued = startOnTarget && outcome is ClientOperationOutcome.Pending &&
+            outcome.observed?.runState == ClientRunState.QUEUED
+        val observed = when {
+            outcome is ClientOperationOutcome.Verified -> outcome.observed
+            queued -> (outcome as ClientOperationOutcome.Pending).observed
+            else -> return@withLock CopyResult.NotCopied(exact, outcome)
+        }
         if (!stillAuthorized())
             return@withLock CopyResult.NotCopied(exact, ClientOperationOutcome.Pending(exact, null,
                 "Connection changed after registration. Check the original destination. The source job was kept"))
 
-        CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile).also {
-            pendingRetirement = Retirement(it, present, outcome.observed?.localRegistration)
+        CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile, queued).also {
+            pendingRetirement = Retirement(it, present, observed?.localRegistration)
         }
     }
 

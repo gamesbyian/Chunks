@@ -634,68 +634,27 @@ internal fun ProtocolClientOperationsPanel(
                                 return@launch
                             }
                             if (!ownerCurrent()) return@launch
-                            val transfer = try {
-                                val dst = target.createOperations()
-                                ClientJobTransfer(operations, operations.client, dst, dst.client,
-                                    sourceClientId = sourceClientId, targetClientId = target.id)
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                null
-                            }
-                            val result = try {
-                                if (transfer == null) {
-                                    ClientJobTransfer.CopyResult.Refused(hash, "Could not open the destination")
-                                } else withContext(
-                                    RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-                                        if (!ownerCurrent() || !receiptOwner.possibleWrite(ticket))
-                                            throw ClientRefusedException("The selected connection changed")
-                                    }
-                                ) {
-                                    transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && observedStarted == true, late = late,
-                                        prepareManualLookup = { exact ->
-                                            withContext(Dispatchers.IO) {
-                                                ownerCurrent() && io.github.gamesbyian.chunks.media.ChunksMedia.get(context.applicationContext)
-                                                    .controller.prepareJobCopy(exact, sourceClientId, target.id)
-                                            }
-                                        },
-                                        recordMatch = { proof -> withContext(Dispatchers.IO) {
-                                            history != null && routeRecord != null && ownerCurrent() && history.record(routeRecord, proof)
-                                        } },
-                                        stillAuthorized = ownerCurrent)
-                                }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                ClientJobTransfer.CopyResult.NotCopied(hash,
-                                    ClientOperationOutcome.Uncertain(hash, "The destination result could not be confirmed"))
-                            }
-                            val outcome = when (result) {
-                                is ClientJobTransfer.CopyResult.Copied -> ClientOperationOutcome.Verified(hash, null)
-                                is ClientJobTransfer.CopyResult.NotCopied -> result.outcome
-                                is ClientJobTransfer.CopyResult.Refused -> ClientOperationOutcome.Refused(hash, result.reason)
-                            }
-                            receiptOwner.complete(ticket, outcome)
+                            val attempt = performJobCopy(context, receiptOwner, ticket, operations, sourceClientId, target, hash,
+                                start = observedStarted == true, late = late,
+                                recordMatch = { proof -> withContext(Dispatchers.IO) {
+                                    history != null && routeRecord != null && ownerCurrent() && history.record(routeRecord, proof)
+                                } }, ownerCurrent = ownerCurrent)
+                            val transfer = attempt.transfer
+                            val result = attempt.result
+                            val outcome = attempt.outcome
                             var aliasResult: TransferAliasStore.MoveAliasCarry? = null
                             var artResult: CarriedArt? = null
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
-                                    copied = VerifiedMoveCopy(target, requireNotNull(transfer), result,
-                                        journalVerifiedCopy(TransferMoveStore(context), transfer, result, sourceClientId, target.id))
-                                    notice = "Job copied to ${target.label} (confirmed). Its files download there separately."
+                                    copied = VerifiedMoveCopy(target, requireNotNull(transfer), result, attempt.record)
+                                    notice = "Job copied to ${target.label} (confirmed). Its files download there separately." +
+                                        if (result.queued) " It is waiting in that client's queue." else ""
                                     // Carry the device-local name only for the still-current pair.
-                                    val from = sourceAliasScope
-                                    val to = target.aliasScope
-                                    if (from != null && to != null) {
-                                        val carried = withContext(Dispatchers.IO) {
-                                            if (!ownerCurrent()) return@withContext TransferAliasStore.MoveAliasCarry.FAILED
-                                            runCatching { TransferAliasStore(context).carryVerifiedMoveAlias(from, to, hash) }
-                                                .getOrDefault(TransferAliasStore.MoveAliasCarry.FAILED)
-                                        }
+                                    val carriedOver = carryJobPresentation(context, result.hash, sourceClientId, sourceAliasScope,
+                                        target, ownerCurrent)
+                                    if (carriedOver != null) {
+                                        val (carried, art) = carriedOver
                                         aliasResult = carried
-                                        val art = withContext(Dispatchers.IO) {
-                                            copiedJobArt(context.applicationContext, result.hash, sourceClientId, target.id, ownerCurrent)
-                                        }
                                         artResult = art
                                         if (ownerCurrent() && art != null && art != CarriedArt.NONE)
                                             notice = notice.orEmpty() + " " + art.routingResult()
@@ -706,21 +665,8 @@ internal fun ProtocolClientOperationsPanel(
                                 else -> notice = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
                             }
                             if (history != null) {
-                                val recorded = routeRecord != null && withContext(Dispatchers.IO) {
-                                    val origin = if (rememberNames && result is ClientJobTransfer.CopyResult.Copied && result.viaMetainfo)
-                                        transfer?.localOrigin(result) else null
-                                    val names = if (origin != null && origin == routingRegistration && ownerCurrent()) {
-                                        try {
-                                            LocalEngineHolder.current()?.let { PendingRouteName.capture(it, hash, origin, ownerCurrent) }.orEmpty()
-                                        } catch (cancel: CancellationException) { throw cancel }
-                                        catch (_: Exception) { emptyList() }
-                                    } else emptyList()
-                                    history.settle(routeRecord, when (result) {
-                                        is ClientJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
-                                        is ClientJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
-                                        is ClientJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
-                                    }, aliasResult, artResult, names, ownerCurrent)
-                                }
+                                val recorded = settleJobCopyHistory(history, routeRecord, attempt, aliasResult, artResult, rememberNames,
+                                    { it == routingRegistration }, ownerCurrent)
                                 if (!recorded && ownerCurrent()) notice = notice.orEmpty() + " Routing history unavailable."
                             }
                             if (ownerCurrent()) onChanged()
@@ -1311,7 +1257,7 @@ private fun rememberVerifiedMoveDestination(destination: ProtocolMoveTarget?, st
     return verified
 }
 
-private suspend fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
+internal suspend fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,
                          current: () -> Boolean): CarriedArt? {
     if (!current()) return null
     return try {
