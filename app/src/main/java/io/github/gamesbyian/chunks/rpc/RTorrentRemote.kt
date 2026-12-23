@@ -61,7 +61,13 @@ data class RemotePeerSource(
     val boundAddress: String? = null,
     /** Shown where the client itself decides what may be sent. */
     val client: String = "rTorrent"
-)
+) {
+    companion object {
+        /** Only where a client listens, with no torrent named. It authorizes nothing about any transfer. */
+        fun listener(host: String, port: Long, client: String) =
+            RemotePeerSource(host, null, port, isPrivate = true, isActive = false, client = client)
+    }
+}
 
 /**
  * d.erase removes an rTorrent session item; ordinary payload bytes remain.
@@ -449,6 +455,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // Global listen settings and exact-torrent flags are read at different
         // instants. Verify the selected hash on both sides of that interval.
         guardIdentity()
+        val listener = peerListener()
+        fun exactFlag(method: String, value: Long): Boolean {
+            require(value in 0L..1L) { "Invalid rTorrent $method flag" }
+            return value == 1L
+        }
+        val isPrivate = exactFlag("privacy", number(call("d.is_private", listOf(hash))))
+        val isActive = exactFlag("activity", number(call("d.is_active", listOf(hash))))
+        guardIdentity()
+        return listener.copy(isPrivate = isPrivate, isActive = isActive)
+    }
+
+    /** Where rTorrent itself takes peers. Global settings only; it reads no transfer. */
+    suspend fun peerListener(): RemotePeerSource {
         val announced = try {
             (call("network.local_address") as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 253 }
         } catch (fault: RpcFault) {
@@ -469,21 +488,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // Integer coercion, negative values and >65535 must never be silently
         // published as a usable BitTorrent address.
         require(port in 1L..65535L) { "Invalid rTorrent peer listening port" }
-        fun exactFlag(method: String, value: Long): Boolean {
-            require(value in 0L..1L) { "Invalid rTorrent $method flag" }
-            return value == 1L
-        }
-        val isPrivate = exactFlag("privacy", number(call("d.is_private", listOf(hash))))
-        val isActive = exactFlag("activity", number(call("d.is_active", listOf(hash))))
-        guardIdentity()
-        return RemotePeerSource(
-            rpcHost = endpoint.host.removePrefix("[").removeSuffix("]"),
-            announcedAddress = announced,
-            boundAddress = bound,
-            listenPort = port,
-            isPrivate = isPrivate,
-            isActive = isActive
-        )
+        return RemotePeerSource(endpoint.host.removePrefix("[").removeSuffix("]"), announced, port,
+            isPrivate = true, isActive = false, boundAddress = bound)
     }
 
     /** The visible main view can hide jobs that still exist in this session. */

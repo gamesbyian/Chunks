@@ -136,6 +136,8 @@ internal class ProtocolAddAttempt {
 
     /** The latest read-only Check status result, in fixed app vocabulary. */
     var checkNote by mutableStateOf<String?>(null)
+    /** What the pre-Start order setup reported for this attempt. */
+    var orderNote by mutableStateOf<String?>(null)
         internal set
 
     /** The fixed admission reason when an Add was refused before any write; null otherwise. */
@@ -170,6 +172,7 @@ internal class ProtocolAddAttempt {
         profileId = null
         admissionRefusal = null
         checkNote = null
+        orderNote = null
         frozenOriginal = null
         originalNote = null
         discardSubmittedDraftFingerprint()
@@ -414,6 +417,19 @@ internal fun ProtocolAddScreen(
     val chosenSkips = if (layout != null && canChooseFiles) skipped.filter { i -> layout.any { it.index == i } }.toSet()
         else emptySet()
     val noFileChosen = layout != null && layout.none { it.index !in chosenSkips }
+    // Finish in Order manages every file's priority, so it needs a reviewed multi-file document and no own choices.
+    val orderStore = remember(profileId) {
+        FinishInOrderStore(context, FinishInOrderScopes.protocol(profileId))
+    }
+    var orderDefault by remember(orderStore) { mutableStateOf(orderStore.defaultForNewAdds()) }
+    val orderCategory = remember(torrent) {
+        FinishOrderCategory.of(torrent?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
+    }
+    var finishInOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.infoHashV1) {
+        mutableStateOf(orderStore.forReview(orderCategory, orderDefault))
+    }
+    val orderOffered = capabilities.finishInOrderAtAdd && source is ClientAddSource.TorrentFile &&
+        (layout?.size ?: 0) >= 2 && chosenSkips.isEmpty() && levels.isEmpty()
     val mine = attempt.profileId == null || attempt.profileId == profileId
     // An unresolved earlier write on this client (uncertain, readback pending, Start
     // unverified) blocks a new Add until the person dismisses it: never a blind retry.
@@ -616,6 +632,16 @@ internal fun ProtocolAddScreen(
         originalHandling = originalHandling?.takeIf { originalDocument != null && !attempt.busy },
         onBack = onBack,
         options = {
+            if (orderOffered) {
+                FinishInOrderAddChoice(
+                    "Finish in Order: the first episode or numbered file gets High, then the next " +
+                        "(set before downloading starts; advances while Chunks is open and connected)",
+                    checked = finishInOrder, enabled = !attempt.busy && !unresolved,
+                    onChecked = { finishInOrder = it },
+                    defaultOn = orderDefault,
+                    onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
+                FinishCategoryChoice(orderStore, orderCategory, !attempt.busy && !unresolved)
+            }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
@@ -663,6 +689,11 @@ internal fun ProtocolAddScreen(
                     .associate { it.index to io.github.gamesbyian.chunks.rpc.ReviewedFilePriority(
                         it.path, levels.getValue(it.index)) } else emptyMap()
                 val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels) }
+                val orderAtClick = orderOffered && finishInOrder && skips.isEmpty() && reviewedLevels.isEmpty()
+                val orderSetup: suspend (String) -> Unit = { added ->
+                    attempt.orderNote = enableClientFinishInOrderAfterAdd(context.applicationContext, operations,
+                        profileId, added)
+                }
                 val allowArtwork = automaticArtwork // freeze on this one explicit click
                 // The same Universal Add admission as Local and rTorrent: capability-bound
                 // review, the explicit tap as approval, this client's one-Add claim as the
@@ -712,6 +743,7 @@ internal fun ProtocolAddScreen(
                     freeze = {
                         attempt.admissionRefusal = null
                         attempt.checkNote = null
+                        attempt.orderNote = null
                         // Frozen with this ticket: a later draft edit cannot redirect it.
                         attempt.frozenOriginal = ((frozen as? ClientAddSource.TorrentFile)?.bytes
                             ?: intent.source.metainfoForSubmission())?.let { bytes ->
@@ -738,6 +770,7 @@ internal fun ProtocolAddScreen(
                                 }
                             }
                         } else io.github.gamesbyian.chunks.rpc.ProtocolAddExecutor(operations, requireNotNull(request),
+                            beforeStart = orderSetup.takeIf { orderAtClick },
                             prepareBeforeWrite = {
                                 allowArtwork || withContext(Dispatchers.IO) {
                                     mediaController?.prepareForAdd(
@@ -894,6 +927,10 @@ internal fun ProtocolAddScreen(
                         .testTag(ChunksSemantics.ADD_CHECK_STATUS)) {
                     Text(if (checkingNow) "Checking $clientLabel…" else "Check status")
                 }
+            }
+            attempt.orderNote?.let { note ->
+                Text(note, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             attempt.checkNote?.let { note ->
                 Text(note, style = MaterialTheme.typography.bodySmall,

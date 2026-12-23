@@ -1,0 +1,173 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LocalReachability
+import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.RemotePeerSource
+import java.io.IOException
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.connection.channel.OpenFailException
+
+/** O078: one plain TCP connection to a peer port, closed at once. Nothing is sent to the port and nothing is announced. */
+internal object PeerPortCheck {
+    /** SILENT is kept apart from REFUSED: a dropped packet does not say who dropped it. UNKNOWN means no test was made. */
+    enum class Result { OPEN, REFUSED, SILENT, UNKNOWN }
+
+    fun fromHere(address: InetAddress, port: Int, timeoutMillis: Int = 10_000): Result = try {
+        Socket(java.net.Proxy.NO_PROXY).use { it.connect(InetSocketAddress(address, port), timeoutMillis) }
+        Result.OPEN
+    } catch (_: java.net.SocketTimeoutException) { Result.SILENT
+    } catch (failure: ConnectException) { if (refused(failure.message)) Result.REFUSED else Result.UNKNOWN
+    } catch (_: IOException) { Result.UNKNOWN }
+
+    /** The server opens the connection, so this shows what a peer at that server would see. */
+    fun fromServer(ssh: SSHClient, address: String, port: Int): Result = try {
+        ssh.newDirectConnection(address, port).use { it.open() }
+        Result.OPEN
+    } catch (failure: OpenFailException) {
+        when {
+            failure.reason != OpenFailException.Reason.CONNECT_FAILED -> Result.UNKNOWN
+            refused(failure.message) -> Result.REFUSED
+            failure.message.orEmpty().contains("timed out", ignoreCase = true) -> Result.SILENT
+            // No route, no IPv6 at the server, or a reason it does not give.
+            else -> Result.UNKNOWN
+        }
+    } catch (failure: IOException) {
+        if (generateSequence<Throwable>(failure) { it.cause }.any { it is java.util.concurrent.TimeoutException }) Result.SILENT else throw failure
+    }
+
+    private fun refused(message: String?) = message.orEmpty().contains("refused", ignoreCase = true)
+
+    /** One sentence with its time, origin and target. */
+    fun describe(result: Result, origin: String, who: String, at: String, time: String) = when (result) {
+        Result.OPEN -> "Open at $time. $origin connected to $who at $at."
+        Result.REFUSED -> "Closed at $time. The connection from $origin to $at was refused. Nothing accepts peers there, " +
+            "or a router or firewall turned it away."
+        Result.SILENT -> "No answer at $time. $origin got no reply from $at. A firewall or router probably drops the connection."
+        Result.UNKNOWN -> "Unknown at $time. $origin could not make the test, so the port may be open or closed."
+    }
+
+    fun endpoint(address: String, port: Int) = if (':' in address) "[$address]:$port" else "$address:$port"
+
+    /** The client's own reported port at the one address its peers reach it at. */
+    suspend fun client(label: String, source: suspend () -> RemotePeerSource?, time: () -> String = ::clock,
+                       resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): String {
+        val listener = source()?.takeIf { it.listenPort in 1L..65_535L }
+            ?: return "$label did not report one exact incoming port, so there is nothing to test."
+        return when (val at = ServerToLocalCopy.peerAddress(listener, resolve, null)) {
+            is ServerToLocalCopy.PeerAddress.Refused -> "Chunks could not find an address for $label."
+            is ServerToLocalCopy.PeerAddress.At -> {
+                val address = resolve(at.literal).first()
+                val port = listener.listenPort.toInt()
+                val near = LocalReachability.addressKind(at.literal) != LocalReachability.AddressKind.PUBLIC
+                describe(fromHere(address, port), "This device", label, endpoint(at.literal, port), time()) +
+                    if (near) " This address is on a private network, so it says nothing about peers on the internet." else ""
+            }
+        }
+    }
+
+    /** This device's own port, tried from a server the person already signed in to. */
+    fun local(facts: LocalReachability, server: String, time: () -> String = ::clock, connect: () -> SSHClient): List<String> {
+        val port = facts.listenPort ?: return listOf("This device is not listening for peers, so there is nothing to test.")
+        if (facts.externalAddresses.isEmpty()) return listOf("No peer has told this device its public address yet. " +
+            "Leave a transfer running for a few minutes, then check again.")
+        val (public, shared) = facts.externalAddresses.partition {
+            LocalReachability.addressKind(it) == LocalReachability.AddressKind.PUBLIC }
+        val lines = if (public.isEmpty()) emptyList() else connect().use { ssh ->
+            public.map { describe(fromServer(ssh, it, port), server, "this device", endpoint(it, port), time()) } }
+        return lines + shared.map { "Peers see $it, which is not a public address. Peers on the internet cannot connect to it." }
+    }
+
+    private fun clock(): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+}
+
+/** Runs once per press. A result for a different owner or time is dropped. */
+@Composable
+private fun PortCheckButton(action: String, tag: String, current: () -> Boolean, run: suspend () -> List<String>) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var said by remember { mutableStateOf(emptyList<String>()) }
+    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag), onClick = {
+        if (!busy && current()) {
+            busy = true
+            said = emptyList()
+            scope.launch {
+                try {
+                    val lines = try { withContext(Dispatchers.IO) { run() } }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { listOf("The test could not be run. Refresh or sign in again.") }
+                    if (current()) said = lines
+                } finally { busy = false }
+            }
+        }
+    }) { Text(if (busy) "Testing…" else action) }
+    said.forEach { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+/** O078: whether a connected client's own peer port accepts a connection from this device. */
+@Composable
+internal fun ClientPortFromHere(label: String, owner: Any, current: () -> Boolean, source: suspend () -> RemotePeerSource?) = key(owner) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("This device can connect to $label's incoming port once and close the connection. No other service is used. " +
+            "Some clients listen only while a torrent is running.", style = MaterialTheme.typography.bodySmall)
+        PortCheckButton("Test $label's port from this device", CLIENT_PORT_TAG, current) {
+            listOf(PeerPortCheck.client(label, source))
+        }
+    }
+}
+
+/** O078: this device's port, tested from the person's own servers. Only accounts signed in now are offered. */
+@Composable
+internal fun LocalPortFromServers(facts: LocalReachability, current: () -> Boolean) {
+    val routes = SftpReadRoutes.signedIn().distinctBy { SftpReadRoutes.place(it)?.label }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (routes.isEmpty()) {
+            Text("To test this port from outside, sign in to an SFTP folder in a connected client's transfer Details, " +
+                "then check again. That server makes the connection.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text("Your own server can try to connect to this device. It sees this device's public address, and no other " +
+                "service is used. The server must allow port forwarding for this account.", style = MaterialTheme.typography.bodySmall)
+            routes.forEach { route -> key(route, facts) { LocalPortFromServer(facts, route, current) } }
+        }
+    }
+}
+
+@Composable
+private fun LocalPortFromServer(facts: LocalReachability, route: String, current: () -> Boolean) {
+    val label = SftpReadRoutes.place(route)?.label ?: return
+    PortCheckButton("Test this port from $label", LOCAL_PORT_TAG, { current() && SftpReadRoutes.signedIn(route) }) {
+        PeerPortCheck.local(facts, label) { SftpReadRoutes.connect(route) { true } }
+    }
+}
+
+internal const val CLIENT_PORT_TAG = "chunks.port_check.client"
+internal const val LOCAL_PORT_TAG = "chunks.port_check.local"

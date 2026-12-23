@@ -41,6 +41,7 @@ internal fun QBittorrentRegistrationPanel(
     profile: CombinedReadOnlyProtocolProfile,
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
     active: Boolean?, documentPicker: QBittorrentDocumentPicker?, metadataPending: Boolean, lookupActive: Boolean, refresh: () -> Unit,
+    copyOwner: DetailCopyOwner? = null, folderPicker: RemotePathFolderPicker? = null,
     ownerCurrent: () -> Boolean
 ) {
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
@@ -57,8 +58,22 @@ internal fun QBittorrentRegistrationPanel(
             }
         } else {
             ReportedDefinitionControls(profile, registration, ownerCurrent)
+            if (folderPicker != null) ReportedFilesOnThisDevice(profile, registration, copyOwner, folderPicker, ownerCurrent)
         }
     }
+}
+
+/** The same mapped-folder check a v1 job gets, bound to this job's full identity. */
+@Composable
+private fun ReportedFilesOnThisDevice(
+    profile: CombinedReadOnlyProtocolProfile, registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    copyOwner: DetailCopyOwner?, folderPicker: RemotePathFolderPicker, ownerCurrent: () -> Boolean
+) {
+    val create = profile.operations ?: return
+    val client = remember(profile.identityWitness, registration) { create().client } as? QBittorrentClient ?: return
+    RemoteFilesOnThisDevice(registration.locator, profile.label, profile.id, current = ownerCurrent(), client = client,
+        registered = registration.identity, transfer = { client.reportedTransfer(registration) },
+        copyOwner = copyOwner, folderPicker = folderPicker)
 }
 
 @Composable

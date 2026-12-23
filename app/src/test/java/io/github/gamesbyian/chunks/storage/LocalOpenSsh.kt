@@ -7,7 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 
 /** A disposable OpenSSH server on loopback with its own keys, for this process's user only. */
-internal class LocalOpenSsh(private val work: File) : AutoCloseable {
+internal class LocalOpenSsh(private val work: File, options: String = "") : AutoCloseable {
     val port = ServerSocket(0).use { it.localPort }
     val user: String = System.getProperty("user.name")
     val pin: String
@@ -22,7 +22,7 @@ internal class LocalOpenSsh(private val work: File) : AutoCloseable {
         keygen("host"); keygen("user")
         File(work, "authorized").writeText(File(work, "user.pub").readText())
         File(work, "config").writeText("ListenAddress 127.0.0.1\nPort $port\nHostKey $work/host\nPidFile none\n" +
-            "AuthorizedKeysFile $work/authorized\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n")
+            "AuthorizedKeysFile $work/authorized\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n$options")
         File("/run/sshd").let { if (!it.exists()) it.mkdirs() }
         process = ProcessBuilder(server.path, "-D", "-e", "-f", "$work/config").redirectErrorStream(true).redirectOutput(log).start()
         val printed = ProcessBuilder("/usr/bin/ssh-keygen", "-lf", "$work/host.pub").start()

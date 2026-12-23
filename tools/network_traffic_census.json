@@ -4,6 +4,7 @@
   "literal_only": ["engine/LocalPeerAddress.kt", "engine/LocalPeerBlocklist.kt", "media/CompletionHandoff.kt"],
   "classified": {
     "LocalPeerProxySettings.kt": "PROXY_PROBE",
+    "PeerPortCheck.kt": "REMOTE_CLIENTS",
     "PinnedTorrentLinkTransport.kt": "LINKS",
     "LocalToClientFill.kt": "REMOTE_CLIENTS",
     "ServerToLocalCopyControl.kt": "REMOTE_CLIENTS",

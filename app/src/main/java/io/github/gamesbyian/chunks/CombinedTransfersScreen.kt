@@ -1339,7 +1339,8 @@ internal fun CombinedTransfersScreen(
                             metadataPending = details.observation?.metadataPending == true,
                             documentPicker = runDocumentPicker,
                             lookupActive = details.observation?.qbittorrentLookupActive == true,
-                            refresh = { protocolSources.reload(profile.environment) }) {
+                            refresh = { protocolSources.reload(profile.environment) },
+                            copyOwner = copyOwner, folderPicker = mappingFolderPicker) {
                             latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
                                 latestProtocolListings.value[profile.environment]?.let {
                                     val snapshot = it.snapshot

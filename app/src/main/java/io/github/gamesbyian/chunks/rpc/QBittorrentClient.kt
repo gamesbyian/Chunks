@@ -930,6 +930,10 @@ internal class QBittorrentClient(
         return null
     }
 
+    /** A read of the one job still registered as [expected], whose v2 hash [torrent] cannot name. */
+    suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent? =
+        info(null).singleOrNull { it.reportedBep52 == expected }
+
     override suspend fun files(hash: String): List<ClientFile> =
         decodeFiles(fileRows(ClientHashes.requireHash(hash), null))
 

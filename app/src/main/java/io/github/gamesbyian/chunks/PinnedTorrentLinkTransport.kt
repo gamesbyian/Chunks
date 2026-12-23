@@ -197,6 +197,12 @@ internal class PinnedTorrentLinkTransport(
         }
         if (routes.isEmpty() || routes.any { it.type() != Proxy.Type.DIRECT })
             throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+        if (uri.scheme.equals("http", ignoreCase = true)) {
+            // Only an anonymous read may travel unencrypted: nothing signed, posted or uploaded.
+            if (headers.isNotEmpty() || postBody != null || dav != null)
+                throw TorrentLinkTransportRefusal(TorrentLinkResult.DOWNGRADE)
+            return CleartextTorrentSource.get(uri, pins, proxyRoute, timeoutMs, beforeConnect, ::requireCurrent)
+        }
         val ascii = URI(uri.toASCIIString())
         val url = ascii.toString().toHttpUrlOrNull()
             ?: throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -275,6 +281,98 @@ internal class PinnedTorrentLinkTransport(
             override fun close() {
                 try { response.close() } finally { pool.evictAll() }
             }
+        }
+    }
+}
+
+/**
+ * O022: one anonymous GET of a plain-HTTP torrent source over the same pinned, guarded socket.
+ * It is not OkHttp because the app's network security configuration keeps cleartext disabled for
+ * every client, and that stays. HTTP/1.0 keeps the response unchunked; anything else is refused.
+ */
+internal object CleartextTorrentSource {
+    private const val MAX_HEADER_BYTES = 16 * 1024
+
+    fun get(uri: URI, pins: Set<InetAddress>, route: WebProxyRoute?, timeoutMs: Int,
+            beforeConnect: (InetSocketAddress) -> Unit, requireCurrent: () -> Unit): TorrentLinkHop {
+        fun unexpected(): Nothing = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        val ascii = URI(uri.toASCIIString())
+        val named = ascii.host ?: unexpected()
+        val host = named.removePrefix("[").removeSuffix("]")
+        val port = if (ascii.port == -1) 80 else ascii.port
+        if (ascii.rawUserInfo != null || ascii.rawQuery != null) unexpected()
+        val path = ascii.rawPath.orEmpty().ifEmpty { "/" }
+        val address = pins.first()
+        if (route != null && route.resolve(host).toSet() != pins)
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+        val socket = PinnedTorrentSocketFactory(pins, port, route?.forHost(host)) {
+            requireCurrent(); beforeConnect(it); requireCurrent()
+        }.createSocket()
+        try {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong() * 2)
+            socket.soTimeout = timeoutMs
+            socket.connect(InetSocketAddress(address, port), timeoutMs)
+            requireCurrent()
+            socket.getOutputStream().apply {
+                write(("GET $path HTTP/1.0\r\nHost: $named${if (port == 80) "" else ":$port"}\r\n" +
+                    "Accept: application/x-bittorrent, application/octet-stream;q=0.9, */*;q=0.1\r\n" +
+                    "Accept-Encoding: identity\r\nUser-Agent: Chunks\r\nConnection: close\r\n\r\n")
+                    .toByteArray(Charsets.US_ASCII))
+                flush()
+            }
+            val input = java.io.BufferedInputStream(socket.getInputStream())
+            var headerBytes = 0
+            fun line(): String {
+                val out = StringBuilder()
+                while (true) {
+                    val byte = input.read()
+                    if (byte < 0 || ++headerBytes > MAX_HEADER_BYTES || System.nanoTime() > deadline) unexpected()
+                    if (byte == '\n'.code) return out.toString().removeSuffix("\r")
+                    out.append(byte.toChar())
+                }
+            }
+            val status = Regex("^HTTP/1\\.[01] ([0-9]{3})(?: .*)?$").find(line())?.groupValues?.get(1)?.toInt()
+                ?: unexpected()
+            val headers = LinkedHashMap<String, String>()
+            while (true) {
+                val field = line()
+                if (field.isEmpty()) break
+                val colon = field.indexOf(':')
+                if (colon < 1) unexpected()
+                val name = field.substring(0, colon).lowercase(java.util.Locale.ROOT)
+                val value = field.substring(colon + 1).trim()
+                val earlier = headers.put(name, value)
+                if (earlier != null && earlier != value && (name == "content-length" || name == "location")) unexpected()
+            }
+            if ("transfer-encoding" in headers ||
+                headers["content-encoding"]?.equals("identity", ignoreCase = true) == false) unexpected()
+            val length = headers["content-length"]?.let { it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: unexpected() } ?: -1L
+            val body = object : java.io.FilterInputStream(input) {
+                private var left = length
+                override fun read(): Int {
+                    val one = ByteArray(1)
+                    return if (read(one, 0, 1) < 1) -1 else one[0].toInt() and 0xFF
+                }
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                    requireCurrent()
+                    if (System.nanoTime() > deadline) throw java.net.SocketTimeoutException()
+                    if (left == 0L) return -1
+                    val read = super.read(buffer, offset, if (left < 0) count else minOf(count.toLong(), left).toInt())
+                    if (read < 0 && left > 0) throw IOException("Source ended early")
+                    if (read > 0 && left > 0) left -= read
+                    return read
+                }
+            }
+            return object : TorrentLinkHop {
+                override val status = status
+                override val contentLength = length
+                override fun header(name: String) = headers[name.lowercase(java.util.Locale.ROOT)]
+                override fun body(): InputStream = body
+                override fun close() = socket.close()
+            }
+        } catch (error: Exception) {
+            socket.close()
+            throw error
         }
     }
 }

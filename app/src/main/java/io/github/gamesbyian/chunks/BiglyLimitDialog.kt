@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.BiglyBtLimits
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.BiglyLimit
@@ -106,6 +107,12 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, report: Map
                             busy = false
                         }
                     }
+                }
+            }
+            limits?.takeIf { !busy && current() }?.let { read ->
+                ClientPortFromHere("BiglyBT", rpc, ::current) {
+                    val host = java.net.URI(account.credentials.endpoint).host?.removePrefix("[")?.removeSuffix("]")
+                    if (host == null) null else read.listenPort?.let { RemotePeerSource.listener(host, it, "BiglyBT") }
                 }
             }
             OutlinedButton(enabled = !busy && current(), onClick = {
