@@ -178,8 +178,13 @@ internal object RemoteBackgroundMonitor {
     /** The clients that can be monitored: saved and verified, with their exact identity intact. */
     fun eligible(p: RememberedRemoteProtocolProfiles.Profile) = p.lastVerifiedAtMillis > 0 &&
         (p.backend == RemoteBackendKind.DELUGE || p.delugeDaemonHostId == null) &&
-        p.id == io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
-            p.backend, p.credentials.endpoint, p.credentials.username, p.delugeDaemonHostId).value
+        p.id == try {
+            io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
+                p.backend, p.credentials.endpoint, p.credentials.username, p.delugeDaemonHostId).value
+        } catch (_: IllegalArgumentException) {
+            // One unusable saved address must not hide or stop the other clients.
+            null
+        }
 
     /** Feed intake needs a typed command client. Completion handoffs also work for aria2, which is only read. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(

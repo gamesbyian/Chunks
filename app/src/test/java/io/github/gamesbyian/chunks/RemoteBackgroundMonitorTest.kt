@@ -447,6 +447,8 @@ class RemoteBackgroundMonitorTest {
             val rt = RememberedRemoteProtocolProfiles.Profile(RememberedRemoteProfileRoster.identityOf(endpoint, "user"),
                 RemoteBackendKind.RTORRENT, "Seedbox", RemoteCredentials(endpoint, "user", "pass"), null, 1000L)
             assertTrue(RemoteBackgroundMonitor.eligible(rt))
+            assertFalse("an unusable address is skipped, not thrown", RemoteBackgroundMonitor.eligible(
+                rt.copy(credentials = RemoteCredentials("http://seedbox.example/RPC2?x=1", "user", "pass"))))
             assertFalse("never verified, never read", RemoteBackgroundMonitor.eligible(rt.copy(lastVerifiedAtMillis = 0)))
             val store = RemoteBackgroundMonitor.Store(context)
             val binding = CompletionHandoff.clientBinding(rt)
