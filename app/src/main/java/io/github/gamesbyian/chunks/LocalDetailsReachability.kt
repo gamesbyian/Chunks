@@ -332,8 +332,8 @@ internal suspend fun offerMetainfoShareCopy(
 private enum class AddressExport { FILE, SHARE, COPY }
 
 @Composable
-private fun SensitiveDefinitionShare(
-    exact: MetainfoReview.Reviewed, tag: String, read: suspend () -> ByteArray?,
+internal fun SensitiveDefinitionShare(
+    exact: io.github.gamesbyian.chunks.model.AddressedShare, tag: String, read: suspend () -> ByteArray?,
     shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)?,
     magnetAction: (android.content.Context, String, Boolean) -> Boolean,
     current: () -> Boolean, busy: () -> Boolean, setBusy: (Boolean) -> Unit, report: (String) -> Unit
@@ -367,7 +367,7 @@ private fun SensitiveDefinitionShare(
                 if (bytes == null || !valid()) {
                     report("The definition or access changed. Review it again. Nothing was shared.")
                 } else if (action == AddressExport.FILE) {
-                    val filename = "chunks-${exact.preview.infoHashV1.lowercase()}.torrent"
+                    val filename = exact.filename
                     if (shareCopy == null) io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
                         context, filename, bytes, "application/x-bittorrent", ".torrent file", ::valid)
                     else shareCopy(context, filename, bytes)
@@ -393,10 +393,10 @@ private fun SensitiveDefinitionShare(
     val button = Modifier.heightIn(min = 48.dp)
     if (!confirmFull) OutlinedButton(onClick = { if (valid()) confirmFull = true }, enabled = !busy(),
         modifier = button.testTag("$tag.full")) {
-        Text(if (exact.preview.trackerCount > 0) "Share with trackers…" else "Share with web seeds…")
+        Text(if (exact.hasTrackers) "Share with trackers…" else "Share with web seeds…")
     } else {
         Text("Includes ${exact.disclosure}. " +
-            (if (exact.preview.isPrivate) "Private tracker addresses usually contain your personal passkey. " else "") +
+            (if (exact.isPrivate) "Private tracker addresses usually contain your personal passkey. " else "") +
             "Anyone with a passkey or signed URL can use your access. The full file can include comments and other private fields. " +
             "Magnet links flatten tracker tiers. Other apps and synced devices may read your clipboard.",
             color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

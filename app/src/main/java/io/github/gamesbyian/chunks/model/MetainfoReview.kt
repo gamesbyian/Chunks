@@ -8,32 +8,53 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
  * tracker address's path and query (where private trackers put a personal passkey) are never shown, kept or logged.
  * The review is read once, on request; it shares, saves and changes nothing.
  */
+/** One exact definition whose tracker and web seed addresses the person may choose to share. */
+internal interface AddressedShare {
+    val filename: String
+    val isPrivate: Boolean
+    val hasTrackers: Boolean
+    /** Addresses by host only; null when there are none to share or the list cannot be reviewed. */
+    val disclosure: String?
+    fun matches(bytes: ByteArray): Boolean
+    fun sensitiveMagnet(fresh: ByteArray): String?
+}
+
+internal fun addressDisclosure(addresses: TorrentMetainfoReader.ShareAddresses): String? {
+    fun describe(items: List<String>, label: String): String {
+        val hosts = items.map { java.net.URI(it).host }.distinct()
+        return "${items.size} $label" + (if (items.size == 1) "" else "es") + " on " + hosts.joinToString()
+    }
+    return buildList {
+        if (addresses.trackers.isNotEmpty()) add(describe(addresses.trackers, "tracker address"))
+        if (addresses.seeds.isNotEmpty()) add(describe(addresses.seeds, "web seed address"))
+    }.joinToString(" and ").ifEmpty { null }
+}
+
+/** [identity] is the magnet with its topics and name; the reviewed addresses follow it. */
+internal fun addressedMagnet(identity: String, addresses: TorrentMetainfoReader.ShareAddresses): String? {
+    fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    return buildString {
+        append(identity)
+        addresses.trackers.forEach { append("&tr=").append(encode(it)) }
+        addresses.seeds.forEach { append("&ws=").append(encode(it)) }
+    }.takeIf { it.length <= 8192 }
+}
+
 sealed interface MetainfoReview {
-    class Reviewed internal constructor(val preview: TorrentMetainfoPreview, bytes: ByteArray) : MetainfoReview {
+    class Reviewed internal constructor(val preview: TorrentMetainfoPreview, bytes: ByteArray) : MetainfoReview,
+        AddressedShare {
         private val fingerprint = digest(bytes)
         private fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-        internal fun matches(bytes: ByteArray) = fingerprint.contentEquals(digest(bytes))
-        private val summary = TorrentMetainfoReader.shareAddresses(bytes)?.let { addresses ->
-            fun describe(items: List<String>, label: String): String {
-                val hosts = items.map { java.net.URI(it).host }.distinct()
-                return "${items.size} $label" + (if (items.size == 1) "" else "es") + " on " + hosts.joinToString()
-            }
-            buildList {
-                if (addresses.trackers.isNotEmpty()) add(describe(addresses.trackers, "tracker address"))
-                if (addresses.seeds.isNotEmpty()) add(describe(addresses.seeds, "web seed address"))
-            }.joinToString(" and ").ifEmpty { null }
-        }
-        internal val disclosure get() = summary
-        internal fun sensitiveMagnet(fresh: ByteArray): String? {
-            if (summary == null || !matches(fresh)) return null
+        override fun matches(bytes: ByteArray) = fingerprint.contentEquals(digest(bytes))
+        override val disclosure = TorrentMetainfoReader.shareAddresses(bytes)?.let(::addressDisclosure)
+        override val filename get() = "chunks-${preview.infoHashV1.lowercase()}.torrent"
+        override val isPrivate get() = preview.isPrivate
+        override val hasTrackers get() = preview.trackerCount > 0
+        override fun sensitiveMagnet(fresh: ByteArray): String? {
+            if (disclosure == null || !matches(fresh)) return null
             val addresses = TorrentMetainfoReader.shareAddresses(fresh) ?: return null
             val identity = TorrentIdentityHandoff.prepare(preview.infoHashV1, preview.name) ?: return null
-            fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-            return buildString {
-                append(identity)
-                addresses.trackers.forEach { append("&tr=").append(encode(it)) }
-                addresses.seeds.forEach { append("&ws=").append(encode(it)) }
-            }.takeIf { it.length <= 8192 }
+            return addressedMagnet(identity, addresses)
         }
     }
     /** The engine holds no complete metadata yet (a magnet still fetching), or the transfer is gone. */
