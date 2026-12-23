@@ -50,11 +50,25 @@ internal data class AddFinishOrder(val mode: FinishInOrderPlanner.Mode, val file
             })
         }
 
+        /** The order the form showed, frozen for the job: the arrangement, or else the order detected in [layout]. */
+        fun shown(text: String?, layout: List<DeclaredAddFile>?, skipped: Set<Int> = emptySet()): AddFinishOrder? {
+            decode(text, layout, skipped)?.let { return it }
+            val found = layout?.let { FinishInOrderPlanner.suggest(reviewFiles(it, skipped)) } ?: return null
+            val byIndex = layout.associateBy { it.index }
+            return AddFinishOrder(FinishInOrderPlanner.Mode.BALANCED, found.order.map(byIndex::getValue))
+        }
+
+        fun reviewFiles(layout: List<DeclaredAddFile>, skipped: Set<Int>) = layout.map {
+            LocalTransferFile(it.index, RemoteAddFileSkips.withinRoot(it.path), it.sizeBytes, 0L, it.index !in skipped)
+        }
+
+        private fun padding(file: LocalTransferFile) = file.path.split('/').dropLast(1).any { it == ".pad" }
+
         /** The arrangement if there is one, otherwise the detected order; a refusal says why there is neither. */
-        fun plan(files: List<LocalTransferFile>, arranged: AddFinishOrder?): Plan {
-            if (arranged != null) return arranged.policy(files)?.let { Plan(it, null) }
-                ?: Plan(null, "Finish in Order was not set up: the files differ from the order you arranged.")
-            val found = FinishInOrderPlanner.suggest(files) ?: return Plan(null, NO_ORDER)
+        fun plan(files: List<LocalTransferFile>, reviewed: AddFinishOrder?): Plan {
+            if (reviewed != null) return reviewed.policy(files)?.let { Plan(it, null) }
+                ?: Plan(null, "Finish in Order was not set up: the files differ from the ones reviewed before adding.")
+            val found = FinishInOrderPlanner.suggest(files.filterNot(::padding)) ?: return Plan(null, NO_ORDER)
             return Plan(FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, files, found.order), null)
         }
 
@@ -72,9 +86,7 @@ internal fun AddFinishOrderChoice(
     twoBands: Boolean, sequentialSupported: Boolean = false, onArranged: (String?) -> Unit
 ) {
     var reviewing by remember(layout) { mutableStateOf(false) }
-    val files = remember(layout, skipped) {
-        layout.map { LocalTransferFile(it.index, RemoteAddFileSkips.withinRoot(it.path), it.sizeBytes, 0L, it.index !in skipped) }
-    }
+    val files = remember(layout, skipped) { AddFinishOrder.reviewFiles(layout, skipped) }
     val found = remember(files) { FinishInOrderPlanner.suggest(files) }
     val chosen = remember(arranged, layout, skipped) { AddFinishOrder.decode(arranged, layout, skipped) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

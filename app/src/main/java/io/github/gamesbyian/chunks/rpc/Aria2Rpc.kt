@@ -180,6 +180,7 @@ internal class Aria2Rpc(
 
     /** Only a positive upload cap can be requested. Never publish lifecycle operations for a pair. */
     class RuleCaps internal constructor(private val read: RegistrationRead, parents: Map<String, String>) {
+        internal constructor(same: RuleCaps, parents: Map<String, String>) : this(same.read, parents)
         private val parentByChild = parents.entries.associate { it.value to it.key }
         val snapshot get() = read.snapshot
         fun policyScope(profileId: String) = read.policyScope(profileId)

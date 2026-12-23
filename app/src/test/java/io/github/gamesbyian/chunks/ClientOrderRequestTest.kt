@@ -115,4 +115,17 @@ class ClientOrderRequestTest {
         assertNull(other.policy)
         assertNotNull(other.refusal)
     }
+
+    @Test fun theOrderShownOnTheFormIsTheOneSetUpWhateverTheRootFolderIsCalled() {
+        fun file(index: Int, path: String, size: Long) =
+            io.github.gamesbyian.chunks.engine.LocalTransferFile(index, path, size, 0, true)
+        val layout = listOf(DeclaredAddFile(0, "Set Extras/part 2.bin", 5), DeclaredAddFile(1, "Set Extras/part 1.bin", 7))
+        val shown = requireNotNull(AddFinishOrder.shown(null, layout))
+        val reported = layout.map { file(it.index, it.path, it.sizeBytes) } + file(2, "Set Extras/.pad/9", 4)
+        assertEquals(listOf(1, 0), AddFinishOrder.plan(reported, shown).policy?.order?.map { it.index })
+        // Without a reviewed list, padding never takes a place in the order.
+        val found = AddFinishOrder.plan(listOf(file(0, "Set/part 2.bin", 5), file(1, "Set/.pad/1", 4),
+            file(2, "Set/part 1.bin", 7)), null)
+        assertEquals(listOf(2, 0), found.policy?.order?.map { it.index })
+    }
 }

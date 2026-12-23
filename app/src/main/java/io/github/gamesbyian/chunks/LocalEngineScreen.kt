@@ -1246,7 +1246,7 @@ internal fun LocalEngineScreen(
                 // Finish in Order manages every file's priority itself: only without the
                 // person's own Low/High choices.
                 val orderAfterAdd = finishInOrderAfterAdd && frozenLevels.isEmpty()
-                val orderAtClick = AddFinishOrder.decode(arrangedOrder, addFiles, skippedFiles)
+                val orderAtClick = AddFinishOrder.shown(arrangedOrder, addFiles, skippedFiles)
                 val inventoryReadyAtClick = addInventoryReady
                 // Frozen at the click: only this exact reviewed offer may be renamed.
                 val ruleAtClick = seedingRule

@@ -54,13 +54,15 @@ internal fun ActiveRemoteRefresh(session: Any?, reads: ActiveRemoteReads, state:
     val current by rememberUpdatedState(state)
     val latestRefresh by rememberUpdatedState(refresh)
     LaunchedEffect(session, reads, lifecycle, mode) {
-        if (session == null || mode?.periodMillis == null) return@LaunchedEffect
+        if (session == null) return@LaunchedEffect
         reads.attached()
         launch {
             snapshotFlow { current.loading() to current.failed() }.collect { (loading, failed) ->
                 reads.observe(loading, failed, SystemClock.elapsedRealtime())
             }
         }
+        // Manual stops only the timer: a manual read that works still ends the retry delay.
+        if (mode?.periodMillis == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val now = SystemClock.elapsedRealtime()

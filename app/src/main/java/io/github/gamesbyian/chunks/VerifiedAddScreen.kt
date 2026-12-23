@@ -276,25 +276,25 @@ internal fun VerifiedAddScreen(
         onVerifiedAdd(hash)
         if (draft.resetArtworkAfterVerification && magnet == draft.attemptSource && initialTorrent == null)
             automaticArtwork = true
-        // Last, and not cancellable: leaving Add must not drop the person's choice.
-        val ruleId = draft.frozenSeedingRule
-        if (ruleId != null && seedingEnvironment != null && hash.equals(submittedHash, ignoreCase = true)) {
-            val appContext = context.applicationContext
-            val note = withContext(Dispatchers.IO + NonCancellable) {
-                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext, seedingEnvironment,
-                    hash.lowercase(java.util.Locale.ROOT), ruleId)
-            }
-            outcome = outcome.orEmpty() + " " + note
+        if (!hash.equals(submittedHash, ignoreCase = true)) return
+        // Last, and in one uncancellable step: leaving Add must not drop either of the person's choices.
+        val ruleId = draft.frozenSeedingRule?.takeIf { seedingEnvironment != null }
+        val orderLater = draft.frozenOrderLater && finishInOrderScope != null
+        draft.frozenOrderLater = false
+        if (ruleId == null && !orderLater) return
+        val appContext = context.applicationContext
+        val notes = withContext(Dispatchers.IO + NonCancellable) {
+            listOfNotNull(
+                ruleId?.let {
+                    io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext, requireNotNull(seedingEnvironment),
+                        hash.lowercase(java.util.Locale.ROOT), it)
+                },
+                if (!orderLater) null
+                else if (FinishInOrderStore(appContext, requireNotNull(finishInOrderScope)).requestClientOrder(hash))
+                    "Finish in Order will be set up when the file list arrives."
+                else "Finish in Order was not saved for this magnet.")
         }
-        if (draft.frozenOrderLater && finishInOrderScope != null && hash.equals(submittedHash, ignoreCase = true)) {
-            draft.frozenOrderLater = false
-            val appContext = context.applicationContext
-            val saved = withContext(Dispatchers.IO + NonCancellable) {
-                FinishInOrderStore(appContext, finishInOrderScope).requestClientOrder(hash)
-            }
-            outcome = outcome.orEmpty() + if (saved) " Finish in Order will be set up when the file list arrives."
-                else " Finish in Order was not saved for this magnet."
-        }
+        outcome = outcome.orEmpty() + notes.joinToString("") { " $it" }
     }
     LaunchedEffect(verifiedHash, draft.coordinator.phase) {
         verifiedHash?.let { publishVerifiedAdd(it) }
@@ -948,7 +948,10 @@ internal fun VerifiedAddScreen(
                     defaultOn = finishInOrderDefault,
                     onDefault = { on -> if (fioStore.setDefaultForNewAdds(on)) finishInOrderDefault = on })
                 FinishCategoryChoice(fioStore, orderCategory, !submitting)
-                if (finishInOrderAfterAdd) declaredFiles?.let { layout ->
+                if (finishInOrderAfterAdd && highFiles.isNotEmpty())
+                    Text("Finish in Order will not be set up because you chose file priorities.",
+                        style = MaterialTheme.typography.bodySmall)
+                else if (finishInOrderAfterAdd) declaredFiles?.let { layout ->
                     AddFinishOrderChoice(layout, emptySet(), draft.arrangedOrder, !submitting, twoBands = true) {
                         draft.arrangedOrder = it
                         awaitingConfirmation = false
@@ -1020,7 +1023,7 @@ internal fun VerifiedAddScreen(
                         (selectedTorrent?.fileCount ?: 0) >= 2 && skippedAtClick.isEmpty() &&
                         highAtClick.isEmpty()
                 }
-                val orderAtClick = AddFinishOrder.decode(draft.arrangedOrder, layoutAtClick)
+                val orderAtClick = AddFinishOrder.shown(draft.arrangedOrder, layoutAtClick)
                 val prioritiesFirst = orderScope != null || skippedAtClick.isNotEmpty() ||
                     highAtClick.isNotEmpty()
                 val intent = runCatching {

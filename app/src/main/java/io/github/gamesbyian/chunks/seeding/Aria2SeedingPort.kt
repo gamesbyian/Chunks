@@ -24,8 +24,12 @@ internal class Aria2SeedingPort(
 
     private fun chosen(infoHash: String): SeedingController.Assignment? {
         val row = read.snapshot.torrents.singleOrNull { it.infoHash == infoHash } ?: return null
-        // A resolved magnet keeps the GID it was added with as its parent.
-        return chosenAtAdd?.get("$infoHash:${read.registration(row).substringBefore(':')}")
+        val store = chosenAtAdd ?: return null
+        // A resolved magnet keeps the GID it was added with as its parent, until that record is cleared:
+        // keep the choice under the payload job's own GID as soon as aria2 shows the link.
+        val added = store.get("$infoHash:${read.registration(row).substringBefore(':')}") ?: return null
+        if (store.get("$infoHash:${row.gid}") == null) store.put("$infoHash:${row.gid}", added)
+        return added
     }
 
     /** Baseline exclusions cover the whole hash. Newly managed jobs also need the exact GID. */

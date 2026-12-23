@@ -62,6 +62,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -426,14 +427,14 @@ internal fun ProtocolAddScreen(
     val orderCategory = remember(torrent) {
         FinishOrderCategory.of(torrent?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
     }
-    var finishInOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.infoHashV1) {
+    var finishInOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.identity?.storedIdentity()) {
         mutableStateOf(orderStore.forReview(orderCategory, orderDefault))
     }
     val orderFits = capabilities.finishInOrderAtAdd &&
         if (fullDocument != null) fullDocument.preview.fileCount >= 2
         else source is ClientAddSource.TorrentFile && (layout?.size ?: 0) >= 2
     val orderOffered = orderFits && chosenSkips.isEmpty() && levels.isEmpty()
-    var arrangedOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.infoHashV1) {
+    var arrangedOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.identity?.storedIdentity()) {
         mutableStateOf<String?>(null)
     }
     val orderLaterOffered = capabilities.finishInOrderAtAdd && fullDocument == null &&
@@ -745,7 +746,7 @@ internal fun ProtocolAddScreen(
                     } else null
                 val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels, limitsAtClick) }
                 val orderAtClick = orderOffered && finishInOrder && skips.isEmpty() && reviewedLevels.isEmpty()
-                val arrangedAtClick = AddFinishOrder.decode(arrangedOrder, layout)
+                val arrangedAtClick = AddFinishOrder.shown(arrangedOrder, layout)
                 val orderSetup: suspend (String) -> Unit = { added ->
                     attempt.orderNote = enableClientFinishInOrderAfterAdd(context.applicationContext, operations,
                         profileId, added, arrangedAtClick)
@@ -894,8 +895,14 @@ internal fun ProtocolAddScreen(
                                 ProtocolOperationKind.FINISH_IN_ORDER)
                             val note = if (lease == null) "Finish in Order was not set up: another change to this transfer is unresolved."
                                 else lease.use {
-                                    enableReportedFinishInOrderAfterAdd(appContext, requireNotNull(qbit), profileId,
-                                        registration, setupCurrent)
+                                    try {
+                                        enableReportedFinishInOrderAfterAdd(appContext, requireNotNull(qbit), profileId,
+                                            registration, setupCurrent)
+                                    } catch (stopped: kotlinx.coroutines.CancellationException) {
+                                        // The owner fence ends only this step; the original file is still handled below.
+                                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                        "Finish in Order setup was interrupted. Check it in the transfer's Details."
+                                    }
                                 }
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }

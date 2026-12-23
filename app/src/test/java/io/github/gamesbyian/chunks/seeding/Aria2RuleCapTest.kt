@@ -80,5 +80,15 @@ class Aria2RuleCapTest {
         row.put("gid", "f123000000000006")
         assertEquals(RemoteSeeding.Tick.STOP_ATTEMPTED, tick(next))
         assertEquals(2, fixture.writes.size)
+        // A magnet's choice is kept for its payload job, also after its metadata record is cleared.
+        val payload = "a923000000000009"
+        row.put("infoHash", "56".repeat(20)).put("gid", payload)
+        SeedingAddChoice.keepNative(context, profile, "56".repeat(20), "a823000000000008")
+        val read = requireNotNull(rpc.inspectForCatalog().ruleCaps)
+        val linked = Aria2Rpc.RuleCaps(read, mapOf("a823000000000008" to payload))
+        assertEquals(RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickAria2(context, profile, authority, next, linked,
+            { true }, receipts))
+        assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(next))
+        assertEquals(2, fixture.writes.size)
     }
 }
