@@ -8516,19 +8516,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * already exclude peer requests. Never set or clear that choice on their behalf. */
     internal fun importActivePieces(
         reviewed: LocalTransferStatus, plan: StoppedPieceComparison, missing: List<Int>,
-        image: ByteArray, authorize: (Int) -> Boolean,
+        /** Reads one donor piece. It is verified here before every native write, never trusted. */
+        donor: (Int) -> ByteArray, authorize: (Int) -> Boolean,
         beforePiece: (Int) -> Boolean = { true }, recordIntent: () -> Unit
     ): LocalCommandOutcome {
         val refused = LocalCommandOutcome.REFUSED
         val uncertain = LocalCommandOutcome.UNCERTAIN
         val key = reviewed.infoHash
         if (config.stateDirectory == null || plan.identity.legacyLocator() != key ||
-            plan.firstNativePiece != 0 || missing.size !in 1..plan.count ||
-            image.size != plan.size || image.size > StoppedPieceComparison.LIMIT) return refused
-        val staged = image.copyOf()
-        if (!plan.verifiesWholeFile(staged) { false }) return refused
+            plan.firstNativePiece != 0 || !plan.reconstructible || missing.size !in 1..plan.count) return refused
         val gaps = missing.toList()
         if (gaps.any { it !in 0 until plan.count } || gaps.zipWithNext().any { (a, b) -> a >= b }) return refused
+        // Every piece must verify before the first one can be written.
+        if (gaps.any { !plan.verifiesPiece(donor(it), it) }) return refused
         val expected = MutableList(plan.count) { true }
         gaps.forEach { expected[it] = false }
         val handle = synchronized(this) { handles[key] } ?: return refused
@@ -8554,10 +8554,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun flush() = pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
             isComplete = { eligible() }, requireFresh = true, invokeNative = { it.flushCache() })
         if (!flush()) return refused
+        // A flush and a resume save after every piece would take hours for a large file.
+        val checkpoint = plan.size / 128
+        var unsaved = 0
         for ((index, piece) in gaps.withIndex()) {
             // Pause only between native writes, outside the engine monitor. Revalidate on return.
-            if (!beforePiece(index)) return if (index == 0) refused else uncertain
-            val payload = plan.importBytes(staged, piece)
+            if (!beforePiece(index)) {
+                // Keep what was already verified, so a later start does not need it again.
+                if (unsaved > 0 && flush()) saveResumeDataFor(key, 5_000L, handle)
+                return if (index == 0) refused else uncertain
+            }
+            val payload = donor(piece)
+            if (!plan.verifiesPiece(payload, piece)) return if (index == 0) refused else uncertain
             synchronized(this) {
                 if (index == 0) {
                     if (!eligible() || !authorize(0)) return refused
@@ -8574,8 +8582,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 Thread.sleep(30)
             }
             expected[piece] = true
+            unsaved += payload.size
+            if (unsaved < checkpoint && index < gaps.lastIndex) continue
             // The next piece cannot inherit an earlier asynchronous cache acknowledgment.
             if (!flush() || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
+            unsaved = 0
         }
         return synchronized(this) {
             if (eligible()) LocalCommandOutcome.VERIFIED else uncertain

@@ -24,8 +24,16 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
-    internal fun importBytes(verified: ByteArray, index: Int): ByteArray =
-        verified.copyOfRange(start(index), end(index))
+    /** One reviewed donor piece at its reviewed offset. The caller must still pass it to [verifiesPiece]. */
+    fun donorPiece(donor: PieceBytes, evidence: Evidence, index: Int): ByteArray {
+        val length = end(index) - start(index)
+        return ByteArray(length).also { donor.read(evidence.shiftedOffsets[index] ?: start(index), it, 0, length) }
+    }
+
+    /** These exact bytes are this whole piece under every hash its definition declares. */
+    fun verifiesPiece(piece: ByteArray, index: Int): Boolean =
+        index in 0 until count && piece.size == end(index) - start(index) &&
+            matches(PieceBytes.Memory(piece), index, MessageDigest.getInstance("SHA-1"), 0)
 
     /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
     internal fun v1MemberKey(): Pair<Int, String>? {
@@ -397,7 +405,7 @@ internal class StoppedPieceComparison private constructor(
         return expected.indices.all { !cancelled() && matches(bytes, it, digest, buffer = buffer) == expected[it] }
     }
 
-    /** An independent copy can be built and journaled. Active import and layer rebuilding stay under [LIMIT]. */
+    /** Missing pieces can be rebuilt and journaled. Layer rebuilding stays under [LIMIT]. */
     val reconstructible: Boolean get() = size <= SEARCH_LIMIT && count <= RECOVERY_PIECES
 
     companion object {
@@ -405,8 +413,28 @@ internal class StoppedPieceComparison private constructor(
         const val LIMIT = 8 * 1024 * 1024
         const val SEARCH_LIMIT = 1024 * 1024 * 1024
         const val SEARCH_PIECES = 8192
-        /** A partial copy's journal names every piece, within one bounded record. */
-        const val RECOVERY_PIECES = 2048
+        /** A journal names every piece, within one bounded record. */
+        const val RECOVERY_PIECES = SEARCH_PIECES
+        private const val PLAIN_MAP = 2048
+
+        /** A piece map for a journal record: one digit per piece, or packed when that would not fit. */
+        fun encodeMap(pieces: List<Boolean>): String =
+            if (pieces.size <= PLAIN_MAP) pieces.joinToString("") { if (it) "1" else "0" }
+            else "x${pieces.size}:" + pieces.chunked(4) { four ->
+                "0123456789abcdef"[(0 until 4).sumOf { if (four.getOrElse(it) { false }) 8 shr it else 0 }]
+            }.joinToString("")
+
+        /** Only the exact form [encodeMap] writes. */
+        fun decodeMap(text: String): List<Boolean>? {
+            val packed = text.startsWith("x")
+            val pieces = if (!packed) text.map { it == '1' } else {
+                val count = text.substring(1).substringBefore(':', "").toIntOrNull() ?: return null
+                val digits = text.substringAfter(':')
+                if (count !in PLAIN_MAP + 1..RECOVERY_PIECES || digits.length != (count + 3) / 4) return null
+                List(count) { (digits[it / 4].digitToIntOrNull(16) ?: return null) and (8 shr it % 4) != 0 }
+            }
+            return pieces.takeIf { encodeMap(it) == text }
+        }
 
         /** A selected source member can donate only independently verifiable file-aligned ranges.
          * Hybrid v1 padding is reconstructed by the same independent piece verifier. */
@@ -485,7 +513,7 @@ internal class StoppedPieceComparison private constructor(
         fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
             single(bytes, identity, LIMIT)
 
-        /** A single file that an independent copy can rebuild, read a piece at a time. */
+        /** A single file whose missing pieces can be rebuilt, read a piece at a time. */
         fun recovery(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
             single(bytes, identity, SEARCH_LIMIT)?.takeIf { it.reconstructible }
 
