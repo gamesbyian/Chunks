@@ -362,7 +362,7 @@ internal fun CombinedTransferRow(
     // button opens the one full Details destination for the exact environment/hash.
     // One resolved hue drives rail, dot and text. The neutral fallback has
     // readable contrast on Surface and avoids a grey rail with white label.
-    val accent = hue?.let { Color(it.argb) } ?: ChunksColors.TextSecondary
+    val accent = hue?.let { it.displayColor } ?: ChunksColors.TextSecondary
     val labelColour = accent
     val spacing = when (presentation.density) {
         TransferRowDensity.COMPACT -> 2.dp
@@ -711,7 +711,7 @@ internal fun Color.toArgbLong(): Long =
 @Composable
 internal fun EnvironmentDot(hue: EnvironmentHue?, size: Int = 12) {
     Box(Modifier.size(size.dp).clip(CircleShape)
-        .background(hue?.let { Color(it.argb) } ?: ChunksColors.TextSecondary))
+        .background(hue?.let { it.displayColor } ?: ChunksColors.TextSecondary))
 }
 
 /** Live-only totals in words, saying what is unknown or left out. */

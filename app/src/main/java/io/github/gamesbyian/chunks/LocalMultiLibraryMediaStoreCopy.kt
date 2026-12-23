@@ -28,7 +28,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val skipped: List<String> = emptyList()
     )
     private data class Member(val original: String, val size: Long, val input: InputStream, val sha256: String,
-                              val name: String = original.substringAfterLast('/'))
+                              val name: String = original.substringAfterLast('/'), val subtitleTag: String = "")
     private fun blocked(message: String) = Result(State.BLOCKED, message)
     private val safeFolder = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,79}")
 
@@ -56,9 +56,24 @@ internal object LocalMultiLibraryMediaStoreCopy {
         }
     }
 
+    private val language = Regex("[.][a-z]{2,3}([.](forced|sdh))?")
+    private fun pairing(path: String, videos: List<String>): Pair<String, String>? {
+        val stem = path.substringBeforeLast('.')
+        if (path in videos) return stem to ""
+        return videos.mapNotNull { video ->
+            val base = video.substringBeforeLast('.')
+            if (!stem.startsWith(base, ignoreCase = true)) return@mapNotNull null
+            val tag = stem.drop(base.length)
+            if (tag.isEmpty() || language.matches(tag.lowercase())) base to tag else null
+        }.singleOrNull()?.takeIf { (base, tag) ->
+            stem == base + tag && (tag.isEmpty() || language.matches(tag))
+        }
+    }
+
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
-    fun plexNames(parent: String, paths: List<String>): Map<String, String>? {
+    fun plexNames(parent: String, paths: List<String>, roster: List<String> = paths): Map<String, String>? {
         if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
+        val candidates = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
         val videos = paths.filter { it.substringAfterLast('.') in setOf("mp4", "mkv") }
         if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
         val proposed = videos.associate { path ->
@@ -69,11 +84,15 @@ internal object LocalMultiLibraryMediaStoreCopy {
             path.substringBeforeLast('.') to target.first.substringBeforeLast('.')
         }
         if (proposed.values.distinctBy { it.lowercase() }.size != videos.size) return null
+        val outputs = mutableSetOf<String>()
         return paths.associateWith { path ->
             val extension = path.substringAfterLast('.')
             if (extension !in setOf("mp4", "mkv", "srt", "vtt")) return null
-            val stem = proposed[path.substringBeforeLast('.')] ?: return null
-            "$stem.$extension".also { if (OwnedMediaStoreDocumentPublication.flatMemberMime(it) == null) return null }
+            val (base, tag) = pairing(path, candidates) ?: return null
+            val stem = proposed[base] ?: return null
+            "$stem$tag.$extension".also {
+                if (!outputs.add(it.lowercase()) || OwnedMediaStoreDocumentPublication.flatMemberMime(it) == null) return null
+            }
         }
     }
 
@@ -116,13 +135,16 @@ internal object LocalMultiLibraryMediaStoreCopy {
     ): Result {
         val exclusions = skipped.toSet()
         val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
-        val targets = if (reviewed.plex) plexNames(source.sourceRoot.name, source.files.map { it.outputPath })
+        if (reviewed.plex && !source.allWanted) return blocked("Review Plex names with all torrent files wanted.")
+        val roster = reviewed.source.files.map { it.outputPath }
+        val videos = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
+        val targets = if (reviewed.plex) plexNames(source.sourceRoot.name, source.files.map { it.outputPath }, roster)
             ?: return blocked("Choose matching videos and sidecars with unique suggested names.") else null
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {
             if (engine !== reviewed.engine) return false
             val now = review(engine, infoHash, reviewed.token, reviewed.flatten)?.source ?: return false
-            return now.proof?.identity == reviewed.source.proof?.identity &&
+            return (!reviewed.plex || now.allWanted) && now.proof?.identity == reviewed.source.proof?.identity &&
                 now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
         }
         if (cancelled() || !sameInventory()) return blocked("The reviewed files changed or the copy was cancelled.")
@@ -139,7 +161,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
                 } else {
                     publicationStarted = true
                     publishBatch(context, members.map { member ->
-                        if (targets == null) member else member.copy(name = targets.getValue(member.original))
+                        if (targets == null) member else member.copy(name = targets.getValue(member.original),
+                            subtitleTag = requireNotNull(pairing(member.original, videos)).second)
                     }, cancelled, ::sameInventory, if (targets == null) null else java.util.UUID.randomUUID())
                 }
                 outcome.also { result = it }
@@ -179,7 +202,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         fun publish(member: Member): OwnedMediaStoreDocumentPublication.Receipt {
             val mime = requireNotNull(OwnedMediaStoreDocumentPublication.flatMemberMime(member.name))
             return OwnedMediaStoreDocumentPublication.publishVerified(
-                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled, libraryGroup = group)
+                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled, libraryGroup = group, subtitleTag = member.subtitleTag)
         }
         // A single remaining selection already has a durable per-document journal.
         if (members.size == 1) {

@@ -228,7 +228,7 @@ class LocalDetailsReachabilityTest {
         val port = Port(null, torrent)
         val handed = mutableListOf<Pair<String, Boolean>>()
         rule.setContent { ChunksTheme {
-            LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, _, _ -> }, magnetAction = { _, m, copy -> handed += m to copy })
+            LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, _, _ -> }, magnetAction = { _, m, copy -> handed.add(m to copy) })
         } }
         val share = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".magnet"
         val copy = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".copy_magnet"
@@ -259,7 +259,7 @@ class LocalDetailsReachabilityTest {
         val port = Port(null, torrent)
         val shared = mutableListOf<Pair<String, ByteArray>>()
         rule.setContent { ChunksTheme {
-            LocalDetailsMetainfoReview(exact, engine = { port }, copyOwner = DetailCopyOwner(exact) { true }, shareCopy = { _, n, b -> shared += n to b }, magnetAction = { _, _, _ -> })
+            LocalDetailsMetainfoReview(exact, engine = { port }, copyOwner = DetailCopyOwner(exact) { true }, shareCopy = { _, n, b -> shared += n to b }, magnetAction = { _, _, _ -> true })
         } }
         val full = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full"
         val confirm = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full_confirm"
@@ -293,7 +293,7 @@ class LocalDetailsReachabilityTest {
         val tag = "fixture"
         rule.setContent { ChunksTheme {
             MetainfoReviewSection(exact, { definition }, true, "review", tag, null,
-                magnetAction = { _, link, _ -> handed += link }, copyOwner = DetailCopyOwner(exact) { true })
+                magnetAction = { _, link, _ -> handed.add(link) }, copyOwner = DetailCopyOwner(exact) { true })
         } }
         rule.onNodeWithTag("review").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.full").fetchSemanticsNodes().isNotEmpty() }
@@ -320,5 +320,25 @@ class LocalDetailsReachabilityTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full").assertDoesNotExist()
+    }
+
+    @Test fun magnetCopyIsSensitiveAndRefusedOnceAuthorityIsGone() {
+        val exact = "a".repeat(40)
+        var current = true
+        rule.setContent { ChunksTheme {
+            TransferMagnetShareSection(exact, "Film", isPrivate = false, enabled = true, tag = "m",
+                authorized = { current })
+        } }
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        rule.onNodeWithTag("m.copy_magnet").performClick()
+        val clip = requireNotNull(clipboard.primaryClip)
+        assertEquals("magnet:?xt=urn:btih:$exact&dn=Film", clip.getItemAt(0).text.toString())
+        assertTrue(clip.description.extras.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("other", "kept"))
+        current = false
+        rule.onNodeWithTag("m.copy_magnet").performClick()
+        rule.onNodeWithText("This transfer is no longer current. Nothing was shared.").assertExists()
+        assertEquals("kept", clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 }

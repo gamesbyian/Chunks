@@ -61,7 +61,7 @@ internal object LocalStoppedSwarmReview {
     /** A Stop proposal holds no payload or copy authority. A new native sample must still
      * contain every earlier verified piece and leave some checked donor work outstanding. */
     class StopEvidence(
-        private val source: Sample, private val destination: UnifiedTransferKey, private val registration: String,
+        internal val source: Sample, private val destination: UnifiedTransferKey, private val registration: String,
         private val before: List<Boolean>, pieces: java.util.BitSet,
         val member: LocalTransferFile? = null, private val offset: Int = 0
     ) {

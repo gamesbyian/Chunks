@@ -98,8 +98,13 @@ internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepar
                 OutlinedButton(modifier = touch, enabled = !busy, onClick = {
                     val named = includeName
                     check {
-                        offerIdentityMagnet(context, requireNotNull(it.publicMagnet(named)), copy)
-                        if (copy) "Copied the tracker-free magnet." else "Opened Android sharing for the magnet."
+                        val offered = offerIdentityMagnet(context, requireNotNull(it.publicMagnet(named)), copy)
+                        when {
+                            !offered && copy -> "Could not copy the magnet."
+                            !offered -> "Android sharing could not be opened. Nothing was shared."
+                            copy -> "Copied the tracker-free magnet."
+                            else -> "Opened Android sharing for the magnet."
+                        }
                     }
                 }) { Text(if (copy) "Copy magnet link" else "Share magnet link") }
             }
