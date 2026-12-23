@@ -37,7 +37,7 @@ internal class StoppedPieceComparison private constructor(
 
     /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
     internal fun v1MemberKey(): Pair<Int, String>? {
-        if (identity.v1 == null || size > LIMIT || v1TailPad != 0) return null
+        if (identity.v1 == null || size > SEARCH_LIMIT || v1TailPad != 0) return null
         if (signatures != null) return width to signatures.toHexString()
         val hashes = StringBuilder(count * 40)
         for (i in 0 until count) {
@@ -98,7 +98,7 @@ internal class StoppedPieceComparison private constructor(
 
     /** Only combine native-verified ranges at their original file offsets. Never credit a gap. */
     fun contributeToLayer(bytes: PieceBytes, have: List<Boolean>, output: Combined, cancelled: () -> Boolean): Boolean =
-        output.size == size && verifiedOriginalMap(bytes, have, cancelled) &&
+        output.size == size && size <= SEARCH_LIMIT && matchesMap(bytes, have, cancelled) &&
             have.indices.all { !have[it] || !cancelled() && output.add(bytes, start(it), end(it)) }
 
     private fun matches(bytes: PieceBytes, piece: Int, digest: MessageDigest, from: Int = start(piece),
@@ -419,8 +419,12 @@ internal class StoppedPieceComparison private constructor(
     fun verifiedOriginalMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
         verifiedOriginalMap(PieceBytes.Memory(bytes), expected, cancelled)
 
-    fun verifiedOriginalMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
-        if (!reconstructible || bytes.size > size || expected.size != count) return false
+    fun verifiedOriginalMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean =
+        reconstructible && matchesMap(bytes, expected, cancelled)
+
+    /** Reading alone writes no journal, so the number of pieces is not limited here. */
+    private fun matchesMap(bytes: PieceBytes, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
+        if (bytes.size > size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
         val buffer = ByteArray(PieceBytes.BLOCK)
         return expected.indices.all { !cancelled() && matches(bytes, it, digest, buffer = buffer) == expected[it] }

@@ -100,9 +100,12 @@ class LocalWebDavLargeDeliveryTest {
             assertTrue(fetch())
             assertArrayEquals(bytes, stage.readBytes())
             val original = saved.readBytes()
+            val written = java.nio.file.Files.getLastModifiedTime(saved.toPath())
             saved.writeBytes(original.copyOf().also { it[0] = (it[0] + 1).toByte() })
             assertTrue(!fetch() && !stage.exists())
             saved.writeBytes(original)
+            // The server's version tag includes the time, and this is the delivered version again.
+            java.nio.file.Files.setLastModifiedTime(saved.toPath(), written)
 
             // A dropped connection keeps what arrived, and the next attempt asks only for the rest.
             transport.cutDownloadAfter = 3 * 1024 * 1024

@@ -37,9 +37,12 @@ internal object LocalMemberRecovery {
             LocalReattachmentBackingProof.stillCurrent(place, path, pin)
         } && missing.all { LocalExclusiveRename.absent(File(place.root, it).toPath()) }
 
-        fun expectedPieces(): List<Boolean> {
+        /** Nothing held was lost and this file is whole. A full recheck may also find valid bytes in unfinished files. */
+        fun keptPieces(pieces: List<Boolean>): Boolean {
             val first = review.b.plan.firstNativePiece
-            return have.mapIndexed { piece, held -> held || piece in first until first + review.b.plan.count }
+            return pieces.size == have.size && pieces.indices.all { piece ->
+                pieces[piece] || !have[piece] && piece !in first until first + review.b.plan.count
+            }
         }
     }
 
@@ -240,14 +243,17 @@ internal object LocalMemberRecovery {
                 val proof = engine.readVerifiedInfohashes(hash) ?: return@use stopped()
                 val files = engine.files(hash) ?: return@use stopped()
                 val pieces = engine.swarmSearchPieces(job.key.identity, live.nativeReviewToken, job.place) ?: return@use stopped()
-                val left = plan.roster.count { it.index != index && it.doneBytes != it.sizeBytes }
+                val left = files.count { it.index != index && it.doneBytes != it.sizeBytes }
                 if (proof.identity != job.key.identity || proof.nativeRegistration != live.nativeReviewToken ||
                     !live.stopped || (live.progressPpm == 1_000_000) != (left == 0) || live.savePath != job.place ||
                     files.size != plan.roster.size || files.zip(plan.roster).any { (file, prior) ->
+                        // A finished file stays finished. The piece map decides about the unfinished ones: a stopped
+                        // download can count blocks of a partial piece that the recheck drops.
+                        val finished = prior.index == index || prior.doneBytes == prior.sizeBytes
                         file != prior.copy(registration = file.registration,
-                            doneBytes = if (prior.index == index) prior.sizeBytes else prior.doneBytes,
+                            doneBytes = if (finished) prior.sizeBytes else file.doneBytes,
                             path = if (prior.index == index) plan.relative else prior.path)
-                    } || pieces != plan.expectedPieces() || !engine.checkpointStoppedReconstruction(live, pieces) ||
+                    } || !plan.keptPieces(pieces) || !engine.checkpointStoppedReconstruction(live, pieces) ||
                     !matches() || !review.originalsIntact()) return@use stopped()
                 journal.append("VERIFIED")
                 LocalStoppedReconstruction.Result(review.evidence.compatible.toLong(),

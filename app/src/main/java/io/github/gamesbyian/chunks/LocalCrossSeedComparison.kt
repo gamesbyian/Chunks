@@ -338,7 +338,7 @@ internal object LocalCrossSeedComparison {
             // Equal signatures of unpadded streams already decide the bytes; never offer a contradicted stream.
             val joined = ordinals == null && bounded && candidateV2 == null && observed != Result.SAME_TORRENT &&
                 (observed != Result.DIFFERENT_PAYLOAD || (members + candidateMembers).any { it.padding }) &&
-                joinedLayout(members, candidateMembers)
+                joinedLayout(members, candidateMembers, observed == Result.DIFFERENT_PAYLOAD)
             val ticket = (ordinals ?: emptyList<Int?>().takeIf { joined })?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
                     candidateHashes, imported.identity, !imported.isPrivate && !preview.isPrivate, candidateV2,
@@ -627,12 +627,12 @@ internal object LocalCrossSeedComparison {
     }
 
     /** The same payload total with other file boundaries. A proposal only: every candidate piece must still match.
-     * The same file sizes in another order are a rearrangement, never a split or joined file. */
-    internal fun joinedLayout(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>): Boolean {
-        val from = source.filterNot { it.padding }.map { it.sizeBytes }
-        val to = candidate.filterNot { it.padding }.map { it.sizeBytes }
+     * When the hashes already [differ], the same file sizes in another order are a rearrangement, not a division. */
+    internal fun joinedLayout(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>, differ: Boolean): Boolean {
+        val from = source.filterNot { it.padding }.map { it.sizeBytes }.filter { it > 0 }
+        val to = candidate.filterNot { it.padding }.map { it.sizeBytes }.filter { it > 0 }
         return from.isNotEmpty() && to.isNotEmpty() && from.sum() == to.sum() &&
-            from.filter { it > 0 }.sorted() != to.filter { it > 0 }.sorted()
+            if (differ) from.sorted() != to.sorted() else from != to
     }
 
     internal fun verifyPieceStream(input: InputStream, length: Long, pieceLength: Int,

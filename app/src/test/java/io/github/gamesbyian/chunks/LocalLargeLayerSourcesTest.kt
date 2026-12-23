@@ -70,4 +70,71 @@ class LocalLargeLayerSourcesTest {
             assertNotNull(engine.status(left.job.key.identity.legacyLocator()))
         }
     }
+
+    private fun large(file: File, seed: Int, size: Int): File {
+        val block = kotlin.random.Random(seed).nextBytes(1024 * 1024)
+        file.outputStream().buffered().use { out ->
+            var left = size
+            while (left > 0) {
+                java.nio.ByteBuffer.wrap(block).putInt(0, left)
+                out.write(block, 0, minOf(left, block.size))
+                left -= minOf(left, block.size)
+            }
+        }
+        return file
+    }
+
+    private fun erase(file: File, from: Int, to: Int) = java.io.RandomAccessFile(file, "rw").use {
+        it.seek(from.toLong())
+        val zeros = ByteArray(1024 * 1024)
+        var left = to - from
+        while (left > 0) { it.write(zeros, 0, minOf(left, zeros.size)); left -= minOf(left, zeros.size) }
+    }
+
+    /** [seeds] gives the wanted files, all of [size]. Each gets two v1 copies holding one half each. */
+    private fun halves(seeds: List<Int>, size: Int, sibling: Boolean) {
+        DesktopLibtorrent.ensureLoaded()
+        val folder = temp.newFolder("wanted")
+        seeds.forEach { large(File(folder, "$it.bin"), it, size) }
+        val wanted = TorrentBuilder().path(folder).pieceSize(65536).generate().entry().bencode()
+        val identity = TorrentMetainfoReader.inspectV2(wanted).identity
+        val withoutLayers = "d4:info".toByteArray() + TorrentMetainfoReader.layerInput(wanted).raw + "e".toByteArray()
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            val donors = seeds.flatMap { seed ->
+                listOf(0, 1).map { half ->
+                    val place = temp.newFolder("donor-$seed-$half")
+                    val set = File(place, "set-$seed-$half").apply { check(mkdir()) }
+                    val file = File(set, "a.bin").also { File(folder, "$seed.bin").copyTo(it) }
+                    if (sibling) File(set, "b.bin").writeText("other $half")
+                    val meta = TorrentBuilder().path(if (sibling) set else file).pieceSize(16384)
+                        .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                    if (half == 0) erase(file, size / 2, size) else erase(file, 0, size / 2)
+                    // The two single-file definitions would otherwise be one torrent.
+                    val own = if (sibling) meta else definitionNamed(meta, "$half.bin").also { check(file.renameTo(File(set, "$half.bin"))) }
+                    val row = (engine.addStoppedChecked(own, if (sibling) place else set) as LocalAddResult.AddedStopped).status
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+                    LocalStoppedSwarmReview.layerSources(engine, null, row.infoHash) { true }.single { it.job.readSize == size.toLong() }
+                }
+            }
+            val request = requireNotNull(LocalPeerDefinition.forLocalDraft(
+                "magnet:?xt=urn:btih:${identity.v1}&xt=urn:btmh:1220${identity.v2}&so=0"))
+            fun rebuild(sources: List<LocalStoppedSwarmReview.Sample>) =
+                LocalStoppedSwarmReview.documentLayers(engine, request, withoutLayers, sources, emptyList()) { true }
+            assertNull(rebuild(donors.dropLast(1)))
+            assertEquals(identity, TorrentMetainfoReader.inspectV2(requireNotNull(rebuild(donors))).identity)
+        }
+    }
+
+    private fun definitionNamed(meta: ByteArray, name: String): ByteArray {
+        val text = meta.toString(Charsets.ISO_8859_1)
+        require(text.split("4:name5:a.bin").size == 2)
+        return text.replace("4:name5:a.bin", "4:name${name.length}:$name").toByteArray(Charsets.ISO_8859_1)
+    }
+
+    /** Two files of one size past 8 MiB: only their v1 pieces tell which partial copies belong together. */
+    @Test fun equallyLargeFilesKeepTheirOwnPartialCopies() = halves(listOf(1, 2), 9 * 1024 * 1024, sibling = false)
+
+    /** 8,320 pieces: more than a recovery journal takes, but reading needs no journal. */
+    @Test fun aSourceWithManySmallPiecesStillSuppliesItsHalf() = halves(listOf(3), 130 * 1024 * 1024, sibling = true)
 }

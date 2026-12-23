@@ -680,7 +680,11 @@ internal object LocalStoppedSwarmReview {
                 }))
             }
         }
-        try { pinned(0, emptyMap()) } catch (_: Stopped) { return null }
+        try { pinned(0, emptyMap()) } catch (_: Stopped) { return null } catch (failure: java.io.IOException) {
+            // A stop while a source is first being read arrives as a read failure.
+            if (cancelled()) return null
+            throw failure
+        }
         if (review == null) return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
         return review.takeUnless { cancelled() }

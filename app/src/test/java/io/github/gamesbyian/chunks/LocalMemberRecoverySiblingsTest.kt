@@ -40,7 +40,7 @@ class LocalMemberRecoverySiblingsTest {
         val logs = temp.newFolder("logs").canonicalFile
         fun bytes(seed: Int, pieces: Int) = kotlin.random.Random(seed).nextBytes(pieces * 16384)
         // Two unfinished files with sources, one unfinished without, one never started.
-        val whole = mapOf("a.bin" to bytes(1, 3), "b.bin" to bytes(2, 4), "c.bin" to bytes(3, 2), "d.bin" to bytes(4, 2))
+        val whole = mapOf("a.bin" to bytes(1, 3), "b.bin" to bytes(2, 4), "c.bin" to bytes(3, 3), "d.bin" to bytes(4, 2))
         whole.forEach { (name, data) -> File(folder, name).writeBytes(data) }
         fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384).apply {
             if (family == 1) flags(TorrentBuilder.V1_ONLY)
@@ -49,7 +49,7 @@ class LocalMemberRecoverySiblingsTest {
         val target = definition(folder)
         val owner = TorrentMetainfoReader.reviewLocalFile(target).identity
         fun gap(name: String, piece: Int) = whole.getValue(name).copyOf().apply { fill(0, piece * 16384, (piece + 1) * 16384) }
-        val partial = mapOf("a.bin" to gap("a.bin", 1), "b.bin" to gap("b.bin", 2), "c.bin" to gap("c.bin", 0))
+        val partial = mapOf("a.bin" to gap("a.bin", 1), "b.bin" to gap("b.bin", 2), "c.bin" to ByteArray(3 * 16384).also { whole.getValue("c.bin").copyInto(it, 32768, 32768) })
         partial.forEach { (name, data) -> File(folder, name).writeBytes(data) }
         assertTrue(File(folder, "d.bin").delete())
         val seeds = listOf("a.bin", "b.bin").associateWith { name ->
@@ -72,6 +72,9 @@ class LocalMemberRecoverySiblingsTest {
             val hash = register(target, root).infoHash
             // The client can create an empty placeholder when it starts. Here the file is not there at all.
             File(folder, "d.bin").delete()
+            // Valid bytes the client has not checked yet: the full recheck finds them, and that is not a failure.
+            whole.getValue("c.bin").copyInto(partial.getValue("c.bin"), 16384, 16384, 32768)
+            File(folder, "c.bin").writeBytes(partial.getValue("c.bin"))
             for ((step, name) in seeds.keys.withIndex()) {
                 val row = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(engine.status(hash)))
                 val choices = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, row) { true })
@@ -103,7 +106,7 @@ class LocalMemberRecoverySiblingsTest {
                 val live = requireNotNull(engine.status(hash))
                 assertTrue(live.stopped && live.progressPpm < 1_000_000)
                 val after = requireNotNull(engine.swarmSearchPieces(owner, live.nativeReviewToken, root.path))
-                assertEquals("only this file gained its piece", 1, before.indices.count { before[it] != after[it] })
+                assertEquals("this file's piece, and the one found in c.bin", if (step == 0) 2 else 1, before.indices.count { before[it] != after[it] })
                 assertTrue(before.indices.none { before[it] && !after[it] })
             }
             partial.forEach { (name, data) -> assertArrayEquals("original $name", data, File(folder, name).readBytes()) }

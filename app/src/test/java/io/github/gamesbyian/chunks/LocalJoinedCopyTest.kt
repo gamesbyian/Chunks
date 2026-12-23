@@ -149,15 +149,31 @@ class LocalJoinedCopyTest {
         }
     }
 
-    @Test fun theSameFilesInAnotherOrderAreNeverCalledSplit() {
+    @Test fun reorderedFilesAreNotCalledSplitButTheSameStreamCutElsewhereIs() {
         val padding = io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("Set/.pad/8192", 8_192, true)
         fun files(vararg sizes: Long) = sizes.mapIndexed { i, size ->
             io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("Set/$i", size, false)
         }
-        assertFalse(LocalCrossSeedComparison.joinedLayout(files(24_576, 32_768), files(32_768, 24_576) + padding))
-        assertFalse(LocalCrossSeedComparison.joinedLayout(files(5, 0, 7), files(7, 5)))
-        assertTrue(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(12)))
-        assertTrue(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(6, 6)))
-        assertFalse(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(13)))
+        assertFalse(LocalCrossSeedComparison.joinedLayout(files(24_576, 32_768), files(32_768, 24_576) + padding, true))
+        assertTrue(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(7, 5), false))
+        assertFalse(LocalCrossSeedComparison.joinedLayout(files(5, 0, 7), files(5, 7), false))
+        for (differ in listOf(false, true)) {
+            assertTrue(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(12), differ))
+            assertFalse(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(13), differ))
+        }
+        // One stream, cut at 50,001 or at 100,000: the same two sizes in the other order.
+        val place = temp.newFolder("place").canonicalFile
+        val set = File(place, "Set").apply { check(mkdir()) }
+        val cut = 50_001
+        val source = listOf("a" to bytes.copyOfRange(0, cut), "b" to bytes.copyOfRange(cut, bytes.size))
+        source.forEach { (name, part) -> File(set, name).writeBytes(part) }
+        val other = listOf("x" to bytes.copyOfRange(0, bytes.size - cut), "y" to bytes.copyOfRange(bytes.size - cut, bytes.size))
+        engine().use { engine ->
+            val hash = seed(engine, v1("Set", source.map { (name, part) -> listOf(name) to part }, 16_384), place)
+            val port = EngineLocalDetailsPort(engine)
+            val found = report(port, hash, v1("Other", other.map { (name, part) -> listOf(name) to part }, 16_384))
+            assertEquals(LocalCrossSeedComparison.Result.SPLIT_OR_JOINED, found.result)
+            assertEquals(Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, requireNotNull(found.verification)))
+        }
     }
 }
