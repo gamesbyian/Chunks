@@ -340,6 +340,254 @@ This is the continuation of the earlier provisional 126-row audit, not a histori
 
 **December 15 LAN tracker and aria2 update.** [#2892](https://github.com/gamesbyian/Chunks/pull/2892) moves O107 from missing to partial with a foreground LAN tracker. [#2897](https://github.com/gamesbyian/Chunks/pull/2897) extends O185 paused-job removal to a verified active roster. O185 and O214 remain partial.
 
+## Functional completion measurement (active; baseline 2026-12-22)
+
+This is the functional-score projection of the **same 224 stable outcome IDs** below, not a new specification, scope decision, acceptance register, evidence class or work queue. The baseline is an independent bounded source estimate from the December 22 targeted notes and exact-variant reconciliation at production tree `bc1f418612958d2241308eec6a01f9d3c31645e9`. The gate requirements, I/Q/P/B/U dispositions, approved deferrals and all acceptance obligations remain intact. No fresh installed qualification was performed.
+
+**Headline baseline: 75.6% estimated functional completion (161.782142857 of 214 equally weighted functional/decision gates).** 73 gates have full provisional functional credit, 138 partial, 3 zero; 10 assurance-only gates excluded from this percentage, not from v1. These are scored coverage units, not closed gate counts or engineering effort. The nine Q dispatch gates O123/O124/O125/O126/O127/O192/O193/O200/O225 and the distribution-governance-only O201 remain mandatory release obligations but cannot advance or depress the functional score on evidence alone. The other eight D decisions remain in scope until disposition; credit reflects actual bounded progress toward the conditional functionality/feasibility disposition, without assuming an unadopted remote is required to ship. A discovered actual defect under assurance belongs to its affected functional gate.
+
+### Stable calculation and update protocol
+
+- Each of the 214 included gate IDs has equal weight, regardless of implementation complexity, PR size, number of clients or tests. Divide earned points by possible points per ID, then average over 214. O003 is retired and never counted. This estimates the fraction of the specified outcomes implemented, not remaining time, code volume or release readiness.
+- Rubric points: 0 = absent required behavior; 1 = enabling foundation but principal required user outcome absent; 2 = substantial but important behavior absent; 3 = principal outcome works with bounded missing behavior or uncertain applicable breadth; 4 = evidence of implemented behavior with no concrete remaining functional deficiency established. Full credit is a provisional source assessment, **not** certification of all variants or acceptance. E does not automatically mean four points; V/F are not automatic fixed deductions. A test/CI-only pass without new functional information earns no credit.
+- Where the audit supports separately identifiable client/operation scope, fix named unit groups in the row, each scored 0–4 by the same rubric; the row is the mean of its groups. A conditional capability with no supported implementation or justified intrinsic-limitation disposition receives no credit for that unit until resolved; an honest refusal for a genuinely unsupported capability earns credit only when the contract permits it and the disposition is evidenced. Do not add fictitious variants or require unsupported operations. Baseline assumptions are dated; unit scope/denominator remains fixed unless an explicit owner scope decision or documented measurement correction is necessary. Do not assign fractional units merely to manufacture precision.
+- All rows cite the December 22 targeted finding labels (earlier in this register) and the original register row; the compact reason is the scoring judgment, not a free-standing requirement. Scores rely on existing source evidence; unknown applicability/coverage remains provisional. The initial rubric and exact-unit grouping are judgment calls, fixed going forward for comparability. It is not valid to compare this baseline directly to earlier informal percentages. A downward revision needs an exact regression, newly established omission, or documented scope/measurement correction, not a different impression of the app.
+- After an integrated functional change or material new source evidence, update **only affected rows** here and the corresponding acceptance/residual record as needed; retain the existing scope units. State actual behavior changed, production commit/PR and reason with explicit old/new points when revising. Do not award credit for branch-only changes, a draft, preview standing in for the promised action, test count, or a closed issue. No mandatory score-only PR, full audit, CI workflow or integration reservation; reconcile after integration if editing the same document conflicts. An unrelated change leaves scores unchanged. Affected scope proof can revise credit upward or downward if it establishes previously unknown functionality.
+- Run `python3 tools/v1_functional_progress.py` from a checkout for the current headline, or `python3 tools/v1_functional_progress.py --compare <previous-ref>` for gate deltas since a previous checkpoint. The dated baseline remains available in Git history; do not overwrite baseline history or create a second ledger. Manual estimates are provisional until recorded against the same rubric. Report percentage to one decimal; no implied statistical confidence interval.
+
+### Current gate functional scores
+
+Rows with 0/0 are excluded from the functional denominator, but remain in the unified acceptance register. Baseline sources below are the grouped finding labels in the December 22 independent source audit, plus the exact variant reconciliation. When updating, append the actual integrated PR/commit or source evidence to the affected row.
+
+<!-- v1-functional-score:start -->
+| Gate | Earned/possible | Assessment basis (fixed unit grouping where present) | Functional credit rationale | Source finding (baseline) / update evidence |
+| --- | --- | --- | --- | --- |
+| `O001` | 3/4 | rubric | Shared source-first submission works; expanded/full-topic Add policy parity remains. | O001 / O005 / O128 |
+| `O002` | 4/4 | rubric | Actual integrated path found in targeted finding O002 / O021 / O022 / O026 / O129; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O002 / O021 / O022 / O026 / O129 |
+| `O004` | 16/28 | units: Local 4/4; rTorrent 4/4; Transmission 2/4; qBittorrent 2/4; Deluge 2/4; aria2 1/4; BiglyBT 1/4 | Local/rTorrent browse/create; T/Q/D reported folders/manual Place, aria2/BiglyBT manual. Native capability scope provisional. | O004 |
+| `O005` | 20/32 | units: Local 4/4; rTorrent 4/4; Transmission 4/4; qBittorrent v1 4/4; Deluge 4/4; aria2 0/4; BiglyBT 0/4; qBittorrent full-topic 0/4 | Five v1 paths retire original; aria2/BiglyBT/Q full-topic explicitly keep originals. Equal applicable path groups. | O001 / O005 / O128 |
+| `O006` | 3/4 | rubric | Canonical scope/filter/sort browser exists; exact expanded/full-topic routes remain. | O006 / O048 / O095 / O096 |
+| `O007` | 19/28 | units: Local 3/4; rTorrent 3/4; Transmission 3/4; qBittorrent 3/4; Deluge 3/4; aria2 2/4; BiglyBT 2/4 | Established five real lifecycle paths, exact version/delete-data/identity breadth unresolved; A/B deliberately narrower. | O007 / O008 / O185 / O186 |
+| `O008` | 19/28 | units: Local 3/4; rTorrent 3/4; Transmission 3/4; qBittorrent 3/4; Deluge 3/4; aria2 2/4; BiglyBT 2/4 | Established five real file/priority paths, full-topic/layout/selected operation breadth unresolved; A/B narrower. | O007 / O008 / O185 / O186 |
+| `O009` | 4/4 | rubric | Actual integrated path found in targeted finding O009 / O020 / O076 / O149; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O009 / O020 / O076 / O149 |
+| `O010` | 3/4 | rubric | Actual seeding rules execute; typed pre-Start group selection and held fallback remain. | O010 / O130 |
+| `O011` | 3/4 | rubric | Real Local/rTorrent Add ordering and typed post-Add execution; typed pre-Start and full-topic paths remain. | O011 / O130 / O135 / O177 |
+| `O012` | 4/4 | rubric | Actual integrated path found in targeted finding O012; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O012 |
+| `O013` | 3/4 | rubric | Reviewed exact job-only Copy and retirement work; typed durable full-topic grant missing. | O013 |
+| `O014` | 4/4 | rubric | Actual integrated path found in targeted finding O014; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O014 |
+| `O015` | 4/4 | rubric | Actual integrated path found in targeted finding O015 / O016 / O141 / O142 / O143 / O144; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O015 / O016 / O141 / O142 / O143 / O144 |
+| `O016` | 4/4 | rubric | Actual integrated path found in targeted finding O015 / O016 / O141 / O142 / O143 / O144; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O015 / O016 / O141 / O142 / O143 / O144 |
+| `O017` | 3/4 | rubric | Common terminology/count owner exists; all surfaces and expanded clients unresolved. | O017 / O018 / O131 / O132 / O133 |
+| `O018` | 3/4 | rubric | One root footer exists; exact navigation/focus variants remain. | O017 / O018 / O131 / O132 / O133 |
+| `O019` | 3/4 | rubric | Durable typed uncertainty owner exists; other mutation callers and cold scope unresolved. | O019 |
+| `O020` | 4/4 | rubric | Actual integrated path found in targeted finding O009 / O020 / O076 / O149; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O009 / O020 / O076 / O149 |
+| `O021` | 4/4 | rubric | Actual integrated path found in targeted finding O002 / O021 / O022 / O026 / O129; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O002 / O021 / O022 / O026 / O129 |
+| `O022` | 2/4 | rubric | HTTPS and redirect security path exists; explicit literal HTTP policy awaits owner decision. | O002 / O021 / O022 / O026 / O129 |
+| `O023` | 4/4 | rubric | Actual integrated path found in targeted finding O023 / O024 / O025 / O046 / O203; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O023 / O024 / O025 / O046 / O203 |
+| `O024` | 4/4 | rubric | Actual integrated path found in targeted finding O023 / O024 / O025 / O046 / O203; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O023 / O024 / O025 / O046 / O203 |
+| `O025` | 4/4 | rubric | Actual integrated path found in targeted finding O023 / O024 / O025 / O046 / O203; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O023 / O024 / O025 / O046 / O203 |
+| `O026` | 4/4 | rubric | Actual integrated path found in targeted finding O002 / O021 / O022 / O026 / O129; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O002 / O021 / O022 / O026 / O129 |
+| `O027` | 3/4 | rubric | Consented feed/watch Add and separate Start exist; full-topic lifetime and expanded targets remain. | O027 / O028 |
+| `O028` | 4/4 | rubric | Actual integrated path found in targeted finding O027 / O028; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O027 / O028 |
+| `O029` | 16/20 | units: Local 4/4; rTorrent 0/4; Transmission 4/4; qBittorrent 4/4; Deluge 4/4 | Local/T/Q/D reviewed reorder; rTorrent true native order untraced, capability disposition open. Original-client scope. | O029 / O030 |
+| `O030` | 3/4 | rubric | Real independent Local caps and reviewed remote admission; exact native keys/zero semantics vary. | O029 / O030 |
+| `O031` | 3/4 | rubric | Actual diagnosis and timed samples; per-client stall/metadata states remain. | O031 / O081 / O082 |
+| `O032` | 2/4 | rubric | Durable bounded retry/watchdog exists, fixed cooldown not required exponential schedule. | O032 / O035 / O210 |
+| `O033` | 4/4 | rubric | Actual integrated path found in targeted finding O033 / O034 / O079; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O033 / O034 / O079 |
+| `O034` | 2/4 | rubric | Observed activity and operation receipts exist; integrated requested/verified timeline missing. | O033 / O034 / O079 |
+| `O035` | 3/4 | rubric | Local bounded watchdog operates; backoff/remote and history residuals. | O032 / O035 / O210 |
+| `O036` | 4/4 | rubric | Actual integrated path found in targeted finding O036 / O037 / O043; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O036 / O037 / O043 |
+| `O037` | 8/16 | units: rTorrent 0/4; Transmission 4/4; qBittorrent 4/4; Deluge 0/4 | Native schedule T/Q actual; rTorrent/Deluge no native schedule path traced, capability disposition open. Original remote scope. | O036 / O037 / O043 |
+| `O038` | 3/4 | rubric | Actual monthly budget and counters; source/provider semantics vary. | O038 / O104 |
+| `O039` | 4/4 | rubric | Actual integrated path found in targeted finding O039 / O040 / O044; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O039 / O040 / O044 |
+| `O040` | 2/4 | rubric | Local Wi-Fi/battery/time enforcement works; per-network and opted-in remote owner absent. | O039 / O040 / O044 |
+| `O041` | 3/4 | rubric | Local listen port/readback exists; exact remote binding and interface semantics unresolved. | O041 / O042 / O062 |
+| `O042` | 3/4 | rubric | Real preset readback/reversal; typed prior values process-only, variant coverage unresolved. | O041 / O042 / O062 |
+| `O043` | 3/4 | rubric | Real alternate modes and timed reversion; exact remote schedule/cap semantics unresolved. | O036 / O037 / O043 |
+| `O044` | 1/4 | rubric | Related watchdog and read-only diagnosis work; exact counter-delta pause candidate is branch-only. | O039 / O040 / O044 |
+| `O045` | 3/4 | rubric | Web routes separated with real proxy path; exact authenticated Discovery scope unresolved. | O045 / O071 / O072 / O073 |
+| `O046` | 3/4 | rubric | Actual typed Discovery filters; complete field coverage per supported source unresolved. | O023 / O024 / O025 / O046 / O203 |
+| `O047` | 4/4 | rubric | Actual integrated path found in targeted finding O047 / O117; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O047 / O117 |
+| `O048` | 3/4 | rubric | Named views and Places persist; exact favorite/pin and scope behavior unresolved. | O006 / O048 / O095 / O096 |
+| `O049` | 4/4 | rubric | Actual integrated path found in targeted finding O049 / O050 / O051 / O054 / O055; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O049 / O050 / O051 / O054 / O055 |
+| `O050` | 4/4 | rubric | Actual integrated path found in targeted finding O049 / O050 / O051 / O054 / O055; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O049 / O050 / O051 / O054 / O055 |
+| `O051` | 3/4 | rubric | Real isolated RAR worker and outputs; packaged ABI scope unresolved. | O049 / O050 / O051 / O054 / O055 |
+| `O052` | 3/4 | rubric | Verified ZIP/7z/RAR output paths exist; eligible nested/multipart/encrypted and budget breadth remain. | O053 / O159 / O052 |
+| `O053` | 2/4 | rubric | Actual auto-extract executes; future-rule consent and restart continuity absent. | O053 / O159 / O052 |
+| `O054` | 2/4 | rubric | Verified output cleanup exists; single/full-topic archive eligibility narrow. | O049 / O050 / O051 / O054 / O055 |
+| `O055` | 4/4 | rubric | Actual integrated path found in targeted finding O049 / O050 / O051 / O054 / O055; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O049 / O050 / O051 / O054 / O055 |
+| `O056` | 3/4 | rubric | Real mapped checksums and range reads; supported remote file/sidecar variants unresolved. | O059 / O056 / O085 / O111 / O156 |
+| `O057` | 4/4 | rubric | Actual integrated path found in targeted finding O057 / O060; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O057 / O060 |
+| `O058` | 4/4 | rubric | Actual integrated path found in targeted finding O058 / O100 / O101; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O058 / O100 / O101 |
+| `O059` | 3/4 | rubric | Verified profile namespace mapping works; exact layouts/provider scope unresolved. | O059 / O056 / O085 / O111 / O156 |
+| `O060` | 4/4 | rubric | Actual integrated path found in targeted finding O057 / O060; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O057 / O060 |
+| `O061` | 2/4 | rubric | Verified candidate copy works; independent second registration/seeding handoff absent. | O061 |
+| `O062` | 3/4 | rubric | Actual native transport flags and listen settings; exact IPv4/v6/UDP/NAT reporting unresolved. | O041 / O042 / O062 |
+| `O063` | 3/4 | rubric | Local encryption and distinct tracker TLS exist; remote version capabilities unresolved. | O063 / O065 / O075 |
+| `O064` | 3/4 | rubric | Local actual settings; remote independent slot/timeout semantics unresolved. | O064 / O066 / O069 / O070 |
+| `O065` | 2/4 | rubric | Local exact ban and qBittorrent remote ban; other add/kick/ban capabilities unresolved. | O063 / O065 / O075 |
+| `O066` | 3/4 | rubric | Local native blocklist/cache controls; actual remote classes and effective state unresolved. | O064 / O066 / O069 / O070 |
+| `O067` | 4/4 | rubric | Real bounded Local and four established remote piece-map read paths; remaining exact variant proof does not require new code on current evidence. | O067 / O068 |
+| `O068` | 3/4 | rubric | Local piece states and backend reports exist; exact reported vs verified semantics unresolved. | O067 / O068 |
+| `O069` | 3/4 | rubric | Native request tuning works; supported remote algorithms unresolved. | O064 / O066 / O069 / O070 |
+| `O070` | 3/4 | rubric | Native cache/IO controls exist; exact remote settings unavailable or unresolved. | O064 / O066 / O069 / O070 |
+| `O071` | 4/4 | rubric | Actual integrated path found in targeted finding O045 / O071 / O072 / O073; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O045 / O071 / O072 / O073 |
+| `O072` | 2/4 | rubric | Peer/tracker combined native route and app web routes exist; separate peer/tracker/webseed/API route missing. | O045 / O071 / O072 / O073 |
+| `O073` | 3/4 | rubric | HTTP CONNECT/SOCKS5 and Local native proxy actual; other claimed protocol paths require capability disposition. | O045 / O071 / O072 / O073 |
+| `O074` | 4/4 | rubric | Actual integrated path found in targeted finding O074; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O074 |
+| `O075` | 2/4 | rubric | Local expiry/override and qBittorrent ban/unban; remote expiry and exact override uncertain. | O063 / O065 / O075 |
+| `O076` | 4/4 | rubric | Actual integrated path found in targeted finding O009 / O020 / O076 / O149; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O009 / O020 / O076 / O149 |
+| `O077` | 2/4 | rubric | Redacted observed history and operation receipts exist; broad action history integration missing. | O077 / O083 |
+| `O078` | 1/4 | rubric | Listener/peer diagnostic observations exist; actual independent external port test absent. | O078 |
+| `O079` | 4/4 | rubric | Actual integrated path found in targeted finding O033 / O034 / O079; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O033 / O034 / O079 |
+| `O080` | 15/24 | units: rTorrent 2/4; Transmission 4/4; qBittorrent 4/4; Deluge 4/4; aria2 1/4; BiglyBT 0/4 | T/Q/D stored traffic history; rTorrent sampled foreground; aria2 read-only; no BiglyBT history traced. Counter semantics remain. | O080 / O097 |
+| `O081` | 3/4 | rubric | Actual slow-watch, scoped detail metrics; exact DHT/swarm/verified observations vary. | O031 / O081 / O082 |
+| `O082` | 3/4 | rubric | Real staged diagnosis with evidence; complete client-specific stages unresolved. | O031 / O081 / O082 |
+| `O083` | 3/4 | rubric | Reviewed redacted export exists; exact metadata/export variant scope unresolved. | O077 / O083 |
+| `O084` | 4/4 | rubric | Actual integrated path found in targeted finding O084 / O110 / O155; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O084 / O110 / O155 |
+| `O085` | 2/4 | rubric | Real mapped verified read exists; authorized seekable remote receiver/fallback missing. | O059 / O056 / O085 / O111 / O156 |
+| `O086` | 4/4 | rubric | Actual integrated path found in targeted finding O086 / O087 / O098; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O086 / O087 / O098 |
+| `O087` | 2/4 | rubric | Nonsecret profile templates and native settings compare work; aggregate preferences and recovery scope incomplete. | O086 / O087 / O098 |
+| `O088` | 1/4 | rubric | Secure existing HTTPS trust/refusal exists; custom scoped pairing trust work/decision unresolved. | O088 / O089 / O090 / O208 |
+| `O089` | 4/4 | rubric | Actual integrated path found in targeted finding O088 / O089 / O090 / O208; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O088 / O089 / O090 / O208 |
+| `O090` | 1/4 | rubric | Read-only provider health/quota exists; separate authorized service control/tenant role not established. | O088 / O089 / O090 / O208 |
+| `O091` | 4/4 | rubric | Actual integrated path found in targeted finding O091 / O092 / O093; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O091 / O092 / O093 |
+| `O092` | 4/4 | rubric | Actual integrated path found in targeted finding O091 / O092 / O093; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O091 / O092 / O093 |
+| `O093` | 3/4 | rubric | Real remote completion handoff/receipt; full identity and applicable unattended paths missing. | O091 / O092 / O093 |
+| `O094` | 3/4 | rubric | Verified DAV/SFTP retrieval and relay exist; authorized provider pair/restart variants unresolved. | O094 / O116 / O157 |
+| `O095` | 4/4 | rubric | Actual integrated path found in targeted finding O006 / O048 / O095 / O096; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O006 / O048 / O095 / O096 |
+| `O096` | 2/4 | rubric | Named views/density/three expert fields exist; broader per-client fields/layout absent. | O006 / O048 / O095 / O096 |
+| `O097` | 2/4 | rubric | Some typed monitoring exists; rTorrent/BiglyBT and lifecycle scope incomplete. | O080 / O097 |
+| `O098` | 2/4 | rubric | Native settings and template portability exist; aggregate remap and disabled unsafe rules missing. | O086 / O087 / O098 |
+| `O099` | 4/4 | rubric | Actual integrated path found in targeted finding O099; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O099 |
+| `O100` | 3/4 | rubric | Real multi-member reattachment and moved-root recovery; scattered Place/layout scope unresolved. | O058 / O100 / O101 |
+| `O101` | 4/4 | rubric | Actual integrated path found in targeted finding O058 / O100 / O101; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O058 / O100 / O101 |
+| `O102` | 3/4 | rubric | Actual stopped Local and typed remote Move; independent remote-byte proof varies. | O102 / O103 |
+| `O103` | 3/4 | rubric | Local native file rename and moved-folder reattach; actual folder rename variant scope unresolved. | O102 / O103 |
+| `O104` | 2/4 | rubric | Warnings, free-space guards and cleanup estimates work; projected-write cap/accounting missing. | O038 / O104 |
+| `O105` | 3/4 | rubric | Verified exclusive-new and owned Replace paths work; provider-specific Replace scope incomplete. | O105 / O140 |
+| `O106` | 4/4 | rubric | Actual integrated path found in targeted finding O106 / O107 / O109 / O160; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O106 / O107 / O109 / O160 |
+| `O107` | 3/4 | rubric | Real foreground LAN tracker; broader reachability obligation unresolved, not another tracker. | O106 / O107 / O109 / O160 |
+| `O108` | 3/4 | rubric | Real native browser bridge; browser/WAN applicability not established. | O108 |
+| `O109` | 3/4 | rubric | Hosted Atom delivery/compare and revision owner exist; public retrieval/revocation variants unresolved. | O106 / O107 / O109 / O160 |
+| `O110` | 4/4 | rubric | Actual integrated path found in targeted finding O084 / O110 / O155; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O084 / O110 / O155 |
+| `O111` | 3/4 | rubric | Actual mapped read/technical inspection; recipient/thumbnail variants unresolved. | O059 / O056 / O085 / O111 / O156 |
+| `O112` | 4/4 | rubric | Actual integrated path found in targeted finding O112 / O113 / O114; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O112 / O113 / O114 |
+| `O113` | 2/4 | rubric | Real templates, terminal receipts and event actions; durable armed restart ownership missing. | O112 / O113 / O114 |
+| `O114` | 4/4 | rubric | Actual integrated path found in targeted finding O112 / O113 / O114; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O112 / O113 / O114 |
+| `O115` | 4/4 | rubric | Actual integrated path found in targeted finding O115; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O115 |
+| `O116` | 2/4 | rubric | Reviewed DAV/SFTP relay exists; actual unattended synchronization breadth unresolved. | O094 / O116 / O157 |
+| `O117` | 4/4 | rubric | Actual integrated path found in targeted finding O047 / O117; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O047 / O117 |
+| `O118` | 2/4 | rubric | Task UI/records/manual milestones exist; typed policy/file/delivery/publication receipt evidence missing. | O118 |
+| `O119` | 4/4 | rubric | Actual integrated path found in targeted finding O119 / O120 / O134; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O119 / O120 / O134 |
+| `O120` | 4/4 | rubric | Actual integrated path found in targeted finding O119 / O120 / O134; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O119 / O120 / O134 |
+| `O121` | 2/4 | rubric | Native settings across existing owners; canonical comprehensive families and reciprocal placement incomplete. | O121 / O150 |
+| `O122` | 3/4 | rubric | Local/rTorrent stopped restore and BEP52 capture exist; target priority/alias/definition variants unresolved. | O122 |
+| `O123` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O123 |
+| `O124` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O124 / O211 / O212 / O213 |
+| `O125` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O125 / O126 / O127 / O200 |
+| `O126` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O125 / O126 / O127 / O200 |
+| `O127` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O125 / O126 / O127 / O200 |
+| `O128` | 20/32 | units: Local 4/4; rTorrent 4/4; Transmission 4/4; qBittorrent v1 4/4; Deluge 4/4; aria2 0/4; BiglyBT 0/4; qBittorrent full-topic 0/4 | Five v1 paths retire original; aria2/BiglyBT/Q full-topic explicitly keep originals. Equal applicable path groups. | O001 / O005 / O128 |
+| `O129` | 4/4 | rubric | Actual integrated path found in targeted finding O002 / O021 / O022 / O026 / O129; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O002 / O021 / O022 / O026 / O129 |
+| `O130` | 3/4 | rubric | Shared Add choices exist; typed group/order/pre-Start and expanded source parity missing. | O010 / O130; O011 / O130 / O135 / O177 |
+| `O131` | 4/4 | rubric | Actual integrated path found in targeted finding O017 / O018 / O131 / O132 / O133; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O017 / O018 / O131 / O132 / O133 |
+| `O132` | 4/4 | rubric | Actual integrated path found in targeted finding O017 / O018 / O131 / O132 / O133; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O017 / O018 / O131 / O132 / O133 |
+| `O133` | 4/4 | rubric | Actual integrated path found in targeted finding O017 / O018 / O131 / O132 / O133; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O017 / O018 / O131 / O132 / O133 |
+| `O134` | 3/4 | rubric | Real native typed field writes and exact profile routes; scope reset/transaction coverage unresolved. | O119 / O120 / O134 |
+| `O135` | 2/4 | rubric | Existing order controller and Local/rTorrent controls; typed Add defaults/group setup missing. | O011 / O130 / O135 / O177 |
+| `O136` | 2/4 | rubric | Actual reviewed batch Copy/Move for bounded v1 targets; full identity/expanded target/per-item durability missing. | O136 / O137 |
+| `O137` | 3/4 | rubric | Real batch lifecycle/lease; exact mixed roster and expanded selection variants unresolved. | O136 / O137 |
+| `O138` | 4/4 | rubric | Actual integrated path found in targeted finding O138; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O138 |
+| `O139` | 8/28 | units: Local 4/4; rTorrent 4/4; Transmission 0/4; qBittorrent 0/4; Deluge 0/4; aria2 0/4; BiglyBT 0/4 | Reviewed batch alias/Undo actual Local/rTorrent only; no typed batch caller traced. | O139 / O174 |
+| `O140` | 3/4 | rubric | Actual bounded Plex-name repair/copy; #3842 language control failure, scanner/Undo gaps. | O105 / O140 |
+| `O141` | 3/4 | rubric | Shared parser/enrichment and related index exist; verified cross-media graph caller absent. | O015 / O016 / O141 / O142 / O143 / O144 |
+| `O142` | 4/4 | rubric | Actual integrated path found in targeted finding O015 / O016 / O141 / O142 / O143 / O144; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O015 / O016 / O141 / O142 / O143 / O144 |
+| `O143` | 3/4 | rubric | Actual category and role-specific artwork/import; all role paths/variants unresolved. | O015 / O016 / O141 / O142 / O143 / O144 |
+| `O144` | 3/4 | rubric | Actual related choice and future season rule; broader inheritance/override coverage unresolved. | O015 / O016 / O141 / O142 / O143 / O144 |
+| `O145` | 3/4 | rubric | Six real providers and filtering/cache; exact category/adult privacy variants unresolved. | O145 |
+| `O146` | 4/4 | rubric | Actual integrated path found in targeted finding O146 / O147 / O148; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O146 / O147 / O148 |
+| `O147` | 3/4 | rubric | Real locked content/secure window owners; deep links/export/notifications/other surfaces unresolved. | O146 / O147 / O148 |
+| `O148` | 3/4 | rubric | Scope-specific auth and credential controls exist; every action/variant unresolved. | O146 / O147 / O148 |
+| `O149` | 4/4 | rubric | Actual integrated path found in targeted finding O009 / O020 / O076 / O149; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O009 / O020 / O076 / O149 |
+| `O150` | 1/4 | rubric | Three metadata pages and existing domain editors; canonical typed value bindings and page coverage incomplete. | O121 / O150 |
+| `O151` | 4/4 | rubric | Actual integrated path found in targeted finding O151 / O196 / O198 / O199; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O151 / O196 / O198 / O199 |
+| `O152` | 3/4 | rubric | Actual Smart Routing preview/selection; eligibility and precedence variants unresolved. | O152 / O153 |
+| `O153` | 2/4 | rubric | Actual constrained late stopped routing and review; broader metadata-stage/reroute scope unavailable. | O152 / O153 |
+| `O154` | 3/4 | rubric | Real field provenance/conflicts/dry run; supported policy family/native variant breadth unresolved. | O154 |
+| `O155` | 4/4 | rubric | Actual integrated path found in targeted finding O084 / O110 / O155; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O084 / O110 / O155 |
+| `O156` | 2/4 | rubric | Authorized mapped remote URI path exists; seekable recipient/fallback incomplete. | O059 / O056 / O085 / O111 / O156 |
+| `O157` | 3/4 | rubric | Actual verified SFTP/WebDAV retrieval/relay exists; eligible source/Place and full identity breadth narrow. | O094 / O116 / O157 |
+| `O158` | 3/4 | rubric | Real suffix adoption/review; opaque sidecars and eligible layouts unresolved. | O158 |
+| `O159` | 2/4 | rubric | Exact process registration archive rule executes; future Place/category and full identity cleanup missing. | O053 / O159 / O052 |
+| `O160` | 4/8 | units: Local creation and verified seed 4/4; Authorized remote payload delivery and verified seed 0/4 | Verified Local create/seed works; no remote-only actual payload and verified registration traced. | O106 / O107 / O109 / O160 |
+| `O161` | 3/4 | rubric | Real signed Gitea publish and independent result; applicable service/withdrawal variants unresolved. | O161 |
+| `O162` | 3/4 | rubric | Actual reviewed sharing exists; full-topic tracker/webseed/private provenance and consent/copy gap. | O194 / O195 / O197 / O162 |
+| `O163` | 3/4 | rubric | Real reusable password/visibility control; all eligible secret fields unresolved. | O163 / O164 / O165 / O166 |
+| `O164` | 2/4 | rubric | Density/accessibility responsive paths exist; fixed dark theme lacks required choice. | O163 / O164 / O165 / O166 |
+| `O165` | 3/4 | rubric | Real privacy-aware notification owners/channels; exact event/channel preference coverage unresolved. | O163 / O164 / O165 / O166 |
+| `O166` | 0/4 | rubric | No dedicated required non-destructive transfer swipe action traced; ordinary visible controls do not satisfy that gesture. | O163 / O164 / O165 / O166 |
+| `O167` | 4/4 | rubric | Manifest/app name/icon and preview/release variant source exist; actual artifact branding verification remains. | O167 / O201 |
+| `O168` | 4/4 | rubric | Actual integrated path found in targeted finding O168 / O169 / O170 / O171 / O172; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O168 / O169 / O170 / O171 / O172 |
+| `O169` | 4/4 | rubric | Actual integrated path found in targeted finding O168 / O169 / O170 / O171 / O172; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O168 / O169 / O170 / O171 / O172 |
+| `O170` | 4/4 | rubric | Actual integrated path found in targeted finding O168 / O169 / O170 / O171 / O172; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O168 / O169 / O170 / O171 / O172 |
+| `O171` | 3/4 | rubric | Real Local checked pure-v2 Add and magnet binding; exact public btmh variant unresolved. | O168 / O169 / O170 / O171 / O172 |
+| `O172` | 3/4 | rubric | Real delayed identity binding and resume; persisted layer and hybrid topic variants unresolved. | O168 / O169 / O170 / O171 / O172 |
+| `O173` | 3/4 | rubric | Local/full-topic key and qBittorrent exact read exist; legacy locators remain across consumer writes. | O173 / O175 |
+| `O174` | 2/4 | rubric | Versioned native records and selected consumers work; persisted policy/media/note/alias migrations incomplete. | O139 / O174 |
+| `O175` | 3/4 | rubric | Native full identity/layout/priority paths exist; full-topic consumer variants unresolved. | O173 / O175 |
+| `O176` | 4/4 | rubric | Actual integrated path found in targeted finding O176; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O176 |
+| `O177` | 2/4 | rubric | qBittorrent bounded full-topic lifecycle on newer versions exists; exact receipts, all supported actions/versions incomplete. | O011 / O130 / O135 / O177 |
+| `O178` | 3/4 | rubric | Real stopped independent donor reconstruction; larger/layout/eligible remote variants unresolved. | O178 / O180 / O181 |
+| `O179` | 0/4 | rubric | Required active writer/cache handoff is branch-only and disabled; stopped merge credited under O178, not here. | O179 |
+| `O180` | 3/4 | rubric | Real exact source/target consent and recovered bytes; wider policies and layouts unresolved. | O178 / O180 / O181 |
+| `O181` | 2/4 | rubric | Remote mapped filesystem proof exists, not a remote swarm merge; intrinsic capability unresolved. | O178 / O180 / O181 |
+| `O182` | 4/4 | rubric | Actual integrated path found in targeted finding O182 / O183 / O184; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O182 / O183 / O184 |
+| `O183` | 4/4 | rubric | Actual integrated path found in targeted finding O182 / O183 / O184; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O182 / O183 / O184 |
+| `O184` | 6/8 | units: aria2 3/4; BiglyBT 3/4 | Both additional saved profile/roster paths exist; reconnect exact authenticated variant breadth remains. | O182 / O183 / O184 |
+| `O185` | 2/4 | rubric | aria2 1.37.0 real saved profile, paused Add, life/queue/settings; supported policies and portability incomplete. | O007 / O008 / O185 / O186 |
+| `O186` | 2/4 | rubric | BiglyBT real saved profile, stopped Add, life/queue/settings; common policies/portable lifecycle incomplete. | O007 / O008 / O185 / O186 |
+| `O187` | 1/4 | rubric | BitComet actual bounded read-only WebUI path; structured API feasibility not dispositioned. | O187 / O188 / O189 / O190 / O191 |
+| `O188` | 1/4 | rubric | Classic package and documented preliminary feasibility; authorized execution/interface disposition absent. | O187 / O188 / O189 / O190 / O191 |
+| `O189` | 1/4 | rubric | Linux package research exists; rights, maintenance, genuine compatibility disposition absent. | O187 / O188 / O189 / O190 / O191 |
+| `O190` | 0/4 | rubric | Genuine authorized DSM fixture/API feasibility disposition unresolved; no adopted lifecycle credit. | O187 / O188 / O189 / O190 / O191 |
+| `O191` | 1/4 | rubric | Conditional candidate research exists; explicit maintainable/authorized feasibility dispositions unresolved. | O187 / O188 / O189 / O190 / O191 |
+| `O192` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O192 / O193 |
+| `O193` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O192 / O193 |
+| `O194` | 3/4 | rubric | Actual contextual informational selection/copy; eligible surfaces unresolved. | O194 / O195 / O197 / O162 |
+| `O195` | 3/4 | rubric | Real exact technical value copies; exact fields/full-topic scope unresolved. | O194 / O195 / O197 / O162 |
+| `O196` | 3/4 | rubric | Real list/file Select text mode; all interactive routes unresolved. | O151 / O196 / O198 / O199 |
+| `O197` | 3/4 | rubric | Shared scoped clipboard owner exists; direct offerIdentityMagnet bypass remains. | O194 / O195 / O197 / O162 |
+| `O198` | 3/4 | rubric | Existing shared clipboard paths; expanded scope/route coverage unresolved. | O151 / O196 / O198 / O199 |
+| `O199` | 4/4 | rubric | Actual integrated path found in targeted finding O151 / O196 / O198 / O199; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O151 / O196 / O198 / O199 |
+| `O200` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O125 / O126 / O127 / O200 |
+| `O201` | 0/0 | assurance | Release attribution/rights/governance; binding distribution obligation, not app functionality. | O167 / O201 |
+| `O202` | 3/4 | rubric | Real advanced multi-transfer search/filter/copy path; selected-file action review/receipt absent. | O202 |
+| `O203` | 3/4 | rubric | Real Discovery/search/filter/grouping; two entrances and full result compare variants unresolved. | O023 / O024 / O025 / O046 / O203 |
+| `O204` | 2/4 | rubric | Real rTorrent public peer copy; exact other eligible remote peer cases unknown. | O204 |
+| `O205` | 4/4 | rubric | Actual integrated path found in targeted finding O205 / O206 / O207; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O205 / O206 / O207 |
+| `O206` | 4/4 | rubric | Actual integrated path found in targeted finding O205 / O206 / O207; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O205 / O206 / O207 |
+| `O207` | 4/4 | rubric | Actual integrated path found in targeted finding O205 / O206 / O207; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O205 / O206 / O207 |
+| `O208` | 4/4 | rubric | Actual integrated path found in targeted finding O088 / O089 / O090 / O208; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O088 / O089 / O090 / O208 |
+| `O209` | 18/28 | units: Local 4/4; rTorrent 4/4; qBittorrent 4/4; Transmission 1/4; Deluge 1/4; aria2 2/4; BiglyBT 2/4 | Local/rT/Q actual captures; T/D full roster untraced (inventory foundation only), A/B inventory-only. Original export capability must be reconciled. | O209 |
+| `O210` | 3/4 | rubric | Typed/background saved polling modes exist; active rTorrent normal configured timer missing. | O032 / O035 / O210; O210 |
+| `O211` | 4/4 | rubric | Actual integrated path found in targeted finding O124 / O211 / O212 / O213; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O124 / O211 / O212 / O213 |
+| `O212` | 4/4 | rubric | Actual integrated path found in targeted finding O124 / O211 / O212 / O213; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O124 / O211 / O212 / O213 |
+| `O213` | 4/4 | rubric | Actual integrated path found in targeted finding O124 / O211 / O212 / O213; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O124 / O211 / O212 / O213 |
+| `O214` | 3/4 | rubric | Real Local and exact version-qualified remote Make room; all applicable mixed actions unresolved. | O214 |
+| `O215` | 4/4 | rubric | Actual integrated path found in targeted finding O215 / O216 / O224; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O215 / O216 / O224 |
+| `O216` | 4/4 | rubric | Actual integrated path found in targeted finding O215 / O216 / O224; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O215 / O216 / O224 |
+| `O217` | 4/4 | rubric | Actual integrated path found in targeted finding O217 / O218 / O219; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O217 / O218 / O219 |
+| `O218` | 3/4 | rubric | Actual Local per-job discovery; global/private/native remote variants unresolved. | O217 / O218 / O219 |
+| `O219` | 3/4 | rubric | Actual reviewed tracker editing/reannounce/scrape; native variant breadth unresolved. | O217 / O218 / O219 |
+| `O220` | 3/4 | rubric | Actual BEP19 edit; transfer attribution/create and supported variants unresolved. | O220 / O221 / O222 / O223 |
+| `O221` | 3/4 | rubric | Actual native metric samples; exact ABI/metric and attribution scope unresolved. | O220 / O221 / O222 / O223 |
+| `O222` | 3/4 | rubric | Actual selective magnet/metadata extension path; supported native/full-topic variants unresolved. | O220 / O221 / O222 / O223 |
+| `O223` | 2/4 | rubric | Reviewed Local SSL credential install exists; independent native certificate/readback and other permitted modes unresolved. | O220 / O221 / O222 / O223 |
+| `O224` | 4/4 | rubric | Actual integrated path found in targeted finding O215 / O216 / O224; no concrete additional implementation gap established for this gate. Provisional credit pending scope/evidence. | O215 / O216 / O224 |
+| `O225` | 0/0 | assurance | Final assurance/qualification gate; binding and tracked in register, not app functionality. | O225 |
+<!-- v1-functional-score:end -->
+
 ## Measurement and audit limits
 
 One register of 224 independently named current-specification outcomes, using stable O identifiers (O003 retired as duplicate of O021). All 58/58 advanced IDs included; F05.07/F15.09 share O039/O040, not counted twice. Former scope categories are now source/owner work-package labels only. Core/specialist repeated references are cross-references, not new requirements; distinct execution/qualification/lifecycle outcomes have their own rows. Candidate feasibility is counted as the contract actually specifies it, not an invented commitment to every obsolete/undocumented client. Explicitly deferred form factors and projects remain outside this active register with their cited authority. This denominator is a **registered outcome denominator**, with section-range and variant trace in the companion appendix. Requirements accounting includes cross-cutting obligations once; coverage of a range is not proof that its acceptance conditions have passed. The automated lexical census does not establish end-to-end semantic correctness or prove absence of differently named implementation. Case-level evidence was read for the named runs below; not every individual historical case log, source line or branch patch was reviewed. No new Android runtime build/test was dispatched by this audit; existing running verification was inspected. Do not claim full semantic/runtime verification or product functional closure from these counts.
