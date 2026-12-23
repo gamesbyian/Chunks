@@ -4,14 +4,14 @@
 
 **Status:** Manual WebDAV delivery is available for eligible verified Local members up to 8 MiB. The dialog counts bytes submitted for upload and bytes read back separately. Confirmation requires complete verification. SFTP delivery and recovery require a trusted pinned OpenSSH host, a private 0700 folder under protected parents and a dedicated account. Only confirm if this installation is the sole writer. SFTP cannot detect another process using the same account. Chunks checks fresh file ownership against the folder and binds recovery to the original numeric owner. O094 and O116 in the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) track the exact coverage. **Decision:** D-EXTERNAL-DELIVERY-20261030. Authority: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [WORK-QUEUE](WORK-QUEUE.md).
 
-**Whole-folder delivery when finished:** Local Details can hold one confirmed rule per transfer. Once every wanted file is complete, Chunks sends them to one new folder over SFTP under their real names, up to 64 GiB per file, and reads every byte back on a second connection.
+**Whole-folder delivery when finished:** Local Details can hold one confirmed rule per transfer. Once every wanted file is complete, Chunks sends them to one new folder over SFTP or WebDAV under their real names, up to 64 GiB per file, and reads every byte back.
 
-- The rule and its progress are saved without a password. Each step is recorded before the server can act on it. After an interruption, files already read back are not sent again; an unfinished file is sent again from its start.
-- An existing folder, a file put there by something else or a differing copy stops the delivery for review. Nothing is replaced. The only thing Chunks removes is its own unfinished upload.
+- The rule and its progress are saved without a password. Each step is recorded before the server can act on it. After an interruption, files already read back are not sent again. An unfinished file continues after its bytes on the server are compared with this device's, over SFTP and on WebDAV servers that accept ranged uploads (seen with Apache). Chunks tests that with one small range on its own private file. Other WebDAV servers get the file again from its start.
+- An existing folder, a file put there by something else or a differing copy stops the delivery for review. Nothing is replaced. The only thing Chunks removes is its own unfinished upload. Ending a delivery can remove that file too, after a separate choice and with a sign-in.
 - The password stays in memory unless the person asks to keep it. A kept password is encrypted with a Keystore key, works only for that exact confirmation and is erased when the delivery ends or remembered sign-ins are turned off.
 - It runs while Chunks is open or its transfer service is running, and only while Local transfers are not privacy-locked. It retries a bounded number of times. The transfer, its files and its seeding never change.
 - Before sending, v2 and hybrid files are checked against their pieces. A v1 delivery relies on the engine's completion check, so the readback proves the server's copy equals the file on this device.
-- WebDAV, updates to an already delivered folder and resuming inside a file are not covered.
+- A delivered folder can be updated after a new confirmation: missing files are sent, existing ones are read back, and nothing is replaced.
 
 ## Purpose and scope
 

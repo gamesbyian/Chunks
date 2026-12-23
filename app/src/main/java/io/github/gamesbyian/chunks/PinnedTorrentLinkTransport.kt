@@ -76,7 +76,8 @@ internal fun interface TorrentLinkTransport {
 
     /** [createDavObject] for a file too large to hold: exactly [size] bytes of [source], with no overall deadline. */
     fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, size: Long,
-                        source: InputStream, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop =
+                        source: InputStream, progress: (Long) -> Unit, range: DavRange? = null,
+                        current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
     /** One MKCOL, MOVE, DELETE or PROPFIND on an exact address, for a folder delivery. Never retried. */
@@ -88,6 +89,9 @@ internal fun interface TorrentLinkTransport {
     fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                        current: () -> Boolean): TorrentLinkHop = getSigned(uri, addresses, timeoutMs, headers, current)
 }
+
+/** An upload that continues the caller's own file at [start] of [total] bytes, instead of creating one. */
+internal data class DavRange(val start: Long, val total: Long)
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
 
@@ -188,8 +192,9 @@ internal class PinnedTorrentLinkTransport(
 
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
-                                 current: () -> Boolean): TorrentLinkHop {
-        if (size !in 0..MAX_DAV_STREAM_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+                                 range: DavRange?, current: () -> Boolean): TorrentLinkHop {
+        if (size !in 0..MAX_DAV_STREAM_BYTES || range != null && (size == 0L || range.start !in 1..range.total - size))
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
         val body = object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength() = size
@@ -208,7 +213,9 @@ internal class PinnedTorrentLinkTransport(
             }
         }
         // A server may take a while to store a large file before it answers.
-        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*"),
+        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization,
+            if (range == null) "If-None-Match" to "*"
+            else "Content-Range" to "bytes ${range.start}-${range.start + size - 1}/${range.total}"),
             current = current, replyMs = LARGE_REPLY_MS) { put(body) }
     }
 

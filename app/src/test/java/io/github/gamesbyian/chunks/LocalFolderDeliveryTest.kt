@@ -185,6 +185,39 @@ class LocalFolderDeliveryTest {
         assertEquals(setOf("again"), passwords.toSet())
     }
 
+    @Test fun endingADeliveryCanRemoveOnlyItsOwnUnfinishedFile() {
+        val disk = temp.newFolder("disk")
+        val row = v1(payload("one"))
+        val folder = File(disk, "ended").apply { mkdir() }
+        val part = File(folder, ".chunks-left.part").apply { writeBytes(bytes(1, 120_000)) }
+        val other = File(folder, ".chunks-other.part").apply { writeText("keep") }
+        val finished = File(folder, "done.mkv").apply { writeText("keep") }
+        val rule = rule(row, disk, "ended").copy(state = io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State(
+            io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.CREATED, part.name, "one.mkv"))
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
+        // After a restart nothing can be removed until the person signs in, and the delivery stays.
+        LocalFolderDeliveries.restart()
+        LocalFolderDeliveries.load(app)
+        assertFalse(LocalFolderDeliveryRunner.end(app, rule.owner))
+        assertTrue(part.exists())
+        assertTrue(LocalFolderDeliveryRunner.end(app, rule.owner, "secret"))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (rule.owner in LocalFolderDeliveries.rules && System.nanoTime() < deadline) Thread.sleep(20)
+        assertFalse(rule.owner in LocalFolderDeliveries.rules)
+        assertFalse(part.exists())
+        assertEquals("keep", other.readText())
+        assertEquals("keep", finished.readText())
+
+        // Something else took the private name: it stays, and the person is told.
+        assertTrue(part.mkdir())
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
+        assertTrue(LocalFolderDeliveryRunner.end(app, rule.owner))
+        while (LocalFolderDeliveries.rules[rule.owner]?.phase != LocalFolderDeliveries.Phase.REVIEW &&
+            System.nanoTime() < deadline) Thread.sleep(20)
+        assertEquals(LocalFolderDeliveries.Phase.REVIEW, LocalFolderDeliveries.rules[rule.owner]?.phase)
+        assertTrue(part.isDirectory)
+    }
+
     @Test fun removingTheTransferEndsItsDelivery() {
         val disk = temp.newFolder("disk")
         val row = v1(payload("one"))

@@ -128,7 +128,7 @@ internal class WebDavDelivery(
         val place = review.place
         val uri = place.objectUri(objectName)
         return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
-            progress, current).use { if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null }
+            progress, current = current).use { if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null }
     }
 
     /** The server refused the account. */
@@ -143,13 +143,21 @@ internal class WebDavDelivery(
     }
 
     /** What is at [path] below the reviewed folder, or null when the server says nothing is. */
-    fun entry(place: WebDavPlace, path: List<String>, current: () -> Boolean): Entry? {
+    fun entry(place: WebDavPlace, path: List<String>, current: () -> Boolean): Entry? = look(place, path, current)?.entry
+
+    /** The size the server reports for the file at [path], or null when it is not a file with a known size. */
+    fun size(place: WebDavPlace, path: List<String>, current: () -> Boolean): Long? =
+        look(place, path, current)?.takeIf { it.entry == Entry.FILE }?.size
+
+    private class Described(val entry: Entry, val size: Long?)
+
+    private fun look(place: WebDavPlace, path: List<String>, current: () -> Boolean): Described? {
         val uri = below(place, path, false)
         return command(place, uri, "PROPFIND", mapOf("Depth" to "0"), current).use { response ->
             when (response.status) {
                 404 -> null
                 // Some servers answer a folder named without its slash with a redirect to the folder.
-                301 -> Entry.FOLDER
+                301 -> Described(Entry.FOLDER, null)
                 207 -> described(uri, response.body().use { body -> body.readNBytesBounded(MAX_PROPFIND) })
                     ?: throw IOException("The server's description of what is there could not be read.")
                 else -> throw IOException("The server did not say what is there (${response.status}).")
@@ -293,9 +301,27 @@ internal class WebDavDelivery(
         require(size in 0..MAX_DAV_STREAM_BYTES)
         val uri = below(place, path, false)
         return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
-            progress, current).use {
+            progress, current = current).use {
             refuse(it.status)
             it.status == 201
+        }
+    }
+
+    /**
+     * Writes [length] bytes of [source] into the caller's own file from [start]. False when the server refuses a
+     * partial upload. Some servers could ignore the range and replace the file, so the caller must read its size.
+     */
+    fun append(place: WebDavPlace, path: List<String>, source: InputStream, start: Long, length: Long, total: Long,
+               progress: (Long) -> Unit, current: () -> Boolean): Boolean {
+        val uri = below(place, path, false)
+        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, length, source,
+            progress, io.github.gamesbyian.chunks.DavRange(start, total), current).use {
+            refuse(it.status)
+            when (it.status) {
+                200, 201, 204 -> true
+                in 400..499, 501 -> false
+                else -> throw IOException("The server did not accept the upload (${it.status}).")
+            }
         }
     }
 
@@ -356,7 +382,7 @@ internal class WebDavDelivery(
      * What a Depth 0 answer says is at [uri], or null when that cannot be told. Servers spell the same address
      * differently (hex case, extra escapes, entities), so the decoded paths are compared.
      */
-    private fun described(uri: URI, xml: ByteArray): Entry? = runCatching {
+    private fun described(uri: URI, xml: ByteArray): Described? = runCatching {
         val parser = Xml.newPullParser().apply {
             setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
             setInput(xml.inputStream(), null)
@@ -370,6 +396,8 @@ internal class WebDavDelivery(
         var collection = false
         var pendingType = false
         var pendingCollection = false
+        var pendingSize: Long? = null
+        var size: Long? = null
         var ok = false
         while (true) {
             when (parser.next()) {
@@ -378,7 +406,7 @@ internal class WebDavDelivery(
                     path += if (parser.namespace == "DAV:") parser.name else ""
                     text.clear()
                     if (path == property.take(2)) responses++
-                    if (path == property) { ok = false; pendingType = false; pendingCollection = false }
+                    if (path == property) { ok = false; pendingType = false; pendingCollection = false; pendingSize = null }
                     if (path == property + listOf("prop", "resourcetype")) pendingType = true
                     if (path == property + listOf("prop", "resourcetype", "collection")) pendingCollection = true
                 }
@@ -386,7 +414,13 @@ internal class WebDavDelivery(
                 XmlPullParser.END_TAG -> {
                     if (path == property.take(2) + "href") hrefs += text.toString().trim()
                     if (path == property + "status") ok = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
-                    if (path == property && ok) { typed = typed || pendingType; collection = collection || pendingCollection }
+                    if (path == property + listOf("prop", "getcontentlength"))
+                        pendingSize = text.toString().trim().toLongOrNull()?.takeIf { it >= 0 }
+                    if (path == property && ok) {
+                        typed = typed || pendingType
+                        collection = collection || pendingCollection
+                        size = size ?: pendingSize
+                    }
                     path.removeAt(path.lastIndex)
                     text.clear()
                 }
@@ -395,7 +429,7 @@ internal class WebDavDelivery(
         fun plain(value: String) = Normalizer.normalize(value.trimEnd('/'), Normalizer.Form.NFC)
         val actual = uri.resolve(hrefs.single())
         if (responses != 1 || !typed || plain(actual.path) != plain(uri.path)) null
-        else if (collection) Entry.FOLDER else Entry.FILE
+        else if (collection) Described(Entry.FOLDER, null) else Described(Entry.FILE, size)
     }.getOrNull()
 
     private fun InputStream.readNBytesBounded(limit: Int): ByteArray {
