@@ -5,6 +5,7 @@
   "classified": {
     "LocalPeerProxySettings.kt": "PROXY_PROBE",
     "PinnedTorrentLinkTransport.kt": "LINKS",
+    "LocalToClientFill.kt": "REMOTE_CLIENTS",
     "ServerToLocalCopyControl.kt": "REMOTE_CLIENTS",
     "create/LanSeedTracker.kt": "INBOUND_LAN_TRACKER",
     "discovery/ProwlarrConnect.kt": "DISCOVERY",

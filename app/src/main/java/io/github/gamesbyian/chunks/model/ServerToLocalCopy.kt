@@ -72,9 +72,25 @@ internal object ServerToLocalCopy {
                 "Start it on the remote client, then try again.")
         if (source.listenPort !in 1L..65535L)
             return Refused("The remote client did not report a usable BitTorrent listening port.")
+        return when (val at = peerAddress(source, resolve, addressOverride)) {
+            is PeerAddress.Refused -> Refused(at.reason, at.addressProblem)
+            is PeerAddress.At -> {
+                val peer = (if (':' in at.literal) "[${at.literal}]" else at.literal) + ":" + source.listenPort
+                Ready("$identity&x.pe=$peer", peer, transfer.sizeBytes, at.source)
+            }
+        }
+    }
+
+    sealed interface PeerAddress {
+        data class At(val literal: String, val source: AddressSource) : PeerAddress
+        data class Refused(val reason: String, val addressProblem: Boolean = false) : PeerAddress
+    }
+
+    /** The one exact address this client's peers reach it at. */
+    fun peerAddress(source: RemotePeerSource, resolve: (String) -> List<InetAddress>, addressOverride: String?): PeerAddress {
         // Announced, then bound, then the web host: a seedbox's rTorrent often
         // listens on a different address from the one serving ruTorrent.
-        val entered = addressOverride?.let { validOverride(it) ?: return Refused(
+        val entered = addressOverride?.let { validOverride(it) ?: return PeerAddress.Refused(
             "Enter only the host's IP address or hostname, without https://, a port or a path.",
             addressProblem = true) }
         val (host, origin) = when {
@@ -89,10 +105,8 @@ internal object ServerToLocalCopy {
         val address = resolved
             .filterNot { it.isAnyLocalAddress || it.isMulticastAddress || (it.isLoopbackAddress && !loopbackServer) }
             .let { all -> all.firstOrNull { it is Inet4Address } ?: all.firstOrNull { it is Inet6Address } }
-            ?: return Refused("Chunks could not find a usable network address for the host ($host). " +
+            ?: return PeerAddress.Refused("Chunks could not find a usable network address for the host ($host). " +
                 "If you know its address, enter it below.", addressProblem = true)
-        val literal = address.hostAddress.substringBefore('%')
-        val peer = (if (address is Inet6Address) "[$literal]" else literal) + ":" + source.listenPort
-        return Ready("$identity&x.pe=$peer", peer, transfer.sizeBytes, origin)
+        return PeerAddress.At(address.hostAddress.substringBefore('%'), origin)
     }
 }

@@ -5,6 +5,16 @@ import java.net.InetAddress
 
 /** Reads one finished job from its client and plans the same peer copy rTorrent has. Read-only. */
 internal object ClientPeerCopy {
+    /** Where one running job of this client takes peers. Anything the client does not state exactly is refused. */
+    suspend fun source(client: TorrentClient, hash: String, label: String, host: String): RemotePeerSource {
+        val job = client.torrent(hash) ?: throw ClientRefusedException("$label no longer lists this transfer.")
+        val private = client.privateTorrent(hash) ?: throw ClientRefusedException("$label did not say whether this torrent is private.")
+        val port = client.nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
+            ?: throw ClientRefusedException("$label did not report one exact BitTorrent listening port.")
+        return RemotePeerSource(host, null, port, private,
+            isActive = job.runState == ClientRunState.DOWNLOADING || job.runState == ClientRunState.SEEDING, client = label)
+    }
+
     private fun refused(reason: String) = ServerToLocalCopy.Refused(reason)
 
     suspend fun plan(
