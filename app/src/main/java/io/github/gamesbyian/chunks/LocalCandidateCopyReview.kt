@@ -94,8 +94,8 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
         else "The new files use the candidate's ${renamed.size} file names, matched by the verification above,") +
         " and are removed on uninstall. Existing files will never be replaced.")
     Text("Candidate " + listOfNotNull(target.v1, target.v2).joinToString(" / "))
-    Text("The original stays stopped in its current folder. This only copies files. To add a second job, " +
-        "review the same torrent in Add, select This device and the Chunks app folder, and leave Start off for verification.")
+    Text("The original stays stopped in its current folder. This only copies files. " +
+        "Once the copy is verified, you can add it here as a second transfer.")
     OutlinedButton(modifier = touch, onClick = {
         if (!gate.current() || engine !== LocalEngineHolder.current()) return@OutlinedButton
         val state = CandidateProgress(size)
@@ -107,7 +107,12 @@ internal fun LocalCandidateCopyReview(ticket: LocalCrossSeedComparison.Verificat
                     LocalCandidateCopy.run(engine, ticket, selected.root, LocalFolderHistory(app.noBackupFilesDir),
                         { state.cancel || engine !== LocalEngineHolder.current() ||
                             LocalExclusiveRename.folder(selected.root.toPath()) != selected.identity },
-                        { state.copied = it }).message
+                        { state.copied = it }).also { result ->
+                            val definition = ticket.definition
+                            if (result == LocalFolderHistory.CandidateResult.VERIFIED && definition != null)
+                                LocalCandidateSeed.ready[owner] =
+                                    LocalCandidateSeed.Copy(definition.copyOf(), ticket.candidateIdentity, selected.root)
+                        }.message
                 } finally { active.remove(owner) }
             }) message = LocalDetailsRuns.LOCKED
     }) { Text("Copy files here and verify") }

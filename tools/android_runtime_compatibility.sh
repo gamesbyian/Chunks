@@ -130,6 +130,7 @@ if [[ "$scope" == storage ]]; then
         'LocalPublicDownloadsPlaceInstrumentedTest#nativeEngineWritesResumesAndSeedsFromPublicChunksDownloads'
         'LocalPublicDownloadsPlaceInstrumentedTest#twoCheckedHashesCannotReserveOneEmptyPublicDownloadsBackingPath'
         'LocalPayloadAccessInstrumentedTest#nativeCompletedFileProviderSupportsSeekAndRefusesWritesSubstitutionAndRevocation'
+        'RemoteFileHandoffInstrumentedTest#aRemoteFileSeeksThroughOneGrantRefusesChangedBytesAndSavesAVerifiedCopy'
         'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
         'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'

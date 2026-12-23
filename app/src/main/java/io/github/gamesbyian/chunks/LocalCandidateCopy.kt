@@ -12,7 +12,7 @@ import java.io.File
 /** A copy proposal only. No Add, switch, mapping change, shared backing or deletion authority. */
 internal object LocalCandidateCopy {
     fun supported(ticket: VerificationTicket): Boolean {
-        return ticket.publicPair && ticket.length in 1..64L * 1024 * 1024 && ticket.candidatePaths() != null &&
+        return ticket.publicPair && ticket.length in 1..LocalPinnedPayloadRead.MAX_BYTES && ticket.candidatePaths() != null &&
             !ticket.source.owner().identity.conflictsWithLocal(ticket.candidateIdentity)
     }
 

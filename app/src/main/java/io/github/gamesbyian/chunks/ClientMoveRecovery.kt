@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferMove
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -255,9 +256,31 @@ internal fun SettleAbsentClientMoves(sources: List<EnvironmentTransferSnapshot>)
     val needed by TransferMoveStore.mayHaveClientMoves.collectAsState()
     if (needed) LaunchedEffect(context, sources) {
         withContext(Dispatchers.IO) {
-            TransferMoveStore(context).forgetAbsentSources(sources.filter { it.canClaimCompleteLiveInventory }
-                .associate { source -> source.environment.value to
-                    source.transfers.mapTo(mutableSetOf()) { it.key.infoHash.lowercase(java.util.Locale.ROOT) } })
+            settleAbsentClientMoves(TransferMoveStore(context), sources) {
+                LocalEngineHolder.current()?.takeIf { it.restoreProblems.isEmpty() }?.completeIdentityInventory()
+            }
         }
     }
+}
+
+/**
+ * This device's displayed list leaves out jobs it could not restore or read, so a missing
+ * row there proves nothing. Only the engine's own complete inventory can; null means unknown.
+ */
+internal fun settleAbsentClientMoves(store: TransferMoveStore, sources: List<EnvironmentTransferSnapshot>,
+                                     localInventory: () -> List<String>?) {
+    val local = EnvironmentSnapshots.LOCAL
+    val listed = sources.filter { it.canClaimCompleteLiveInventory }.associate { source ->
+        source.environment.value to source.transfers.mapTo(mutableSetOf()) { it.key.infoHash.lowercase(java.util.Locale.ROOT) }
+    }.toMutableMap()
+    val missingLocal = listed[local.value]?.let { rows ->
+        val scope = TransferMoveStore.scopeDigest(local.value)
+        store.all(TransferMove.Direction.CLIENT_TO_CLIENT).any { it.serverScopeDigest == scope && it.infoHash !in rows }
+    } == true
+    if (missingLocal) {
+        val complete = localInventory()
+        if (complete == null) listed -= local.value
+        else listed.getValue(local.value) += complete.map { it.lowercase(java.util.Locale.ROOT) }
+    }
+    store.forgetAbsentSources(listed)
 }

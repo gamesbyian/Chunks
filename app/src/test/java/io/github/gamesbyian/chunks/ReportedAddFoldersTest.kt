@@ -38,7 +38,7 @@ class ReportedAddFoldersTest {
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ReportedAddFolders(DetailCopyOwner("fixture", current::get), {
+                    ReportedAddFolders(DetailCopyOwner("fixture", current = current::get), {
                         calls.incrementAndGet()
                         (1..9).map { "/data/Disc $it" }
                     }) { draft = it }

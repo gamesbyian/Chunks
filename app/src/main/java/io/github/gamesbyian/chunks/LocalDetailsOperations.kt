@@ -514,6 +514,7 @@ internal fun LocalDetailsOperations(
             }
             LocalMergeStatus(reviewedRegistration, if (locked) null else copyOwner)
             LocalCandidateCopyProgress(reviewedRegistration)
+            if (!locked && copyOwner != null) LocalCandidateSeedReview(reviewedRegistration, copyOwner)
             if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)
         }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {

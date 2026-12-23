@@ -136,6 +136,25 @@ class ClientMoveRecoveryTest {
         assertFalse("lists are no longer compared once no Move is left", TransferMoveStore.mayHaveClientMoves.value)
     }
 
+    @Test fun aRowMissingFromThisDevicesListEndsAMoveOnlyWithTheEnginesCompleteInventory() {
+        val local = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+        source.registration = LocalJobRegistration("engine:1", "/d")
+        val from = ops(source); val to = ops(target)
+        val transfer = ClientJobTransfer(from, source, to, target, local.value, "target")
+        runBlocking {
+            val receipt = transfer.copy(hash, null, false) as ClientJobTransfer.CopyResult.Copied
+            requireNotNull(journalVerifiedCopy(store(), transfer, receipt, local.value, "target"))
+        }
+        fun settle(inventory: List<String>?) = settleAbsentClientMoves(store(), listOf(
+            io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot(local,
+                io.github.gamesbyian.chunks.model.EnvironmentAvailability.LIVE, true, 1L, emptyList()))) { inventory }
+        settle(null)
+        settle(listOf(hash))
+        assertEquals("a job that failed to restore is not gone", 1, store().fromClient(local.value, hash).size)
+        settle(emptyList())
+        assertTrue(store().fromClient(local.value, hash).isEmpty())
+    }
+
     @Test fun aLostReplyIsNeverRepeatedAndOnlyAReadSettlesIt() {
         val record = copied()
         source.onRemove = { throw ClientWriteUncertainException("lost") }

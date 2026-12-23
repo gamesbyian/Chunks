@@ -117,8 +117,8 @@ internal object LocalCrossSeedComparison {
     // relative-path bijection, unique aligned v1 piece vectors or verified BEP 52 roots. Review every mapping.
     // The imported definition owns the piece geometry.
     // The byte budget is shared with the bounded pinned reader.
-    // Keep the minimum evidence needed for a separate read, not raw metainfo
-    // or any tracker credentials. This ticket confers no mutation authority.
+    // Keep the minimum evidence needed for a separate read. A private torrent's
+    // definition is never kept. This ticket confers no mutation authority.
     class VerificationTicket internal constructor(
         internal val source: Source,
         internal val members: List<TorrentMetainfoFile>,
@@ -131,7 +131,9 @@ internal object LocalCrossSeedComparison {
         internal val hashes: ByteArray,
         internal val candidateIdentity: TorrentIdentity,
         internal val publicPair: Boolean,
-        internal val candidateV2: TorrentV2Definition?
+        internal val candidateV2: TorrentV2Definition?,
+        /** The exact reviewed torrent of a public pair, for a separately confirmed second Add. Memory only. */
+        internal val definition: ByteArray? = null
     ) {
         fun accumulator() = if (candidateV2 != null && candidateV2.identity.v1 == null)
             PieceAccumulator.pureV2(length, candidateV2) else PieceAccumulator(length, pieceLength, hashes)
@@ -313,7 +315,8 @@ internal object LocalCrossSeedComparison {
             }
             val ticket = ordinals?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
-                    candidateHashes, imported.identity, !imported.isPrivate && !preview.isPrivate, candidateV2)
+                    candidateHashes, imported.identity, !imported.isPrivate && !preview.isPrivate, candidateV2,
+                    bytes.takeIf { !imported.isPrivate && !preview.isPrivate })
             }
             val result = when {
                 ticket != null && observed == Result.DIFFERENT_PAYLOAD -> Result.REARRANGED_LAYOUT

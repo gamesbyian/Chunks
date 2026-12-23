@@ -24,7 +24,8 @@ import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import java.time.Instant
 
-internal class DetailCopyOwner(val generation: Any, val current: () -> Boolean)
+/** [privacyScope] names the exact client whose lock governs these details, when a caller hands files to another app. */
+internal class DetailCopyOwner(val generation: Any, val privacyScope: String? = null, val current: () -> Boolean)
 
 internal data class CombinedDetailActionScope(
     val server: CombinedServerSource?,
@@ -40,6 +41,7 @@ internal fun combinedDetailCopyOwner(
     localEngine: Any?,
     server: RTorrentRemote?,
     protocol: CombinedReadOnlyProtocolProfile?,
+    privacyScope: String?,
     protocolCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
 ): DetailCopyOwner? = detailCopyOwner(
     detail, localEngine, server, protocol,
@@ -50,7 +52,8 @@ internal fun combinedDetailCopyOwner(
         observed.serverMayShow && observed.serverId == detail.key.environment &&
             verifiedCombinedLifecycleOwner(observed.server, observed.serverId) === server
     },
-    protocolCurrent = protocolCurrent
+    protocolCurrent = protocolCurrent,
+    privacyScope = privacyScope
 )
 
 /** Bind to the exact observed transfer and active client. No connection or engine reads. */
@@ -62,14 +65,15 @@ internal fun detailCopyOwner(
     isCurrent: () -> Boolean,
     localCurrent: () -> Boolean,
     remoteCurrent: () -> Boolean,
-    protocolCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+    protocolCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    privacyScope: String? = null
 ): DetailCopyOwner? {
     if (detail.readState != TransferDetailReadState.CURRENT || detail.observation == null) return null
     val stamp = detail.observedAtEpochMillis ?: return null
     val isLocal = detail.key.environment == EnvironmentSnapshots.LOCAL
     val owner = if (isLocal) localEngine else protocol?.identityWitness ?: remote
     if (owner == null) return null
-    return DetailCopyOwner(detail.key to owner) {
+    return DetailCopyOwner(detail.key to owner, privacyScope) {
         val age = System.currentTimeMillis() - stamp
         age in 0..EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS && isCurrent() && when {
             isLocal -> localCurrent()
