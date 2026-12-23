@@ -1,5 +1,7 @@
 **2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established client correctness; all adopted capabilities and candidate qualification obligations share the same completion gate. The [work queue](WORK-QUEUE.md) sets execution order.
 
+**Owner-authorized convergence (2026-12-22):** Follow the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) to finish common functionality rather than successive near-identical client implementations. Independent supported slices remain integrable; a separate modernization project or full-client rewrite is not required.
+
 # Backend-first functional completion mandate
 
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
