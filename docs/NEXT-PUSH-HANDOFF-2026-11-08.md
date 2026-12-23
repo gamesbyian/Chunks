@@ -2,6 +2,23 @@
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
+## Current restart — December 23, after #3922
+
+**Current functional score: 84.2%** (214 scored gates, all 224 release obligations retained), reconciled in [5cdc72f](https://github.com/gamesbyian/Chunks/commit/5cdc72ffbbdddc511176ae318f4e6953a9a79279). The dated handoffs below preserve prior evidence and are superseded wherever this section or current source differs.
+
+**Only open product PR at checkpoint:** [#3923](https://github.com/gamesbyian/Chunks/pull/3923), head `0cd6ddcea`, conflicts with main. Hosted accelerated development and documentation checks passed; installed evidence not yet recorded in the PR. Recover its magnet metadata review, larger late routing, Deluge/rTorrent schedules, per-client proxy and SSL creation without duplicating any of them. Verify affected merged result and preserve consequential safety proof. No score credit yet.
+
+**Integrated since the earlier handoffs:** #3886, #3910, #3914–#3922 (excluding the documentation-only attribution change #3913). #3916 closes the batch lifecycle/queue gaps noted below in part and fixes native tracker roster lifetime; #3915 fixes retained-session refresh and Add-time ordering/seeding; #3917 fixes the stale media receipt test and extends swarm/cross-seed/WebDAV; #3918 nested ZIP and stale partial cleanup; #3919 proves authenticated Transmission magnet Add/download and Local download on installed API 30 and fixes re-Add ordering; #3920 adds 14 portable settings; #3921 proves Nextcloud chunked delivery; #3922 proves real BiglyBT folder suggestion and stopped Add on API 35/37.
+
+**Next independent slices (flexible ownership):**
+- Identity/lifecycle/routing: recover #3923 first with its original author evidence; then metadata-late unattended/full-topic routing, remaining exact registration consumers and receipts, mixed qBittorrent queue, Deluge queue breadth, supported rTorrent queue and stopped snapshot restoration. Reuse existing job and policy owners.
+- Add/settings/automation: implement the supported BiglyBT settings identified by #3922 (download-dir, speed limits, peer-port, encryption; incomplete-dir follows download-dir). Do not retry ignored per-job ratio/idle/speed/peers/priority or ignored PEX/DHT/peer limits on the same plugin. Complete remote typed bindings, portable preferences/rules and authorized automation using existing owners. aria2 metadata-to-payload rule marker remains an edge. Installed smoke is already done; no repeat without affected reason.
+- Files/specialists: large single-file SFTP retrieval/relay, verified reordered cross-seed mappings where feasible, server-to-server piece fill, remaining archive formats and storage sharing-impact accounting, remote Create and publication residuals. Nextcloud and Apache resumable WebDAV already delivered; ownCloud and S3-backed Nextcloud untested. Do not repeat existing installed storage/swarm proof for unchanged boundaries.
+
+**Known defects/evidence:** the three earlier reproducible test failures were addressed by #3915/#3916/#3917; intermittent shared LocalMutationFence test issue remains historical unresolved unless reproduced. Keep exactly one cancellation review entry. Physical device/release assurance remains separate. No new reliability campaign, blanket audit or broad requalification. Follow AGENTS.md attribution and self-integration; score only between sessions.
+
+Development model: OpenAI GPT-6.2 (exact snapshot unavailable)
+
 ## Files, delivery and swarm lane — handoff of December 23
 
 Development in this lane stopped here at the owner's request. Nothing is left uncommitted or half-applied; main carries every finished slice through [#3909](https://github.com/gamesbyian/Chunks/pull/3909). Open PRs [#3886](https://github.com/gamesbyian/Chunks/pull/3886) and [#3910](https://github.com/gamesbyian/Chunks/pull/3910) belonged to other sessions when this was written.
