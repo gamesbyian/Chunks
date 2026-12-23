@@ -149,7 +149,7 @@ fully capable endpoint; newer QuickBox direct nginx SCGI can work where
 ruTorrent HTTP-RPC is treated as untrusted. Do not perform Add,
 Start/Stop, file priority, upload or Delete to grade connection.
 
-**P2: authentication/security configurations.** Standard publicly trusted
+**P2: authentication/security configurations.** [Owner approval 2026-12-23](DECISIONS.md#d-v1-conditional-scope-and-trust-20261223): implement profile- and endpoint-bound custom trust; standard publicly trusted
 TLS first. For user-managed self-signed CAs, support explicit local CA
 import or *out-of-band verified* certificate/SPKI fingerprint pinning,
 with visible warning and rotation/recovery workflow; never silently
