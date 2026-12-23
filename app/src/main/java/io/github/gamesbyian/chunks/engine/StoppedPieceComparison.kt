@@ -71,7 +71,8 @@ internal class StoppedPieceComparison private constructor(
 
         /** False when [bytes] disagrees with a range another copy already supplied. */
         internal fun add(bytes: PieceBytes, start: Int, end: Int): Boolean {
-            require(start in 0..end && end <= size && bytes.size == size)
+            // A partial copy may be shorter than the finished file.
+            require(start in 0..end && end <= size && end <= bytes.size)
             var at = start
             while (at < end) {
                 val prior = ranges.floorEntry(at)?.value
