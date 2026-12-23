@@ -68,6 +68,14 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${INPUT_SCOPE:-}" == cro
       --require-case "$active"
     test "$status" -eq 0
   done
+  active="$pkg.LocalActiveImportPanelInstrumentedTest#reviewedImportFillsRunningDestinationFromDetailsControls"
+  raw="$RUNNER_TEMP/chunks-active-panel-status.txt"
+  status=0
+  timeout 180 adb shell am instrument -w -r -e class "$active" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+  python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-active-panel.xml" \
+    --require-case "$active"
+  test "$status" -eq 0
 fi
 
 raw="$RUNNER_TEMP/chunks-cross-seed-status.txt"

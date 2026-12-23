@@ -342,7 +342,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "$stem.en.mkv"))
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "${stem.uppercase()}.EN.MP4"))
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
-        withCompletedBatch(marker, names) { engine, status, _, payload ->
+        // The builder makes a hybrid. Register its full identity as the app does: Plex pairing
+        // refuses a roster whose native identity is unresolved.
+        withCompletedBatch(marker, names, verifiedPureV2 = false) { engine, status, _, payload ->
             val before = ownRows(marker, includePending = true)
             val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(
                 engine, status.infoHash, status.nativeReviewToken)).copy(plex = true)

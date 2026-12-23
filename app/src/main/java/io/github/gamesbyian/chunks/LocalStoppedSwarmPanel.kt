@@ -436,7 +436,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             pending = candidate
             mapped = member
         }
-        if (ACTIVE_IMPORT_QUALIFIED && access != null) {
+        if (access != null) {
             ActiveImportReceipt(engine, observation, access)
         }
         history.forEach { Text(it) }
@@ -688,7 +688,7 @@ private fun SourceByteChecks(
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
             val match = verified[source]
-            if (ACTIVE_IMPORT_QUALIFIED && target == null && stop != null && report != null &&
+            if (target == null && stop != null && report != null &&
                 selected == null && match != null && match.inProgressPieces == 0 &&
                 match.bytes == match.coverage.missing && match.stopEvidence != null) {
                 key(match) { ActivePieceImport(engine, observation, match, current) }
@@ -815,11 +815,10 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     }, touch, enabled = ready) { Text("Create copy and reattach this file") }
 }
 
-// Release only after installed writer, interruption and independent safety review.
-private const val ACTIVE_IMPORT_QUALIFIED = false
-
+/** One separately reviewed in-place import. The user already chose upload-only, so
+ * libtorrent requests nothing from peers while it writes these exact missing pieces. */
 @Composable
-private fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+internal fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     row: UnifiedTransferObservation, match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean) {
     val app = LocalContext.current.applicationContext
     val receipt = mergeReceipt(row.key, row.localRegistration ?: return)
