@@ -461,7 +461,7 @@ jobs:
           assert not any(case.find(tag) is not None for case in ranged.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
           pieces = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest.xml')).getroot()
-          assert len(list(pieces.iter('testcase'))) == 9
+          assert len(list(pieces.iter('testcase'))) == 11
           assert not any(case.find(tag) is not None for case in pieces.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_NEXTCLOUD:' in (pieces.findtext('system-out') or '')
           read = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavReadTreeTest.xml')).getroot()

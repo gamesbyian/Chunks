@@ -141,14 +141,11 @@ internal class WebDavFolderDelivery(
         var pending = state.joining
         return when (pieces.send(partPath(), input, member.size, state.pieces,
             { pending = false; record(state.copy(appends = it, pieces = it, joining = false)) },
-            { record(state.copy(joining = true)) }, progress)) {
+            // Only an earlier request without an answer could still join them after this one was refused.
+            { if (it || !pending) record(state.copy(joining = it)) }, progress)) {
             WebDavPieceUpload.Sent.WHOLE -> true
             WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == sha256
-            WebDavPieceUpload.Sent.NO -> {
-                // Only an earlier request without an answer could still join them; this one was refused.
-                if (state.joining && !pending) record(state.copy(joining = false))
-                false
-            }
+            WebDavPieceUpload.Sent.NO -> false
         }
     }
 

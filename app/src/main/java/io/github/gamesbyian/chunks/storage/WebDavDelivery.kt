@@ -176,6 +176,7 @@ internal class WebDavDelivery(
         }
     }
 
+    class Unlisted(val status: Int) : IOException("The server did not list the folder ($status).")
     class Listed(val name: String, val folder: Boolean, val size: Long?)
     class Listing(val rows: List<Listed>, val seen: Int, val truncated: Boolean)
 
@@ -184,7 +185,7 @@ internal class WebDavDelivery(
         require(rowLimit > 0)
         val uri = below(place, path, true)
         return command(place, uri, "PROPFIND", mapOf("Depth" to "1"), current).use { response ->
-            if (response.status != 207) throw IOException("The server did not list the folder (${response.status}).")
+            if (response.status != 207) throw Unlisted(response.status)
             children(uri, response.body().use { it.readNBytesBounded(MAX_LISTING) }, rowLimit)
         }
     }

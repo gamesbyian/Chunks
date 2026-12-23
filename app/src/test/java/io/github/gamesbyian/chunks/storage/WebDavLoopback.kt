@@ -30,6 +30,11 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     @Volatile var loseJoin = false
     /** An earlier join finishes just before the next one is asked for. */
     @Volatile var joinedBefore = false
+    /** Answers every request to join pieces, or to list them, with this. */
+    var joinAnswer: Int? = null
+    var listAnswer: Int? = null
+    /** Sends the next piece, but loses the answer until after the folder was listed: it is refused as already there. */
+    var pieceArrives = false
     /** Opens the next folder for pieces, but a gateway in front of the server gives up waiting. */
     var gatewayOnOpen = false
     /** Refuses the folder that would collect pieces, as a server without them does. */
@@ -102,6 +107,8 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
             check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
             return answer(504)
         }
+        if (method == "MOVE" && uri.rawPath.endsWith("/.file")) joinAnswer?.let { return answer(it) }
+        if (method == "PROPFIND" && "/uploads/" in uri.rawPath && headers["Depth"] == "1") listAnswer?.let { return answer(it) }
         if (joinedBefore && method == "MOVE" && uri.rawPath.endsWith("/.file")) {
             joinedBefore = false
             check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
@@ -131,6 +138,11 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
         if (failPieces > 0 && "/uploads/" in uri.rawPath) {
             failPieces--
             return answer(pieceAnswer)
+        }
+        if (pieceArrives && "/uploads/" in uri.rawPath) {
+            pieceArrives = false
+            createDavStream(uri, addresses, timeoutMs, authorization, size, source, {}, range, headers, current).close()
+            return answer(412)
         }
         if (cutPiece != null && uri.rawPath.endsWith("/$cutPiece")) {
             cutPiece = null

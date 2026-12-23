@@ -158,6 +158,50 @@ class WebDavPieceDeliveryTest {
         assertFalse("the opened folder was used", "MKCOL" in transport.verbs.dropLastWhile { it != "MOVE" }.takeWhile { it != "PUT" })
     }
 
+    @Test fun aServerThatFailsHalfwayGetsTheWholeFile() {
+        assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
+        // It takes the folder but no piece.
+        for (answer in listOf(500, 302)) {
+            saved = State()
+            transport.pieceAnswer = answer
+            transport.failPieces = 1
+            delivery("piece-$answer-$name").run(members, State()) {}
+            assertDelivered("piece-$answer-$name")
+        }
+        // It takes every piece but cannot join them, for example without room for a second copy.
+        for (answer in listOf(500, 507)) {
+            val full = "full-$answer-$name"
+            saved = State()
+            transport.joinAnswer = answer
+            assertThrows(IOException::class.java) { delivery(full).run(members, State()) {} }
+            val left = pieces()
+            assertEquals("kept for one more try", 3, left.list()!!.size)
+            delivery(full).run(members, saved) {}
+            assertDelivered(full)
+            assertFalse(left.exists())
+        }
+        transport.joinAnswer = null
+
+        // Its folder is there, but the pieces cannot be listed any more.
+        val before = interrupted("lost-$name")
+        transport.listAnswer = 500
+        delivery("lost-$name").run(members, before) {}
+        assertDelivered("lost-$name")
+        transport.listAnswer = null
+        assertFalse(pieces(before.part).exists())
+    }
+
+    @Test fun aPieceThatArrivedLateIsNoReasonToStartAgain() {
+        assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
+        val before = interrupted(name)
+        transport.pieceArrives = true
+        assertThrows(IOException::class.java) { delivery().run(members, before) {} }
+        assertEquals(listOf("00001", "00002"), pieces().list()!!.sorted())
+        delivery().run(members, saved) {}
+        assertDelivered()
+        assertEquals("each missing piece was sent once", large.size - WebDavPieceUpload.PIECE + small.size, transport.uploaded)
+    }
+
     @Test fun aFileContinuedByRangesIsNotMistakenForPieces() {
         val root = System.getenv("CHUNKS_WEBDAV_APACHE_ROOT").orEmpty()
         val apache = System.getenv("CHUNKS_WEBDAV_APACHE_PORT")?.toIntOrNull()

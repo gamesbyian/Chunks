@@ -32,9 +32,9 @@ internal class WebDavPieceUpload(
     /**
      * Creates the file at [path], whose name is private to the caller. [begun] says that an earlier run asked for
      * its folder of pieces. [onOpen] is called with true before this one asks and with false when the server refuses,
-     * and [onJoin] before the server is asked to join them.
+     * and [onJoin] the same way around asking it to join them.
      */
-    fun send(path: List<String>, input: InputStream, size: Long, begun: Boolean, onOpen: (Boolean) -> Unit, onJoin: () -> Unit,
+    fun send(path: List<String>, input: InputStream, size: Long, begun: Boolean, onOpen: (Boolean) -> Unit, onJoin: (Boolean) -> Unit,
              progress: (Long) -> Unit): Sent {
         val area = requireNotNull(area)
         val folder = folder(path)
@@ -56,10 +56,16 @@ internal class WebDavPieceUpload(
             // It may have been opened all the same. The next run looks.
             if (status != 201) throw IOException("The server did not open the upload ($status).")
         }
-        // By number: some servers list a piece without the zeros it was sent with.
-        val held = if (!kept) emptyMap() else server.list(area, listOf(folder), MAX_PIECES + 10, current).let { found ->
-            if (found.truncated) throw IOException("The unfinished upload could not be read.")
-            found.rows.mapNotNull { row -> row.name.toLongOrNull()?.let { it to row } }.toMap()
+        val held = if (!kept) emptyMap() else try {
+            held(area, folder)
+        } catch (error: WebDavDelivery.Unlisted) {
+            // The folder is there but its pieces may be lost to the server. Asking for ever would not bring them back.
+            if (error.status != 500) throw error
+            active()
+            try { held(area, folder) } catch (again: WebDavDelivery.Unlisted) {
+                if (again.status != 500) throw again
+                return Sent.NO
+            }
         }
         val each = pieceSize(size)
         var continued = false
@@ -83,8 +89,12 @@ internal class WebDavPieceUpload(
                 if (status != 201 && status != 204) {
                     // The server may have forgotten a kept upload, or take no pieces at all. Once it has taken one
                     // just now, starting again could go on without end.
-                    if (sent || !WebDavDelivery.refused(status)) throw IOException("The server did not accept the upload ($status).")
-                    if (!kept) supported = false
+                    val none = held.isEmpty() && (status in 300..399 || status == 500)
+                    if (sent || !none && !WebDavDelivery.refused(status) ||
+                        // This very piece can have arrived since the folder was listed.
+                        kept && status == 412 && held(area, folder).keys.any { it !in held })
+                        throw IOException("The server did not accept the upload ($status).")
+                    if (held.isEmpty()) supported = false
                     return Sent.NO
                 }
                 sent = true
@@ -93,19 +103,30 @@ internal class WebDavPieceUpload(
             progress(at)
         }
         active()
-        onJoin()
+        onJoin(true)
         val status = server.joinPieces(area, folder, place, path, size, current)
         if (status != 201 && status != 204) {
-            if (!WebDavDelivery.refused(status)) throw IOException("The server did not join the upload ($status).")
+            // Joining needs room for a second copy, and can fail each time where a whole upload would not.
+            val fails = status == 500 || status == 507
+            if (fails) onJoin(false)
+            if (!WebDavDelivery.refused(status) && (sent || !fails)) throw IOException("The server did not join the upload ($status).")
             // An earlier request, whose answer was lost, may have joined them in the meantime.
             if (server.size(place, path, current) == size) {
                 drop(path)
                 return Sent.CONTINUED
             }
-            if (!continued) supported = false
+            onJoin(false)
+            if (!continued || fails) supported = false
             return Sent.NO
         }
         return if (continued) Sent.CONTINUED else Sent.WHOLE
+    }
+
+    /** By number: some servers list a piece without the zeros it was sent with. */
+    private fun held(area: WebDavPlace, folder: String): Map<Long, WebDavDelivery.Listed> {
+        val found = server.list(area, listOf(folder), MAX_PIECES + 10, current)
+        if (found.truncated) throw IOException("The unfinished upload could not be read.")
+        return found.rows.mapNotNull { row -> row.name.toLongOrNull()?.let { it to row } }.toMap()
     }
 
     /** Removes the pieces kept for the private file at [path], which only this upload can have made. True if any were. */
