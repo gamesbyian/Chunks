@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -146,10 +147,20 @@ internal suspend fun loadProtocolSeedingFacts(
 ): ProtocolSeedingFacts = loadSeedingFacts(context,
     io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId), hash, client)
 
+/** The same explanation for one v2 or hybrid qBittorrent job, under its complete identity. */
+internal suspend fun loadReportedSeedingFacts(
+    context: android.content.Context, profileId: String,
+    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    client: io.github.gamesbyian.chunks.rpc.QBittorrentClient
+): ProtocolSeedingFacts = loadSeedingFacts(context,
+    io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId), registration.receiptHash, client,
+    readCap = { client.reportedUploadCap(registration) })
+
 /** Reads for one exact Smart Seeding [environment] (protocol profile or authenticated rTorrent account). */
 internal suspend fun loadSeedingFacts(
     context: android.content.Context, environment: String, hash: String, client: io.github.gamesbyian.chunks.rpc.TorrentClient,
-    limitsSupported: Boolean = true
+    limitsSupported: Boolean = true,
+    readCap: suspend () -> Long? = { client.uploadCapBytesPerSecond(hash) }
 ): ProtocolSeedingFacts {
     val (assignment, enforced) = withContext(Dispatchers.IO) {
         io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context, environment).get(hash.lowercase()) to
@@ -165,5 +176,5 @@ internal suspend fun loadSeedingFacts(
     return ProtocolSeedingFacts(assignment, enforced,
         if (limitsSupported) optional { client.nativeSeedingLimits() } else null,
         optional { client.nativeBandwidth() }, limitsSupported,
-        if (limitsSupported) optional { client.uploadCapBytesPerSecond(hash) }?.takeIf { it >= 0 } else null)
+        if (limitsSupported) optional { readCap() }?.takeIf { it >= 0 } else null)
 }
