@@ -69,6 +69,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -186,6 +187,8 @@ internal fun VerifiedAddScreen(
     var verifiedHash by draft::verifiedHash
     // A newer Android share/local edit cannot change the displayed recovery identity.
     val sourceText = draft.attemptSource ?: magnet
+    val seedingEnvironment = remember(remote) { io.github.gamesbyian.chunks.seeding.RemoteSeeding.environmentOf(remote) }
+    val seedingSourceKey = if (useFile) selectedTorrent?.infoHashV1.orEmpty() else sourceText
     val currentSource = rememberUpdatedState(magnet)
     val latestExternalSourceReading = rememberUpdatedState(externalSourceReading)
     DisposableEffect(draft) {
@@ -256,7 +259,7 @@ internal fun VerifiedAddScreen(
     // after navigating away. Only the coordinator's VERIFIED provenance can
     // release a new-registration notification; post-timeout session existence
     // alone cannot. A single session-owned marker prevents double publishing.
-    fun publishVerifiedAdd(hash: String) {
+    suspend fun publishVerifiedAdd(hash: String) {
         if (draft.coordinator.phase != UniversalAddCoordinator.Phase.VERIFIED ||
             draft.reportedVerifiedHash == hash) return
         draft.reportedVerifiedHash = hash
@@ -273,9 +276,19 @@ internal fun VerifiedAddScreen(
         onVerifiedAdd(hash)
         if (draft.resetArtworkAfterVerification && magnet == draft.attemptSource && initialTorrent == null)
             automaticArtwork = true
+        // Last, and not cancellable: leaving Add must not drop the person's choice.
+        val ruleId = draft.frozenSeedingRule
+        if (ruleId != null && seedingEnvironment != null && hash.equals(submittedHash, ignoreCase = true)) {
+            val appContext = context.applicationContext
+            val note = withContext(Dispatchers.IO + NonCancellable) {
+                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext, seedingEnvironment,
+                    hash.lowercase(java.util.Locale.ROOT), ruleId)
+            }
+            outcome = outcome.orEmpty() + " " + note
+        }
     }
     LaunchedEffect(verifiedHash, draft.coordinator.phase) {
-        verifiedHash?.let(::publishVerifiedAdd)
+        verifiedHash?.let { publishVerifiedAdd(it) }
     }
     // Optional read-only shortcuts, keyed to the authenticated Add destination.
     // Never open another account's saved folder suggestions on a scope change.
@@ -926,6 +939,12 @@ internal fun VerifiedAddScreen(
                     onDefault = { on -> if (fioStore.setDefaultForNewAdds(on)) finishInOrderDefault = on })
                 FinishCategoryChoice(fioStore, orderCategory, !submitting)
             }
+            if (!alreadyAttempted && plan != null && seedingEnvironment != null &&
+                (!useFile || selectedTorrent?.v2InfoHash == null)) AddSeedingRuleChoice(seedingEnvironment,
+                draft.seedingRule?.takeIf { it.first == seedingSourceKey }?.second, !submitting) {
+                draft.seedingRule = seedingSourceKey to it
+                awaitingConfirmation = false
+            }
             if (!alreadyAttempted && plan != null) {
                 // Restored from the former confirmation card: the one-click Add must still warn,
                 // before submission, that a trackerless source can only find peers by DHT/web seeds.
@@ -1026,6 +1045,9 @@ internal fun VerifiedAddScreen(
                 draft.submittedDisplayName = environmentLabel?.trim()?.takeIf(String::isNotBlank)
                 draft.attemptSource = magnet
                 draft.frozenAlias = aliasAtClick
+                draft.frozenSeedingRule = draft.seedingRule?.takeIf {
+                    it.first == seedingSourceKey && (!useFile || selectedTorrent?.v2InfoHash == null)
+                }?.second
                 val artworkEnvironment = ticket.intent.target.environment
                 // No alternate RPC executor: the remote port invokes the existing
                 // native/stopped-first engine operations.
@@ -1134,7 +1156,7 @@ internal fun VerifiedAddScreen(
                         }
                         // Continue the newly verified job into Transfers
                         // even when this Add composable is no longer mounted.
-                        verifiedHash?.let(::publishVerifiedAdd)
+                        verifiedHash?.let { publishVerifiedAdd(it) }
                         applyRemoteOriginalHandling(context, draft, ticket, result)
                             ?.let { outcome = outcome.orEmpty() + " " + it }
                         if (result is RemoteAddAndStart.StartNotVerified) {

@@ -1002,6 +1002,11 @@ internal fun LocalEngineScreen(
                 add?.originalDocument, add)
             val originalHandling = originalPolicy?.handling
             val originalDeletable = originalPolicy?.deletable == true
+            var seedingRule by rememberSaveable(add?.preview?.identity?.encode()) { mutableStateOf<String?>(null) }
+            // A btih magnet's assignment key is known before its metadata; a full-topic link's is not.
+            var magnetSeedingRule by rememberSaveable(magnet) { mutableStateOf<String?>(null) }
+            val magnetRuleOffered = magnetCheck is MagnetDraftCheck.Valid &&
+                io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(magnetCheck.normalized).btmh == null
             val seedingPreview = remember(add?.preview?.identity) {
                 add?.preview?.let { localSeedingPreview(context, it) }
             }
@@ -1037,6 +1042,8 @@ internal fun LocalEngineScreen(
                 val autoStart = startAfterAdd
                 val allowArtwork = automaticArtwork
                 val orderLater = magnetFinishInOrder
+                val ruleAtClick = magnetSeedingRule.takeIf { magnetRuleOffered }
+                var seedingNote: String? = null
                 val orderId = if (orderLater) java.util.UUID.randomUUID().toString().replace("-", "") else null
                 val inventoryReadyAtClick = addInventoryReady
                 performLocalMutation(retainAddAfterNavigation = true) localMagnet@{
@@ -1077,6 +1084,12 @@ internal fun LocalEngineScreen(
                                     boundary.enter()
                                     engine.addMagnet(selectedMagnet, preflight.folder,
                                         autoStartAfterMetadata = autoStart, orderId = orderId).also(returned::set)
+                                        .also { added ->
+                                            if (ruleAtClick != null && added !is LocalAddResult.Refused)
+                                                seedingNote = io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(
+                                                    context, io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT,
+                                                    checkedMagnet.infoHash, ruleAtClick)
+                                        }
                                 }
                             }
                         } }
@@ -1234,6 +1247,8 @@ internal fun LocalEngineScreen(
                 val orderAfterAdd = finishInOrderAfterAdd && frozenLevels.isEmpty()
                 val inventoryReadyAtClick = addInventoryReady
                 // Frozen at the click: only this exact reviewed offer may be renamed.
+                val ruleAtClick = seedingRule
+                var seedingNote: String? = null
                 val reviewedRecovery = addRecovery?.takeIf { useRecovery && it.first == add.preview.identity.encode() }?.second
                 if (useRecovery && (reviewedRecovery == null || reviewedRecovery.definition != add.preview.identity)) {
                     noteProblem("Review the partial files again. The torrent definition changed.")
@@ -1359,7 +1374,16 @@ internal fun LocalEngineScreen(
                                         beforeStart = { registration ->
                                             if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, registration)
                                         },
-                                        onAdded = returned::set)
+                                        onAdded = { result ->
+                                            returned.set(result)
+                                            // Before any Start, under the key the seeding owner will read.
+                                            if (ruleAtClick != null && result is LocalAddResult.AddedStopped)
+                                                seedingNote = io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(
+                                                    context, io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT,
+                                                    result.status.seedingIdentity().takeIf {
+                                                        add.preview.identity.v2 == null || result.status.verifiedV2Identity != null
+                                                    }, ruleAtClick)
+                                        })
                                     val added = execution.added
                                     if (adoption is io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Adoption.Renamed) {
                                         val count = adoption.receipt.renames.size
@@ -1463,6 +1487,7 @@ internal fun LocalEngineScreen(
                         orderNote?.let { note -> message = listOfNotNull(message, note).joinToString(" ") }
                         skipNote?.let { note -> message = listOfNotNull(message, note).joinToString(" ") }
                         priorityNote?.let { note -> message = listOfNotNull(message, note).joinToString(" ") }
+                        seedingNote?.let { note -> message = listOfNotNull(message, note).joinToString(" ") }
                         if (added is LocalAddResult.Refused || (added is LocalAddResult.AddedStopped &&
                                 started != null && started.outcome != LocalCommandOutcome.VERIFIED) ||
                             (added is LocalAddResult.AddedStopped && !skipConfirmed))
@@ -1790,6 +1815,13 @@ internal fun LocalEngineScreen(
                         },
                         opensOptions = onOpenOptions != null
                     )
+                    val ruleChoiceEnabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null
+                    if (magnetRuleOffered) AddSeedingRuleChoice(io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT,
+                        magnetSeedingRule, ruleChoiceEnabled) { magnetSeedingRule = it }
+                    if (add != null && magnet.isBlank()) AddSeedingRuleChoice(
+                        io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT, seedingRule, ruleChoiceEnabled) {
+                        seedingRule = it
+                    }
                     if (magnet.isNotEmpty() && destination != null) {
                         FinishInOrderAddChoice(
                             "Finish in Order once the file list arrives (episodes or numbered files)",

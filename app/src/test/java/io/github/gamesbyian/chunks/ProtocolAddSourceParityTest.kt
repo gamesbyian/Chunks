@@ -240,6 +240,30 @@ class ProtocolAddSourceParityTest {
         assertEquals(1, fake.writes)
     }
 
+    @Test fun aChosenSeedingRuleIsFrozenForTheVerifiedNewRegistration() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val environment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment("tr")
+        val policy = io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = java.math.BigDecimal("2"))
+        assertTrue(io.github.gamesbyian.chunks.seeding.SeedingRuleStore(context).save(
+            io.github.gamesbyian.chunks.seeding.SeedingRuleStore.Snapshot(listOf(
+                io.github.gamesbyian.chunks.seeding.SeedingRule("r1", "Twice", true, emptySet(),
+                    policy = policy, environments = setOf(environment))), emptyMap())))
+        val fake = Fake()
+        val attempt = ProtocolAddAttempt()
+        render(fake, attempt, mutableStateOf(""),
+            mutableStateOf(PendingLocalAdd(TorrentMetainfoReader.preview(torrentBytes), torrentBytes)))
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Twice")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Twice").performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.waitUntil(5_000) { attempt.orderNote != null }
+        val saved = io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context, environment).get(torrentHash)!!
+        assertEquals(io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.OVERRIDE, saved.source)
+        assertEquals("r1", saved.ruleId)
+        assertEquals(policy, saved.policy)
+        assertTrue(attempt.orderNote!!.contains("once Smart Seeding is on"))
+        assertEquals(1, fake.writes)
+    }
+
     @Test fun anUncertainAddKeepsTheOriginalAndArchivesNothing() {
         archiveDirectory().deleteRecursively()
         val fake = Fake().apply { loseReply = true }
