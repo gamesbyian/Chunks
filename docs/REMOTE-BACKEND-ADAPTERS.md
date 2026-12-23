@@ -1,5 +1,7 @@
 **2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established client correctness; all adopted capabilities and candidate qualification obligations share the same completion gate. The [work queue](WORK-QUEUE.md) sets execution order.
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 # Multi-backend remote adapters: canonical technical and acceptance contract
 
 **Native client configuration (owner 2026-11-30):** [REMOTE-CLIENT-SETTINGS](REMOTE-CLIENT-SETTINGS.md) governs all four remotes, typed allowlisted keys, exact profile authority, client-wide arbitration, independent readback and per-version capability inventory. Existing transfer operations do not establish global configuration support. #2264.
