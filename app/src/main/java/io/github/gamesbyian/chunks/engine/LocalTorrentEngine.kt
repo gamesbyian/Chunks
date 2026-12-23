@@ -3518,14 +3518,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         progress: (Long) -> Unit, owner: LocalFolderOwner?,
         // Source relative path -> copy's relative path. A renamed copy is
         // never offered as this job's moved folder.
-        renamed: Map<String, String>? = null
+        renamed: Map<String, String>? = null,
+        // The payload in file order, cut into these paths and lengths instead. Also never this job's moved folder.
+        joined: List<Pair<String, Long>>? = null
     ): Pair<LocalRelocationCopy?, LocalPayloadCopy.Result> {
+        require(renamed == null || joined == null)
         val key = normal(infoHash)
         var targets: List<String> = emptyList()
         var pins: Map<String, LocalBackingIdentity> = emptyMap()
         val layout = synchronized(this) {
             synchronized(handles) {
-                val (layout, problem) = try { relocationLayout(key, renamed != null && owner != null) } catch (_: Exception) {
+                val (layout, problem) = try { relocationLayout(key, (renamed != null || joined != null) && owner != null) } catch (_: Exception) {
                     MovedFolderLayout(File(""), emptyList(), "") to "The transfer must be stopped with known files"
                 }
                 if (problem != null) return null to LocalPayloadCopy.Result.Refused(problem)
@@ -3535,7 +3538,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 effectiveMaps[key]?.let { record ->
                     pins = record.identities.entries.associate { (index, id) -> record.map.getValue(index) to id }
                 }
-                targets = if (renamed == null) paths else paths.map {
+                targets = joined?.map { it.first } ?: if (renamed == null) paths else paths.map {
                     renamed[it] ?: return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
                 }
                 if (renamed != null && renamed.size != paths.size)
@@ -3563,9 +3566,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         val result = LocalPayloadCopy.copy(layout.saveFolder, destination, paths, layout.entries.map { it.length },
-            targets = targets, cancelled = cancelled, progress = progress, rollback = ::rollback, reviewedBacking = pins)
+            targets = targets, targetLengths = joined?.map { it.second } ?: layout.entries.map { it.length },
+            cancelled = cancelled, progress = progress, rollback = ::rollback, reviewedBacking = pins)
         if (result !is LocalPayloadCopy.Result.Copied) return null to result
-        if (renamed != null) return null to result
+        if (renamed != null || joined != null) return null to result
         val target = result.destination
         val found = LocalMovedFolderFinder.evaluate(target, layout.entries)
         val originalResolved = runCatching { layout.saveFolder.canonicalFile }.getOrNull()

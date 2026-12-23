@@ -87,17 +87,22 @@ internal object LocalPayloadCopy {
      * Copy [paths] (declared lengths in [lengths]) from [original] to [destination]. [cancelled]
      * is polled between buffers; [progress] receives copied bytes. [afterFile] is a test seam.
      * [targets] names each copy under [destination]; by default the same relative path.
+     * With other [targetLengths], the sources in order form one stream cut at those lengths, so files can
+     * be split or joined. The totals must agree.
      */
     fun copy(
         original: File, destination: File, paths: List<String>, lengths: List<Long>,
         targets: List<String> = paths,
+        targetLengths: List<Long> = lengths,
         usableSpace: (File) -> Long = { it.usableSpace },
         cancelled: () -> Boolean = { false }, progress: (Long) -> Unit = {},
         rollback: (Path, List<Created>) -> Boolean = ::cleanUp,
         reviewedBacking: Map<String, LocalBackingIdentity> = emptyMap(),
         afterFile: (Int) -> Unit = {}
     ): Result {
-        require(paths.size == lengths.size && paths.size == targets.size && paths.isNotEmpty())
+        require(paths.size == lengths.size && targets.size == targetLengths.size && paths.isNotEmpty() &&
+            targets.isNotEmpty() && targetLengths.all { it >= 0 })
+        if (targetLengths.sum() != lengths.sum()) return Result.Refused("The planned files do not hold the same bytes")
         if ((paths + targets).any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
             targets.toSet().size != targets.size ||
             targets.any { a -> targets.any { b -> b.startsWith("$a/") } })
@@ -144,66 +149,101 @@ internal object LocalPayloadCopy {
             }
             return Result.Stopped(reason, rollback(to, created))
         }
+        // Sources are read in order as one stream. One-to-one, each target ends exactly where its source does.
+        var source = 0
+        var input: FileChannel? = null
+        var taken = 0L
+        val sourceDigest = MessageDigest.getInstance("SHA-256")
+        fun openSource(): String? {
+            if (!originalCurrent(from, originals[source])) return "A folder or file changed before copying"
+            input = FileChannel.open(from.resolve(paths[source]), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            taken = 0L
+            sourceDigest.reset()
+            return null
+        }
+        fun finishSource(): String? {
+            val open = input ?: return null
+            buffer.clear()
+            if (open.read(buffer) != -1) return "Source size changed"
+            open.close()
+            input = null
+            originals[source] = originals[source].copy(sha256 = sourceDigest.digest().toHexString())
+            if (!originalCurrent(from, originals[source])) return "\"${paths[source]}\" changed during the copy"
+            source++
+            return null
+        }
         try {
-            for ((index, path) in paths.withIndex()) {
-                val named = targets[index]
+            for ((index, named) in targets.withIndex()) {
                 if (cancelled()) return stop("Copy stopped")
-                if (!originalCurrent(from, originals[index]) || LocalExclusiveRename.folder(to) != targetRoot)
+                fun sourceCurrent() = source == paths.size || originalCurrent(from, originals[source])
+                if (!sourceCurrent() || LocalExclusiveRename.folder(to) != targetRoot)
                     return stop("A folder or file changed before copying")
                 val chain = folders(to, named, created, targetRoot)
                     ?: return stop("A destination folder changed or could not be created")
-                if (parents(to, named) != chain || !originalCurrent(from, originals[index]))
+                if (parents(to, named) != chain || !sourceCurrent())
                     return stop("A folder or file changed before copying")
+                if (input == null && source < paths.size) openSource()?.let { return stop(it) }
                 val target = to.resolve(named)
-                val source = from.resolve(path)
-                FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
-                    val output = try {
-                        FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                    } catch (_: FileAlreadyExistsException) {
-                        return stop("\"$named\" appeared in that folder during the copy")
-                    }
-                    output.use {
-                        val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
-                            ?: return stop("A copied file could not be identified")
-                        created += Created(named, mine.device, mine.inode, folder = false, parents = chain)
-                        digest.reset()
-                        var written = 0L
-                        while (true) {
-                            if (cancelled()) return stop("Copy stopped")
-                            buffer.clear()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            if (read == 0 || written > lengths[index] - read) return stop("Source size changed")
-                            buffer.flip()
-                            digest.update(buffer.asReadOnlyBuffer())
-                            while (buffer.hasRemaining()) {
-                                val n = output.write(buffer)
-                                if (n <= 0) return stop("The copy made no progress")
-                                written += n
-                            }
-                            copied += read
-                            progress(copied)
-                        }
-                        output.force(true)
-                        if (written != lengths[index]) return stop("\"$path\" changed during the copy")
-                        val done = LocalExclusiveRename.observe(target)?.takeIf { observed ->
-                            observed.links == 1 && observed.identity.backing ==
-                                LocalBackingIdentity(mine.device, mine.inode, written)
-                        } ?: return stop("A copied file could not be identified")
-                        val sha256 = digest.digest().toHexString()
-                        created[created.lastIndex] = created.last().copy(identity = done.identity, sha256 = sha256)
-                        originals[index] = originals[index].copy(sha256 = sha256)
-                    }
+                val output = try {
+                    FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                } catch (_: FileAlreadyExistsException) {
+                    return stop("\"$named\" appeared in that folder during the copy")
                 }
-                if (!originalCurrent(from, originals[index]) || parents(to, named) != chain)
-                    return stop("\"$path\" changed during the copy")
+                output.use {
+                    val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
+                        ?: return stop("A copied file could not be identified")
+                    created += Created(named, mine.device, mine.inode, folder = false, parents = chain)
+                    digest.reset()
+                    var written = 0L
+                    while (written < targetLengths[index]) {
+                        if (cancelled()) return stop("Copy stopped")
+                        while (input == null || taken == lengths[source]) {
+                            finishSource()?.let { return stop(it) }
+                            if (source == paths.size) return stop("Source size changed")
+                            openSource()?.let { return stop(it) }
+                        }
+                        buffer.clear()
+                        buffer.limit(minOf(buffer.capacity().toLong(), targetLengths[index] - written,
+                            lengths[source] - taken).toInt())
+                        val read = requireNotNull(input).read(buffer)
+                        if (read <= 0) return stop("\"${paths[source]}\" changed during the copy")
+                        buffer.flip()
+                        digest.update(buffer.asReadOnlyBuffer())
+                        sourceDigest.update(buffer.asReadOnlyBuffer())
+                        while (buffer.hasRemaining()) {
+                            val n = output.write(buffer)
+                            if (n <= 0) return stop("The copy made no progress")
+                            written += n
+                        }
+                        taken += read
+                        copied += read
+                        progress(copied)
+                    }
+                    output.force(true)
+                    val done = LocalExclusiveRename.observe(target)?.takeIf { observed ->
+                        observed.links == 1 && observed.identity.backing ==
+                            LocalBackingIdentity(mine.device, mine.inode, written)
+                    } ?: return stop("A copied file could not be identified")
+                    created[created.lastIndex] = created.last().copy(identity = done.identity,
+                        sha256 = digest.digest().toHexString())
+                }
+                if (input != null && taken == lengths[source]) finishSource()?.let { return stop(it) }
+                if (!sourceCurrent() || parents(to, named) != chain)
+                    return stop("\"$named\" changed during the copy")
                 afterFile(index)
                 if (cancelled()) return stop("Copy stopped")
+            }
+            // Only empty files can be left once every target byte is written.
+            while (source < paths.size) {
+                if (input == null) openSource()?.let { return stop(it) }
+                finishSource()?.let { return stop(it) }
             }
         } catch (_: IOException) {
             return stop("A file could not be copied")
         } catch (_: SecurityException) {
             return stop("A file could not be copied")
+        } finally {
+            input?.close()
         }
         return Result.Copied(to.toFile(), originals, created, copied)
     }

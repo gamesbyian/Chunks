@@ -263,6 +263,28 @@ class LocalPayloadRelocationEngineTest {
         assertTrue(to.listFiles()!!.isEmpty())
     }
 
+    @Test fun sourcesInOrderCanBeCutAtOtherBoundariesOrRefuseWhenTheyChange() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        File(from, "a").writeText("abcd")
+        File(from, "empty").writeText("")
+        File(from, "b").writeText("efghij")
+        fun copy(lengths: List<Long>, afterFile: (Int) -> Unit = {}) = LocalPayloadCopy.copy(from, to,
+            listOf("a", "empty", "b"), listOf(4L, 0L, 6L), targets = listOf("x/1", "x/2", "x/3"), targetLengths = lengths,
+            usableSpace = { Long.MAX_VALUE }, afterFile = afterFile)
+        assertTrue(copy(listOf(2L, 5L, 4L)) is LocalPayloadCopy.Result.Refused)
+        // The first file still holds bytes of the second target when it changes.
+        val changed = copy(listOf(2L, 5L, 3L)) { if (it == 0) File(from, "a").appendText("!") }
+        assertTrue("$changed", changed is LocalPayloadCopy.Result.Stopped && changed.cleaned)
+        assertTrue(to.list()!!.isEmpty())
+        File(from, "a").writeText("abcd")
+        val done = copy(listOf(2L, 5L, 3L)) as LocalPayloadCopy.Result.Copied
+        assertEquals(listOf("ab", "cdefg", "hij"), listOf("1", "2", "3").map { File(to, "x/$it").readText() })
+        assertTrue(done.originals.all { LocalPayloadCopy.originalIntact(from.toPath(), it) })
+        assertTrue(done.created.all { LocalPayloadCopy.intact(to.toPath(), it) })
+        assertEquals(10L, done.bytes)
+    }
+
     @Test fun unsafeOrCollidingRenamedTargetsWriteNothing() {
         val from = temp.newFolder("from")
         val to = temp.newFolder("to")
