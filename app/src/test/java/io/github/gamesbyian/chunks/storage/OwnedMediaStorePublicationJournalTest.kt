@@ -35,7 +35,11 @@ class OwnedMediaStorePublicationJournalTest {
             listOf(media.replace("video/mp4", "application/octet-stream"))))
         assertNull(OwnedMediaStorePublicationJournal.parse(id,
             listOf(media.replace("owned-recovery-", "nested/owned-recovery-"))))
-        assertNull(OwnedMediaStoreDocumentPublication.flatMemberMime("archive.mp4"))
+        // Plex batches publish videos and subtitles as flat members (#3681); other extracted types stay ZIP-only.
+        assertEquals("video/mp4", OwnedMediaStoreDocumentPublication.flatMemberMime("archive.mp4"))
+        assertNull(OwnedMediaStoreDocumentPublication.flatMemberMime("archive.mp3"))
+        assertNull(OwnedMediaStoreDocumentPublication.flatMemberMime("archive.exe"))
+        assertNull(OwnedMediaStoreDocumentPublication.flatMemberMime("nested/archive.mp4"))
         assertEquals("video/mp4", OwnedMediaStoreDocumentPublication.zipMemberMime("archive.mp4"))
         val legacySubtitle = intent.replace(".txt\ttext/plain", ".srt\ttext/plain")
         assertEquals("text/plain", OwnedMediaStorePublicationJournal.parse(id, listOf(legacySubtitle))?.mime)
