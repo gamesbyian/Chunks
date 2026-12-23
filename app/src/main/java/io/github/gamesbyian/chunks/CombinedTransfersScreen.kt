@@ -1276,7 +1276,10 @@ internal fun CombinedTransfersScreen(
         val focusedProtocol = protocolProfiles.firstOrNull { it.environment == focusedKey.environment }
             ?.takeIf { it.operations != null && it.environment in protocolAllowed }
         val copyOwner = combinedDetailCopyOwner(details, latestDetailScope, localSource,
-            verifiedOwner.takeIf { focusedKey.environment == serverId }, focusedProtocol, protocolOwnerCurrent)
+            verifiedOwner.takeIf { focusedKey.environment == serverId }, focusedProtocol,
+            focusedProtocol?.let { protocolPrivacyScopes[it.environment] }
+                ?: serverPrivacyScope.takeIf { serverId != null && focusedKey.environment == serverId },
+            protocolOwnerCurrent)
         val focusedProtocolListing = focusedProtocol?.let { profile ->
             protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
         }

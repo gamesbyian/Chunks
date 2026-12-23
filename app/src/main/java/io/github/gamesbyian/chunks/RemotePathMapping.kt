@@ -105,7 +105,9 @@ internal sealed interface MappingCheck {
     /** One file of the transfer, where it was found on this device. */
     data class Found(val path: String, val node: MappedTree.Node, val payloadSha256: String? = null,
                      val ranges: MappedMediaRanges? = null,
-                     val pieceRanges: ((MappedTree, () -> Boolean) -> MediaByteSource)? = null) {
+                     val pieceRanges: ((MappedTree, () -> Boolean) -> MediaByteSource)? = null,
+                     /** Every byte of this file, each from a whole piece that matches the torrent. For one receiving app. */
+                     val checkedBytes: ((MappedTree, () -> Boolean) -> MediaByteSource)? = null) {
         fun textEligible() = payloadSha256 != null && !node.folder &&
             (node.size ?: 0L) in 1L..LocalFileInspection.MAX_PREVIEW_BYTES.toLong() &&
             path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in
@@ -127,6 +129,9 @@ internal object RemotePathMapper {
     const val MAX_PIECES = 16
     const val MAX_PROVIDER_ROWS = 50_000
     const val MAX_SAMPLE_BYTES = 128L * 1024 * 1024
+    /** Larger pieces would need too much memory to check before each read. */
+    const val MAX_HANDOFF_PIECE = 16L * 1024 * 1024
+    private const val HANDOFF_BLOCK = 1024 * 1024
     const val MAX_STREAM_SKIP_BYTES = 16L * 1024 * 1024
     private const val DIRECTORY_BUDGET_MILLIS = 20_000L
     private val directoryCalls = Semaphore(2)
@@ -253,12 +258,22 @@ internal object RemotePathMapper {
 
         // Then read the chosen pieces across file boundaries; padding files are zeros.
         val count = digests.size / 20
+        var origin = 0L
+        val checkedBytes = HashMap<String, (MappedTree, () -> Boolean) -> MediaByteSource>()
+        for (entry in layout) {
+            val start = origin
+            origin += entry.sizeBytes
+            if (!entry.padding && preview.pieceLength in 1L..MAX_HANDOFF_PIECE) checkedBytes[entry.path] = { provider, allowed ->
+                checkedReader(provider, layout, nodes, preview.pieceLength.toInt(), preview.sizeBytes, digests,
+                    start, entry.sizeBytes, allowed)
+            }
+        }
         if (allPieces || selected != null) {
             var first = 0
             var after = count
             if (selected != null) {
                 // Include every byte of the boundary pieces even when they start or finish in siblings.
-                if (allPieces || found.singleOrNull { it.path == selected.path } != selected ||
+                if (allPieces || found.singleOrNull { it.path == selected.path }?.node != selected.node ||
                     (selected.node.size ?: 0) <= 0) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
                 val index = layout.indexOfFirst { !it.padding && it.path == selected.path }
                 val startByte = layout.take(index).sumOf { it.sizeBytes }
@@ -275,7 +290,8 @@ internal object RemotePathMapper {
               catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
             operation.ensureActive()
             if (!current()) return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
-            return if (matches != null) MappingCheck.Verified(after - first, matches) else refuse(MappingCheck.Reason.HASH_DIFFERS)
+            return if (matches != null) MappingCheck.Verified(after - first,
+                matches.map { it.copy(checkedBytes = checkedBytes[it.path]) }) else refuse(MappingCheck.Reason.HASH_DIFFERS)
         }
         val middles = ArrayList<Int>()
         var start0 = 0L
@@ -329,7 +345,32 @@ internal object RemotePathMapper {
                 member++
             }
         }
-        return MappingCheck.Verified(chosen.size, found)
+        return MappingCheck.Verified(chosen.size, found.map { it.copy(checkedBytes = checkedBytes[it.path]) })
+    }
+
+    /** Small pieces are read together, so a receiving app's request does not reopen the document for each one. */
+    private fun checkedReader(
+        tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
+        nodes: List<MappedTree.Node?>, pieceLength: Int, total: Long, digests: ByteArray,
+        origin: Long, size: Long, allowed: () -> Boolean
+    ): MediaByteSource {
+        val pieces = maxOf(1, HANDOFF_BLOCK / pieceLength)
+        return VerifiedMediaReader(size, origin, total, pieces * pieceLength, allowed, Long.MAX_VALUE) { index, start, count, check ->
+            val block = ByteArray(count)
+            readRange(tree, layout, nodes, start, count.toLong(), null, null, block, check)
+            val sha = MessageDigest.getInstance("SHA-1")
+            var at = 0
+            var piece = index * pieces
+            while (at < count) {
+                val length = minOf(pieceLength, count - at)
+                sha.update(block, at, length)
+                if (!sha.digest().contentEquals(digests.copyOfRange(piece * 20, piece * 20 + 20)))
+                    throw IOException("Mapped piece changed")
+                at += length
+                piece++
+            }
+            block
+        }
     }
 
     // One sequential read per overlapping document. Only a leading boundary may require seeking.
@@ -401,7 +442,7 @@ internal object RemotePathMapper {
 
     private fun readRange(
         tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
-        nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest,
+        nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest?,
         streamBudget: StreamBudget?, capture: ByteArray? = null, check: () -> Unit
     ) {
         var fileStart = 0L
@@ -416,7 +457,7 @@ internal object RemotePathMapper {
                 if (node == null) {
                     var left = to - from
                     java.util.Arrays.fill(buffer, 0)
-                    while (left > 0) { val n = minOf(left, buffer.size.toLong()).toInt(); sha.update(buffer, 0, n); left -= n }
+                    while (left > 0) { val n = minOf(left, buffer.size.toLong()).toInt(); sha?.update(buffer, 0, n); left -= n }
                 } else {
                     val fileOffset = from - fileStart
                     var skip = 0L
@@ -436,7 +477,7 @@ internal object RemotePathMapper {
                             if (n !in 1..requested) throw IOException("short or stalled file")
                             if (skip > 0) skip -= n
                             else {
-                                sha.update(buffer, 0, n)
+                                sha?.update(buffer, 0, n)
                                 if (capture != null) buffer.copyInto(capture, (to - offset - left).toInt(), 0, n)
                                 left -= n
                             }

@@ -10,6 +10,7 @@ import android.webkit.MimeTypeMap
 import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.io.File
@@ -26,8 +27,44 @@ import java.util.UUID
 internal object LocalPayloadAccess {
     const val MAX_BYTES = 64L * 1024 * 1024 * 1024
     const val TTL_MS = 10 * 60 * 1000L
+    /** A remote file stays readable while an app keeps reading it, up to this long. */
+    const val REMOTE_MAX_MS = 6 * 60 * 60 * 1000L
     private const val MAX_GRANTS = 8
     private const val MAX_READERS = 4
+
+    /** One reviewed file. Issuing, expiry, privacy and revocation are the same for every kind. */
+    internal sealed class Source(val revision: Int, internal val revocationEpoch: Any) {
+        internal var issued = false
+        abstract val name: String
+        abstract val size: Long
+        open val mime: String get() = mimeOf(name)
+        abstract val privacyScope: String
+        /** Memory-only check made as the grant is issued. */
+        abstract fun issuable(): Boolean
+    }
+
+    private fun mimeOf(name: String) = MimeTypeMap.getSingleton()
+        .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT)) ?: "application/octet-stream"
+
+    /**
+     * One file of a transfer that is complete on its remote client, read from where its bytes were found.
+     * [bytes] returns only data from pieces that match the torrent. [authorized] rechecks the saved route.
+     */
+    internal class Remote(
+        override val name: String, override val size: Long, override val privacyScope: String,
+        revision: Int, epoch: Any, val authorized: () -> Boolean, val bytes: (() -> Boolean) -> MediaByteSource
+    ) : Source(revision, epoch) {
+        override fun issuable() = true
+    }
+
+    /** Off main. Refused while the client's transfers are protected. */
+    fun prepareRemote(context: Context, name: String, size: Long, privacyScope: String,
+                      authorized: () -> Boolean, bytes: (() -> Boolean) -> MediaByteSource): Remote? {
+        val epoch = currentRevocationEpoch()
+        val revision = TransferPrivacyPolicyStore.revision
+        if (size !in 0..MAX_BYTES || !privacyAllows(context, revision, privacyScope) || !authorized()) return null
+        return Remote(name, size, privacyScope, revision, epoch, authorized, bytes)
+    }
 
     internal class Prepared(
         val engine: LocalTorrentEngine,
@@ -36,19 +73,17 @@ internal object LocalPayloadAccess {
         val root: File,
         val source: File,
         val identity: LocalPinnedReadIdentity,
-        val revision: Int,
-        internal val revocationEpoch: Any
-    ) {
-        // Accessed only under LocalPayloadAccess's monitor. A preparation is
-        // authority for one handoff attempt, not a reusable grant factory.
-        internal var issued = false
-        val name = file.path.substringAfterLast('/')
-        val mime: String get() = MimeTypeMap.getSingleton()
-            .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT))
-            ?: "application/octet-stream"
+        revision: Int,
+        revocationEpoch: Any
+    ) : Source(revision, revocationEpoch) {
+        override val name = file.path.substringAfterLast('/')
+        override val size get() = file.sizeBytes
+        override val privacyScope get() = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        override fun issuable() = engine.fileCopyGeneration(review.infoHash) == review.nativeToken
     }
 
-    internal class Grant(val source: Prepared, val expires: Long) {
+    internal class Grant(val source: Source, val issuedAt: Long) {
+        var expires = issuedAt + TTL_MS
         var readers = 0
     }
 
@@ -61,10 +96,10 @@ internal object LocalPayloadAccess {
     // them until onRelease; removing a token cannot free a reader slot.
     private var activeReaders = 0
 
-    private fun privacyAllows(context: Context, revision: Int): Boolean = try {
+    private fun privacyAllows(context: Context, revision: Int,
+                              scope: String = TransferCollectionStore.LOCAL_ENGINE_SCOPE): Boolean = try {
         revision == TransferPrivacyPolicyStore.revision &&
-            TransferPrivacyPolicyStore(context).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) ==
-                TransferLockMode.NEVER &&
+            TransferPrivacyPolicyStore(context).mode(scope) == TransferLockMode.NEVER &&
             revision == TransferPrivacyPolicyStore.revision
     } catch (_: Exception) { false }
 
@@ -111,16 +146,16 @@ internal object LocalPayloadAccess {
     fun authority(context: Context) = context.packageName + ".local-payload"
 
     @Synchronized
-    fun issue(context: Context, prepared: Prepared): Uri? {
+    fun issue(context: Context, prepared: Source): Uri? {
+        // A preparation is authority for one handoff attempt, not a reusable grant factory.
         if (prepared.issued || prepared.revocationEpoch !== revocationEpoch) return null
         prepared.issued = true
-        if (prepared.engine.fileCopyGeneration(prepared.review.infoHash) != prepared.review.nativeToken) return null
-        if (!privacyAllows(context, prepared.revision)) return null
+        if (!prepared.issuable() || !privacyAllows(context, prepared.revision, prepared.privacyScope)) return null
         val now = SystemClock.elapsedRealtime()
         grants.entries.removeAll { now >= it.value.expires }
         if (grants.size >= MAX_GRANTS) return null
         val token = UUID.randomUUID().toString()
-        grants[token] = Grant(prepared, now + TTL_MS)
+        grants[token] = Grant(prepared, now)
         return Uri.Builder().scheme("content").authority(authority(context)).appendPath(token).build()
     }
 
@@ -136,7 +171,7 @@ internal object LocalPayloadAccess {
         val id = token(context, uri) ?: return null
         val grant = grants[id] ?: return null
         if (SystemClock.elapsedRealtime() >= grant.expires ||
-            !privacyAllows(context, grant.source.revision)) {
+            !privacyAllows(context, grant.source.revision, grant.source.privacyScope)) {
             grants.remove(id)
             return null
         }
@@ -189,6 +224,13 @@ internal object LocalPayloadAccess {
      */
     fun current(context: Context, uri: Uri, grant: Grant, fd: FileDescriptor? = null): Boolean {
         val source = grant.source
+        if (source !is Prepared) {
+            val valid = source is Remote && try {
+                lookup(context, uri) === grant && source.authorized() && lookup(context, uri) === grant
+            } catch (_: Exception) { false }
+            if (!valid) revoke(context, uri)
+            return valid
+        }
         val valid = try {
             lookup(context, uri) === grant &&
                 reviewed(source.engine, source.review, source.file) &&
@@ -203,12 +245,20 @@ internal object LocalPayloadAccess {
     }
 
     fun open(context: Context, uri: Uri, grant: Grant): FileDescriptor? {
+        val source = grant.source as? Prepared ?: return null
         if (!current(context, uri, grant)) return null
-        val fd = try { LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(grant.source.source) }
+        val fd = try { LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(source.source) }
             catch (_: Exception) { revoke(context, uri); return null }
         if (current(context, uri, grant, fd)) return fd
         Os.close(fd)
         return null
+    }
+
+    /** Reading a remote file keeps its grant alive. Local grants keep their fixed ten minutes. */
+    @Synchronized
+    fun renew(grant: Grant) {
+        if (grant.source is Remote && SystemClock.elapsedRealtime() < grant.expires)
+            grant.expires = minOf(SystemClock.elapsedRealtime() + TTL_MS, grant.issuedAt + REMOTE_MAX_MS)
     }
 
     /** Narrow temporary Android read grant, never a file:// URI or write grant. */

@@ -345,10 +345,23 @@ internal fun RemoteFilesOnThisDevice(
                     else RemotePathMapper.inspectionSnapshot(rule, directory, tree, selected, ::access)
                 }
             }
+            var handingOff by remember { mutableStateOf<RemoteHandoffFile?>(null) }
+            handingOff?.let { RemoteFileHandoffDialog(it, "your folder for $clientLabel") { handingOff = null } }
+            val privacyScope = copyOwner?.privacyScope
+            val handOff: ((MappingCheck.Found) -> Unit)? = if (binding == null || privacyScope == null) null else ({ file ->
+                val rule = binding.first
+                val app = context.applicationContext
+                val bytes = file.checkedBytes
+                val size = file.node.size
+                if (bytes != null && size != null) handingOff = RemoteHandoffFile(file.path, size, file.payloadSha256, privacyScope,
+                    // The saved folder is the authority. Removing it ends every open reader.
+                    { rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty() },
+                    { live -> bytes(treeFactory(app, rule.treeUri), live) })
+            })
             val openScope = rememberCoroutineScope()
             var opening by remember { mutableStateOf(false) }
             MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null,
-                if (canReview && !opening && selected == null) ({ file -> find(false, file) }) else null) { file ->
+                if (canReview && !opening && selected == null) ({ file -> find(false, file) }) else null, handOff) { file ->
                 if (binding != null && !opening && !busy && file in found) {
                     val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
                     val (rule, directory) = binding
@@ -477,6 +490,7 @@ private const val MAX_LISTED = 20
 internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: DetailCopyOwner? = null,
                                inspect: ((MappingCheck.Found) -> Unit)? = null,
                                checkMember: ((MappingCheck.Found) -> Unit)? = null,
+                               handOff: ((MappingCheck.Found) -> Unit)? = null,
                                open: (MappingCheck.Found) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
@@ -507,6 +521,11 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
         key(index) {
             OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
                 Text("Open ${file.path}")
+            }
+            if (handOff != null && file.checkedBytes != null) {
+                OutlinedButton(onClick = { handOff(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.handoff")) {
+                    Text("Open, share or save checked bytes · ${file.path}")
+                }
             }
             if (file.payloadSha256 == null && checkMember != null && (file.node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES) {
                 Text("Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data.",
