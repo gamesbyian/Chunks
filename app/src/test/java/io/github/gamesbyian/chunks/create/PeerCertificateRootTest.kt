@@ -48,6 +48,9 @@ class PeerCertificateRootTest {
         assertTrue(refusal((SslTorrentFixture.ROOT + SslTorrentFixture.SOURCE_CERT).toByteArray()).contains("exactly one"))
         assertTrue(refusal(SslTorrentFixture.SOURCE_CERT.toByteArray()).contains("cannot issue"))
         assertTrue(refusal("not a certificate".toByteArray()).contains("not a PEM or DER"))
+        assertTrue(refusal((SslTorrentFixture.ROOT + SslTorrentFixture.SOURCE_CERT.dropLast(30)).toByteArray()).contains("not a PEM or DER"))
+        assertEquals("DER", SslTorrentFixture.ROOT, PeerCertificateRoot.read(io.github.gamesbyian.chunks.CertificateFile
+            .read(noted.toByteArray()).single().encoded).pem)
         assertTrue(refusal(ByteArray(PeerCertificateRoot.MAX_FILE + 1)).contains("64 KB"))
         assertTrue(refusal(SslTorrentFixture.ROOT.toByteArray(), Date(0)).contains("not yet valid"))
     }
