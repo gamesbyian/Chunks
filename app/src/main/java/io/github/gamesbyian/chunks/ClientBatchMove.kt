@@ -160,9 +160,13 @@ private suspend fun copyFullJob(
         if (from == null || to == null) return ClientBatchResult(job.name, "Not changed. Could not open both clients",
             done = false)
         val media = io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller
+        // A repeated batch must not replace an earlier verified history entry with a refusal.
+        val absent = try { to.fullJob(job.key.identity) == null }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
         val attempt = performFullJobCopy(TransferMoveStore(context), receipts, ticket, FullIdentityJobTransfer(from, to),
             job.key.identity, source.id, target.id,
-            { media.prepareJobCopy(job.key.identity, source.id, target.id) }, owner)
+            { media.prepareJobCopy(job.key.identity, source.id, target.id) },
+            fullJobHistory(context, source.aliasScope, target.aliasScope, stored).takeIf { absent }, owner)
         when (val result = attempt.result) {
             is FullIdentityJobTransfer.CopyResult.Refused ->
                 ClientBatchResult(job.name, "Not changed. ${result.reason}", done = false)

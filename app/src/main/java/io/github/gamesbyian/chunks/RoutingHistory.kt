@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.FullJob
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.storage.sha256
 import io.github.gamesbyian.chunks.rpc.LateRoute
@@ -78,6 +79,20 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
                 Copy.valueOf(fields[4]), Seen.valueOf(fields[5]), fields[6].toLong(), proof, alias, check, art, names).also {
                 require(it.at > 0 && it.checkedAt >= 0 && (it.seen == Seen.UNCHECKED) == (it.checkedAt == 0L))
             }
+        }
+
+        /**
+         * The same separate reads for a v2 or hybrid job. Each port answers only for the complete
+         * identity, returns null only for a confirmed absence and throws when it cannot tell.
+         */
+        suspend fun inspectFull(current: () -> Boolean,
+                                from: suspend () -> FullJob?, to: suspend () -> FullJob?): Check? {
+            if (!current()) return null
+            val a = from()
+            if (!current()) return null
+            val b = to()
+            if (!current()) return null
+            return Check(a?.runState, b?.runState, Directory.UNKNOWN)
         }
 
         suspend fun inspect(hash: String, current: () -> Boolean,

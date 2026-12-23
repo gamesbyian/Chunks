@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.interop
 
+import io.github.gamesbyian.chunks.RoutingHistory
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.ClientBatchJob
@@ -153,8 +154,10 @@ class FullIdentityJobInteropTest {
         ProtocolOperationReceipts.install(context)
         val receipts = ProtocolOperationReceipts.owner
         val connections = listOf(idA to a, EnvironmentSnapshots.LOCAL.value to device, idB to b).associate { (id, client) ->
-            id to ProtocolMoveTarget(id, id) { ClientOperations(client) }
+            id to ProtocolMoveTarget(id, id, "scope-$id") { ClientOperations(client) }
         }
+        fun history(source: String, identity: TorrentIdentity) = RoutingHistory(context.noBackupFilesDir,
+            "scope-$source", "scope-$idB", identity.storedIdentity())
         val ids = listOf(true, false).map { v2Only ->
             val bytes = definition(v2Only)
             TorrentMetainfoReader.inspectV2(bytes).identity.also { id ->
@@ -170,6 +173,11 @@ class FullIdentityJobInteropTest {
         copyClientJobs(context, receipts, jobs, connections, connections.getValue(idB), false, { true }) { copied += it }
         assertEquals("$copied", listOf(true, true), copied.map { it.done })
         ids.forEach { assertNotNull(b.fullJob(it)) }
+        val sources = listOf(idA, EnvironmentSnapshots.LOCAL.value).zip(ids)
+        copyClientJobs(context, receipts, jobs, connections, connections.getValue(idB), false, { true }) {}
+        sources.forEach { (source, id) ->
+            assertEquals(RoutingHistory.Copy.VERIFIED, history(source, id).read().getOrNull()?.copy)
+        }
         val reviewed = reviewClientMoves(finishableClientMoves(TransferMoveStore(context), connections))
         assertEquals(2, reviewed.size)
         assertTrue(reviewed.none { it.changed })
@@ -179,6 +187,8 @@ class FullIdentityJobInteropTest {
         assertNull(a.fullJob(ids[0]))
         assertNull(device.fullJob(ids[1]))
         ids.forEach { assertNotNull(b.fullJob(it)) }
+        assertEquals(RoutingHistory.Seen.TARGET_ONLY, RoutingHistory.inspectFull({ true },
+            { a.fullJob(ids[0]) }, { b.fullJob(ids[0]) })?.seen)
         assertTrue(finishableClientMoves(TransferMoveStore(context), connections).isEmpty())
         ids.forEach { id ->
             val removed = performFullJobRemove(receipts, idB, b, requireNotNull(b.fullJob(id))) { true }

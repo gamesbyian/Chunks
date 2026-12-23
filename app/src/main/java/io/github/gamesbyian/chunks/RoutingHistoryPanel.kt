@@ -14,6 +14,19 @@ import kotlinx.coroutines.*
 @Composable
 internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTarget, source: ClientOperations,
                                  hash: String, reverse: Boolean, enabled: Boolean, current: () -> Boolean) {
+    RoutingHistoryPanel(history, other.label, reverse, enabled, current) { entry ->
+        val otherClient = other.createOperations().client
+        val from = if (reverse) otherClient else source.client
+        val to = if (reverse) source.client else otherClient
+        RoutingHistory.inspect(hash, current, { from.torrent(hash) }, { to.torrent(hash) }, entry.evidence)
+    }
+}
+
+/** [inspect] reads both clients for this pair without changing either. */
+@Composable
+internal fun RoutingHistoryPanel(history: RoutingHistory, otherLabel: String, reverse: Boolean, enabled: Boolean,
+                                 current: () -> Boolean,
+                                 inspect: suspend (RoutingHistory.Entry) -> RoutingHistory.Check?) {
     val revision = RoutingHistory.revision.collectAsState().value
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
@@ -42,7 +55,7 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
         RoutingHistory.Copy.REFUSED -> "Copy refused"
         RoutingHistory.Copy.UNCONFIRMED -> "Copy unconfirmed"
     }
-    Text("Last copy $direction ${other.label} · ${Date(entry.at)}\n$action · $result")
+    Text("Last copy $direction $otherLabel · ${Date(entry.at)}\n$action · $result")
     earlier?.takeIf { it.id != entry.id }?.let { previous ->
         Text("Earlier automatic copy · ${Date(previous.at)} · further automatic copies blocked for this job and account pair.")
     }
@@ -108,10 +121,7 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, other: ProtocolMoveTar
             running = true
             scope.launch {
                 try {
-                    val otherClient = other.createOperations().client
-                    val from = if (reverse) otherClient else source.client
-                    val to = if (reverse) source.client else otherClient
-                    val state = RoutingHistory.inspect(hash, current, { from.torrent(hash) }, { to.torrent(hash) }, entry.evidence)
+                    val state = inspect(entry)
                     failed = state == null || !current() || !withContext(Dispatchers.IO) {
                         current() && history.update(entry, state)
                     }
