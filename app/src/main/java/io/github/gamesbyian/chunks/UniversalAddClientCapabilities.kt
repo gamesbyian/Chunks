@@ -72,7 +72,10 @@ internal data class UniversalAddClientCapabilities(
                 customFolder = ClientCapability.ADD_TO_DIRECTORY in caps,
                 fileChoices = session?.canSelectFilesAtAdd == true,
                 priorityLevels = BOTH_LEVELS.filter { it in session?.filePriorities.orEmpty() }.toSet(),
-                finishInOrderAtAdd = false,
+                // Shared-port clients with a stopped Add, High priority and the foreground policy owner.
+                finishInOrderAtAdd = session?.kind in setOf(TorrentClientKind.TRANSMISSION,
+                    TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE) &&
+                    session?.canSelectFilesAtAdd == true && ClientFilePriority.HIGH in session.filePriorities,
                 // Stored under the exact profile's ProtocolAliasScope after a verified new Add.
                 displayName = true,
                 artworkChoice = true,

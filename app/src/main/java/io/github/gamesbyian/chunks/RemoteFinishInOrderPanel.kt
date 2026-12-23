@@ -86,27 +86,50 @@ internal fun remoteFilesAsLocal(files: List<RemoteFile>): List<LocalTransferFile
 internal suspend fun enableRemoteFinishInOrderAfterAdd(
     context: android.content.Context, remote: RTorrentRemote, scope: String, hash: String
 ): String {
+    val store = FinishInOrderStore(context, scope)
+    return enableServerFinishInOrderAfterAdd(store, hash,
+        readFiles = { remoteFilesAsLocal(withContext(Dispatchers.IO) { remote.listFiles(hash) }) },
+        step = { stepRemoteFinishInOrder(remote, store, hash) })
+}
+
+/** The same option for a saved Transmission, qBittorrent or Deluge client, over the shared operations. */
+internal suspend fun enableClientFinishInOrderAfterAdd(
+    context: android.content.Context, operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
+    profileId: String, hash: String
+): String {
+    val store = FinishInOrderStore(context, FinishInOrderScopes.protocol(profileId))
+    return enableServerFinishInOrderAfterAdd(store, hash,
+        readFiles = { operations.files(hash).map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile) },
+        step = {
+            stepClientFinishInOrder(operations, operations.session().filePriorities, store, hash,
+                environment = profileId)
+        })
+}
+
+private suspend fun enableServerFinishInOrderAfterAdd(
+    store: FinishInOrderStore, hash: String,
+    readFiles: suspend () -> List<LocalTransferFile>,
+    step: suspend () -> FinishInOrderRunner.Step?
+): String {
     // Cancellation is not an unreadable file list: it must stop the Add
     // continuation, never become a note that still allows Start.
-    val files = try { withContext(Dispatchers.IO) { remote.listFiles(hash) } }
+    val asLocal = try { readFiles() }
         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { return "Finish in Order was not set up: the remote client's file list could not be read." }
-    val asLocal = remoteFilesAsLocal(files)
     val suggestion = FinishInOrderPlanner.suggest(asLocal)
         ?: return "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from the transfer."
-    val store = FinishInOrderStore(context, scope)
     val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, asLocal, suggestion.order)
     if (!FinishInOrderController.exclusive { withContext(Dispatchers.IO) { store.save(hash, FinishInOrderRecord(policy)) } })
         return "Finish in Order could not be saved; priorities are unchanged."
     // A cancelled priority step may have dispatched a write; propagate it as
     // cancellation (uncertain), not as an ordinary unconfirmed first change.
-    val step = try { stepRemoteFinishInOrder(remote, store, hash) }
+    val applied = try { step() }
         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { null }
-    return when (step) {
+    return when (applied) {
         is FinishInOrderRunner.Step.Applied, is FinishInOrderRunner.Step.Idle ->
             "Finish in Order is on for ${suggestion.order.size} files."
-        is FinishInOrderRunner.Step.Suspended -> "Finish in Order is paused: " + step.record.suspendedReason
+        is FinishInOrderRunner.Step.Suspended -> "Finish in Order is paused: " + applied.record.suspendedReason
         else -> "Finish in Order is saved; the remote client did not confirm its first change. Check the transfer before relying on it."
     }
 }

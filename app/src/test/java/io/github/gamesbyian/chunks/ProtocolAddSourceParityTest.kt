@@ -57,6 +57,7 @@ class ProtocolAddSourceParityTest {
         var added: ClientAddRequest? = null
         var writes = 0
         var loseReply = false
+        var layout = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
         override suspend fun session() = ClientSessionInfo(kind, "4.0", "/srv/dl",
             ClientCapability.entries.toSet(), ClientFilePriority.entries.toSet())
         override suspend fun torrents() = listOfNotNull(added?.let { torrent(it.source.infoHash) })
@@ -64,14 +65,16 @@ class ProtocolAddSourceParityTest {
             if (loseReply) null else ClientTorrent(hash, "x", ClientRunState.STOPPED, null, null, null, null,
                 it.directory ?: "/srv/dl")
         }
-        override suspend fun files(hash: String) = emptyList<io.github.gamesbyian.chunks.rpc.ClientFile>()
+        override suspend fun files(hash: String) = layout
         override suspend fun add(request: ClientAddRequest) {
             writes++; added = request
             if (loseReply) throw io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException("lost")
         }
         override suspend fun setStarted(hash: String, started: Boolean) = Unit
         override suspend fun remove(hash: String, deleteData: Boolean) = Unit
-        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = Unit
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) {
+            layout = layout.map { it.copy(priority = priorities[it.index] ?: it.priority) }
+        }
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = Unit
         override suspend fun recheck(hash: String) = Unit
     }
@@ -214,6 +217,27 @@ class ProtocolAddSourceParityTest {
         assertTrue(attempt.originalNote!!.contains("archived"))
         assertEquals(1, archiveDirectory().listFiles().orEmpty().count { it.name.startsWith(torrentHash) })
         assertNull("this provider cannot delete, so no removal is requested", attempt.originalDeletion)
+    }
+
+    @Test fun finishInOrderIsSetUpOnTheNewRegistrationFromTheSharedForm() {
+        val files = listOf("Show S01E01.mkv", "Show S01E02.mkv")
+        val show = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",
+            files.map { name -> TorrentMetainfoBuilder.Entry(listOf(name), 20_000L) { ByteArray(20_000).inputStream() } },
+            trackerTiers = emptyList(), pieceLength = 16 * 1024)).torrent
+        val fake = Fake().apply {
+            layout = files.mapIndexed { i, name -> io.github.gamesbyian.chunks.rpc.ClientFile(i, "Show/$name",
+                20_000L, 0L, ClientFilePriority.NORMAL) }
+        }
+        val attempt = ProtocolAddAttempt()
+        render(fake, attempt, mutableStateOf(""),
+            mutableStateOf(PendingLocalAdd(TorrentMetainfoReader.preview(show), show)))
+        rule.onNodeWithText("Finish in Order: the first episode", substring = true).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().performClick()
+        rule.waitUntil(5_000) { attempt.outcome != null }
+        assertTrue(attempt.outcome is ClientOperationOutcome.Verified)
+        assertEquals("Finish in Order is on for 2 files.", attempt.orderNote)
+        assertEquals(ClientFilePriority.HIGH, fake.layout[0].priority)
+        assertEquals(1, fake.writes)
     }
 
     @Test fun anUncertainAddKeepsTheOriginalAndArchivesNothing() {
