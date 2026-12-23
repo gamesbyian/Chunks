@@ -264,7 +264,8 @@ internal class FinishInOrderStore(
 
     private fun key(infoHash: String): String {
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE) return POLICY_KEY + privateTransferRecordKey(scope, infoHash)
-        require(hashPattern.matches(infoHash)) { "Invalid transfer identity" }
+        // A hybrid job's policy is kept under both of its digests.
+        require(hashPattern.matches(infoHash) || TorrentIdentity.decode(infoHash)?.v2 != null) { "Invalid transfer identity" }
         return POLICY_KEY + digest(scope + "\u0000" + infoHash.uppercase(Locale.ROOT))
     }
 }

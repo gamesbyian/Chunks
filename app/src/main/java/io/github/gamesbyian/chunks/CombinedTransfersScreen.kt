@@ -1361,6 +1361,11 @@ internal fun CombinedTransfersScreen(
                                 as? io.github.gamesbyian.chunks.rpc.QBittorrentClient ?: return@ProtocolSeedingExplanation null
                             loadReportedSeedingFacts(context, profile.id, registration, client)
                         }
+                        FullIdentityFinishInOrder(profile.id, profile.label, registration,
+                            { profile.operations?.invoke()?.client
+                                as? io.github.gamesbyian.chunks.rpc.QBittorrentClient },
+                            details.readState == TransferDetailReadState.CURRENT,
+                            { protocolSources.reload(profile.environment) }) { protocolOwnerCurrent(profile) }
                         FullIdentityJobRemove(profile.id, profile.label, registration.identity,
                             { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
                             current = true, onChanged = { protocolSources.reload(profile.environment) }) {
