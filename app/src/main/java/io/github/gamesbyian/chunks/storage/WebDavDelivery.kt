@@ -125,6 +125,110 @@ internal class WebDavDelivery(
             progress, current).use { if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null }
     }
 
+    /** The server refused the account. */
+    class SignInRefused : IOException("The server refused the sign-in.")
+
+    enum class Entry { FILE, FOLDER }
+
+    /** What is at [path] below the reviewed folder, or null when the server says nothing is. */
+    fun entry(place: WebDavPlace, path: List<String>, current: () -> Boolean): Entry? {
+        val uri = below(place, path, false)
+        return command(place, uri, "PROPFIND", mapOf("Depth" to "0"), current).use { response ->
+            when (response.status) {
+                404 -> null
+                // Some servers answer a folder named without its slash with a redirect to the folder.
+                301 -> Entry.FOLDER
+                207 -> {
+                    val bytes = response.body().use { body -> body.readNBytesBounded(MAX_PROPFIND) }
+                    val folder = collectionProperties(below(place, path, true), bytes) != null
+                    if (folder) Entry.FOLDER else Entry.FILE
+                }
+                else -> throw IOException("The server did not say what is there (${response.status}).")
+            }
+        }
+    }
+
+    /** True only when this request made the folder. */
+    fun makeFolder(place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
+        command(place, below(place, path, true), "MKCOL", emptyMap(), current).use { it.status == 201 }
+
+    /** Moves a file without replacing one. False when the server did not confirm it. */
+    fun move(place: WebDavPlace, from: List<String>, to: List<String>, current: () -> Boolean): Boolean =
+        command(place, below(place, from, false), "MOVE",
+            mapOf("Destination" to below(place, to, false).toASCIIString(), "Overwrite" to "F"), current)
+            .use { it.status == 201 || it.status == 204 }
+
+    /** For the caller's own unfinished upload only. */
+    fun delete(place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
+        command(place, below(place, path, false), "DELETE", emptyMap(), current).use { it.status in setOf(200, 204) }
+
+    /** Creates [path] only if nothing has that name. */
+    fun put(place: WebDavPlace, path: List<String>, source: InputStream, size: Long, progress: (Long) -> Unit,
+            current: () -> Boolean): Boolean {
+        require(size in 0..MAX_DAV_STREAM_BYTES)
+        val uri = below(place, path, false)
+        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
+            progress, current).use {
+            if (it.status == 401 || it.status == 403) throw SignInRefused()
+            it.status == 201
+        }
+    }
+
+    /** SHA-256 of the file now at [path], or null when it does not hold exactly [size] bytes. */
+    fun digest(place: WebDavPlace, path: List<String>, size: Long, current: () -> Boolean): String? {
+        val uri = below(place, path, false)
+        val headers = mapOf("Authorization" to place.authorization, "Accept-Encoding" to "identity")
+        transport.getSignedLarge(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
+            if (response.status == 401 || response.status == 403) throw SignInRefused()
+            if (response.status != 200) throw IOException("The server did not return the file (${response.status}).")
+            if (response.contentLength >= 0 && response.contentLength != size) return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            response.body().use { stream ->
+                while (true) {
+                    if (!current()) throw IOException("Delivery paused")
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > size) return null
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return if (total == size) digest.digest().hex() else null
+        }
+    }
+
+    private fun command(place: WebDavPlace, uri: URI, method: String, headers: Map<String, String>,
+                        current: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkHop {
+        val response = transport.davCommand(uri, addresses(uri, current), TIMEOUT, place.authorization, method,
+            headers, current)
+        if (response.status == 401 || response.status == 403) {
+            response.close()
+            throw SignInRefused()
+        }
+        return response
+    }
+
+    /** Exactly the named segments below the reviewed folder, each percent-encoded as one segment. */
+    private fun below(place: WebDavPlace, path: List<String>, folder: Boolean): URI {
+        require(path.all { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it &&
+            it.none(Char::isISOControl) })
+        val encoded = path.joinToString("/") { URI(null, null, "/$it", null).toASCIIString().drop(1) }
+        return URI(place.collection.toASCIIString() + encoded + if (folder && path.isNotEmpty()) "/" else "")
+    }
+
+    private fun InputStream.readNBytesBounded(limit: Int): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(4 * 1024)
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) return bytes.toByteArray()
+            if (count == 0 || count > limit - bytes.size()) throw IOException("The server's answer is too large.")
+            bytes.write(buffer, 0, count)
+        }
+    }
+
     // A restored intent can be inspected after a lost PUT response. It still needs a strong
     // validator and a complete content match at the exact preallocated object name.
     fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
