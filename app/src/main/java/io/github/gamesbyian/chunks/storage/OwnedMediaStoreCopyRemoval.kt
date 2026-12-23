@@ -196,7 +196,8 @@ internal object OwnedMediaStoreCopyRemoval {
      * Read-only review. [transferSavePaths] is the complete Local transfer save
      * folder inventory, or null when it could not be read completely.
      */
-    fun review(context: Context, operationId: String, transferSavePaths: List<String>?): Review {
+    fun review(context: Context, operationId: String, transferSavePaths: List<String>?,
+               cancelled: () -> Boolean = { false }): Review {
         if (Build.VERSION.SDK_INT < 29) return Review.Blocked("Removing copies needs Android 10 or later.")
         val recorded = attempts(context, operationId)
             ?: return Review.Blocked("The removal record for this copy couldn't be read.")
@@ -210,7 +211,7 @@ internal object OwnedMediaStoreCopyRemoval {
         }
         if (recorded.size >= MAX_ATTEMPTS)
             return Review.Blocked("Chunks has already tried to remove this copy $MAX_ATTEMPTS times.")
-        val checked = OwnedMediaStorePublicationJournal.assess(context, operationId)
+        val checked = OwnedMediaStorePublicationJournal.assess(context, operationId, cancelled)
         val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, operationId)
         if (checked.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ||
             evidence?.rowUri == null)

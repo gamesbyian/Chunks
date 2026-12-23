@@ -27,6 +27,7 @@ class ResumeHostOsShadow {
 
         @Implementation @JvmStatic fun open(path: String, flags: Int, mode: Int): FileDescriptor {
             val target = Path.of(path)
+            if (mode == RESERVATION_MODE) return reserve(target)
             val channel = FileChannel.open(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
             // A regular file also gets a real host descriptor, so ParcelFileDescriptor can duplicate it.
             val fd = if (Files.isRegularFile(target)) RandomAccessFile(path, "r").fd else FileDescriptor()
@@ -34,13 +35,42 @@ class ResumeHostOsShadow {
         }
 
         @Implementation @JvmStatic fun fsync(fd: FileDescriptor) { channels.getValue(fd).second.force(true) }
-        @Implementation @JvmStatic fun close(fd: FileDescriptor) { channels.remove(fd)!!.second.close() }
+        @Implementation @JvmStatic fun close(fd: FileDescriptor) { reserved.remove(fd); channels.remove(fd)!!.second.close() }
         @Implementation @JvmStatic fun pread(fd: FileDescriptor, bytes: ByteArray, offset: Int, count: Int,
                                             position: Long): Int =
             channels.getValue(fd).second.read(ByteBuffer.wrap(bytes, offset, count), position).let { if (it == -1) 0 else it } // POSIX pread returns zero at EOF.
 
-        @Implementation @JvmStatic fun fstat(fd: FileDescriptor): StructStat = stat(channels.getValue(fd).first)
+        @Implementation @JvmStatic fun fstat(fd: FileDescriptor): StructStat {
+            val (path, channel) = channels.getValue(fd)
+            val created = reserved[fd] ?: return stat(path)
+            // A replaced reservation has no name left: report the open file itself, unlinked.
+            return stat(path).takeIf { it.st_ino == created.st_ino } ?: StructStat(created.st_dev, created.st_ino,
+                created.st_mode, 0, created.st_uid, created.st_gid, created.st_rdev, channel.size(), 0, 0, 0, 4096, 0)
+        }
         @Implementation @JvmStatic fun lstat(path: String): StructStat = stat(Path.of(path))
+
+        /** The mode Local rename reserves a new name with (O_CREAT | O_EXCL). */
+        private const val RESERVATION_MODE = 384
+        private val reserved = IdentityHashMap<FileDescriptor, StructStat>()
+
+        private fun reserve(target: Path): FileDescriptor {
+            val channel = try {
+                FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                throw android.system.ErrnoException("open", android.system.OsConstants.EEXIST)
+            }
+            return FileDescriptor().also { channels[it] = target to channel; reserved[it] = stat(target) }
+        }
+
+        @Implementation @JvmStatic fun rename(from: String, to: String) {
+            Files.move(Path.of(from), Path.of(to), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }
+        @Implementation @JvmStatic fun mkdir(path: String, mode: Int) {
+            try { Files.createDirectory(Path.of(path)) } catch (_: java.nio.file.FileAlreadyExistsException) {
+                throw android.system.ErrnoException("mkdir", android.system.OsConstants.EEXIST)
+            }
+        }
+        @Implementation @JvmStatic fun remove(path: String) = Files.delete(Path.of(path))
 
         private fun stat(path: Path): StructStat {
             val attributes = Files.readAttributes(path, "unix:*", LinkOption.NOFOLLOW_LINKS)

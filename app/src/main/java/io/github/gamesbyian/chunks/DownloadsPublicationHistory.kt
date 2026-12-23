@@ -47,7 +47,7 @@ internal object DownloadsPublicationHistory {
     data class Row(val operationId: String, val recorded: OwnedMediaStorePublicationJournal.Evidence?)
     data class Inventory(val rows: List<Row>, val limited: Boolean)
 
-    fun recent(context: Context): Inventory? {
+    fun recent(context: Context, shown: Int = MAX_DISPLAYED): Inventory? {
         return try {
             val root = OwnedMediaStorePublicationJournal.journalRoot(context)
             if (!Files.exists(root, NOFOLLOW_LINKS)) return Inventory(emptyList(), false)
@@ -59,11 +59,11 @@ internal object DownloadsPublicationHistory {
                 receiptName.matches(it.fileName.toString()) && Files.isRegularFile(it, NOFOLLOW_LINKS)
             }.map { path -> path to modified(path) }
                 .sortedWith(compareByDescending<Pair<Path, Long>> { it.second }.thenBy { it.first.fileName })
-            val rows = byModified.take(MAX_DISPLAYED).map { (path, _) ->
+            val rows = byModified.take(shown).map { (path, _) ->
                 val id = path.fileName.toString().removeSuffix(".log")
                 Row(id, OwnedMediaStorePublicationJournal.readEvidence(context, id))
             }
-            Inventory(rows, candidates.size > MAX_SCANNED || byModified.size > MAX_DISPLAYED)
+            Inventory(rows, candidates.size > MAX_SCANNED || byModified.size > shown)
         } catch (_: IOException) {
             null
         } catch (_: DirectoryIteratorException) {
@@ -200,6 +200,10 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                         open && canShow() && inventory === available && !verifying && checked == null && chosen == null
                     }
                 }
+                if (selected == null && checked == null && android.os.Build.VERSION.SDK_INT >= 29)
+                    DownloadsCleanupBatchPanel(verifying, { verifying = it }) {
+                        open && canShow() && inventory === available && checked == null && chosen == null
+                    }
                 available.rows.filter { selected == null || selected == it.operationId }.forEach { row ->
                     val evidence = row.recorded
                     val owner = DetailCopyOwner(listOf(row, revision, lifecycle, visibility, selected)) {

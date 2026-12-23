@@ -157,6 +157,14 @@ change in free blocks covers the entire volume. Relocation cleanup uses
 the original files’ volume for this measurement. Delayed reclamation and
 other writes can change either reading.
 
+**Remove several Downloads copies…** (2026-12-23) lists up to 100 recent
+published copies of any size, largest first. The person chooses copies, Chunks
+checks each one, and one confirmation covers those that passed. Copies that
+cannot be removed are named with the reason and kept. Each removal goes through
+the single-copy path described below, with its own second check, durable record
+and readback. A removal that cannot be confirmed stops the rest. Copies with an
+earlier removal request are not listed and need their own check.
+
 For confirmed archive cleanup, review each original path and logical
 length. The allocation estimate requires distinct regular files with one
 link each, matching the reviewed device, inode and size. After removal,

@@ -49,8 +49,8 @@ object PlexNameAnalyzer {
         val changed: Boolean get() = edits.isNotEmpty()
     }
 
-    private val videoExtensions = setOf("mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "mpg", "mpeg")
-    private val subtitleExtensions = setOf("srt", "ass", "ssa", "sub", "idx", "vtt", "smi")
+    internal val videoExtensions = setOf("mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "mpg", "mpeg")
+    internal val subtitleExtensions = setOf("srt", "ass", "ssa", "sub", "idx", "vtt", "smi")
     private val isoDate = Regex("(?<![\\p{N}])(?:19|20)\\d{2}([-. ])(?:0[1-9]|1[0-2])\\1(?:0[1-9]|[12]\\d|3[01])(?![\\p{N}])")
     private val dayFirstDate = Regex("(?<![\\p{N}])(?:0[1-9]|[12]\\d|3[01])([-. ])(?:0[1-9]|1[0-2])\\1(?:19|20)\\d{2}(?![\\p{N}])")
     private val alternate = Regex("(?i)^(\\d{1,2})(x)(\\d{1,3})$")
