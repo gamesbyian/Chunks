@@ -112,9 +112,7 @@ internal object SftpReadRoutes {
     fun upload(value: String, name: String, current: () -> Boolean): SftpSeedUpload {
         val place = place(value) ?: throw IOException("Not an SFTP folder")
         val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
-        val ssh = entry.session.connect(current)
-        return try { SftpSeedUpload(ssh, place.root, name) { entry.session.open && current() } }
-            catch (failure: Exception) { ssh.close(); throw failure }
+        return SftpSeedUpload({ entry.session.connect(current) }, place.root, name) { entry.session.open && current() }
     }
 
     private object SignedOut : MappedTree {

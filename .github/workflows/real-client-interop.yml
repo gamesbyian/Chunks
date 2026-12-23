@@ -172,6 +172,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
+            --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
             "${prowlarr[@]}" \
@@ -259,6 +260,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
                   # O181: an empty job on each daemon completes from pieces this device merged from another source.
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
+                  # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
+                  ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).
@@ -285,8 +288,13 @@ jobs:
           # Only the protected manual Seedhost Move case may skip here.
           skipped_names = {c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None}
           ok_skips = skipped_names <= {"liveCrossClientJobMoveRegistersExactJob"}
+          ran = {c.get("name") for c in root.iter("testcase")} - skipped_names
+          required = {"transmission", "qbittorrent", "deluge", "rtorrent", "crossClientJobMoveTransfersRealBytes",
+                      "restoredMoveReviewRetiresOnlyTheExactRealSourceJob", "batchMovesOnlyTheSelectedRealJobs"}
+          if not required <= ran:
+              print(f"CHUNKS_INTEROP: did not run {sorted(required - ran)}")
           sys.exit(0 if int(sys.argv[1]) == 0 and int(sys.argv[2]) == 0
-                   and tests - skipped == 5 and ok_skips and failed == 0 else 1)
+                   and required <= ran and ok_skips and failed == 0 else 1)
           PY
       - name: Run the Prowlarr journey without torrent clients
         if: env.CHUNKS_INTEROP_SCOPE == 'prowlarr'

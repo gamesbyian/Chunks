@@ -15,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,13 +32,18 @@ import io.github.gamesbyian.chunks.RemotePathRuleStore
 import io.github.gamesbyian.chunks.SftpReadRoutes
 import io.github.gamesbyian.chunks.SftpReadSignIn
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.ServerToLocalCopy
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientPeerCopy
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.RemotePeerSource
+import java.net.InetAddress
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +52,9 @@ import kotlinx.coroutines.withContext
 
 /** One connected client. [admitted] reads its saved transfer lock; [current] is the check that stays with every write. */
 internal class RemoteSeedTarget(val clientId: String, val label: String, val admitted: () -> Boolean, val current: () -> Boolean,
-                                val operations: () -> ClientOperations)
+                                val operations: () -> ClientOperations,
+                                /** Where this client takes peers for one exact job, as the client itself reports it. */
+                                val peer: suspend (String) -> RemotePeerSource? = { null })
 
 internal fun createSeedTargets(context: Context, server: MutableState<RTorrentRemote?>, aliasScope: String,
                                profiles: List<CombinedReadOnlyProtocolProfile>): List<RemoteSeedTarget> {
@@ -57,20 +65,24 @@ internal fun createSeedTargets(context: Context, server: MutableState<RTorrentRe
     val rtorrent = remote?.let {
         val id = EnvironmentSnapshots.serverIdOfAliasScope(aliasScope) ?: return@let null
         val scope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) ?: return@let null
-        RemoteSeedTarget(id.value, "rTorrent", admitted(scope), { server.value === it && visible(scope) }) { ClientOperations(RTorrentClientAdapter(it)) }
+        RemoteSeedTarget(id.value, "rTorrent", admitted(scope), { server.value === it && visible(scope) },
+            { ClientOperations(RTorrentClientAdapter(it)) }) { hash -> it.peerSource(hash) }
     }
     val generation = RemoteCredentialLock.capture()
     val typed = profiles.mapNotNull { profile ->
         val operations = profile.operations ?: return@mapNotNull null
         val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return@mapNotNull null
-        RemoteSeedTarget(profile.id, profile.label, admitted(scope), { RemoteCredentialLock.current(generation) && visible(scope) }, operations)
+        RemoteSeedTarget(profile.id, profile.label, admitted(scope), { RemoteCredentialLock.current(generation) && visible(scope) }, operations) { hash ->
+            profile.host?.let { host -> ClientPeerCopy.source(operations().client, hash, profile.label, host) }
+        }
     }.distinctBy { it.clientId }
     return listOfNotNull(rtorrent) + typed
 }
 
 /** One upload at a time. It outlives the screen, not the process. */
 internal object RemoteCreateSeedRuns {
-    class Run(val created: TorrentMetainfoBuilder.Created, val label: String, val account: String) {
+    class Run(val created: TorrentMetainfoBuilder.Created, val target: RemoteSeedTarget, val account: String) {
+        val label get() = target.label
         var step by mutableStateOf(RemoteCreateSeed.Step.UPLOADING)
         var count by mutableStateOf(0L)
         var outcome by mutableStateOf<RemoteCreateSeed.Outcome?>(null)
@@ -86,7 +98,7 @@ internal object RemoteCreateSeedRuns {
         if (latest.let { it != null && it.outcome == null }) return false
         val place = SftpReadRoutes.place(rule.treeUri) ?: return false
         val store = RemotePathRuleStore(context)
-        val run = Run(created, target.label, place.label)
+        val run = Run(created, target, place.label)
         latest = run
         fun current() = !run.stopped && target.current() &&
             rule in (store.read(target.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
@@ -105,7 +117,8 @@ internal object RemoteCreateSeedRuns {
 
 internal fun describe(run: RemoteCreateSeedRuns.Run): String = when (val outcome = run.outcome) {
     null -> when (run.step) {
-        RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. Keep Chunks open."
+        RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. Keep Chunks open. " +
+            "A dropped connection continues where it stopped."
         RemoteCreateSeed.Step.ADDING -> "Adding the torrent to ${run.label}, stopped."
         RemoteCreateSeed.Step.CHECKING -> "${run.label} is checking every piece: ${run.count} of ${run.created.totalBytes} bytes."
         RemoteCreateSeed.Step.STARTING -> "Every piece matched. Starting on ${run.label}."
@@ -131,6 +144,7 @@ internal fun RemoteCreateSeedPanel(created: TorrentMetainfoBuilder.Created, requ
             val stoppable = run.outcome == null && run.step == RemoteCreateSeed.Step.UPLOADING
             if (stoppable) OutlinedButton(onClick = { run.stopped = true }, modifier = button) { Text("Stop the upload") }
         }
+        if (run?.outcome is RemoteCreateSeed.Outcome.Started) RemoteSeedCheck(run)
         val finished = run == null || run.outcome is RemoteCreateSeed.Outcome.Refused
         if (finished && !open) OutlinedButton(onClick = { open = true }, modifier = button.testTag(CREATE_REMOTE_SEED_TAG)) {
             Text("Seed from a connected client…")
@@ -182,6 +196,44 @@ private fun RemoteSeedChoice(created: TorrentMetainfoBuilder.Created, target: Re
         "replaced. Trackers and peers will see that server's address.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Upload, verify and seed on ${target.label}")
+    }
+}
+
+/** On request: whether the new seed answers this device as a peer. */
+@Composable
+private fun RemoteSeedCheck(run: RemoteCreateSeedRuns.Run) {
+    val scope = rememberCoroutineScope()
+    var busy by remember(run) { mutableStateOf(false) }
+    var said by remember(run) { mutableStateOf<String?>(null) }
+    OutlinedButton(onClick = {
+        busy = true
+        scope.launch {
+            said = try { withContext(Dispatchers.IO) { askSeed(run.created, run.target) } }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { "${run.label} did not report where it takes peers." }
+            busy = false
+        }
+    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CREATE_REMOTE_SEED_TAG.check")) {
+        Text(if (busy) "Asking ${run.label}…" else "Check the seed from this device")
+    }
+    said?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+/** The same exact target that was seeded, at the address and port it reports now. */
+internal suspend fun askSeed(created: TorrentMetainfoBuilder.Created, target: RemoteSeedTarget,
+                             resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): String {
+    val hash = (created as TorrentMetainfoBuilder.Result).infoHashV1
+    if (!target.current()) return "This client changed. Open it in Transfers instead."
+    val source = target.peer(hash) ?: return "${target.label} did not report where it takes peers."
+    if (source.isPrivate) return "This torrent is private, so only its tracker may introduce peers."
+    if (!source.isActive) return "${target.label} is not running this torrent now."
+    return when (val at = ServerToLocalCopy.peerAddress(source, resolve, null)) {
+        is ServerToLocalCopy.PeerAddress.Refused -> "Chunks could not find an address for ${target.label}."
+        is ServerToLocalCopy.PeerAddress.At -> {
+            val port = source.listenPort.toInt()
+            val answer = SeedHandshake.ask(resolve(at.literal).first(), port, hash.lowercase(), created.pieceCount)
+            SeedHandshake.describe(answer, target.label, "${at.literal}:$port")
+        }
     }
 }
 
