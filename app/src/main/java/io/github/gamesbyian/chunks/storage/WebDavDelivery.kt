@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage
 
 import android.util.Base64
 import android.util.Xml
+import io.github.gamesbyian.chunks.MAX_DAV_STREAM_BYTES
 import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
@@ -10,6 +11,7 @@ import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.URI
 import java.security.MessageDigest
@@ -113,6 +115,16 @@ internal class WebDavDelivery(
         }
     }
 
+    /** The same conditional create for a file that is streamed instead of held. */
+    fun create(review: ReviewedPlace, objectName: String, source: InputStream, size: Long,
+               progress: (Long) -> Unit, current: () -> Boolean): String? {
+        require(review.owner === this && size in 1..MAX_DAV_STREAM_BYTES)
+        val place = review.place
+        val uri = place.objectUri(objectName)
+        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
+            progress, current).use { if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null }
+    }
+
     // A restored intent can be inspected after a lost PUT response. It still needs a strong
     // validator and a complete content match at the exact preallocated object name.
     fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
@@ -155,7 +167,9 @@ internal class WebDavDelivery(
     private fun checkBody(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                           progress: (Long) -> Unit, current: () -> Boolean, capture: ByteArray?, prefix: Long = 0,
                           version: (String) -> Unit = {}): Readback {
-        require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
+        // Only a read that hashes and keeps nothing may be larger than what fits in memory.
+        val limit = if (capture == null && prefix == 0L) MAX_DAV_STREAM_BYTES else MAX_DAV_UPLOAD_BYTES.toLong()
+        require(review.owner === this && size in 1..limit && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
         val headers = buildMap {
@@ -164,7 +178,10 @@ internal class WebDavDelivery(
             if (etag != null) put("If-Match", etag)
             if (prefix > 0) put("Range", "bytes=$prefix-")
         }
-        transport.getSigned(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
+        val pinned = addresses(uri, current)
+        val hop = if (size > MAX_DAV_UPLOAD_BYTES) transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
+            else transport.getSigned(uri, pinned, TIMEOUT, headers, current)
+        hop.use { response ->
             if (!current()) return Readback.UNKNOWN
             when (response.status) {
                 401, 403 -> return Readback.DENIED

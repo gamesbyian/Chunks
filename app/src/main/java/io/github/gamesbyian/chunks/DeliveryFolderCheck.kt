@@ -33,7 +33,7 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
     fun plan(members: List<Member>): List<Plan> {
         require(members.size in 1..32 && members.distinctBy { it.scope }.size == members.size)
         return members.map { member ->
-            require(member.size in 1L..8388608L)
+            require(member.size in 1L..MAX_DAV_STREAM_BYTES)
             val saved = journal.verified(member.scope, place)
             val pending = journal.findPending(member.scope, place)
             val reason = when {
