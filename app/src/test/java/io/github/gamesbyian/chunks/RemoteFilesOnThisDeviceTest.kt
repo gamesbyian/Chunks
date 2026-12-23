@@ -141,7 +141,7 @@ class RemoteFilesOnThisDeviceTest {
         click("Compare or copy checksums for this mapped file")
         waitFor("Copy SHA256SUMS for this mapped file")
         tree.opened.clear()
-        click("Check every v1 piece")
+        click("Check every piece")
         click(review)
         assertEquals(2, tree.opened.size)
         click("Read and compare file")
@@ -170,6 +170,34 @@ class RemoteFilesOnThisDeviceTest {
         click("Read and compare file")
         waitFor("Could not confirm this file. Check every piece again before inspecting it.")
         assertEquals(5, tree.opened.size)
+    }
+
+    /** A v2 job's hash is only the client's name for it. The panel reads the exact registration and offers its checked bytes. */
+    @Test fun aV2JobIsFoundThroughItsOwnRegistrationAndOffersCheckedBytes() {
+        val bytes = ByteArray(40_000) { it.toByte() }
+        val made = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("Show",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("clip.bin"), bytes.size.toLong()) { bytes.inputStream() }),
+            pieceLength = 16 * 1024), true)
+        val identity = io.github.gamesbyian.chunks.model.TorrentIdentity(null, made.infoHashV2)
+        val locator = requireNotNull(identity.v2).take(40)
+        val row = ClientTorrent(locator, "Show", ClientRunState.SEEDING, made.totalBytes, made.totalBytes, 0, 0, "/downloads/tv")
+        val client = Client(row.copy(hash = "0".repeat(40)), made.torrent)
+        val folder = temp.newFolder("typed-share")
+        File(folder, "tv/clip.bin").apply { parentFile!!.mkdirs() }.writeBytes(bytes)
+        assertTrue(RemotePathRuleStore(context).add("studio", RemotePathRule("/downloads", picked.toString(),
+            RemotePathRule.Proof(locator, 1, 1, 1000L))))
+        rule.setContent {
+            ChunksTheme {
+                RemoteFilesOnThisDevice(locator, "Studio", "studio", true, client, metainfo = { made.torrent },
+                    registered = identity, transfer = { row }, treeFactory = { _, _ -> FileMappedTree(folder) },
+                    copyOwner = DetailCopyOwner("studio", "studio") { true })
+            }
+        }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Check every piece").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Check every piece").performClick()
+        waitForStatus("All 3 pieces match the torrent.")
+        rule.onNodeWithText("Open, share or save checked bytes · clip.bin").assertExists()
+        assertEquals("never looked up by its shortened hash", 0, client.reads.get())
     }
 
     @Test fun laterPagesAndSearchOpenOnlyTheOriginalProviderNode() {
