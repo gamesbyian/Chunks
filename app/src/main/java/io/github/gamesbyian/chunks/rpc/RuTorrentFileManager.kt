@@ -109,7 +109,7 @@ internal object RuTorrentFileManager {
         val encoded = "action=" +
             URLEncoder.encode(json.toString(), Charsets.UTF_8.name())
         val bytes = encoded.toByteArray(Charsets.UTF_8)
-        val connection = ClientTrusts.secure(uri.toURL().openConnection() as HttpURLConnection, account)
+        val connection = ClientTrusts.open(uri.toURL(), account)
         connection.connectTimeout = 7_000
         connection.readTimeout = 7_000
         connection.instanceFollowRedirects = false
