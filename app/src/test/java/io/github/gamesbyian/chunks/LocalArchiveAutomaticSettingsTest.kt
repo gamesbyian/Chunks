@@ -105,10 +105,14 @@ class LocalArchiveAutomaticSettingsTest {
 
     @Test fun copiedTimingDistinguishesSavedPreferencesFromAvailableTiming() {
         assertEquals("Local RAR worker · Unavailable\nSaved automatic extraction · On\nSaved early extraction · On\n" +
+            "Saved extraction of ZIPs inside ZIPs · Off\n" +
             "Timing for approved transfers · Before or after the torrent finishes", archiveTimingReport(enabled, false))
         assertTrue(archiveTimingReport(enabled.copy(enabled = false), true).endsWith("Timing for approved transfers · Off"))
         assertTrue(archiveTimingReport(enabled.copy(early = false), true)
             .endsWith("Timing for approved transfers · After the torrent finishes"))
+        assertFalse("off until chosen", settings.read().nested)
+        assertTrue(settings.save(enabled.copy(nested = true)))
+        assertTrue(LocalArchiveAutomaticSettings(context).read().nested)
         assertTrue(archiveTimingReport(enabled, true)
             .endsWith("Timing for approved transfers · Before or after the torrent finishes"))
     }

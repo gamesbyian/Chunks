@@ -48,7 +48,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private val store = context.applicationContext.getSharedPreferences("local-archive-automatic",
         Context.MODE_PRIVATE)
 
-    data class Values(val enabled: Boolean = false, val early: Boolean = false) {
+    data class Values(val enabled: Boolean = false, val early: Boolean = false, val nested: Boolean = false) {
         fun allows(review: LocalArchiveInventory.Review) =
             enabled && (early || (review.allFilesVerified && review.torrentProgressPpm == 1_000_000))
     }
@@ -169,14 +169,15 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         if (timingUnconfirmed) return@synchronized Values()
         try {
             val snapshot = store.all
-            Values(snapshot[ENABLED] == true, snapshot[EARLY] == true)
+            Values(snapshot[ENABLED] == true, snapshot[EARLY] == true, snapshot[NESTED] == true)
         } catch (_: RuntimeException) { Values() }
     }
 
     fun save(values: Values): Boolean = synchronized(writes) {
         activeApprovals = emptyMap()
         val saved = try {
-            store.edit().putBoolean(ENABLED, values.enabled).putBoolean(EARLY, values.early).commit()
+            store.edit().putBoolean(ENABLED, values.enabled).putBoolean(EARLY, values.early)
+                .putBoolean(NESTED, values.nested).commit()
         } catch (_: RuntimeException) { false }
         timingUnconfirmed = !saved
         saved
@@ -231,6 +232,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private companion object {
         const val ENABLED = "automatic-enabled"
         const val EARLY = "early-verified-archive-sets"
+        const val NESTED = "nested-zips"
         const val RULES = "standing-rules"
         const val EXCLUSIONS = "standing-rule-exclusions"
         const val MAX_RULES = 64
