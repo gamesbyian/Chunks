@@ -106,60 +106,92 @@ internal fun remoteFilesAsLocal(files: List<RemoteFile>): List<LocalTransferFile
 
 /**
  * Server Add review option: after a verified stopped Add (and before any
- * Start), create a Balanced policy from the detected order and apply its
+ * Start), create a policy from the arranged or detected order and apply its
  * first verified step. Best effort with a plain result; it never retries the
  * Add or Start, and nothing is set up when no order is detected.
  */
 internal suspend fun enableRemoteFinishInOrderAfterAdd(
-    context: android.content.Context, remote: RTorrentRemote, scope: String, hash: String
+    context: android.content.Context, remote: RTorrentRemote, scope: String, hash: String, arranged: AddFinishOrder? = null
 ): String {
     val store = FinishInOrderStore(context, scope)
-    return enableServerFinishInOrderAfterAdd(store, hash,
+    return enableServerFinishInOrderAfterAdd(store, hash, arranged,
         readFiles = { remoteFilesAsLocal(withContext(Dispatchers.IO) { remote.listFiles(hash) }) },
         step = { stepRemoteFinishInOrder(remote, store, hash) })
 }
 
+/** One job a waiting magnet request belongs to now, under the identity its policy is kept with. */
+internal class OrderRequestJob(val owner: String, /** Null or empty until the file list has arrived. */
+                               val files: suspend () -> List<LocalTransferFile>?)
+
 /**
- * Turns a saved magnet choice into an ordinary Balanced policy once the client reports files.
- * [listed] is this client's complete v1 inventory; a transfer no longer in it drops its request.
- * Saves a policy only: the caller's ordinary step writes priorities.
+ * Turns saved magnet choices into ordinary policies once the client reports files. [jobFor] answers null only
+ * when the client no longer lists the job, which drops its request. Saves a policy only: the caller's
+ * ordinary step writes priorities. A file list without a recognisable order is remembered for the job.
  */
 internal suspend fun planClientOrderRequests(
-    operations: io.github.gamesbyian.chunks.rpc.ClientOperations, store: FinishInOrderStore,
-    listed: Set<String>, ownerCurrent: () -> Boolean
+    store: FinishInOrderStore, ownerCurrent: () -> Boolean, jobFor: suspend (String) -> OrderRequestJob?
 ) {
-    for (hash in store.clientOrderRequests()) {
+    for (request in store.clientOrderRequests()) {
         if (!ownerCurrent()) return
-        if (hash !in listed || !store.absent(hash)) {
-            store.clearClientOrder(hash)
-            continue
-        }
-        val files = try {
-            operations.files(hash).map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile)
+        val (job, files) = try {
+            val job = jobFor(request)
+            job to if (job != null && store.absent(job.owner)) job.files() else null
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
             continue
         }
-        if (files.isEmpty() || !ownerCurrent()) continue
-        val suggestion = FinishInOrderPlanner.suggest(files)
-        if (suggestion != null) {
-            val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, files, suggestion.order)
-            if (!FinishInOrderController.exclusive {
-                    withContext(Dispatchers.IO) { store.saveNew(hash, FinishInOrderRecord(policy)) }
-                }) continue
+        if (!ownerCurrent()) return
+        if (job == null || !store.absent(job.owner)) {
+            store.clearClientOrder(request)
+            continue
         }
-        store.clearClientOrder(hash)
+        if (files.isNullOrEmpty()) continue
+        val policy = AddFinishOrder.plan(files, null).policy
+        if (policy == null) {
+            if (files.size > 1 && !store.setUnordered(job.owner, true)) continue
+        } else if (!FinishInOrderController.exclusive {
+                withContext(Dispatchers.IO) { store.saveNew(job.owner, FinishInOrderRecord(policy)) }
+            }) continue
+        store.clearClientOrder(request)
+    }
+}
+
+/** The job a typed client's request names in its complete [inventory]: by v1 hash, or by any full topic it asked for. */
+internal fun protocolOrderJob(
+    operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
+    inventory: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>, request: String
+): OrderRequestJob? {
+    val row = inventory.singleOrNull { row ->
+        val full = row.reportedBep52
+        if (full == null) row.hash.equals(request, true)
+        else full.receiptHash == request || full.identity.v2 == request || full.identity.v1 == request
+    } ?: return null
+    val full = row.reportedBep52
+    return OrderRequestJob(full?.receiptHash ?: row.hash) {
+        (if (full == null) operations.files(row.hash)
+        else (operations.client as? io.github.gamesbyian.chunks.rpc.QBittorrentClient)?.reportedOrderFiles(full))
+            ?.map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile)
+    }
+}
+
+/** The same for one rTorrent session, whose magnets list a single placeholder file until metadata arrives. */
+internal suspend fun rTorrentOrderJob(remote: RTorrentRemote, listed: Set<String>, request: String): OrderRequestJob? {
+    if (request !in listed && remote.confirmedAbsentExactHash(request)) return null
+    return OrderRequestJob(request) {
+        if (remote.readMetadataPending(request) == true) null
+        else remote.listFiles(request).takeUnless { it.size == 1 && it.single().path.endsWith(".meta") }
+            ?.let(::remoteFilesAsLocal)
     }
 }
 
 /** The same option for a saved Transmission, qBittorrent or Deluge client, over the shared operations. */
 internal suspend fun enableClientFinishInOrderAfterAdd(
     context: android.content.Context, operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
-    profileId: String, hash: String
+    profileId: String, hash: String, arranged: AddFinishOrder? = null
 ): String {
     val store = FinishInOrderStore(context, FinishInOrderScopes.protocol(profileId))
-    return enableServerFinishInOrderAfterAdd(store, hash,
+    return enableServerFinishInOrderAfterAdd(store, hash, arranged,
         readFiles = { operations.files(hash).map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile) },
         step = {
             stepClientFinishInOrder(operations, operations.session().filePriorities, store, hash,
@@ -167,8 +199,26 @@ internal suspend fun enableClientFinishInOrderAfterAdd(
         })
 }
 
+/** The same option for one v2 or hybrid qBittorrent registration this Add verified. */
+internal suspend fun enableReportedFinishInOrderAfterAdd(
+    context: android.content.Context, client: io.github.gamesbyian.chunks.rpc.QBittorrentClient, profileId: String,
+    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity, ownerCurrent: () -> Boolean
+): String {
+    val store = FinishInOrderStore(context, FinishInOrderScopes.protocol(profileId))
+    return enableServerFinishInOrderAfterAdd(store, registration.receiptHash, null,
+        readFiles = {
+            requireNotNull(client.reportedOrderFiles(registration))
+                .map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile)
+        },
+        step = {
+            withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
+                stepReportedFinishInOrder(client, registration, store, ownerCurrent, profileId)
+            }
+        })
+}
+
 private suspend fun enableServerFinishInOrderAfterAdd(
-    store: FinishInOrderStore, hash: String,
+    store: FinishInOrderStore, hash: String, arranged: AddFinishOrder?,
     readFiles: suspend () -> List<LocalTransferFile>,
     step: suspend () -> FinishInOrderRunner.Step?
 ): String {
@@ -177,9 +227,8 @@ private suspend fun enableServerFinishInOrderAfterAdd(
     val asLocal = try { readFiles() }
         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { return "Finish in Order was not set up: the remote client's file list could not be read." }
-    val suggestion = FinishInOrderPlanner.suggest(asLocal)
-        ?: return "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from the transfer."
-    val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, asLocal, suggestion.order)
+    val plan = AddFinishOrder.plan(asLocal, arranged)
+    val policy = plan.policy ?: return plan.refusal ?: AddFinishOrder.NO_ORDER
     if (!FinishInOrderController.exclusive { withContext(Dispatchers.IO) { store.save(hash, FinishInOrderRecord(policy)) } })
         return "Finish in Order could not be saved; priorities are unchanged."
     // A cancelled priority step may have dispatched a write; propagate it as
@@ -189,7 +238,7 @@ private suspend fun enableServerFinishInOrderAfterAdd(
         catch (_: Exception) { null }
     return when (applied) {
         is FinishInOrderRunner.Step.Applied, is FinishInOrderRunner.Step.Idle ->
-            "Finish in Order is on for ${suggestion.order.size} files."
+            "Finish in Order is on for ${policy.order.size} files."
         is FinishInOrderRunner.Step.Suspended -> "Finish in Order is paused: " + applied.record.suspendedReason
         else -> "Finish in Order is saved; the remote client did not confirm its first change. Check the transfer before relying on it."
     }
@@ -210,7 +259,9 @@ internal fun RemoteFinishInOrderPanel(
     onMutationStarted: () -> Boolean,
     onSettled: () -> Unit
 ) {
-    if (files.size < 2 || !Regex("[0-9a-fA-F]{40}").matches(transfer.hash)) return
+    if (!Regex("[0-9a-fA-F]{40}").matches(transfer.hash)) return
+    ClientOrderWaiting(transfer.hash, scope)
+    if (files.size < 2) return
     val asLocal = remember(files) { remoteFilesAsLocal(files) }
     ServerFinishInOrderPanel(
         hash = transfer.hash, scope = scope, asLocal = asLocal, stale = stale,
@@ -299,6 +350,7 @@ internal fun ServerFinishInOrderPanel(
     val current = record
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (current == null) {
+            OrderNotFound(store, hash)
             if (!reviewing) OutlinedButton(onClick = { reviewing = true }, enabled = reviewLoaded && !stale && !working,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Finish in Order…") }
             else {
@@ -464,19 +516,35 @@ internal fun ClientOrderWaiting(hash: String, scope: String) {
     val context = LocalContext.current.applicationContext
     val coroutines = rememberCoroutineScope()
     val store = remember(scope) { FinishInOrderStore(context, scope) }
-    var waiting by remember(hash, scope) { mutableStateOf(false) }
+    var request by remember(hash, scope) { mutableStateOf<String?>(null) }
     var failed by remember(hash, scope) { mutableStateOf(false) }
     LaunchedEffect(hash, scope) {
-        waiting = withContext(Dispatchers.IO) { hash.lowercase(java.util.Locale.ROOT) in store.clientOrderRequests() }
+        val full = io.github.gamesbyian.chunks.model.TorrentIdentity.decode(hash)
+        val names = setOfNotNull(hash.lowercase(java.util.Locale.ROOT), full?.v1, full?.v2)
+        request = withContext(Dispatchers.IO) { store.clientOrderRequests().firstOrNull { it in names } }
     }
-    if (!waiting) return
+    val waiting = request ?: return
     Text("Finish in Order will be set up when this client reports the file list.")
     if (failed) Text("The request could not be cancelled.")
     OutlinedButton(onClick = {
         coroutines.launch {
-            val cleared = withContext(Dispatchers.IO) { store.clearClientOrder(hash) }
-            waiting = !cleared
+            val cleared = withContext(Dispatchers.IO) { store.clearClientOrder(waiting) }
+            if (cleared) request = null
             failed = !cleared
         }
     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Don’t set up Finish in Order") }
+}
+
+/** Says once that a job's files arrived without a recognisable order, instead of dropping the request silently. */
+@Composable
+internal fun OrderNotFound(store: FinishInOrderStore, owner: String) {
+    val coroutines = rememberCoroutineScope()
+    var shown by remember(store, owner) { mutableStateOf(false) }
+    LaunchedEffect(store, owner) { shown = withContext(Dispatchers.IO) { store.unordered(owner) } }
+    if (!shown) return
+    Text("Finish in Order was asked for, but no episode or numbered order was found. Arrange one below, or dismiss this.",
+        style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = {
+        coroutines.launch { shown = !withContext(Dispatchers.IO) { store.setUnordered(owner, false) } }
+    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Dismiss") }
 }

@@ -13,6 +13,8 @@ internal class Aria2SeedingPort(
     private val read: Aria2Rpc.RuleCaps,
     private val nowMs: Long,
     private val current: () -> Boolean,
+    /** Jobs whose limits the person chose at Add: aria2 enforces those itself, so rules leave them alone. */
+    private val chosenAtAdd: SeedingController.AssignmentStore? = null,
     private val reserve: (String) -> AutoCloseable?
 ) : StopTrackingPort {
     private val upload = Aria2TransferLimit.UPLOAD
@@ -20,11 +22,21 @@ internal class Aria2SeedingPort(
     override var stopAttempted = false
         private set
 
+    private fun chosen(infoHash: String): SeedingController.Assignment? {
+        val row = read.snapshot.torrents.singleOrNull { it.infoHash == infoHash } ?: return null
+        val store = chosenAtAdd ?: return null
+        // A resolved magnet keeps the GID it was added with as its parent, until that record is cleared:
+        // keep the choice under the payload job's own GID as soon as aria2 shows the link.
+        val added = store.get("$infoHash:${read.registration(row).substringBefore(':')}") ?: return null
+        if (store.get("$infoHash:${row.gid}") == null) store.put("$infoHash:${row.gid}", added)
+        return added
+    }
+
     /** Baseline exclusions cover the whole hash. Newly managed jobs also need the exact GID. */
     fun assignments(store: SeedingController.AssignmentStore) = object : SeedingController.AssignmentStore by store {
         private val gids = read.snapshot.torrents.associate { it.infoHash to read.registration(it) }
         private fun key(hash: String) = "$hash:${gids.getValue(hash)}"
-        override fun get(infoHash: String) = store.get(infoHash) ?: store.get(key(infoHash))
+        override fun get(infoHash: String) = chosen(infoHash) ?: store.get(infoHash) ?: store.get(key(infoHash))
         override fun put(infoHash: String, assignment: SeedingController.Assignment) =
             store.get(infoHash) == null && store.put(key(infoHash), assignment)
         override fun replace(infoHash: String, expected: SeedingController.Assignment?, next: SeedingController.Assignment) =

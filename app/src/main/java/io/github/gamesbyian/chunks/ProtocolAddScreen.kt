@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.activity.compose.rememberLauncherForActivityResult
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentMagnet
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.model.UniversalAddIntent
 import io.github.gamesbyian.chunks.model.UniversalAddPlace
 import io.github.gamesbyian.chunks.model.UniversalAddTarget
@@ -61,6 +62,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -425,22 +427,36 @@ internal fun ProtocolAddScreen(
     val orderCategory = remember(torrent) {
         FinishOrderCategory.of(torrent?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
     }
-    var finishInOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.infoHashV1) {
+    var finishInOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.identity?.storedIdentity()) {
         mutableStateOf(orderStore.forReview(orderCategory, orderDefault))
     }
-    val orderOffered = capabilities.finishInOrderAtAdd && source is ClientAddSource.TorrentFile &&
-        (layout?.size ?: 0) >= 2 && chosenSkips.isEmpty() && levels.isEmpty()
-    val orderLaterOffered = capabilities.finishInOrderAtAdd && source is ClientAddSource.Magnet &&
-        topics == null && fullDocument == null
+    val orderFits = capabilities.finishInOrderAtAdd &&
+        if (fullDocument != null) fullDocument.preview.fileCount >= 2
+        else source is ClientAddSource.TorrentFile && (layout?.size ?: 0) >= 2
+    val orderOffered = orderFits && chosenSkips.isEmpty() && levels.isEmpty()
+    var arrangedOrder by androidx.compose.runtime.saveable.rememberSaveable(profileId, torrent?.preview?.identity?.storedIdentity()) {
+        mutableStateOf<String?>(null)
+    }
+    val orderLaterOffered = capabilities.finishInOrderAtAdd && fullDocument == null &&
+        (source is ClientAddSource.Magnet || topics != null)
     var orderLater by androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value) {
         mutableStateOf(orderDefault)
     }
-    // Smart Seeding reads v1 hashes on these clients; a full-topic or hybrid Add keeps the rules.
+    // A v2 or hybrid job keeps its rule under the complete identity its registration reports.
     val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId)
     var seedingRule by androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value,
-        torrent?.preview?.infoHashV1) { mutableStateOf<String?>(null) }
-    val seedingRuleOffered = capabilities.seedingRuleAtAdd && fullDocument == null && topics == null &&
-        source != null && torrent?.preview?.v2InfoHash == null
+        torrent?.preview?.identity?.storedIdentity()) { mutableStateOf<String?>(null) }
+    val seedingRuleOffered = capabilities.seedingRuleAtAdd && (topics != null ||
+        source != null && torrent?.preview?.v2InfoHash == null)
+    // aria2 receives the limits with the Add and enforces them itself, so they are read before the click.
+    val nativeSeeding by androidx.compose.runtime.produceState<Pair<String, io.github.gamesbyian.chunks.rpc.ClientSeedingLimits?>?>(
+        null, seedingRule, seedingEnvironment, pausedAria) {
+        value = seedingRule?.takeIf { pausedAria }?.let { rule ->
+            rule to withContext(Dispatchers.IO) {
+                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.nativeLimits(context.applicationContext, seedingEnvironment, rule)
+            }
+        }
+    }
     val mine = attempt.profileId == null || attempt.profileId == profileId
     // An unresolved earlier write on this client (uncertain, readback pending, Start
     // unverified) blocks a new Add until the person dismisses it: never a blind retry.
@@ -660,7 +676,12 @@ internal fun ProtocolAddScreen(
                     defaultOn = orderDefault,
                     onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
                 FinishCategoryChoice(orderStore, orderCategory, !attempt.busy && !unresolved)
-            }
+                if (finishInOrder && layout != null) AddFinishOrderChoice(layout, emptySet(), arrangedOrder,
+                    !attempt.busy && !unresolved, twoBands = operations.client.kind ==
+                        io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT) { arrangedOrder = it }
+            } else if (orderFits && finishInOrder) Text(
+                "Finish in Order will not be set up because you chose files or priorities yourself.",
+                style = MaterialTheme.typography.bodySmall)
             if (orderLaterOffered) FinishInOrderAddChoice(
                 "Finish in Order once the file list arrives (episodes or numbered files). " +
                     "Set up while Chunks is open and connected.",
@@ -670,7 +691,7 @@ internal fun ProtocolAddScreen(
                 onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
             if (seedingRuleOffered) AddSeedingRuleChoice(seedingEnvironment, seedingRule,
                 !attempt.busy && !unresolved,
-                torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }) { seedingRule = it }
+                torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }, native = pausedAria) { seedingRule = it }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
@@ -717,14 +738,29 @@ internal fun ProtocolAddScreen(
                     .filter { it.index !in chosenSkips && levels[it.index] != null }
                     .associate { it.index to io.github.gamesbyian.chunks.rpc.ReviewedFilePriority(
                         it.path, levels.getValue(it.index)) } else emptyMap()
-                val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels) }
+                val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
+                val limitsAtClick = if (pausedAria && ruleAtClick != null) nativeSeeding?.takeIf { it.first == ruleAtClick }?.second
+                    ?: run {
+                        attempt.admissionRefusal = "Not added: choose the seeding rule again."
+                        return@submit
+                    } else null
+                val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels, limitsAtClick) }
                 val orderAtClick = orderOffered && finishInOrder && skips.isEmpty() && reviewedLevels.isEmpty()
+                val arrangedAtClick = AddFinishOrder.shown(arrangedOrder, layout)
                 val orderSetup: suspend (String) -> Unit = { added ->
                     attempt.orderNote = enableClientFinishInOrderAfterAdd(context.applicationContext, operations,
-                        profileId, added)
+                        profileId, added, arrangedAtClick)
+                }
+                val clickCredentials = RemoteCredentialLock.capture()
+                val clickPolicy = TransferPrivacyPolicyStore.revision
+                val clickLifecycle = TransferPrivacyRuntime.lifecycleRevision
+                val setupCurrent = {
+                    currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value() &&
+                        clickPolicy == TransferPrivacyPolicyStore.revision &&
+                        clickLifecycle == TransferPrivacyRuntime.lifecycleRevision &&
+                        RemoteCredentialLock.current(clickCredentials)
                 }
                 val allowArtwork = automaticArtwork // freeze on this one explicit click
-                val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
                 val orderLaterAtClick = orderLaterOffered && orderLater
                 // The same Universal Add admission as Local and rTorrent: capability-bound
                 // review, the explicit tap as approval, this client's one-Add claim as the
@@ -839,15 +875,39 @@ internal fun ProtocolAddScreen(
                             if (saved) aliasState?.let { if (it.value.trim() == alias) it.value = "" }
                             else attempt.checkNote = "Added, but its Chunks display name was not saved."
                         }
-                        if (ruleAtClick != null && verifiedNewHash == hash && hash.length == 40) {
+                        val registration = (settled as? ClientOperationOutcome.Verified)?.observed?.reportedBep52
+                            ?.takeIf { topics != null && verifiedNewHash == hash }
+                        // The key every policy owner reads for this job; none until its registration is certain.
+                        val policyOwner = if (topics != null) registration?.receiptHash
+                            else hash.lowercase(java.util.Locale.ROOT).takeIf { verifiedNewHash == hash && hash.length == 40 }
+                        if (ruleAtClick != null && policyOwner != null) {
+                            val job = (operations.client as? Aria2Rpc.AddClient)?.registration(policyOwner)
                             val note = withContext(Dispatchers.IO) {
-                                io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
-                                    seedingEnvironment, hash.lowercase(java.util.Locale.ROOT), ruleAtClick)
+                                if (job != null) io.github.gamesbyian.chunks.seeding.SeedingAddChoice.keepNative(appContext,
+                                    profileId, policyOwner, job)
+                                else io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
+                                    seedingEnvironment, policyOwner, ruleAtClick)
                             }
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }
-                        if (orderLaterAtClick && verifiedNewHash == hash && hash.length == 40) {
-                            val saved = withContext(Dispatchers.IO) { orderStore.requestClientOrder(hash) }
+                        if (orderAtClick && registration != null) {
+                            val lease = ProtocolOperationReceipts.owner.reservePolicy(profileId, registration.receiptHash,
+                                ProtocolOperationKind.FINISH_IN_ORDER)
+                            val note = if (lease == null) "Finish in Order was not set up: another change to this transfer is unresolved."
+                                else lease.use {
+                                    try {
+                                        enableReportedFinishInOrderAfterAdd(appContext, requireNotNull(qbit), profileId,
+                                            registration, setupCurrent)
+                                    } catch (stopped: kotlinx.coroutines.CancellationException) {
+                                        // The owner fence ends only this step; the original file is still handled below.
+                                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                        "Finish in Order setup was interrupted. Check it in the transfer's Details."
+                                    }
+                                }
+                            attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
+                        }
+                        if (orderLaterAtClick && policyOwner != null) {
+                            val saved = withContext(Dispatchers.IO) { orderStore.requestClientOrder(policyOwner) }
                             val note = if (saved) "Finish in Order will be set up when the file list arrives."
                                 else "Finish in Order was not saved for this magnet."
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")

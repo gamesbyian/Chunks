@@ -43,6 +43,13 @@ class SavedProfileAutoReadTest {
         reads.observe(loading = true, failed = false, now = 30)
         reads.observe(loading = false, failed = false, now = 31)
         assertEquals(0, reads.failures)
+        reads.observe(loading = true, failed = false, now = 40)
+        reads.observe(loading = false, failed = true, now = 41)
+        reads.observe(loading = true, failed = false, now = 50)
+        reads.attached()
+        reads.observe(loading = false, failed = false, now = 51)
+        assertEquals("a read cancelled by recreation keeps the retry delay", 1, reads.failures)
+        assertEquals(50L, reads.lastAttempt)
     }
     private val scope = "https://a.example/RPC2\u0000ann"
     private val ok = SavedServerListing(listOf(RemoteTransfer("a".repeat(40), "ISO", 1, 1, true, "/d")),

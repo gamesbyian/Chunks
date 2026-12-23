@@ -100,6 +100,9 @@ internal suspend fun runRemotePolicyLoop(
         if (!ownerCurrent() || host.isLoading || host.isStale) continue
         val observedTransfers = host.currentTransfers
         val activeTransfers = withContext(Dispatchers.IO) {
+            planClientOrderRequests(store, ownerCurrent) { request ->
+                rTorrentOrderJob(connectedRemote, observedTransfers.mapTo(mutableSetOf()) { it.hash.lowercase() }, request)
+            }
             val policies = observedTransfers.mapNotNull { transfer ->
                 store.get(transfer.hash)?.let { transfer to it }
             }

@@ -141,7 +141,7 @@ internal class FinishInOrderStore(
      */
     fun requestClientOrder(hash: String): Boolean = synchronized(policyLock) {
         try {
-            require(hashPattern.matches(hash))
+            require(hashPattern.matches(hash) || TorrentIdentity.decode(hash)?.v2 != null)
             prefs.edit().putStringSet(clientOrderKey, (clientOrderRequests() + hash.lowercase(Locale.ROOT)).toHashSet())
                 .commit()
         } catch (_: RuntimeException) { false }
@@ -160,6 +160,22 @@ internal class FinishInOrderStore(
     }
 
     private val clientOrderKey get() = CLIENT_ORDER + scopeDigest
+
+    /** Jobs whose files arrived without an order Chunks recognises. Shown with the job's order controls until settled. */
+    fun unordered(owner: String): Boolean = try {
+        owner.lowercase(Locale.ROOT) in prefs.getStringSet(unorderedKey, emptySet()).orEmpty()
+    } catch (_: RuntimeException) { false }
+
+    fun setUnordered(owner: String, unordered: Boolean): Boolean = synchronized(policyLock) {
+        try {
+            val saved = prefs.getStringSet(unorderedKey, emptySet()).orEmpty()
+            val id = owner.lowercase(Locale.ROOT)
+            val next = if (unordered) (saved + id).toList().takeLast(MAX_UNORDERED).toHashSet() else (saved - id).toHashSet()
+            next == saved || prefs.edit().putStringSet(unorderedKey, next).commit()
+        } catch (_: RuntimeException) { false }
+    }
+
+    private val unorderedKey get() = UNORDERED + scopeDigest
 
     /** A partial service poll is never evidence that a pending magnet was removed. */
     fun removeAbsentRequests(engine: LocalTorrentEngine) = synchronized(engine) {
@@ -225,6 +241,8 @@ internal class FinishInOrderStore(
         private const val PREFS = "chunks_finish_in_order_v1"
         private const val AFTER_METADATA = "after_metadata_v1"
         private const val CLIENT_ORDER = "client_after_metadata_v1:"
+        private const val UNORDERED = "after_metadata_unordered_v1:"
+        private const val MAX_UNORDERED = 512
         private const val DEFAULT_NEW_ADDS = "default_new_adds_v1:"
         private const val POLICY_KEY = "policy_"
         private const val OWNER_KEY = "owner_"
@@ -382,6 +400,7 @@ internal object FinishInOrderController {
             if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
                 catch (_: Exception) { null }
+            if (note == AddFinishOrder.NO_ORDER) localTransferKey(t)?.let { store.setUnordered(it.storedIdentity(), true) }
             if (note != null && !note.contains("not readable yet")) store.clearAfterMetadata(request)
         }
         if (requested.any { pending -> transfers.none { it.infoHash == pending } } &&

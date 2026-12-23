@@ -39,6 +39,7 @@ internal suspend fun tickProtocolRemotePolicies(
     }
     if (session == null || inventory == null) return@withContext
     val store = FinishInOrderStore(context, scope)
+    planClientOrderRequests(store, ownerCurrent) { protocolOrderJob(ops, inventory, it) }
     // A v2 or hybrid job's policy is kept and run under its complete registration.
     val eligible = inventory.map { it to (it.reportedBep52?.receiptHash ?: it.hash) }
     if (policies.unattributed) store.rememberOwners(eligible.map { it.second }, ownerCurrent)

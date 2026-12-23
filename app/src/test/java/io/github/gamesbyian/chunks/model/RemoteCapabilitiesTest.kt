@@ -13,7 +13,7 @@ class RemoteCapabilitiesTest {
         fun settings(version: String, listed: Set<String>?) = RemoteCapabilities.panel(RemoteProbe(version, listed))
             .filter { it.feature.operation == null }
         val checks = settings("0.9.8", methods)
-        assertEquals(18, checks.size)
+        assertEquals(21, checks.size)
         for (direction in listOf("uploads", "downloads")) {
             val global = "throttle.max_$direction.global.set"
             assertEquals(listOf(global), checks.single { global in it.feature.methods }.missing)
@@ -37,7 +37,7 @@ class RemoteCapabilitiesTest {
         assertEquals(listOf("throttle.max_downloads.set"),
             checks.single { "throttle.max_downloads.set" in it.feature.methods }.missing)
         assertTrue(checks.single { "throttle.max_uploads.set" in it.feature.methods }.missing == listOf("throttle.max_uploads.set"))
-        assertEquals(6, checks.count { it.status == RemoteCapabilities.Status.ADVERTISED })
+        assertEquals(7, checks.count { it.status == RemoteCapabilities.Status.ADVERTISED })
         assertTrue(checks.any { it.missing == listOf("throttle.global_up.max_rate.set_kb") })
         assertTrue(settings("0.9.8", null).all { it.status == RemoteCapabilities.Status.UNKNOWN })
         assertTrue(settings("0.9.8", methods - "system.multicall").all { "system.multicall" in it.missing })

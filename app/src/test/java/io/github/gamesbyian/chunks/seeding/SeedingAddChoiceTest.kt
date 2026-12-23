@@ -60,6 +60,17 @@ class SeedingAddChoiceTest {
         assertEquals("r1" to policy.describe(), twice.id to twice.limits)
     }
 
+    @Test fun aRuleTheClientCannotHoldItselfSaysWhy() {
+        rules("remote:a")
+        assertEquals(io.github.gamesbyian.chunks.rpc.ClientSeedingLimits(BigDecimal("2"), null, null),
+            SeedingAddChoice.nativeLimits(context, "remote:a", "r1"))
+        assertEquals(listOf(null, null), SeedingAddChoice.nativeOptions(context, "remote:a").map { it.refusal })
+        for (kept in listOf(policy.copy(minSeedSeconds = 60), policy.copy(maxSeedSeconds = 90),
+            policy.copy(maxSeedSeconds = 3600, combine = SeedingPolicy.Combine.ALL)))
+            assertTrue(SeedingAddChoice.nativeRefusal(kept) != null)
+        assertNull(SeedingAddChoice.nativeRefusal(policy.copy(maxSeedSeconds = 3600)))
+    }
+
     @Test fun automaticNamesWhatTheChosenFileResolvesTo() {
         rules(LocalSeeding.ENVIRONMENT)
         fun file(tracker: String) = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(

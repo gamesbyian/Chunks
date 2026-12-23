@@ -85,7 +85,7 @@ internal data class UniversalAddClientCapabilities(
                 artworkChoice = true,
                 originalSourcePolicy = true,
                 seedingRuleAtAdd = session?.kind in setOf(TorrentClientKind.TRANSMISSION,
-                    TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE),
+                    TorrentClientKind.QBITTORRENT, TorrentClientKind.DELUGE, TorrentClientKind.ARIA2),
                 stoppedOnly = stoppedOnly)
         }
     }

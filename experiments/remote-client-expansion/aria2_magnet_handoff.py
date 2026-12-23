@@ -34,6 +34,8 @@ def exercise(binary):
         magnet = f"magnet:?xt=urn:btih:{digest}&tr={announce}"
         options = {"gid": parent, "pause-metadata": "true", "bt-save-metadata": "false",
                    "rpc-save-upload-metadata": "false"}
+        limits = {"seed-ratio": "1", "seed-time": "120", "max-upload-limit": "10485760"}
+        options.update(limits)
         require(target.rpc("addUri", [magnet], options) == parent, "Unexpected metadata job")
         fields = STATUS_KEYS + ["following", "followedBy", "bittorrent"]
 
@@ -50,9 +52,23 @@ def exercise(binary):
                 metadata["infoHash"] == job["infoHash"] == digest, "Broken registration links")
         require(job["status"] == "paused" and not target.payload.exists() and
                 job["bittorrent"]["info"]["name"] == target.payload.name, "Unexpected payload state")
+        require(target.rpc("getGlobalOption")["seed-ratio"] == "0", "Unexpected daemon default")
+        for gid in (parent, child):
+            kept = target.rpc("getOption", gid)
+            require(all(kept.get(key) == value for key, value in limits.items()), "Seeding limits were not inherited")
         require(target.rpc("unpause", child) == child, "Payload start not acknowledged")
         check_completed(target, child, digest, payload)
-        print(f"Verified reciprocal magnet handoff, paused child and {len(payload)} bytes after explicit Start")
+        # The daemon itself must end seeding at the ratio sent with the Add, with the files kept.
+        require(seed.rpc("pause", parent) == parent, "Original peer did not stop")
+        wait_for(lambda: seed.status(parent), lambda row: row["status"] == "paused", "Original peer did not stop")
+        verifier = stack.enter_context(Daemon(binary, root / "verifier", VERSION))
+        verifier.add(torrent, parent, paused=False)
+        check_completed(verifier, parent, digest, payload)
+        ended = wait_for(lambda: read(child), lambda row: row["status"] == "complete", "The seed ratio was not enforced")
+        require(int(ended["uploadLength"]) >= len(payload) and target.payload.read_bytes() == payload,
+                "Seeding ended early or changed the payload")
+        print(f"Verified reciprocal magnet handoff, inherited and enforced seeding limits, paused child and "
+              f"{len(payload)} bytes after explicit Start")
 
 
 if __name__ == "__main__":

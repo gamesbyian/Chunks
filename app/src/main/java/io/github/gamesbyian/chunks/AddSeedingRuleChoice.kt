@@ -27,22 +27,27 @@ internal const val ADD_SEEDING_RULE_TAG = "chunks.add.seeding_rule"
 /** Shared Add-form choice of a saved seeding rule. Absent until a rule applies to [environment]. */
 @Composable
 internal fun AddSeedingRuleChoice(environment: String, selected: String?, enabled: Boolean,
-    torrent: ByteArray? = null, onSelect: (String?) -> Unit) {
+    torrent: ByteArray? = null, native: Boolean = false, onSelect: (String?) -> Unit) {
     val context = LocalContext.current.applicationContext
-    val options by produceState(emptyList<SeedingAddChoice.Option>(), environment, torrent) {
-        value = withContext(Dispatchers.IO) { SeedingAddChoice.options(context, environment, torrent) }
+    val options by produceState(emptyList<SeedingAddChoice.Option>(), environment, torrent, native) {
+        value = withContext(Dispatchers.IO) {
+            if (native) SeedingAddChoice.nativeOptions(context, environment)
+            else SeedingAddChoice.options(context, environment, torrent)
+        }
     }
     if (options.isEmpty()) return
     Column(Modifier.fillMaxWidth().testTag(ADD_SEEDING_RULE_TAG)) {
         Text("Seeding rule", style = MaterialTheme.typography.titleSmall)
-        for ((id, name, limits) in options) {
+        for ((id, name, limits, refusal) in options) {
+            val usable = enabled && refusal == null
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
-                selected = selected == id, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(id) }),
+                selected = selected == id, enabled = usable, role = Role.RadioButton, onClick = { onSelect(id) }),
                 verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected == id, enabled = enabled, onClick = null)
+                RadioButton(selected = selected == id, enabled = usable, onClick = null)
                 Column(Modifier.padding(start = 8.dp)) {
                     Text(name)
                     Text(limits, style = MaterialTheme.typography.bodySmall)
+                    refusal?.let { Text("Not available: $it.", style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
