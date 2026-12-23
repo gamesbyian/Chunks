@@ -89,6 +89,9 @@ internal fun RTorrentBandwidthSettingsEntry(
                 NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                     remote.nativeBandwidth()?.let(BandwidthReading::Configured)
                 }
+                RTorrentDailyLimitsSettings(label, remember(remote) { io.github.gamesbyian.chunks.rpc.RTorrentDailyLimitsEditor(remote) }) {
+                    latestIdentity.value == boundIdentity
+                }
                 ForegroundTrafficPanel(adapter, "rTorrent", { latestIdentity.value == boundIdentity }, remote::throttleCounters)
                 NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
                     ownerCurrent = { latestIdentity.value == boundIdentity },
@@ -209,6 +212,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                 NativeScheduleSettings(profile.label, kind, scheduleEditor,
                     refreshBandwidth = { if (latestWitness.value == boundWitness) scheduleRevision++ },
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
+                if (client is DelugeClient) DelugeScheduleSettings(profile.label,
+                    remember(client) { io.github.gamesbyian.chunks.rpc.DelugeScheduleEditor(client) }) { latestWitness.value == boundWitness }
                 NativeDownloadsSettings(profile.label, kind, downloadsEditor,
                     ownerCurrent = { latestWitness.value == boundWitness },
                     folderEditor = folderEditor,

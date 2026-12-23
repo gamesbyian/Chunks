@@ -331,6 +331,34 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return ClientTrafficTotals(counter(0) ?: return null, counter(1) ?: return null, ClientTrafficTotals.Scope.SESSION)
     }
 
+    /** The daily limits Chunks set in this rTorrent, or null when it lacks what they need. */
+    internal suspend fun dailyLimits(): RTorrentDailyLimits? {
+        val methods = try {
+            call("system.listMethods") as? List<*>
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        } ?: return null
+        if (!methods.containsAll(RTorrentDailyLimits.METHODS)) return null
+        // rTorrent lists the private record once it has one.
+        if (RTorrentDailyLimits.RECORD !in methods) return RTorrentDailyLimits(false, null)
+        return (call(RTorrentDailyLimits.RECORD) as? String)?.let(RTorrentDailyLimits::parse)
+            ?: throw IOException("Unreadable daily limits")
+    }
+
+    /** ONE request with both named tasks and their record; never replayed. */
+    internal suspend fun setDailyLimits(stored: Boolean, window: RTorrentDailyLimits.Window?) {
+        val calls = window?.calls(stored) ?: RTorrentDailyLimits.offCalls(stored)
+        val reply = try {
+            call("system.multicall", listOf(calls.map { (method, params) -> mapOf("methodName" to method, "params" to params) })) as? List<*>
+        } catch (fault: RpcFault) {
+            throw ClientRefusedException("rTorrent refused the daily limits")
+        }
+        val done = reply.orEmpty().count { it is List<*> }
+        if (reply != null && reply.size == calls.size && done == 0) throw ClientRefusedException("rTorrent refused the daily limits")
+        if (reply?.size != calls.size || done != calls.size) throw IOException("rTorrent applied only part of the daily limits")
+    }
+
     internal suspend fun nativeBandwidth(): NativeBandwidth? {
         val reply = call("system.multicall", listOf(BANDWIDTH_GETTERS)) as? List<*> ?: return null
         if (reply.size != BANDWIDTH_GETTERS.size) return null
@@ -3078,6 +3106,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         private fun isReadOnlyRpcMethod(method: String, params: List<Any>): Boolean {
             if (method == "method.get") return params == listOf("", "event.download.erased")
             if (method in DIRECT_READ_METHODS) return true
+            if (method == RTorrentDailyLimits.RECORD) return params.isEmpty()
             if (method == "d.multicall2") {
                 return params.size in 3..(3 + EXTENDED_FIELDS.size) &&
                     params.drop(2).all { it is String && (it in EXTENDED_FIELDS || it == "d.is_meta=") }
