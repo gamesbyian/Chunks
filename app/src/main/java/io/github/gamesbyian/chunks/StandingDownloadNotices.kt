@@ -116,10 +116,15 @@ internal object StandingDownloadNotices {
     @Synchronized private fun replace(context: Context, expected: State, next: State) =
         read(context) == Reading.On(expected) && save(context, next)
 
-    /** Covers downloads still running and any added later. Finished ones are never announced afterwards. */
-    @Synchronized fun enable(context: Context, rule: LocalCompletionWatches.Rule): Boolean =
+    /**
+     * Covers the downloads in [rows] that are still running and any added later. Finished ones are never
+     * announced afterwards.
+     */
+    @Synchronized fun enable(context: Context, rule: LocalCompletionWatches.Rule,
+                             rows: List<LocalTransferStatus> = emptyList()): Boolean =
         supported(rule) && LocalCompletionNotices.allowed(context) && read(context) == Reading.Off &&
-            save(context, State(System.currentTimeMillis(), rule))
+            save(context, State(System.currentTimeMillis(), rule,
+                rows.filter(LocalCompletionWatches::canWatch).take(LIMIT).associate { reference(it) to true }))
 
     /** Also clears a record that can no longer be read. */
     @Synchronized fun disable(context: Context): Boolean {
@@ -134,7 +139,8 @@ internal object StandingDownloadNotices {
         // A forgotten claim must not look new again, so only downloads added from now on count unseen.
         val forgotten = jobs.filterValues { !it }.keys.take(jobs.size - LIMIT)
         jobs.keys.removeAll(forgotten.toSet())
-        while (jobs.size > LIMIT) jobs.remove(jobs.keys.last())
+        // The oldest waiting ones may have been removed from this device. One still running is added again.
+        while (jobs.size > LIMIT) jobs.remove(jobs.keys.first())
         return jobs to if (forgotten.isEmpty()) since else System.currentTimeMillis()
     }
 
@@ -187,7 +193,8 @@ internal fun StandingDownloadNoticeOptions(context: Context) {
     var templates by remember { mutableStateOf(emptyList<LocalCompletionWatches.Rule>()) }
     var busy by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(revision) {
+    val saved by LocalCompletionTemplates.revision.collectAsState()
+    LaunchedEffect(revision, saved) {
         val loaded = withContext(Dispatchers.IO) {
             StandingDownloadNotices.read(context) to LocalCompletionTemplates.read(context).orEmpty().map { it.rule }
                 .filter { StandingDownloadNotices.supported(it) && it != LocalCompletionWatches.Rule.DEFAULT }.distinct()
@@ -208,7 +215,8 @@ internal fun StandingDownloadNoticeOptions(context: Context) {
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("Every download on this device", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("One notification when a download finishes and its files are verified. Covers downloads still running and any " +
-        "you add later, also after a restart. Works while Chunks is downloading.", style = MaterialTheme.typography.bodySmall)
+        "you add later, also after a restart. Works while Chunks is downloading. Downloads with more than 10,000 files " +
+        "cannot be verified, so they are not announced. A download with its own notice below gets both.", style = MaterialTheme.typography.bodySmall)
     when (val now = reading) {
         null -> Text("Reading…")
         StandingDownloadNotices.Reading.Unreadable -> {
@@ -219,16 +227,18 @@ internal fun StandingDownloadNoticeOptions(context: Context) {
         }
         StandingDownloadNotices.Reading.Off -> {
             val failure = "Could not turn this on. Allow Chunks notifications and unlock this device's transfers, then try again."
-            OutlinedButton({ change(failure) { StandingDownloadNotices.enable(context, LocalCompletionWatches.Rule.DEFAULT) } },
+            // One about to finish must not slip past before the next check.
+            fun running() = try { LocalEngineHolder.current()?.list().orEmpty() } catch (_: RuntimeException) { emptyList() }
+            OutlinedButton({ change(failure) { StandingDownloadNotices.enable(context, LocalCompletionWatches.Rule.DEFAULT, running()) } },
                 button, enabled = !busy) { Text("Notify for every download") }
             templates.forEach { rule ->
-                OutlinedButton({ change(failure) { StandingDownloadNotices.enable(context, rule) } }, button, enabled = !busy) {
+                OutlinedButton({ change(failure) { StandingDownloadNotices.enable(context, rule, running()) } }, button, enabled = !busy) {
                     Text("Notify for every download with these conditions\n" + rule.templateDescription(null))
                 }
             }
         }
         is StandingDownloadNotices.Reading.On -> {
-            Text("On · ${now.state.jobs.values.count { it }} waiting")
+            Text("On for every download")
             if (now.state.rule != LocalCompletionWatches.Rule.DEFAULT) Text(now.state.rule.templateDescription(null))
             now.state.last?.let {
                 Text("Last · ${DateFormat.getDateTimeInstance().format(Date(it.at))} · " +

@@ -476,6 +476,8 @@ internal object LocalCompletionNotices {
     private const val NOTICE_ID = 4129
     private const val ERROR_NOTICE_ID = 4130
     private const val FILE_NOTICE_ID = 4131
+    private const val EVERY_NOTICE_ID = 4132
+    private const val EVERY_COUNT = "chunks.finished.count"
     // Service polls use a single lane. Do not walk a large incomplete file list on every tick.
     private var nextPartialCheck = 0L
     private val historyLock = Any()
@@ -573,7 +575,7 @@ internal object LocalCompletionNotices {
     }
 
     fun withdraw(context: Context) {
-        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID, FILE_NOTICE_ID))
+        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID, FILE_NOTICE_ID, EVERY_NOTICE_ID))
             try { context.getSystemService(NotificationManager::class.java).cancel(id) }
         catch (_: RuntimeException) { /* Withdrawal failure cannot prevent locking. */ }
     }
@@ -590,6 +592,28 @@ internal object LocalCompletionNotices {
         TransferPrivacyPolicyStore(context).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
     } catch (_: RuntimeException) {
         false
+    }
+
+    /** Its own notice, so it neither replaces nor is replaced by a chosen download's. Unread counts add up. */
+    private fun postEvery(context: Context, finished: Int): Boolean {
+        if (!allowed(context)) return false
+        return try {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val unread = manager.activeNotifications.firstOrNull { it.id == EVERY_NOTICE_ID }
+                ?.notification?.extras?.getInt(EVERY_COUNT, 0) ?: 0
+            val count = unread + finished
+            val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+                .setContentTitle("Chunks downloads finished")
+                .setContentText(if (count == 1) "1 download finished on this device." else "$count downloads finished on this device.")
+                .addExtras(android.os.Bundle().apply { putInt(EVERY_COUNT, count) })
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setVisibility(Notification.VISIBILITY_SECRET)
+                .setContentIntent(PendingIntent.getActivity(context, 0,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setAutoCancel(true).build()
+            TransferPrivacyPolicyStore(context).postIfLocalVisible { manager.notify(EVERY_NOTICE_ID, notification) }
+        } catch (_: RuntimeException) { false }
     }
 
     fun observe(
@@ -629,7 +653,7 @@ internal object LocalCompletionNotices {
         } catch (_: Exception) {
             // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }
-        try { StandingDownloadNotices.observe(context, rows, engineCurrent, readCompletion) { post(it, false) } }
+        try { StandingDownloadNotices.observe(context, rows, engineCurrent, readCompletion) { postEvery(context, it) } }
         catch (_: Exception) { /* As above. This rule cannot hold back the others. */ }
         val placements = mutableListOf<LocalCompletionWatches.Placement>()
         val webhooks = mutableListOf<LocalCompletionWatches.WebhookDelivery>()

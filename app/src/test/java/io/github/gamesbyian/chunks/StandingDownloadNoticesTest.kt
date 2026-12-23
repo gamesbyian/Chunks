@@ -71,9 +71,13 @@ class StandingDownloadNoticesTest {
         observe(finished, running('c'))
         observe(finished.copy(savePath = "/moved"), running('c'))
         assertEquals(listOf(1), posts)
+        assertTrue(store.disable(context))
+        assertTrue(store.enable(context, LocalCompletionWatches.Rule.DEFAULT, listOf(running('d'), running('e').done())))
+        observe(running('d').done(), running('e').done())
+        assertEquals("Running when turned on, finished before the next check", listOf(1, 1), posts)
         assertEquals(Result.POSTED, on().last?.result)
         val saved = File(context.noBackupFilesDir, "standing-download-notice.bin").readBytes().toString(Charsets.ISO_8859_1)
-        for (private in listOf("Private title", "/private/folder", "b".repeat(40))) assertFalse(saved.contains(private))
+        for (private in listOf("Private title", "/private/folder", "d".repeat(40))) assertFalse(saved.contains(private))
     }
 
     @Test fun theClaimIsSavedBeforePostingSoACrashOrRefusalNeverRepeats() {
@@ -148,11 +152,17 @@ class StandingDownloadNoticesTest {
         assertEquals(StandingDownloadNotices.LIMIT, on().jobs.size)
         observe(*first.map { it.done() }.toTypedArray())
         assertEquals("Forgotten claims stay silent", listOf(StandingDownloadNotices.LIMIT), posts)
+        val abandoned = many(3 * StandingDownloadNotices.LIMIT)
+        observe(*abandoned)
+        val live = running('f')
+        observe(live)
+        observe(live.done())
+        assertEquals("Removed downloads never crowd out a live one", listOf(StandingDownloadNotices.LIMIT, 1), posts)
         val file = File(context.noBackupFilesDir, "standing-download-notice.bin")
         file.writeBytes(file.readBytes().dropLast(1).toByteArray())
         assertEquals(Reading.Unreadable, store.read(context))
         observe(*second.map { it.done() }.toTypedArray())
-        assertEquals(1, posts.size)
+        assertEquals(2, posts.size)
         assertFalse(store.enable(context, LocalCompletionWatches.Rule.DEFAULT))
         assertTrue(store.disable(context))
         assertTrue(store.enable(context, LocalCompletionWatches.Rule.DEFAULT))
@@ -163,19 +173,31 @@ class StandingDownloadNoticesTest {
         fun await(text: String) = rule.waitUntil(5_000) {
             rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
         await("Notify for every download")
+        val template = LocalCompletionTemplates.save(context, emptyList(),
+            LocalCompletionWatches.Rule.DEFAULT.copy(minimumSelectedMiB = 5))!!
+        await("with these conditions")
+        assertEquals(emptyList<LocalCompletionTemplates.Template>(),
+            LocalCompletionTemplates.remove(context, template, template.single()))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("with these conditions", substring = true).fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Notify for every download").performClick()
-        await("On · 0 waiting")
+        await("On for every download")
         fun tick(row: LocalTransferStatus) = LocalCompletionNotices.observe(context, listOf(row)) {
             LocalCompletionObservation(row, listOf(0), true) }
         tick(running())
-        await("On · 1 waiting")
+        assertEquals(1, on().jobs.values.count { it })
         assertEquals(0, shadowOf(manager).size())
         tick(running().done())
         tick(running().done())
         val shown = shadowOf(manager).allNotifications.single()
-        assertEquals("Chunks download finished", shown.extras.getCharSequence("android.title").toString())
+        assertEquals("Chunks downloads finished", shown.extras.getCharSequence("android.title").toString())
         assertFalse(shown.extras.toString().contains("Private title"))
         await("1 finished, notification submitted")
+        tick(running('b'))
+        tick(running('b').done())
+        assertEquals("Unread finishes add up", "2 downloads finished on this device.",
+            shadowOf(manager).allNotifications.single().extras.getCharSequence("android.text").toString())
+        LocalCompletionNotices.withdraw(context)
+        assertEquals(0, shadowOf(manager).size())
         rule.onNodeWithText("Stop notifying for every download").performClick()
         await("Notify for every download")
         assertEquals(Reading.Off, store.read(context))

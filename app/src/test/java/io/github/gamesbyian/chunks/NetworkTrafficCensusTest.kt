@@ -71,7 +71,8 @@ class NetworkTrafficCensusTest {
     }
 
     @Test fun sharedTransportCallersAreClassifiedByWhatTheyCarry() {
-        assertTrue(source("media/MediaManagerConnectionCheck.kt").contains("PinnedServiceHttp"))
+        assertTrue(source("media/MediaManagerConnectionCheck.kt").contains("managerHttp(kind)"))
+        assertTrue(Regex("fun managerHttp\\([^\n]*\n?[^\n]*PinnedServiceHttp").containsMatchIn(source("WebProxyRoute.kt")))
         assertTrue(source("discovery/DiscoveryFeedFetcher.kt").contains("TorrentLinkTransport"))
         assertTrue(source("TorrentLinkImport.kt").contains("TorrentLinkTransport"))
         sharedTransportCallers.keys.forEach { assertTrue(it, File(root, it).isFile) }
