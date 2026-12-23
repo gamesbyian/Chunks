@@ -40,6 +40,9 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
+import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
+import io.github.gamesbyian.chunks.rpc.FullJob
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,13 +76,17 @@ internal suspend fun awaitLocalList(clientId: String): Boolean =
 
 /** Why this job cannot take part, before anything is read or written. */
 internal fun clientBatchRefusal(job: ClientBatchJob, connections: Map<String, ProtocolMoveTarget>,
-                                target: ProtocolMoveTarget, receipts: ProtocolOperationReceiptOwner): String? {
-    val hash = job.key.infoHash
+                                target: ProtocolMoveTarget, receipts: ProtocolOperationReceiptOwner,
+                                holdsFullIdentity: (ProtocolMoveTarget) -> Boolean = { it.fullPort() != null }): String? {
+    val full = job.key.identity.v2 != null
+    val hash = if (full) job.key.storedIdentity() else job.key.infoHash
     val from = job.key.environment.value
     return when {
         from == target.id -> "Already on ${target.label}"
-        job.key.identity.v2 != null || !Regex("[0-9a-f]{40}").matches(hash) -> "This torrent format cannot be copied yet"
+        !full && !Regex("[0-9a-f]{40}").matches(hash) -> "This torrent format cannot be copied yet"
         connections[from] == null -> "Its client is not connected"
+        full && !(holdsFullIdentity(connections.getValue(from)) && holdsFullIdentity(target)) ->
+            "Its client or ${target.label} cannot copy this torrent format"
         receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(from, hash)) ||
             receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(target.id, hash)) -> "An earlier request needs checking first"
         else -> null
@@ -106,6 +113,12 @@ internal suspend fun copyClientJobs(
             continue
         }
         val owner = { current() && source.ownerCurrent() && target.ownerCurrent() }
+        if (job.key.identity.v2 != null) {
+            val line = copyFullJob(context, receipts, source, target, job, jobs.size - index, owner, read)
+            onResult(line)
+            if (line.stopped) return
+            continue
+        }
         val targetKey = ProtocolOperationReceiptOwner.Key(target.id, hash)
         val ticket = if (!awaitLocalList(target.id) || !owner()) null else receipts.begin(targetKey,
             RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET)
@@ -127,6 +140,48 @@ internal suspend fun copyClientJobs(
         onResult(line)
         if (line.stopped) return
     }
+}
+
+/** One v2 or hybrid job, always added stopped, through the same receipt, journal and readback as a single Copy. */
+private suspend fun copyFullJob(
+    context: Context, receipts: ProtocolOperationReceiptOwner, source: ProtocolMoveTarget, target: ProtocolMoveTarget,
+    job: ClientBatchJob, remaining: Int, owner: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations
+): ClientBatchResult {
+    val stored = job.key.storedIdentity()
+    val targetKey = ProtocolOperationReceiptOwner.Key(target.id, stored)
+    val ticket = if (!awaitLocalList(target.id) || !owner()) null else receipts.begin(targetKey,
+        RemoteCredentialLock.capture().toString(), ProtocolOperationKind.FULL_COPY_TARGET)
+    if (ticket == null) return notAttempted(job.name, remaining)
+    return try {
+        val from = try { read(source).client as? FullIdentityJobPort }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        val to = try { target.fullPort() }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        if (from == null || to == null) return ClientBatchResult(job.name, "Not changed. Could not open both clients",
+            done = false)
+        val media = io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller
+        val attempt = performFullJobCopy(TransferMoveStore(context), receipts, ticket, FullIdentityJobTransfer(from, to),
+            job.key.identity, source.id, target.id,
+            { media.prepareJobCopy(job.key.identity, source.id, target.id) }, owner)
+        when (val result = attempt.result) {
+            is FullIdentityJobTransfer.CopyResult.Refused ->
+                ClientBatchResult(job.name, "Not changed. ${result.reason}", done = false)
+            is FullIdentityJobTransfer.CopyResult.NotCopied -> describe(job.name, result.outcome, "")
+            is FullIdentityJobTransfer.CopyResult.Copied -> {
+                val namesKept = carryFullJobNames(context, stored, source.id, source.aliasScope, target, owner)
+                val notes = listOfNotNull(
+                    "The move could not be saved. Remove the original job in Details if you want to finish it"
+                        .takeIf { attempt.record == null },
+                    "Its names in Chunks may not have been kept".takeIf { !namesKept })
+                ClientBatchResult(job.name, (listOf("Copied to ${target.label}") + notes).joinToString(". "),
+                    done = true, attention = notes.isNotEmpty())
+            }
+        }
+    } catch (cancel: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        receipts.cancel(ticket)
+        interrupted(job.name, remaining, receipts.blocksWrite(targetKey))
+    } finally { receipts.cancel(ticket) }
 }
 
 /** This device reports a held or metadata-less Start as stopped, so its copies are always added stopped. */
@@ -170,10 +225,17 @@ private suspend fun copyOne(
 }
 
 /** A journaled Move with its original job as just read for this consent. */
-internal class ReviewedClientMove(val record: TransferMove.Record, val source: ProtocolMoveTarget,
-                                  val target: ProtocolMoveTarget, val job: ClientTorrent) {
+internal class ReviewedClientMove private constructor(
+    val record: TransferMove.Record, val source: ProtocolMoveTarget, val target: ProtocolMoveTarget,
+    val name: String, val directory: String?, val job: ClientTorrent?, val full: FullJob?
+) {
+    constructor(record: TransferMove.Record, source: ProtocolMoveTarget, target: ProtocolMoveTarget, job: ClientTorrent) :
+        this(record, source, target, job.name, job.downloadDirectory, job, null)
+    constructor(record: TransferMove.Record, source: ProtocolMoveTarget, target: ProtocolMoveTarget, full: FullJob) :
+        this(record, source, target, full.name, full.directory, null, full)
+
     /** It may be a different job that was added again, so it is never chosen without being asked for. */
-    val changed = !TransferMove.sourceIdentityMatches(record, job.name, null, job.downloadDirectory)
+    val changed = !TransferMove.sourceIdentityMatches(record, name, null, directory)
 }
 
 /** Moves whose source and destination are both connected now, of every listed client. */
@@ -183,9 +245,7 @@ internal fun finishableClientMoves(store: TransferMoveStore, connections: Map<St
     return store.all(TransferMove.Direction.CLIENT_TO_CLIENT).mapNotNull { record ->
         val source = byScope[record.serverScopeDigest]
         val target = byScope[record.targetScopeDigest]
-        // A full-identity Move is finished in its own Details; batch removal is v1 only.
-        if (record.fullIdentity != null ||
-            record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || target == null) null
+        if (record.stage != TransferMove.Stage.TARGET_VERIFIED || source == null || target == null) null
         else Triple(record, source, target)
     }
 }
@@ -195,10 +255,13 @@ internal suspend fun reviewClientMoves(
     moves: List<Triple<TransferMove.Record, ProtocolMoveTarget, ProtocolMoveTarget>>,
     read: (ProtocolMoveTarget) -> ClientOperations = { it.createOperations() }
 ): List<ReviewedClientMove> = moves.mapNotNull { (record, source, target) ->
-    val job = try { reviewRecordedSource(record, read(source)) }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { null }
-    job?.let { ReviewedClientMove(record, source, target, it) }
+    try {
+        val identity = record.fullIdentity
+        if (identity == null) reviewRecordedSource(record, read(source))?.let { ReviewedClientMove(record, source, target, it) }
+        else (read(source).client as? FullIdentityJobPort)?.fullJob(identity)
+            ?.let { ReviewedClientMove(record, source, target, it) }
+    } catch (cancel: CancellationException) { throw cancel }
+      catch (_: Exception) { null }
 }
 
 /** Removes only the reviewed original jobs, one at a time, stopping at the first unconfirmed result. */
@@ -212,7 +275,12 @@ internal suspend fun finishClientMoves(
     val unique = moves.groupBy { it.source.id to it.record.infoHash }.values.toList()
     for ((index, copies) in unique.withIndex()) {
         val move = copies.singleOrNull() ?: copies.firstOrNull { copy ->
-            val held = try { read(copy.target).client.torrent(copy.record.infoHash) != null }
+            val held = try {
+                val identity = copy.record.fullIdentity
+                val client = read(copy.target).client
+                if (identity == null) client.torrent(copy.record.infoHash) != null
+                else (client as? FullIdentityJobPort)?.fullJob(identity) != null
+            }
                 catch (cancel: CancellationException) { currentCoroutineContext().ensureActive(); false }
                 catch (_: Exception) { false }
             held && !receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copy.record.infoHash))
@@ -221,14 +289,21 @@ internal suspend fun finishClientMoves(
         val sourceKey = ProtocolOperationReceiptOwner.Key(move.source.id, hash)
         val targetKey = ProtocolOperationReceiptOwner.Key(move.target.id, hash)
         if (receipts.blocksWrite(sourceKey) || receipts.blocksWrite(targetKey)) {
-            onResult(ClientBatchResult(move.job.name, "Not changed. An earlier request needs checking first", done = false))
+            onResult(ClientBatchResult(move.name, "Not changed. An earlier request needs checking first", done = false))
             continue
         }
         val owner = { current() && move.source.ownerCurrent() && move.target.ownerCurrent() }
+        val job = move.job
+        if (job == null) {
+            val line = finishFullMove(store, receipts, move, unique.size - index, owner, read)
+            onResult(line)
+            if (line.stopped) return
+            continue
+        }
         val ticket = if (!awaitLocalList(move.source.id) || !owner()) null
             else receipts.begin(sourceKey, RemoteCredentialLock.capture().toString(), ProtocolOperationKind.RETIRE_SOURCE)
         if (ticket == null) {
-            onResult(notAttempted(move.job.name, unique.size - index))
+            onResult(notAttempted(move.name, unique.size - index))
             return
         }
         val line = try {
@@ -242,22 +317,50 @@ internal suspend fun finishClientMoves(
                 else retireJournaledClientJob(store, move.record, move.source.id, move.target.id) { journal ->
                     val (source, target) = clients
                     ClientJobTransfer(source, source.client, target, target.client, move.source.id, move.target.id)
-                        .retireReviewed(hash, move.job, journal) { owner() && !receipts.blocksWrite(targetKey) }
+                        .retireReviewed(hash, job, journal) { owner() && !receipts.blocksWrite(targetKey) }
                 }
             }
             receipts.complete(ticket, outcome)
-            describe(move.job.name, outcome, "Moved. Original job removed from ${move.source.label}; files kept")
+            describe(move.name, outcome, "Moved. Original job removed from ${move.source.label}; files kept")
         } catch (cancel: CancellationException) {
             currentCoroutineContext().ensureActive()
             receipts.cancel(ticket)
-            interrupted(move.job.name, unique.size - index, receipts.blocksWrite(sourceKey))
+            interrupted(move.name, unique.size - index, receipts.blocksWrite(sourceKey))
         } catch (_: Exception) {
             val outcome = ClientOperationOutcome.Uncertain(hash, "unexpected failure")
             receipts.complete(ticket, outcome)
-            describe(move.job.name, outcome, "")
+            describe(move.name, outcome, "")
         } finally { receipts.cancel(ticket) }
         onResult(line)
         if (line.stopped) return
+    }
+}
+
+private suspend fun finishFullMove(
+    store: TransferMoveStore, receipts: ProtocolOperationReceiptOwner, move: ReviewedClientMove, remaining: Int,
+    owner: () -> Boolean, read: (ProtocolMoveTarget) -> ClientOperations
+): ClientBatchResult {
+    val sourceKey = ProtocolOperationReceiptOwner.Key(move.source.id, move.record.infoHash)
+    val reviewed = move.full
+    if (reviewed == null || !awaitLocalList(move.source.id) || !owner()) return notAttempted(move.name, remaining)
+    return try {
+        val ports = try {
+            (read(move.source).client as? FullIdentityJobPort) to (read(move.target).client as? FullIdentityJobPort)
+        } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+        val from = ports?.first
+        val to = ports?.second
+        if (from == null || to == null)
+            return ClientBatchResult(move.name, "Not changed. Could not open both clients; source kept", done = false)
+        val outcome = finishFullJobMove(store, receipts, move.record, reviewed, FullIdentityJobTransfer(from, to),
+            move.source.id, move.target.id) {
+            owner() && !receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(move.target.id, move.record.infoHash))
+        }
+        describe(move.name, outcome, "Moved. Original job removed from ${move.source.label}; files kept")
+    } catch (cancel: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        interrupted(move.name, remaining, receipts.blocksWrite(sourceKey))
+    } catch (_: Exception) {
+        ClientBatchResult(move.name, "Not confirmed. Check this transfer in Details", done = false, stopped = true)
     }
 }
 
@@ -368,7 +471,12 @@ private fun ClientBatchCopy(
         onClick = { targetId = candidate.id }, label = { Text(candidate.label) },
         modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.CLIENT_BATCH_MOVE + "." + candidate.id))
     val target = targetId?.let(byId::get) ?: return
-    val refused = jobs.mapNotNull { job -> clientBatchRefusal(job, byId, target, receipts)?.let { job to it } }
+    val full = remember(connections.map { it.id to it.connectionWitness }) {
+        connections.filter { it.fullPort() != null }.mapTo(mutableSetOf()) { it.id }
+    }
+    val refused = jobs.mapNotNull { job ->
+        clientBatchRefusal(job, byId, target, receipts) { it.id in full }?.let { job to it }
+    }
     val count = jobs.size - refused.size
     Text("Adds $count ${if (count == 1) "job" else "jobs"} to ${target.label} in its default folder, one at a time. " +
         "Downloaded files are not transferred, and the original jobs are kept until you finish the move separately. " +
@@ -377,6 +485,8 @@ private fun ClientBatchCopy(
         Text("$reason: ${names.take(5).joinToString { it.take(60) }}" + (if (names.size > 5) " and ${names.size - 5} more" else ""),
             style = MaterialTheme.typography.bodySmall)
     }
+    if (jobs.any { it.key.identity.v2 != null })
+        Text("v2 and hybrid copies are always added stopped.", style = MaterialTheme.typography.bodySmall)
     if (!startsCopies(target)) Text("Copies on this device are added stopped.", style = MaterialTheme.typography.bodySmall)
     else FilterChip(selected = start, enabled = ready, onClick = { start = !start }, modifier = Modifier.heightIn(min = 48.dp),
         label = { Text(if (start) "Start copies of jobs that are started now" else "Add every copy stopped") })
@@ -434,9 +544,9 @@ private fun ReviewedClientMoves(shown: List<ReviewedClientMove>, ready: Boolean,
             }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(move in chosen, onCheckedChange = null, enabled = ready)
             Column(Modifier.padding(start = 8.dp)) {
-                Text(move.job.name.take(120), style = MaterialTheme.typography.bodyMedium)
+                Text(move.name.take(120), style = MaterialTheme.typography.bodyMedium)
                 Text("Remove from ${move.source.label}, keep on ${move.target.label}" +
-                    move.job.downloadDirectory?.let { ". Files stay in ${it.take(300)}" }.orEmpty(),
+                    move.directory?.let { ". Files stay in ${it.take(300)}" }.orEmpty(),
                     style = MaterialTheme.typography.bodySmall)
                 if (move.changed) Text("Its name or folder changed since it was copied. Check that it is the same job.",
                     style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)

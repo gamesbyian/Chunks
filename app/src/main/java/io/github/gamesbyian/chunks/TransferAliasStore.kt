@@ -175,7 +175,9 @@ internal class TransferAliasStore(context: Context) {
         sourceScope: String, targetScope: String, infoHash: String
     ): MoveAliasCarry = synchronized(aliasWriteLock) {
         try {
-            if (!Regex("[0-9a-fA-F]{40}").matches(infoHash))
+            // A v1 hash, or the complete stored identity of a v2 or hybrid job.
+            if (!Regex("[0-9a-fA-F]{40}|[0-9a-f]{64}").matches(infoHash) &&
+                TorrentIdentity.decode(infoHash)?.storedIdentity() != infoHash)
                 return@synchronized MoveAliasCarry.FAILED
             val from = key(sourceScope, infoHash)
             val to = key(targetScope, infoHash)
