@@ -1,5 +1,7 @@
 # User-directed file operations and destination conflicts
 
+**Owner-authorized implementation convergence (2026-12-22):** Reuse OwnedMediaStoreDocumentPublication and existing batch journal for reviewed library/ZIP/nested ZIP output; converge the repeated per-row publish/partial/uncertain/finish orchestration into the affected common executor. Keep independent pinned source/decoder verification, provider-specific reviewed conflict rights and separately authorized cleanup; no generic SAF reactivation (O052/O054/O105/O159). See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 **December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Consult the assigned gate and exact variant in the register, rather than duplicating its dispatch counts here. Dispatch classes do not constitute acceptance or closure. Check current source and the affected row; retain the binding requirements and historical evidence.
 
 ## Replace one independent Downloads copy
