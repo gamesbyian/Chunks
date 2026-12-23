@@ -594,7 +594,8 @@ internal fun ProtocolAddScreen(
             operations.client.kind in setOf(io.github.gamesbyian.chunks.rpc.TorrentClientKind.TRANSMISSION,
                 io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT,
                 io.github.gamesbyian.chunks.rpc.TorrentClientKind.DELUGE,
-                io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2)) {
+                io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2,
+                io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT)) {
             ReportedAddFolders(placeOwner, read = { operations.client.transferFolders() }) {
                 if (placeOwner.current() && mine && !attempt.busy && !unresolved) customFolder = it
             }

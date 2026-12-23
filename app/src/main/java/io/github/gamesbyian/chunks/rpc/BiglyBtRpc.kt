@@ -341,9 +341,19 @@ internal class BiglyBtRpc(
         }
 
         override suspend fun session() = withContext(Dispatchers.IO) {
-            inventoryForAdd(authorizedSession())
-            ClientSessionInfo(kind, ENGINE_VERSION, null, setOf(ClientCapability.ADD_TORRENT_FILE,
+            val session = authorizedSession()
+            inventoryForAdd(session)
+            val folder = arguments(exchange(accessor("session-get", listOf("download-dir"), DEFAULT_FOLDER_TAG),
+                session.authorization, session.csrf), DEFAULT_FOLDER_TAG).text("download-dir", 1024)
+            ClientSessionInfo(kind, ENGINE_VERSION, folder, setOf(ClientCapability.ADD_TORRENT_FILE,
                 ClientCapability.ADD_STOPPED, ClientCapability.ADD_TO_DIRECTORY), emptySet())
+        }
+
+        /** A multi-file job reports its own folder inside the one it was added to, so give the outer one. */
+        override suspend fun transferFolders(): List<String?> = withContext(Dispatchers.IO) {
+            inventoryForAdd(authorizedSession()).jobs.map { job ->
+                job.reportedDirectory?.let { if (it.endsWith("/" + job.name)) it.removeSuffix("/" + job.name) else it }
+            }
         }
 
         private fun unchanged(rows: List<Job>) = rows.sortedBy { it.nativeId }.map {
@@ -823,6 +833,7 @@ internal class BiglyBtRpc(
         const val QUEUE_PREWRITE_TAG = 9L
         const val QUEUE_WRITE_TAG = 10L
         const val QUEUE_READBACK_TAG = 11L
+        const val DEFAULT_FOLDER_TAG = 32L
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
         const val MAX_PIECES = 65_536L

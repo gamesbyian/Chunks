@@ -772,6 +772,18 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun addSuggestsTheReportedDefaultAndTheFoldersJobsWereAddedTo() = runBlocking {
+        val fixture = Fixture()
+        fixture.rootOf = 'B'
+        val rpc = fixture.client()
+        val client = rpc.AddClient(requireNotNull(rpc.transfers().instance)) { true }
+        assertEquals("/fixture/default", client.session().defaultDownloadDirectory)
+        assertEquals(List(3) { "/fixture/payload" }, client.transferFolders())
+        fixture.defaultFolder = null
+        assertEquals(null, client.session().defaultDownloadDirectory)
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun missingOrAmbiguousAcknowledgementCannotAdoptAnotherRegistrationOrRetry() = runBlocking {
         for (lost in listOf(false, true)) {
             val fixture = Fixture(lostAcknowledgement = lost)
@@ -869,6 +881,9 @@ class BiglyBtQueueRpcTest {
         var suffix = false
         var started = false
         var splitSeed: Char? = null
+        var defaultFolder: String? = "/fixture/default"
+        /** A multi-file job, whose reported folder is its own root. */
+        var rootOf: Char? = null
         var seeds = false
         var startedStatus = 4
         var downCap: Any? = 0
@@ -896,7 +911,7 @@ class BiglyBtQueueRpcTest {
                         .put("download-queue-size", downloads).put("active-queue-size", active)
                         .put("download-queue-enabled", downloads > 0).put("seed-queue-size", downloads - active)
                         .put("start-added-torrents", autoStart).put("rename-partial-files", suffix)
-                        .put("peer-limit-global", 400).put("peer-limit-per-torrent", 80)
+                        .put("download-dir", defaultFolder).put("peer-limit-global", 400).put("peer-limit-per-torrent", 80)
                         .put("speed-limit-up", uploadRate).put("speed-limit-up-enabled", uploadRate > 0)
                         .put("speed-limit-down", if (downloadRate == 0L) 92L else downloadRate)
                         .apply { if (!missingRate) put("speed-limit-down-enabled", downloadRate > 0) })
@@ -1029,7 +1044,7 @@ class BiglyBtQueueRpcTest {
             put("name", "Synthetic $letter")
             put("metadataPercentComplete", if (firstActive && letter == 'A') 0.0 else 1.0)
             put("status", if (firstActive && letter == 'A') 4 else 0)
-            put("downloadDir", "/fixture/payload")
+            put("downloadDir", if (letter == rootOf) "/fixture/payload/Synthetic $letter" else "/fixture/payload")
             put("torrentFile", "/fixture/private/$letter.torrent")
             put("addedDate", registrationTime)
             put("magnetLink", "magnet:?xt=urn:btih:" + letter.lowercase().repeat(40) + "&dn=Fixture")
