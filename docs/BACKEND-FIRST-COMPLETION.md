@@ -2,6 +2,8 @@
 
 **Owner-authorized convergence (2026-12-22):** Follow the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) to finish common functionality rather than successive near-identical client implementations. Independent supported slices remain integrable; a separate modernization project or full-client rewrite is not required.
 
+Use the [current execution order](WORK-QUEUE.md#current-execution-order--shared-prerequisites-and-parallel-slices) for shared prerequisite contracts, per-family integrated slices and independent concurrent work. Complete actual consumers as soon as the relevant prerequisite exists; avoid implementation forks, global migration prerequisites and extra reporting. Material ownership changes use the existing [PR closeout](../AGENTS.md#closeout).
+
 # Backend-first functional completion mandate
 
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
