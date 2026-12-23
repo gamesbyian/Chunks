@@ -85,7 +85,7 @@ class LocalV1MagnetReviewTest {
             client("exact").use { client ->
                 val scratch = temp.newFolder("exact-scratch")
                 assertNull("cancelled", client.reviewPeerDefinition(request, scratch, peer) { false })
-                assertNull("piece layers belong to v2", client.reviewPeerDefinition(request, scratch, peer, listOf(ByteArray(9))) { true })
+                assertNull("piece layers belong to v2", client.reviewPeerDefinition(request, scratch, peer, listOf(PieceBytes.Memory(ByteArray(9)))) { true })
                 assertTrue(client.list().isEmpty())
             }
         }
