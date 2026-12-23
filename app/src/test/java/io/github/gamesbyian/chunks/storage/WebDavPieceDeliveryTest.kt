@@ -168,6 +168,27 @@ class WebDavPieceDeliveryTest {
         assertEquals("only the missing bytes were sent", large.size - held + small.size, ranged.uploaded)
     }
 
+    @Test fun anEarlierJoinIsNeitherRepeatedNorForgotten() {
+        assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
+        val before = interrupted(name).copy(joining = true)
+        transport.joinedBefore = true
+        delivery().run(members, before) {}
+        assertDelivered()
+        assertEquals("nothing was sent twice", large.size - WebDavPieceUpload.PIECE + small.size, transport.uploaded)
+
+        // Its member is no longer wanted: the name is remembered until a second look.
+        val changed = interrupted("changed-$name").copy(joining = true)
+        saved = changed
+        assertThrows(IOException::class.java) { delivery("changed-$name").run(members.drop(1), changed) {} }
+        assertEquals(changed.part, saved.part)
+        assertFalse(pieces().exists())
+        // The join finished after all.
+        File(data, "files/$name/notes.txt").copyTo(File(data, "files/changed-$name/${saved.part}")).setWritable(true, false)
+        delivery("changed-$name").run(members.drop(1), saved) {}
+        assertNull(saved.part)
+        assertEquals(setOf("Show", "notes.txt"), File(data, "files/changed-$name").list()!!.toSet())
+    }
+
     @Test fun endingRemovesOnlyItsOwnPieces() {
         assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
         val other = interrupted("other-$name")
@@ -188,7 +209,7 @@ class WebDavPieceDeliveryTest {
 
     @Test fun withoutPiecesTheWholeFileIsSent() {
         assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
-        for (answer in listOf(403, 405)) {
+        for (answer in listOf(403, 405, 302, 500)) {
             transport.refusePieces = answer
             saved = State()
             delivery("$answer-$name").run(members, State()) {}

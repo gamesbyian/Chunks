@@ -44,8 +44,12 @@ internal class WebDavPieceUpload(
         }
         val kept = begun && holds(path)
         if (!kept) {
-            val status = server.openPieces(area, folder, place, path, current)
-            if (WebDavDelivery.refused(status)) { supported = false; return Sent.NO }
+            fun open() = server.openPieces(area, folder, place, path, current)
+            // The account's files just answered, so an upload area that fails twice is broken rather than busy.
+            fun broken(status: Int) = status in 500..599 && status != 503
+            var status = open()
+            if (broken(status)) status = open()
+            if (WebDavDelivery.refused(status) || status in 300..399 || broken(status)) { supported = false; return Sent.NO }
             if (status != 201) throw IOException("The server did not open the upload ($status).")
             onBegun()
         }
@@ -90,6 +94,11 @@ internal class WebDavPieceUpload(
         val status = server.joinPieces(area, folder, place, path, size, current)
         if (status != 201 && status != 204) {
             if (!WebDavDelivery.refused(status)) throw IOException("The server did not join the upload ($status).")
+            // An earlier request, whose answer was lost, may have joined them in the meantime.
+            if (server.size(place, path, current) == size) {
+                drop(path)
+                return Sent.CONTINUED
+            }
             if (!continued) supported = false
             return Sent.NO
         }

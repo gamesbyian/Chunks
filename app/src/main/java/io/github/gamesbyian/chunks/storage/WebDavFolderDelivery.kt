@@ -28,7 +28,7 @@ internal class WebDavFolderDelivery(
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
     fun discard(from: State) {
         val path = listOf(name, from.part ?: return)
-        val dropped = pieces.drop(path)
+        val dropped = dropPieces(from)
         when (entry(path)) {
             // The server may have been joining them just now. Without its pieces it cannot finish, but the end of an
             // almost finished one could still appear, so only the next look can say that nothing is left.
@@ -81,10 +81,25 @@ internal class WebDavFolderDelivery(
 
     private fun discardPart() {
         val old = state.part ?: return
-        pieces.drop(listOf(name, old))
-        if (entry(listOf(name, old)) == Entry.FILE && !server.delete(place, listOf(name, old), current))
+        val dropped = dropPieces(state)
+        val found = entry(listOf(name, old))
+        // As in [discard]: its name is forgotten only after a second look.
+        if (found == null && dropped && state.joining) throw IOException("The unfinished file may still appear.")
+        if (found == Entry.FILE && !server.delete(place, listOf(name, old), current))
             throw IOException("An unfinished upload could not be removed.")
         record(state.copy(part = null, partOf = null, appends = false, joining = false))
+    }
+
+    /** Removes the pieces of [from]. Without any recorded, an upload area that does not answer is no reason to stop. */
+    private fun dropPieces(from: State): Boolean {
+        val path = listOf(name, from.part ?: return false)
+        return try {
+            pieces.drop(path)
+        } catch (error: IOException) {
+            if (error is WebDavDelivery.SignInRefused || from.appends && !inRangesAlready(from)) throw error
+            active()
+            false
+        }
     }
 
     private fun begin(member: Member) {
@@ -96,7 +111,8 @@ internal class WebDavFolderDelivery(
         while (pieces.suits(member.size) || ranges.suits(member.size)) {
             var sent = false
             member.read { input, sha256 ->
-                sent = if (pieces.suits(member.size) && !inRangesAlready()) inPieces(member, input, sha256, progress) else inRanges(member, input, progress)
+                sent = if (pieces.suits(member.size) && !inRangesAlready(state)) inPieces(member, input, sha256, progress)
+                    else inRanges(member, input, progress)
                 if (sent) named(member, target, sha256)
             }
             if (sent) return
@@ -122,8 +138,8 @@ internal class WebDavFolderDelivery(
     }
 
     /** An unfinished file at its private name was continued by ranges; pieces are kept elsewhere until all are there. */
-    private fun inRangesAlready() = state.part != null && state.appends && !state.joining &&
-        server.size(place, partPath(), current) != null
+    private fun inRangesAlready(from: State) = from.part != null && from.appends && !from.joining &&
+        server.size(place, listOf(name, from.part), current) != null
 
     /** False when the file has to be sent again from its start. */
     private fun inRanges(member: Member, input: InputStream, progress: (Long) -> Unit): Boolean {
@@ -137,11 +153,17 @@ internal class WebDavFolderDelivery(
     /** False when the file has to be sent again from its start. */
     private fun inPieces(member: Member, input: InputStream, sha256: String, progress: (Long) -> Unit): Boolean {
         if (state.part == null) begin(member)
-        return when (pieces.send(partPath(), input, member.size, state.appends, { record(state.copy(appends = true)) },
+        var pending = state.joining
+        return when (pieces.send(partPath(), input, member.size, state.appends,
+            { pending = false; record(state.copy(appends = true, joining = false)) },
             { record(state.copy(joining = true)) }, progress)) {
             WebDavPieceUpload.Sent.WHOLE -> true
             WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == sha256
-            WebDavPieceUpload.Sent.NO -> false
+            WebDavPieceUpload.Sent.NO -> {
+                // Only an earlier request without an answer could still join them; this one was refused.
+                if (state.joining && !pending) record(state.copy(joining = false))
+                false
+            }
         }
     }
 
