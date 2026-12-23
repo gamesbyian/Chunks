@@ -2196,8 +2196,9 @@ internal fun CombinedTransfersScreen(
                     batchControls.batchResult = emptyList()
                     val owner = batchIdentity
                     val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
-                        reviewed.mapTo(mutableSetOf()) { it.key.environment })
-                    val targets = typedRemoveTargets(chosenProfiles, labels) { protocolOwnerCurrent(it) }
+                        reviewed.mapTo(mutableSetOf()) { it.key.environment }, protocolSources.ariaRead)
+                    val targets = typedRemoveTargets(chosenProfiles, labels, { protocolOwnerCurrent(it) },
+                        protocolSources.ariaRead)
                     batchScope.launch {
                         if (latestBatchIdentity.value != owner) return@launch
                         try {

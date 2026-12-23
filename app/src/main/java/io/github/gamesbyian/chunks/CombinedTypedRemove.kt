@@ -15,8 +15,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
@@ -40,7 +42,9 @@ internal suspend fun removeSelectedJobs(
 
 /** One saved client that jobs can be removed from. */
 internal class TypedRemoveTarget(
-    val label: String, val createOperations: () -> ClientOperations, val ownerCurrent: () -> Boolean
+    val label: String,
+    /** Null when this client can no longer address that listed job. */
+    val createOperations: (hash: String) -> ClientOperations?, val ownerCurrent: () -> Boolean
 )
 
 internal data class TypedRemoveLine(val text: String, val stop: Boolean)
@@ -77,7 +81,8 @@ private suspend fun removeOneJob(
     if (!owner()) return@withContext TypedRemoveLine("Not removed. The connection changed.", true)
     val clientId = row.key.environment.value
     try {
-        val operations = target.createOperations()
+        val operations = target.createOperations(row.key.infoHash)
+            ?: return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
         val outcome = if (row.key.identity.v2 != null) {
             val port = operations.client as? FullIdentityJobPort
                 ?: return@withContext TypedRemoveLine("Not removed. Remove it in Details.", false)
@@ -122,9 +127,16 @@ private suspend fun removeV1Job(
 /** The saved clients among [profiles] that jobs can be removed from, each bound to its own account. */
 internal fun typedRemoveTargets(
     profiles: List<CombinedReadOnlyProtocolProfile>, labels: Map<EnvironmentId, String>,
-    ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+    ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    ariaRead: (CombinedReadOnlyProtocolProfile) -> Aria2Rpc.RegistrationRead? = { null }
 ): Map<EnvironmentId, TypedRemoveTarget> = profiles.mapNotNull { profile ->
-    val create = profile.operations ?: return@mapNotNull null
+    val typed = profile.operations
+    val aria = if (profile.backend == RemoteBackendKind.ARIA2) ariaRead(profile) else null
+    val create: (String) -> ClientOperations? = when {
+        aria != null -> { hash -> aria.takeIf { read -> read.snapshot.torrents.any { it.infoHash == hash } }?.operations(hash) }
+        typed != null -> { _ -> typed() }
+        else -> return@mapNotNull null
+    }
     profile.environment to TypedRemoveTarget(labels[profile.environment]?.removePrefix("Remote · ") ?: profile.label,
         create) { ownerCurrent(profile) }
 }.toMap()
@@ -154,6 +166,6 @@ internal fun CombinedBatchRemove(
 
 internal fun combinedRemovePreview(names: List<String>): String =
     "Remove these ${names.size} jobs from their clients, one at a time. Downloaded files are kept and " +
-        "keep using storage. Only saved qBittorrent, Transmission and Deluge jobs are removed here. The " +
+        "keep using storage. Only saved qBittorrent, Transmission, Deluge and paused aria2 jobs are removed here. The " +
         "first uncertain result stops the batch.\n" + names.take(20).joinToString("\n") { "• $it" } +
         (if (names.size > 20) "\nand ${names.size - 20} more" else "")
