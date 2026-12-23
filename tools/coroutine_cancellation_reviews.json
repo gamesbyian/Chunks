@@ -678,8 +678,8 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Every failure, cancellation included, is rethrown unchanged after the command's record is marked unconfirmed."
-  },
-  {
+ },
+ {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuardOptions.kt",
   "kind": "broad-catch",
   "fingerprint": "bd8c3dbb61b25da427b8d376",
@@ -706,7 +706,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
   "kind": "broad-catch",
-  "fingerprint": "56a268c19393f60185abf068",
+  "fingerprint": "bb93537313670a9da338b709",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation. A revoked write owner ends only this batch with a reported stop; the receipt keeps a possibly sent removal unresolved. The broad catch records other failures as uncertain."
@@ -714,9 +714,25 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
   "kind": "broad-catch",
-  "fingerprint": "7436a4a78f3582e609efee6d",
+  "fingerprint": "a8c4e1ae349526128fb896c3",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation. The guarded call is a read-only destination check; a failure only means that destination is not chosen."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
+  "kind": "broad-catch",
+  "fingerprint": "0686765cfc6fe0ddd3ae6899",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/VerifiedAddScreen.kt",
+  "kind": "runCatching",
+  "fingerprint": "fc01568c991a9b719b253d46",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "onVerifiedAlias is a plain (String, String) -> Boolean function."
  }
 ]
