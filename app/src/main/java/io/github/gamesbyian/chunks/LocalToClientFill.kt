@@ -23,8 +23,15 @@ import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.ClientPeerCopy
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.net.InetAddress
@@ -38,6 +45,9 @@ import kotlinx.coroutines.withContext
  * Remote swarm merging (F19): no remote client Chunks supports can take verified bytes from another torrent on request.
  * This device can: Local merges matching pieces into the same torrent here, then connects to the remote client as an
  * ordinary peer. The remote client asks for the pieces it lacks and checks each one itself. Its job is never changed.
+ *
+ * A job the client lists with a v2 hash is named by its full [registered] identity and read through [transfer];
+ * [hash] is then this device's own name for the same torrent, never the client's shortened one.
  */
 internal object LocalToClientFill {
     sealed interface Plan
@@ -47,9 +57,10 @@ internal object LocalToClientFill {
 
     suspend fun plan(
         engine: LocalTorrentEngine?, client: TorrentClient, hash: String, label: String, entered: String?,
-        resolve: (String) -> List<InetAddress>, source: suspend () -> RemotePeerSource
+        resolve: (String) -> List<InetAddress>, registered: TorrentIdentity? = null,
+        transfer: suspend () -> ClientTorrent? = { client.torrent(hash) }, source: suspend () -> RemotePeerSource
     ): Plan {
-        val job = client.torrent(hash) ?: return Refused("$label no longer lists this transfer.")
+        val job = transfer() ?: return Refused("$label no longer lists this transfer.")
         val held = job.completedBytes
         val wanted = job.totalBytes
         if (held == null || wanted == null || wanted <= 0) return Refused("$label did not report how much of this transfer it has.")
@@ -61,6 +72,7 @@ internal object LocalToClientFill {
         if (local.stopped || local.state !in setOf(LocalTransferState.DOWNLOADING, LocalTransferState.FINISHED, LocalTransferState.SEEDING))
             return Refused("This torrent is not running on this device, so it cannot send. Start it here first.")
         val identity = engine.readVerifiedInfohashes(hash)?.takeIf { it.nativeRegistration == local.nativeReviewToken }?.identity
+            ?.takeIf { registered == null || it == registered }
             ?: return Refused("This device could not confirm its copy of this torrent. Refresh, then try again.")
         val peer = source()
         if (peer.isPrivate) return Refused("This is a private torrent. Its peers may come only from its own tracker.")
@@ -72,10 +84,26 @@ internal object LocalToClientFill {
         }
     }
 
+    suspend fun reportedSource(
+        client: QBittorrentClient, registration: QBittorrentReportedIdentity, label: String, host: String,
+        engine: LocalTorrentEngine?
+    ): RemotePeerSource {
+        val job = client.reportedTransfer(registration)
+            ?: throw ClientRefusedException("$label no longer lists this transfer.")
+        val private = engine?.comparisonMetainfo(registration.identity.legacyLocator())
+            ?.let(TorrentMetainfoReader::reviewLocalFile)?.takeIf { it.identity == registration.identity }?.isPrivate
+            ?: throw ClientRefusedException("This device could not read its own definition of this torrent.")
+        val port = client.nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
+            ?: throw ClientRefusedException("$label did not report one exact BitTorrent listening port.")
+        return RemotePeerSource(host, null, port, private,
+            isActive = job.runState == ClientRunState.DOWNLOADING || job.runState == ClientRunState.SEEDING, client = label)
+    }
+
     /** One connection request, then only what the remote client itself reports. */
     suspend fun send(
         engine: LocalTorrentEngine, client: TorrentClient, hash: String, label: String, plan: Ready,
-        waitMs: Long = 1_000, idleRounds: Int = 45, onProgress: (Long) -> Unit = {}
+        waitMs: Long = 1_000, idleRounds: Int = 45, transfer: suspend () -> ClientTorrent? = { client.torrent(hash) },
+        onProgress: (Long) -> Unit = {}
     ): String {
         when (engine.addReviewedPeer(plan.owner, plan.address, plan.port)) {
             null -> return "This device's copy changed. Check again before sending."
@@ -86,7 +114,7 @@ internal object LocalToClientFill {
         var idle = 0
         while (idle < idleRounds) {
             delay(waitMs)
-            val now = try { client.torrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+            val now = try { transfer() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             val has = now?.completedBytes
             val wanted = now?.totalBytes
             if (has != null && wanted != null && wanted > 0 && has >= wanted)
@@ -108,6 +136,8 @@ internal fun LocalToClientFillControl(
     hash: String, clientLabel: String, generation: Any, current: Boolean, complete: Boolean,
     createClient: () -> TorrentClient, isOwnerCurrent: () -> Boolean,
     engine: () -> LocalTorrentEngine? = LocalEngineHolder::current,
+    registered: TorrentIdentity? = null,
+    transfer: suspend (TorrentClient) -> ClientTorrent? = { it.torrent(hash) },
     source: suspend (TorrentClient) -> RemotePeerSource
 ) {
     if (complete) return
@@ -120,7 +150,9 @@ internal fun LocalToClientFillControl(
     fun run(work: suspend () -> Unit) {
         busy = true
         scope.launch {
-            try { work() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
+            try { work() } catch (cancel: CancellationException) { throw cancel } catch (refused: ClientRefusedException) {
+                message = refused.message
+            } catch (_: Exception) {
                 message = "$clientLabel could not be read. Refresh, then check again."
             } finally { busy = false }
         }
@@ -131,7 +163,7 @@ internal fun LocalToClientFillControl(
         when (val read = withContext(Dispatchers.IO) {
             val client = createClient()
             LocalToClientFill.plan(engine(), client, hash, clientLabel, address.takeIf { askAddress && it.isNotBlank() },
-                { InetAddress.getAllByName(it).toList() }) { source(client) }
+                { InetAddress.getAllByName(it).toList() }, registered, { transfer(client) }) { source(client) }
         }) {
             is LocalToClientFill.Ready -> plan = read
             is LocalToClientFill.Refused -> { message = read.reason; if (read.addressProblem) askAddress = true }
@@ -143,7 +175,8 @@ internal fun LocalToClientFillControl(
         message = "Connecting to $clientLabel…"
         message = withContext(Dispatchers.IO) {
             val here = engine() ?: return@withContext "The local engine is not running."
-            LocalToClientFill.send(here, createClient(), hash, clientLabel, ready) { has ->
+            val client = createClient()
+            LocalToClientFill.send(here, client, hash, clientLabel, ready, transfer = { transfer(client) }) { has ->
                 scope.launch { if (busy) message = "$clientLabel has ${Units.bytes(has)} of ${Units.bytes(ready.remoteTotal)}…" }
             }
         }
@@ -180,6 +213,26 @@ internal fun LocalToClientFillControl(
         current = details.readState == io.github.gamesbyian.chunks.model.TransferDetailReadState.CURRENT,
         complete = details.observation?.progressPpm == 1_000_000, createClient, isOwnerCurrent) {
         ClientPeerCopy.source(it, hash, profile.label, host)
+    }
+}
+
+/**
+ * The same offer for a qBittorrent job listed with a v2 hash. The full identity names both copies, so whether the
+ * torrent is private is read from this device's own proven definition: it is part of the hashed info dictionary.
+ */
+@Composable
+internal fun LocalToClientFillControl(
+    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, isOwnerCurrent: () -> Boolean,
+    engine: () -> LocalTorrentEngine? = LocalEngineHolder::current
+) {
+    val host = profile.host ?: return
+    val create = profile.operations ?: return
+    val key = registration.identity.legacyLocator()
+    LocalToClientFillControl(key, profile.label, registration, current = isOwnerCurrent(), complete = false,
+        createClient = { create().client }, isOwnerCurrent = isOwnerCurrent, engine = engine,
+        registered = registration.identity,
+        transfer = { (it as QBittorrentClient).reportedTransfer(registration) }) { client ->
+        LocalToClientFill.reportedSource(client as QBittorrentClient, registration, profile.label, host, engine())
     }
 }
 

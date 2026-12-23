@@ -175,6 +175,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
+            --tests io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest \
             --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
             --tests io.github.gamesbyian.chunks.TimedPeerBansTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
@@ -264,6 +265,9 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
                   # O181: an empty job on each daemon completes from pieces this device merged from another source.
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
+                  # O181: a real qBittorrent v2-only and hybrid job complete from this device's pieces.
+                  ("TEST-io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest.xml", 1,
+                   "CHUNKS_LOCAL_TO_CLIENT_FILL:"),
                   # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
                   ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
                   # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
