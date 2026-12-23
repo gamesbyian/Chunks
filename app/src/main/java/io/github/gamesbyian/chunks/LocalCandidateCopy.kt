@@ -12,7 +12,7 @@ import java.io.File
 /** A copy proposal only. No Add, switch, mapping change, shared backing or deletion authority. */
 internal object LocalCandidateCopy {
     fun supported(ticket: VerificationTicket): Boolean {
-        return ticket.publicPair && ticket.length in 1..LocalPinnedPayloadRead.MAX_BYTES && ticket.candidatePaths() != null &&
+        return ticket.publicPair && ticket.length in 1..LocalPinnedPayloadRead.MAX_BYTES && (ticket.recut || ticket.candidatePaths() != null) &&
             !ticket.source.owner().identity.conflictsWithLocal(ticket.candidateIdentity)
     }
 
@@ -43,12 +43,18 @@ internal object LocalCandidateCopy {
             // can resolve them to physical sources. An independent copy is never a move.
             val physical = port.files(hash) ?: return@candidate CandidateResult.REFUSED
             val declared = port.declaredRelinkRoster(owner, physical) ?: return@candidate CandidateResult.REFUSED
-            val paths = ticket.candidatePaths() ?: return@candidate CandidateResult.REFUSED
-            val targets = declared.indices.associate { i ->
-                physical[i].path to (paths[declared[i].path] ?: return@candidate CandidateResult.REFUSED)
+            if (!current()) return@candidate CandidateResult.REFUSED
+            val (_, result) = if (ticket.recut) engine.copyReviewedPayload(hash, destination, cancelled, progress, owner,
+                recut = LocalPayloadCopy.Recut(physical.map { it.path },
+                    ticket.candidateMembers.filterNot { it.padding }.map { it.path to it.sizeBytes }))
+            else {
+                val paths = ticket.candidatePaths() ?: return@candidate CandidateResult.REFUSED
+                val targets = declared.indices.associate { i ->
+                    physical[i].path to (paths[declared[i].path] ?: return@candidate CandidateResult.REFUSED)
+                }
+                if (targets.size != paths.size) return@candidate CandidateResult.REFUSED
+                engine.copyReviewedPayload(hash, destination, cancelled, progress, owner, targets)
             }
-            if (targets.size != paths.size || !current()) return@candidate CandidateResult.REFUSED
-            val (_, result) = engine.copyReviewedPayload(hash, destination, cancelled, progress, owner, targets)
             when (result) {
                 is LocalPayloadCopy.Result.Refused -> CandidateResult.REFUSED
                 is LocalPayloadCopy.Result.Stopped ->

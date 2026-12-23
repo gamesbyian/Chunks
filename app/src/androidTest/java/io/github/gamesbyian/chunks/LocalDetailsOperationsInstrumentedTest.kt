@@ -514,6 +514,69 @@ class LocalDetailsOperationsInstrumentedTest {
     @Test fun hybridToReorderedV1PreservesExplicitPaddingWithoutCopyingIt() =
         renamedCopy(hybrid = true, v1Candidate = true, padded = true)
 
+    /** One file joined from two, with another piece length, then two files cut at another place with zero padding. */
+    @Test fun joinedAndSplitCandidatesCopyOnlyAfterEveryPieceMatches() {
+        val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        val dir = File(work.canonicalFile, "season").apply { check(mkdir()) }
+        val a = ByteArray(50_001).also { Random(613).nextBytes(it) }
+        val b = ByteArray(70_003).also { Random(617).nextBytes(it) }
+        val all = a + b
+        File(dir, "a.bin").writeBytes(a)
+        File(dir, "b.bin").writeBytes(b)
+        fun definition(files: String, width: Int, stream: ByteArray): ByteArray {
+            val pieces = stream.toList().chunked(width).map {
+                java.security.MessageDigest.getInstance("SHA-1").digest(it.toByteArray())
+            }.reduce(ByteArray::plus)
+            return "d4:infod$files${"12:piece lengthi${width}e"}6:pieces${pieces.size}:".toByteArray() + pieces + "ee".toByteArray()
+        }
+        fun member(name: String, size: Int) = "d6:lengthi${size}e4:pathl${name.length}:${name}ee"
+        val source = definition("5:filesl${member("a.bin", a.size)}${member("b.bin", b.size)}e4:name6:season", 16_384, all)
+        val joined = definition("6:lengthi${all.size}e4:name9:whole.bin", 32_768, all)
+        val pad = 32_768 - 20_000
+        val split = definition("5:filesl${member("x.bin", 20_000)}d4:attr1:p6:lengthi${pad}e4:pathl4:.pad5:${pad}ee" +
+            "${member("y.bin", all.size - 20_000)}e4:name3:cut", 32_768,
+            all.copyOf(20_000) + ByteArray(pad) + all.copyOfRange(20_000, all.size))
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"))
+        val history = io.github.gamesbyian.chunks.engine.LocalFolderHistory(work)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val added = (engine.addStoppedChecked(source, work.canonicalFile) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(added).status?.progressPpm)
+            val hash = added.infoHash
+            val port = EngineLocalDetailsPort(engine)
+            val reviewed = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+            for ((bytes, expected) in listOf(joined to mapOf("whole.bin" to all),
+                split to mapOf("cut/x.bin" to all.copyOf(20_000), "cut/y.bin" to all.copyOfRange(20_000, all.size)))) {
+                val to = java.nio.file.Files.createTempDirectory(root.toPath(), "recut-candidate-").toFile()
+                try {
+                    val report = LocalCrossSeedComparison.compareReport(port, hash, reviewed,
+                        SharedTorrentDocument.comparisonStream(bytes.inputStream()))
+                    assertEquals(LocalCrossSeedComparison.Result.RECUT_LAYOUT, report.result)
+                    val ticket = requireNotNull(report.verification)
+                    assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+                    fun copy() = LocalCandidateCopy.run(engine, ticket, to, history, { false }) {}
+                    // Same size, other bytes: the proposal is refused before any write.
+                    File(dir, "b.bin").writeBytes(b.reversedArray())
+                    assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+                    assertEquals("REFUSED", copy().name)
+                    assertTrue(requireNotNull(to.list()).isEmpty())
+                    File(dir, "b.bin").writeBytes(b)
+                    assertEquals("VERIFIED", copy().name)
+                    assertEquals(expected.keys, to.walk().filter { it.isFile }.map { it.relativeTo(to).path }.toSet())
+                    expected.forEach { (path, data) -> assertArrayEquals(data, File(to, path).readBytes()) }
+                    assertEquals("An existing name is never replaced", "REFUSED", copy().name)
+                    val second = (engine.addStoppedChecked(bytes, to) as LocalAddResult.AddedStopped).status
+                    assertEquals(1_000_000, engine.recheckRegistration(second).status?.progressPpm)
+                    assertTrue(requireNotNull(engine.status(hash)).stopped)
+                    assertArrayEquals(a, File(dir, "a.bin").readBytes())
+                    assertArrayEquals(b, File(dir, "b.bin").readBytes())
+                } finally {
+                    assertTrue("Retire only the recut copy fixture", to.deleteRecursively())
+                }
+            }
+        }
+    }
+
     private fun renamedCopy(hybrid: Boolean, mapped: Boolean = false, v1Candidate: Boolean = false, padded: Boolean = false) {
         val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
         val to = java.nio.file.Files.createTempDirectory(root.toPath(), "renamed-candidate-").toFile()
