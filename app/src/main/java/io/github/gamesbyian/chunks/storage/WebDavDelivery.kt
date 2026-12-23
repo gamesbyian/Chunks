@@ -14,6 +14,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.URI
+import java.text.Normalizer
 import java.security.MessageDigest
 import java.util.Locale
 import org.xmlpull.v1.XmlPullParser
@@ -130,6 +131,12 @@ internal class WebDavDelivery(
 
     enum class Entry { FILE, FOLDER }
 
+    /** 403 is about this request, not the password: asking to sign in again could never settle it. */
+    private fun refuse(status: Int) {
+        if (status == 401) throw SignInRefused()
+        if (status == 403) throw SftpFolderDelivery.Conflict("The account may not read or write there.")
+    }
+
     /** What is at [path] below the reviewed folder, or null when the server says nothing is. */
     fun entry(place: WebDavPlace, path: List<String>, current: () -> Boolean): Entry? {
         val uri = below(place, path, false)
@@ -138,11 +145,8 @@ internal class WebDavDelivery(
                 404 -> null
                 // Some servers answer a folder named without its slash with a redirect to the folder.
                 301 -> Entry.FOLDER
-                207 -> {
-                    val bytes = response.body().use { body -> body.readNBytesBounded(MAX_PROPFIND) }
-                    val folder = collectionProperties(below(place, path, true), bytes) != null
-                    if (folder) Entry.FOLDER else Entry.FILE
-                }
+                207 -> described(uri, response.body().use { body -> body.readNBytesBounded(MAX_PROPFIND) })
+                    ?: throw IOException("The server's description of what is there could not be read.")
                 else -> throw IOException("The server did not say what is there (${response.status}).")
             }
         }
@@ -169,7 +173,7 @@ internal class WebDavDelivery(
         val uri = below(place, path, false)
         return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
             progress, current).use {
-            if (it.status == 401 || it.status == 403) throw SignInRefused()
+            refuse(it.status)
             it.status == 201
         }
     }
@@ -179,7 +183,7 @@ internal class WebDavDelivery(
         val uri = below(place, path, false)
         val headers = mapOf("Authorization" to place.authorization, "Accept-Encoding" to "identity")
         transport.getSignedLarge(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
-            if (response.status == 401 || response.status == 403) throw SignInRefused()
+            refuse(response.status)
             if (response.status != 200) throw IOException("The server did not return the file (${response.status}).")
             if (response.contentLength >= 0 && response.contentLength != size) return null
             val digest = MessageDigest.getInstance("SHA-256")
@@ -203,20 +207,75 @@ internal class WebDavDelivery(
                         current: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkHop {
         val response = transport.davCommand(uri, addresses(uri, current), TIMEOUT, place.authorization, method,
             headers, current)
-        if (response.status == 401 || response.status == 403) {
+        try { refuse(response.status) } catch (refused: Exception) {
             response.close()
-            throw SignInRefused()
+            throw refused
         }
         return response
     }
 
-    /** Exactly the named segments below the reviewed folder, each percent-encoded as one segment. */
+    /**
+     * Exactly the named segments below the reviewed folder, each percent-encoded as one segment. Every byte outside
+     * the unreserved set is escaped here, so a name is never normalised or read as URL syntax.
+     */
     private fun below(place: WebDavPlace, path: List<String>, folder: Boolean): URI {
-        require(path.all { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it &&
-            it.none(Char::isISOControl) })
-        val encoded = path.joinToString("/") { URI(null, null, "/$it", null).toASCIIString().drop(1) }
+        if (path.any { it.isEmpty() || it == "." || it == ".." || '/' in it || '\\' in it || it.any(Char::isISOControl) })
+            throw SftpFolderDelivery.Conflict("A file or folder name cannot be used on a WebDAV server.")
+        val encoded = path.joinToString("/") { segment ->
+            segment.toByteArray(Charsets.UTF_8).joinToString("") {
+                val char = (it.toInt() and 0xff).toChar()
+                if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~") char.toString()
+                else "%%%02X".format(it.toInt() and 0xff)
+            }
+        }
         return URI(place.collection.toASCIIString() + encoded + if (folder && path.isNotEmpty()) "/" else "")
     }
+
+    /**
+     * What a Depth 0 answer says is at [uri], or null when that cannot be told. Servers spell the same address
+     * differently (hex case, extra escapes, entities), so the decoded paths are compared.
+     */
+    private fun described(uri: URI, xml: ByteArray): Entry? = runCatching {
+        val parser = Xml.newPullParser().apply {
+            setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+            setInput(xml.inputStream(), null)
+        }
+        val path = mutableListOf<String>()
+        val property = listOf("multistatus", "response", "propstat")
+        val text = StringBuilder()
+        val hrefs = mutableListOf<String>()
+        var responses = 0
+        var typed = false
+        var collection = false
+        var pendingType = false
+        var pendingCollection = false
+        var ok = false
+        while (true) {
+            when (parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break
+                XmlPullParser.START_TAG -> {
+                    path += if (parser.namespace == "DAV:") parser.name else ""
+                    text.clear()
+                    if (path == property.take(2)) responses++
+                    if (path == property) { ok = false; pendingType = false; pendingCollection = false }
+                    if (path == property + listOf("prop", "resourcetype")) pendingType = true
+                    if (path == property + listOf("prop", "resourcetype", "collection")) pendingCollection = true
+                }
+                XmlPullParser.TEXT -> text.append(parser.text.orEmpty())
+                XmlPullParser.END_TAG -> {
+                    if (path == property.take(2) + "href") hrefs += text.toString().trim()
+                    if (path == property + "status") ok = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
+                    if (path == property && ok) { typed = typed || pendingType; collection = collection || pendingCollection }
+                    path.removeAt(path.lastIndex)
+                    text.clear()
+                }
+            }
+        }
+        fun plain(value: String) = Normalizer.normalize(value.trimEnd('/'), Normalizer.Form.NFC)
+        val actual = uri.resolve(hrefs.single())
+        if (responses != 1 || !typed || plain(actual.path) != plain(uri.path)) null
+        else if (collection) Entry.FOLDER else Entry.FILE
+    }.getOrNull()
 
     private fun InputStream.readNBytesBounded(limit: Int): ByteArray {
         val bytes = ByteArrayOutputStream()

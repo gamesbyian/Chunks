@@ -407,6 +407,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
             --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
             --tests io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavEntryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
             --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'

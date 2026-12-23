@@ -74,11 +74,11 @@ class LocalWebDavFolderDeliveryTest {
 
     private fun bytes(seed: Int, size: Int) = ByteArray(size).also { Random(seed).nextBytes(it) }
     private val main = "one (final) é.mkv"
-    private val sub = "Sub titles/en #1 100%.srt"
+    private val sub = "Sub & titles (é)/en #1 100%.srt"
 
     private fun add(label: String): LocalTransferStatus {
         val save = temp.newFolder(label)
-        File(save, "Show/Sub titles").mkdirs()
+        File(save, "Show/$sub").parentFile!!.mkdirs()
         File(save, "Show/$main").writeBytes(bytes(1, 300_000))
         File(save, "Show/$sub").writeBytes(bytes(2, 9_000))
         val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show", listOf(
@@ -111,7 +111,7 @@ class LocalWebDavFolderDeliveryTest {
 
     @Test fun anInterruptedDeliveryIsSentAgainReadBackAndCanBeUpdated() {
         val disk = File(root)
-        val name = "show " + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+        val name = "Am\u00e9lie & (show) " + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
         val rule = rule(add("one"), name)
         transport.cutUploadAfter = 100_000
         assertTrue(LocalFolderDeliveries.confirm(app, rule, password, keepPassword = true))

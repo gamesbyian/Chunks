@@ -369,7 +369,7 @@ internal object LocalFolderDeliveryRunner {
                 SftpFolderDelivery({ session.connect(::current) }, place.root, rule.folder, ::current, record)
                     .run(members, rule.state, progress)
             else WebDavFolderDelivery(LocalFolderDeliveries.dav(), requireNotNull(davPlace), rule.folder,
-                throttled(running, ::current), record).run(members, rule.state, progress)
+                throttled({ running() && LocalFolderDeliveries.rules[reviewed.owner]?.id == reviewed.id }, ::current), record).run(members, rule.state, progress)
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value, row.localRecordIdentity(), TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
