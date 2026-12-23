@@ -194,6 +194,29 @@ class NativeDownloadsEditTest {
         assertEquals(listOf(NativeDownloads.Directory(true, "/srv/done")), daemon.seconds)
     }
 
+    @Test fun aListedFolderFillsTheDraftWithoutWritingIt() {
+        val daemon = Daemon(initial)
+        rule.setContent {
+            ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                NativeDownloadsSettings("Studio", "Deluge", ClientDownloadsEditor(daemon, 2, 0),
+                    folderEditor = io.github.gamesbyian.chunks.rpc.ClientDefaultFolderEditor(daemon, 2, 0),
+                    folderBrowser = ClientFolderBrowser({ true }, { path -> listOf(path.trimEnd('/') + "/films") })) {
+                    daemon.nativeDownloads()
+                }
+            } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Change default folder")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Change default folder").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Browse folders")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Browse folders").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Open films")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Open films").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Browsing /srv/downloads/films")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Use this folder").performScrollTo().performClick()
+        rule.onNodeWithText("/srv/downloads/films").assertExists()
+        assertTrue(daemon.folders.isEmpty())
+    }
+
     @Test fun aClientChangedSinceTheReviewIsNotWritten() {
         val daemon = Daemon(initial)
         render(daemon)

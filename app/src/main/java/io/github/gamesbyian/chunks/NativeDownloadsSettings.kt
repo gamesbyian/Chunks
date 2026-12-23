@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun NativeDownloadsSettings(label: String, kind: String, editor: ClientDownloadsEditor,
     ownerCurrent: () -> Boolean = { true }, folderEditor: ClientDefaultFolderEditor? = null,
+    folderBrowser: ClientFolderBrowser? = null,
     load: suspend () -> NativeDownloads?) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
@@ -47,6 +48,18 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
     var folderReview by remember(editor) { mutableStateOf<String?>(null) }
     var secondDraft by remember(editor) { mutableStateOf<NativeDownloads.Directory?>(null) }
     var secondReview by remember(editor) { mutableStateOf(false) }
+    var browses by remember(editor) { mutableStateOf(false) }
+    val editingAny = editingFolder || secondDraft != null
+    LaunchedEffect(editor, editingAny) {
+        // Asked only once an editor is open; a client that cannot list folders keeps typed paths.
+        if (editingAny && !browses) browses = try {
+            folderBrowser?.available() == true
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            false
+        }
+    }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val comparisonReport = rememberSettingsComparison(editor, kind)
@@ -94,6 +107,8 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                     OutlinedTextField(value = folderDraft, onValueChange = { folderDraft = it.take(4096) },
                         label = { Text("Default folder on $label") }, singleLine = true,
                         isError = !ClientDefaultFolderEditor.validDefaultFolder(folderDraft))
+                    if (browses && folderBrowser != null) BrowseSettingFolders(editor, ownerCurrent, folderDraft,
+                        folderBrowser) { folderDraft = it }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { folderReview = folderDraft },
                             enabled = ClientDefaultFolderEditor.validDefaultFolder(folderDraft) &&
@@ -125,6 +140,8 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                 }
             } else if (secondDraft != null && folderEditor != null) {
                 secondDraft?.let { draft ->
+                    if (!secondReview && browses && folderBrowser != null) BrowseSettingFolders(editor, ownerCurrent,
+                        draft.path, folderBrowser) { secondDraft = draft.copy(path = it) }
                     SecondFolderForm(label, kind, draft, current.incompleteDirectory, secondReview,
                         change = { secondDraft = it }, review = { secondReview = it }, cancel = { secondDraft = null }) {
                         guard.start(scope, authority,
@@ -273,4 +290,14 @@ private fun SecondFolderForm(label: String, kind: String, draft: NativeDownloads
             OutlinedButton(onClick = { review(false) }, modifier = touch) { Text("Back") }
         }
     }
+}
+
+/** A client's own read-only folder listing, where its version offers one. */
+internal class ClientFolderBrowser(val available: suspend () -> Boolean, val list: suspend (String) -> List<String>)
+
+@Composable
+private fun BrowseSettingFolders(generation: Any, ownerCurrent: () -> Boolean, typed: String,
+    browser: ClientFolderBrowser, choose: (String) -> Unit) {
+    BrowseAddFolders(DetailCopyOwner(generation, current = ownerCurrent),
+        start = typed.takeIf(ClientDefaultFolderEditor::validDefaultFolder) ?: "/", read = browser.list, choose = choose)
 }
