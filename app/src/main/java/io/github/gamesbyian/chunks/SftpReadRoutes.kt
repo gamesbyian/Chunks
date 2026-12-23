@@ -24,15 +24,18 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import io.github.gamesbyian.chunks.storage.SftpReadTree
+import io.github.gamesbyian.chunks.storage.SftpSeedUpload
 import java.io.IOException
 import java.io.InputStream
+import net.schmizz.sshj.SSHClient
 
 /**
  * SFTP as another way to reach a client's files, saved as an ordinary path rule. The rule holds no password. A
  * sign-in lives in memory until the person ends it, removes the folder, or Chunks closes.
  */
 internal object SftpReadRoutes {
-    private class SignIn(val tree: SftpReadTree, val password: CharArray, @Volatile var open: Boolean = true)
+    private class SignIn(val tree: SftpReadTree, val password: CharArray, val connect: (() -> Boolean) -> SSHClient,
+                         @Volatile var open: Boolean = true)
     private val signIns = HashMap<String, SignIn>()
     private val changes = mutableIntStateOf(0)
 
@@ -68,9 +71,13 @@ internal object SftpReadRoutes {
                 if (!lease.current() || !current.asBoolean) throw IOException("Route changed")
             })
         }
-        entry = SignIn(SftpReadTree(place, route, { entry.open && lease.current() }) { ssh, user ->
+        val live = { entry.open && lease.current() }
+        val login = SftpDelivery.Login { ssh, user ->
             SftpDelivery.passwordLogin(String(secret)) { entry.open }.authenticate(ssh, user)
-        }, secret)
+        }
+        entry = SignIn(SftpReadTree(place, route, live, login), secret, { current ->
+            SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, { live() && current() }, false)
+        })
         synchronized(signIns) { signIns[value] = entry }
         changes.intValue++
         return true
@@ -86,6 +93,15 @@ internal object SftpReadRoutes {
     }
 
     fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
+
+    /** Separately confirmed: one new folder under this route's root, on its own connection. The read tree never writes. */
+    fun upload(value: String, name: String, current: () -> Boolean): SftpSeedUpload {
+        val place = place(value) ?: throw IOException("Not an SFTP folder")
+        val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
+        val ssh = entry.connect(current)
+        return try { SftpSeedUpload(ssh, place.root, name) { entry.open && current() } }
+            catch (failure: Exception) { ssh.close(); throw failure }
+    }
 
     private object SignedOut : MappedTree {
         override fun root(): MappedTree.Node? = null

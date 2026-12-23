@@ -176,7 +176,7 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 "Automatic extraction verifies each complete 7z set that needs no password and saves the supported files " +
                     "at its top level, under their exact names, when Auto-extract archives is on.")
         }
-        if (current.full == null && candidate.canExtract)
+        if (candidate.canExtract)
             LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.SevenZip(current, candidate), engine)
         if (current.groups.size > 1) {
             Text("Archive ${group + 1} of ${current.groups.size}", style = MaterialTheme.typography.bodySmall)

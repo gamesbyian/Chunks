@@ -7,13 +7,10 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import java.io.File
 import java.io.IOException
-import java.net.ServerSocket
 import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import net.schmizz.sshj.SSHClient
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -35,23 +32,8 @@ class SftpReadTreeTest {
     }
 
     @Test fun realServerFilesAreFoundReadAndSoughtWithEveryPieceChecked() = runBlocking {
-        val server = File("/usr/sbin/sshd")
-        assumeTrue("Needs OpenSSH server", server.canExecute() && File("/usr/bin/ssh-keygen").canExecute())
         val work = temp.root
-        fun keygen(name: String) = assertEquals(0, ProcessBuilder("/usr/bin/ssh-keygen", "-q", "-N", "", "-t", "ed25519",
-            "-f", File(work, name).path).redirectErrorStream(true).start().waitFor())
-        keygen("host"); keygen("user")
-        File(work, "authorized").writeText(File(work, "user.pub").readText())
-        val port = ServerSocket(0).use { it.localPort }
-        File(work, "config").writeText("ListenAddress 127.0.0.1\nPort $port\nHostKey $work/host\nPidFile none\n" +
-            "AuthorizedKeysFile $work/authorized\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n")
-        File("/run/sshd").let { if (!it.exists()) it.mkdirs() }
-        val log = File(work, "log")
-        val process = ProcessBuilder(server.path, "-D", "-e", "-f", "$work/config").redirectErrorStream(true).redirectOutput(log).start()
-        try {
-            val printed = ProcessBuilder("/usr/bin/ssh-keygen", "-lf", "$work/host.pub").start()
-            val pin = printed.inputStream.bufferedReader().readText().split(' ')[1]
-            val name = System.getProperty("user.name")
+        LocalOpenSsh(work).use { server ->
             val payload = ByteArray(3_000_017) { (it * 17 + it / 613).toByte() }
             val data = File(work, "my files/tv").apply { mkdirs() }
             File(work, "elsewhere").apply { mkdir() }.resolve("b.mkv").writeBytes(payload)
@@ -66,19 +48,15 @@ class SftpReadTreeTest {
             val row = ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes, 0, 0, "/downloads/tv")
             var live = true
             val clients = ArrayList<SSHClient>()
-            fun tree(fingerprint: String) = SftpReadTree(requireNotNull(SftpReadPlace.of("127.0.0.1:$port", name,
+            fun tree(fingerprint: String) = SftpReadTree(requireNotNull(SftpReadPlace.of("127.0.0.1:${server.port}", server.user,
                 fingerprint, "$work/my files")), { _, _, _ -> null }, { live }, { ssh, user ->
                 clients += ssh
-                ssh.authPublickey(user, "$work/user")
+                server.login.authenticate(ssh, user)
             })
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            val tree = tree(pin)
-            while (runCatching { tree.root() }.getOrNull() == null) {
-                check(System.nanoTime() < deadline) { log.readText() }
-                Thread.sleep(50)
-            }
+            val tree = tree(server.pin)
+            server.untilReady { tree.root() }
             val check = RemotePathMapper.check("/downloads", tree, row, fx.torrent)
-            assertTrue("$check ${log.readText()}", check is MappingCheck.Verified)
+            assertTrue("$check ${server.log.readText()}", check is MappingCheck.Verified)
             val file = (check as MappingCheck.Verified).files.single { it.path.endsWith("b.mkv") }
             val reader = requireNotNull(file.checkedBytes)(tree) { live }
             assertArrayEquals(payload.copyOfRange(payload.size - 9, payload.size), reader.read(payload.size - 9L, 4096))
@@ -99,6 +77,6 @@ class SftpReadTreeTest {
             tree.close()
             assertThrows(IOException::class.java) { tree.root() }
             assertTrue(clients.none { it.isConnected })
-        } finally { process.destroy(); process.waitFor(5, TimeUnit.SECONDS) }
+        }
     }
 }

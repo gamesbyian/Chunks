@@ -154,6 +154,7 @@ private class CombinedBatchViewControls {
     var batchResult by mutableStateOf<List<String>>(emptyList())
     var quickRunning by mutableStateOf<UnifiedTransferKey?>(null)
     var quickResults by mutableStateOf<Map<UnifiedTransferKey, List<String>>>(emptyMap())
+    val filePriority = SelectedFilePriorityRun()
 }
 
 private class CombinedBrowseDisclosures(
@@ -2243,6 +2244,13 @@ internal fun CombinedTransfersScreen(
                             TransferPrivacyPolicyStore.revision == policyRevision &&
                             TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
                             TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+                    },
+                    priorityRun = batchControls.filePriority,
+                    priorityScope = batchScope,
+                    priorityOwnerCurrent = {
+                        latestBatchIdentity.value == batchIdentity &&
+                            TransferPrivacyPolicyStore.revision == policyRevision &&
+                            TransferPrivacyRuntime.lifecycleRevision == privacyRevision
                     },
                     onOpen = { key ->
                         // Do not retain private search terms or selection when leaving the search task.

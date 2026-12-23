@@ -81,6 +81,8 @@ internal fun CreateTorrentScreen(
     /** Source itself lives in an Activity-retained RAM owner when supplied. */
     retainedSourceState: androidx.compose.runtime.MutableState<CreateTorrentSource?>? = null,
     isSourceCurrent: () -> Boolean = { true },
+    /** Connected clients that could seed the created files from their own server. */
+    seedTargets: List<RemoteSeedTarget> = emptyList(),
     /** Read-only preview; actual copying independently validates the Place again. */
     seedCopyReview: (Context, TorrentMetainfoBuilder.Created, TorrentMetainfoBuilder.Request?) -> SeedReview =
         ::reviewSeedCopy
@@ -502,6 +504,7 @@ internal fun CreateTorrentScreen(
                     }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_phone, stacked = false)
                 }
             }
+            RemoteCreateSeedPanel(done, finished.request, seedTargets, currentResult)
             CreatedShareActions(finished, currentResult, resultClipboard) { active ->
                 scope.launch {
                     try {

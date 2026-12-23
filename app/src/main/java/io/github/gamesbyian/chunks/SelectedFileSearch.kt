@@ -38,7 +38,9 @@ internal object SelectedFileSearch {
         val authorized: () -> Boolean,
         val requiresDefinition: Boolean = false,
         val routeRow: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
-        val routeLabels: Map<String, String> = emptyMap()
+        val routeLabels: Map<String, String> = emptyMap(),
+        /** Null where file priorities belong to the transfer's own details. */
+        val writer: SelectedFilePriority.Writer? = null
     )
 
     enum class Progress(val label: String) {
@@ -94,7 +96,8 @@ internal object SelectedFileSearch {
         val completedBytes: Long?,
         val observedAtMillis: Long,
         val priority: ClientFilePriority,
-        val cost: Int? = null
+        val cost: Int? = null,
+        val localRegistration: io.github.gamesbyian.chunks.rpc.LocalJobRegistration? = null
     )
     enum class Order(val label: String) {
         SOURCE("Provider order"), RELEVANCE("Best match"), PATH("Path A to Z"),
@@ -281,7 +284,8 @@ internal object SelectedFileSearch {
             if (filters.accepts(file)) {
                 val cost = if (query == null) null else query.cost(file.path) ?: continue
                 matches += Match(target.key, target.clientLabel, target.transferName, file.index,
-                    file.path, file.sizeBytes, file.completedBytes, observedAt, file.priority, cost)
+                    file.path, file.sizeBytes, file.completedBytes, observedAt, file.priority, cost,
+                    file.localRegistration)
             }
         }
         return Inspected(if (files.size > examined) Coverage.LIMITED else Coverage.OBSERVED,
