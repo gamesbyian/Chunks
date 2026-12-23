@@ -1,5 +1,7 @@
 # Native engine controls and full-queue admission
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 Owner direction 2026-12-09. Binding Android product contract, one completion gate with all other adopted outcomes. Applies to Local and capability-qualified remote equivalents. [Source audit](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) supplies the tagged API census, not runtime evidence. [Unified register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) owns outcome dispositions; [WORK-QUEUE](WORK-QUEUE.md) alone orders work. Adopted controls below are required where proven safe and supported, with explicit intrinsic limitation disposition otherwise. Do not expose every raw setting or bypass native safety.
 
 ## Full-queue Start and multi-selection (F02.06, O030 and O214)
