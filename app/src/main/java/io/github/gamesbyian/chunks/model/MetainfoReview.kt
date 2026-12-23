@@ -3,11 +3,6 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
-/**
- * F08.13 metainfo review: what this transfer's .torrent definition holds, shown with tracker HOST NAMES only. A
- * tracker address's path and query (where private trackers put a personal passkey) are never shown, kept or logged.
- * The review is read once, on request; it shares, saves and changes nothing.
- */
 /** One exact definition whose tracker and web seed addresses the person may choose to share. */
 internal interface AddressedShare {
     val filename: String
@@ -40,6 +35,11 @@ internal fun addressedMagnet(identity: String, addresses: TorrentMetainfoReader.
     }.takeIf { it.length <= 8192 }
 }
 
+/**
+ * F08.13 metainfo review: what this transfer's .torrent definition holds, shown with tracker HOST NAMES only. A
+ * tracker address's path and query (where private trackers put a personal passkey) are never shown, kept or logged.
+ * The review is read once, on request; it shares, saves and changes nothing.
+ */
 sealed interface MetainfoReview {
     class Reviewed internal constructor(val preview: TorrentMetainfoPreview, bytes: ByteArray) : MetainfoReview,
         AddressedShare {
