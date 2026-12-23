@@ -941,7 +941,8 @@ internal fun VerifiedAddScreen(
             }
             if (!alreadyAttempted && plan != null && seedingEnvironment != null &&
                 (!useFile || selectedTorrent?.v2InfoHash == null)) AddSeedingRuleChoice(seedingEnvironment,
-                draft.seedingRule?.takeIf { it.first == seedingSourceKey }?.second, !submitting) {
+                draft.seedingRule?.takeIf { it.first == seedingSourceKey }?.second, !submitting,
+                torrent = selectedBytes.takeIf { useFile }) {
                 draft.seedingRule = seedingSourceKey to it
                 awaitingConfirmation = false
             }

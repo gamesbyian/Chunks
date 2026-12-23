@@ -1819,7 +1819,8 @@ internal fun LocalEngineScreen(
                     if (magnetRuleOffered) AddSeedingRuleChoice(io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT,
                         magnetSeedingRule, ruleChoiceEnabled) { magnetSeedingRule = it }
                     if (add != null && magnet.isBlank()) AddSeedingRuleChoice(
-                        io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT, seedingRule, ruleChoiceEnabled) {
+                        io.github.gamesbyian.chunks.seeding.LocalSeeding.ENVIRONMENT, seedingRule, ruleChoiceEnabled,
+                        torrent = add.bytes) {
                         seedingRule = it
                     }
                     if (magnet.isNotEmpty() && destination != null) {
