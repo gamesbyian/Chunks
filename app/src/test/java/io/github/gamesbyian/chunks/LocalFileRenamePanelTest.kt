@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -75,6 +76,21 @@ class LocalFileRenamePanelTest {
             rule.onNodeWithTag("local.fileRename.undo").performScrollTo().performClick()
             rule.onNodeWithTag("local.fileRename.list.confirm").performClick()
             rule.waitUntil(60_000) { film.list()!!.toSet() == names.toSet() && text("Renamed 2 files. Every piece") }
+
+            rule.runOnUiThread {
+                val fence = LocalMutationFence.revision
+                fence.acceptObservation(fence.snapshot(), engine.completeIdentityInventory())
+            }
+            rule.onNodeWithTag("local.folderRename.begin").performScrollTo().performClick()
+            rule.waitUntil(20_000) { shown("local.folderRename.folder.0") }
+            rule.onNodeWithTag("local.folderRename.folder.0").performScrollTo().performClick()
+            rule.waitUntil(20_000) { shown("local.folderRename.name") }
+            rule.onNodeWithTag("local.folderRename.name").performTextReplacement("Movies")
+            rule.onNodeWithTag("local.folderRename.review").performScrollTo().performClick()
+            rule.onNodeWithTag("local.folderRename.confirm").performClick()
+            rule.waitUntil(60_000) { text("Folder renamed. Every piece") }
+            assertEquals(names.toSet(), File(place, "Movies").list()!!.toSet())
+            assertEquals(false, film.exists())
         } finally {
             val fence = LocalMutationFence.revision
             fence.acceptObservation(fence.snapshot(), emptyList<Any>())

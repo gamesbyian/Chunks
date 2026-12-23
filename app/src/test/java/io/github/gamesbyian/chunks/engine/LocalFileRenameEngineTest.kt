@@ -645,4 +645,123 @@ class LocalFileRenameEngineTest {
             cold.close(); engines.remove(cold)
         }
     }
+
+    private val plans = io.github.gamesbyian.chunks.LocalFolderRenamePlan
+    private val season = "Show/Staffel 01"
+
+    private fun seasons(extra: File.() -> Unit = {}): Pair<LocalTorrentEngine, Video> {
+        val place = temp.newFolder("Shows")
+        for ((index, name) in listOf("$season/Show.S01E01.mkv", "$season/Show.S01E02.mkv", "$season/Subs/Show.S01E01.srt", "Show/info.txt").withIndex())
+            File(place, name).apply { parentFile.mkdirs() }.writeBytes(ByteArray(30_000 + index).also { Random(index.toLong()).nextBytes(it) })
+        val torrent = TorrentBuilder().path(File(place, "Show")).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        place.extra()
+        val state = temp.newFolder("shows-state")
+        val device = engine(state)
+        val hash = (device.addStoppedChecked(torrent, place) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+        return device to Video(place, hash, state, snapshot(place))
+    }
+
+    private fun folder(device: LocalTorrentEngine, hash: String, path: String): Pair<List<Pair<String, String>>, LocalRenameFolderSource> {
+        val (review, problem) = plans.capture(io.github.gamesbyian.chunks.EngineLocalDetailsPort(device), hash)
+        val choice = requireNotNull(review) { problem.orEmpty() }.folders.single { it.path == path }
+        val (source, refusal) = LocalRenameFolderSource.capture(review.registration, path, choice.files)
+        return choice.suggestions to requireNotNull(source) { refusal.orEmpty() }
+    }
+
+    @Test fun aSeasonFolderIsRenamedVerifiedRestoredColdAndReturnedToItsOriginalName() {
+        val (device, f) = seasons()
+        val (suggested, source) = folder(device, f.hash, season)
+        assertEquals(listOf("Season 01"), suggested.map { it.second })
+        val result = device.renameFolder(source, "Season 01")
+        assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+        plans.remember(source, "Season 01")
+        val expected = f.before.mapKeys { it.key.replace(season, "Show/Season 01") }
+        assertEquals("the same files, with the same times", expected, snapshot(f.place))
+        assertFalse("the old folder is gone", File(f.place, season).exists())
+        assertEquals("Undo last rename" to "Staffel 01", folder(device, f.hash, "Show/Season 01").first.single())
+        assertFalse(LocalRenameJournal(File(f.state, "file-renames")).present(f.hash))
+
+        device.close(); engines.remove(device)
+        val cold = engine(f.state)
+        wait(20_000) { cold.status(f.hash) != null }
+        assertEquals(expected.keys, cold.files(f.hash)!!.mapTo(HashSet()) { it.path })
+        assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(f.hash).outcome)
+        wait(30_000) { cold.status(f.hash)?.state == LocalTransferState.SEEDING }
+        assertEquals(LocalCommandOutcome.VERIFIED, cold.pause(f.hash).outcome)
+        // The torrent's own folder can be renamed too, and everything can go back.
+        val top = cold.renameFolder(folder(cold, f.hash, "Show").second, "Series")
+        assertTrue("$top", top is LocalFileRelink.Relinked && top.verified)
+        for ((path, original) in listOf("Series" to "Show", "Show/Season 01" to "Staffel 01")) {
+            val (names, now) = folder(cold, f.hash, path)
+            if (path == "Series") assertTrue("$names", names.isEmpty()) // Its inner folder still differs from the torrent.
+            else assertTrue("$names", names.any { it.second == original })
+            val back = cold.renameFolder(now, original)
+            assertTrue("$back", back is LocalFileRelink.Relinked && back.verified)
+        }
+        assertEquals(f.before, snapshot(f.place))
+        assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(f.hash).outcome)
+    }
+
+    @Test fun aFolderRenameChangesNothingWhenItCouldAffectAnythingElse() {
+        val (device, f) = seasons()
+        val source = folder(device, f.hash, season).second
+        // An existing folder, even an empty one, keeps its name and its place.
+        val occupied = File(f.place, "Show/Season 01").apply { mkdirs() }
+        assertEquals(LocalFileRelink.Refused(LocalExclusiveRename.FOLDER_EXISTS), device.renameFolder(source, "Season 01"))
+        assertTrue(occupied.isDirectory && occupied.delete())
+        // A file that is not this transfer's is never carried along, whether seen at review or appearing after it.
+        val stranger = File(f.place, "$season/notes.txt").apply { writeText("mine") }
+        assertEquals(LocalFileRelink.Refused(LocalRenameFolderSource.STRANGER), device.renameFolder(source, "Season 01"))
+        assertEquals(LocalRenameFolderSource.STRANGER,
+            LocalRenameFolderSource.capture(source.owner, season, device.files(f.hash)!!.filter { it.path.startsWith("$season/") }).second)
+        assertTrue(stranger.delete())
+        device.renameStepFault = { stranger.writeText("late") }
+        val late = device.renameFolder(source, "Season 01")
+        device.renameStepFault = null
+        assertTrue("$late", late is LocalFileRelink.Refused)
+        assertTrue(stranger.delete())
+        assertEquals(f.before, snapshot(f.place))
+        // Another transfer that will write into this folder.
+        val other = temp.newFolder("other")
+        File(other, "$season/Show.S01E03.mkv").apply { parentFile.mkdirs() }.writeBytes(ByteArray(20_000) { 9 })
+        File(other, "$season/Show.S01E04.mkv").writeBytes(ByteArray(20_000) { 8 })
+        val second = TorrentBuilder().path(File(other, "Show")).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        assertTrue(device.addStoppedChecked(second, f.place) is LocalAddResult.AddedStopped)
+        assertEquals(LocalFileRelink.Refused("Another transfer uses this folder"),
+            device.renameFolder(folder(device, f.hash, season).second, "Season 01"))
+        assertEquals(f.before, snapshot(f.place))
+        assertFalse(LocalRenameJournal(File(f.state, "file-renames")).present(f.hash))
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(f.hash).outcome)
+    }
+
+    @Test fun anInterruptedFolderRenameReturnsToTheSavedNameOrChangesNothing() {
+        val (device, f) = seasons()
+        val source = folder(device, f.hash, season).second
+        device.close(); engines.remove(device)
+        val journal = LocalRenameJournal(File(f.state, "file-renames"))
+        val entry = LocalRenameJournal.FolderEntry(season, "Show/Season 01", source.folder, source.parent, source.owner.identity)
+        assertTrue(journal.writeFolder(f.hash, entry))
+        assertEquals(entry, journal.readFolder(f.hash))
+        assertEquals(null, journal.readAll(f.hash))
+        Files.move(File(f.place, season).toPath(), File(f.place, "Show/Season 01").toPath())
+        val cold = engine(f.state)
+        wait(20_000) { cold.status(f.hash) != null }
+        assertFalse(journal.present(f.hash))
+        assertEquals(f.before, snapshot(f.place))
+        cold.close(); engines.remove(cold)
+
+        // A different folder now holds the saved name: neither is touched and Start stays refused.
+        assertTrue(journal.writeFolder(f.hash, entry))
+        Files.move(File(f.place, season).toPath(), File(f.place, "Show/Season 01").toPath())
+        File(f.place, season).mkdirs()
+        val before = snapshot(f.place)
+        val held = engine(f.state)
+        wait(20_000) { held.status(f.hash) != null || held.restoreProblems.isNotEmpty() }
+        assertTrue(journal.present(f.hash))
+        assertEquals(before, snapshot(f.place))
+        assertTrue(held.resume(f.hash).outcome != LocalCommandOutcome.VERIFIED)
+    }
 }

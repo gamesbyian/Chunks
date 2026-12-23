@@ -90,6 +90,10 @@ internal interface LocalDetailsPort {
     fun renameFiles(names: List<Pair<io.github.gamesbyian.chunks.engine.LocalRenameSource, String>>):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Renaming files is unavailable")
+    /** O103: rename one folder that holds only complete files of this stopped transfer. */
+    fun renameFolder(source: io.github.gamesbyian.chunks.engine.LocalRenameFolderSource, newName: String):
+        io.github.gamesbyian.chunks.engine.LocalFileRelink =
+        io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Renaming folders is unavailable")
     /** O215: fresh native super-seeding flag; null when it cannot be read. */
     fun superSeeding(infoHash: String): Boolean? = null
     /** O215: verified-seed-only super-seeding change, confirmed by readback and saved. */
@@ -282,6 +286,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.originalNamesForRename(owner)
     override fun renameFiles(names: List<Pair<io.github.gamesbyian.chunks.engine.LocalRenameSource, String>>) =
         engine.renameFiles(names)
+    override fun renameFolder(source: io.github.gamesbyian.chunks.engine.LocalRenameFolderSource, newName: String) =
+        engine.renameFolder(source, newName)
     override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)
     override fun setSuperSeeding(reviewed: LocalTransferStatus, on: Boolean) = engine.setSuperSeeding(reviewed.infoHash, on, reviewed = reviewed)
     override fun uploadOnlyFlags(infoHash: String) = engine.uploadOnlyFlags(infoHash)

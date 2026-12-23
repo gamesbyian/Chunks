@@ -27,6 +27,12 @@ internal class LocalRenameJournal(private val directory: File) {
         val owner: TorrentIdentity? = null
     )
 
+    /** The intent of one folder rename: the folder's own identity and that of the folder holding it. */
+    data class FolderEntry(
+        val from: String, val to: String, val folder: LocalExclusiveRename.Folder,
+        val parent: LocalExclusiveRename.Folder, val owner: TorrentIdentity
+    )
+
     fun present(key: String): Boolean = !Files.notExists(file(key).toPath(), LinkOption.NOFOLLOW_LINKS)
 
     /** Every file of the pending rename, or null when the intent is unreadable. */
@@ -71,25 +77,45 @@ internal class LocalRenameJournal(private val directory: File) {
     /** False when the intent cannot be made durable or another intent is pending. */
     fun write(key: String, entry: Entry): Boolean = write(key, listOf(entry))
 
+    fun readFolder(key: String): FolderEntry? = try {
+        val path = file(key).toPath()
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 1..65536L)
+        val lines = file(key).readText(Charsets.UTF_8).split('\n')
+        require(lines.size == 9 && lines[0] == FOLDER && lines.last().isEmpty())
+        FolderEntry(decode(lines[2]), decode(lines[3]), LocalExclusiveRename.Folder(lines[4].toLong(), lines[5].toLong()),
+            LocalExclusiveRename.Folder(lines[6].toLong(), lines[7].toLong()),
+            requireNotNull(TorrentIdentity.decode(lines[1])).also { require(it.legacyLocator() == key) })
+            .takeIf { it.from != it.to }
+    } catch (_: Exception) { null }
+
+    fun writeFolder(key: String, entry: FolderEntry): Boolean =
+        entry.owner.legacyLocator() == key && save(key, 65536L, listOf(FOLDER, entry.owner.encode(), encode(entry.from),
+            encode(entry.to), entry.folder.device.toString(), entry.folder.inode.toString(),
+            entry.parent.device.toString(), entry.parent.inode.toString())) { readFolder(key) == entry }
+
     /** One intent for all [entries]: they are later settled together, forward or back. */
     fun write(key: String, entries: List<Entry>): Boolean {
-        if (!KEY.matches(key) || present(key)) return false
-        val target = file(key)
         val owner = entries.firstOrNull()?.owner
         if (entries.isEmpty() || entries.size > MAX_FILES || entries.any { it.owner != owner } ||
             entries.size > 1 && owner == null || owner != null && owner.legacyLocator() != key) return false
+        val files = entries.flatMap { entry ->
+            val backing = entry.identity.backing
+            listOf(entry.index.toString(), encode(entry.from), encode(entry.to), backing.device.toString(),
+                backing.inode.toString(), backing.size.toString(), entry.identity.modified.toString(),
+                entry.folder.device.toString(), entry.folder.inode.toString())
+        }
+        val fields = if (entries.size > 1) listOf(SEVERAL, requireNotNull(owner).encode(), entries.size.toString()) + files
+            else listOf(if (owner == null) LEGACY else VERSION) + files + listOfNotNull(owner?.encode())
+        return save(key, if (entries.size > 1) MAX_BYTES else 65536L, fields) { readAll(key) == entries }
+    }
+
+    private fun save(key: String, limit: Long, fields: List<String>, confirmed: () -> Boolean): Boolean {
+        if (!KEY.matches(key) || present(key)) return false
+        val target = file(key)
         return try {
             directory.mkdirs()
-            val files = entries.flatMap { entry ->
-                val backing = entry.identity.backing
-                listOf(entry.index.toString(), encode(entry.from), encode(entry.to), backing.device.toString(),
-                    backing.inode.toString(), backing.size.toString(), entry.identity.modified.toString(),
-                    entry.folder.device.toString(), entry.folder.inode.toString())
-            }
-            val fields = if (entries.size > 1) listOf(SEVERAL, requireNotNull(owner).encode(), entries.size.toString()) + files
-                else listOf(if (owner == null) LEGACY else VERSION) + files + listOfNotNull(owner?.encode())
             val bytes = ByteBuffer.wrap(fields.joinToString("\n", postfix = "\n").encodeToByteArray())
-            require(bytes.remaining() <= if (entries.size > 1) MAX_BYTES else 65536L)
+            require(bytes.remaining() <= limit)
             // Never truncate a bystander or replace an existing intent. A torn
             // write remains unresolved and cannot authorize a physical rename.
             FileChannel.open(target.toPath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW,
@@ -99,7 +125,7 @@ internal class LocalRenameJournal(private val directory: File) {
             }
             FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
             FileChannel.open(directory.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) }
-            readAll(key) == entries
+            confirmed()
         } catch (_: Exception) { false }
     }
 
@@ -124,6 +150,7 @@ internal class LocalRenameJournal(private val directory: File) {
         private const val MAX_BYTES = 1L shl 20
         private const val FIELDS = 9
         private const val SEVERAL = "chunks-file-rename-v5"
+        private const val FOLDER = "chunks-folder-rename-v1"
         private const val LEGACY = "chunks-file-rename-v3"
         private const val VERSION = "chunks-file-rename-v4"
         private val KEY = Regex("[0-9a-f]{40}|[0-9a-f]{64}")

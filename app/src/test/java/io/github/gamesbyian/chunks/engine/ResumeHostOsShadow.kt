@@ -65,6 +65,11 @@ class ResumeHostOsShadow {
         @Implementation @JvmStatic fun rename(from: String, to: String) {
             Files.move(Path.of(from), Path.of(to), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
         }
+        @Implementation @JvmStatic fun mkdir(path: String, mode: Int) {
+            try { Files.createDirectory(Path.of(path)) } catch (_: java.nio.file.FileAlreadyExistsException) {
+                throw android.system.ErrnoException("mkdir", android.system.OsConstants.EEXIST)
+            }
+        }
         @Implementation @JvmStatic fun remove(path: String) = Files.delete(Path.of(path))
 
         private fun stat(path: Path): StructStat {

@@ -110,20 +110,28 @@ internal object LocalFileRenamePlan {
         }
     }
 
-    /** The complete files of a stopped transfer, largest first, or the reason there are none. */
-    fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null,
-                query: String = "", offset: Int = 0): Pair<Review?, String?> {
+    /** The exact stopped registration whose files or folders can be renamed, or why there is none. */
+    fun registration(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null): Pair<LocalFolderOwner?, String?> {
         val status = port?.status(infoHash) ?: return null to "The transfer is not available."
         if (owner != null && (status.nativeReviewToken != owner.token || status.savePath != owner.place ||
                 status.identityUnresolved || !matches(port, infoHash, owner)))
             return null to "The transfer changed since review."
-        if (!status.stopped || !status.metadataKnown) return null to "Stop the transfer before renaming a file."
+        if (!status.stopped || !status.metadataKnown) return null to "Stop the transfer before renaming its files."
         port.fileRenamePlaceProblem(status.savePath)?.let { return null to it }
         val proof = port.verifiedInfohashes(infoHash)?.takeIf {
             it.nativeRegistration == status.nativeReviewToken && it.identity.legacyLocator() == infoHash
         } ?: return null to "The full transfer identity could not be confirmed."
         val registration = LocalFolderOwner(proof.identity, proof.nativeRegistration, status.savePath)
         if (owner != null && owner != registration) return null to "The transfer changed since review."
+        return registration to null
+    }
+
+    /** The complete files of a stopped transfer, largest first, or the reason there are none. */
+    fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null,
+                query: String = "", offset: Int = 0): Pair<Review?, String?> {
+        val (confirmed, refusal) = registration(port, infoHash, owner)
+        if (port == null || confirmed == null) return null to refusal
+        val registration: LocalFolderOwner = confirmed
         val roster = port.files(infoHash) ?: return null to "The transfer's file list is unavailable."
         val files = roster.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
             .sortedWith(compareByDescending<LocalTransferFile> { it.sizeBytes }.thenBy { it.index })
@@ -136,7 +144,7 @@ internal object LocalFileRenamePlan {
         val complete = files.associateBy { it.index }
         val paired = page.associate { it.index to subtitles(it.path, roster).filter { (file, _) -> file.index in complete } }
         val originals = port.originalNamesForRename(registration)
-        val previous = last[proof.identity to status.savePath].orEmpty()
+        val previous = last[registration.identity to registration.place].orEmpty()
             .takeIf { it.isNotEmpty() && it.all { (index, names) -> complete[index]?.path == names.first } }.orEmpty()
         val wanted = page + (paired.values.flatten().map { it.first.index } +
             originals.keys.take(LocalRenameJournal.MAX_FILES) + previous.keys).mapNotNull { complete[it] }
@@ -145,7 +153,7 @@ internal object LocalFileRenamePlan {
         }.toMap()
         val undo = previous.mapNotNull { (index, names) -> sources[index]?.let { Change(it, names.second) } }
         if (sources.isEmpty() && query.isEmpty() && files.size <= MAX_CHOICES) return null to "No complete file has an independent backing file that can be confirmed."
-        if (port.verifiedInfohashes(infoHash) != proof) return null to "The transfer changed since review."
+        if (!matches(port, infoHash, registration)) return null to "The transfer changed since review."
         return Review(page.filter { it.index in sources }, sources, originals,
             query, start, matching.size, files.size, registration, paired.mapValues { (_, found) ->
                 found.mapNotNull { (file, tag) -> sources[file.index]?.let { Companion(it, tag) } }
@@ -343,6 +351,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
             Text(it, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$TAG.message"))
         }
+        LocalFolderRename(infoHash, owner, engine)
     }
 }
 

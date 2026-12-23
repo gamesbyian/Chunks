@@ -49,3 +49,59 @@ internal class LocalRenameSource private constructor(
 internal class LocalRenameMove(
     val entry: LocalRenameJournal.Entry, val observed: LocalExclusiveRename.Observed, val changed: Instant
 )
+
+/**
+ * A folder of one transfer as displayed before the person confirms its rename: every regular file
+ * in it is a reviewed, complete file of [owner]. A folder that also holds anything else is refused.
+ */
+internal class LocalRenameFolderSource private constructor(
+    val owner: LocalFolderOwner, val path: String, val parent: LocalExclusiveRename.Folder,
+    val folder: LocalExclusiveRename.Folder, val files: List<LocalRenameSource>
+) {
+    override fun toString() = "Reviewed Local folder rename source"
+
+    companion object {
+        const val MAX_FILES = 1_000
+        const val STRANGER = "The folder also holds files that are not part of this transfer"
+
+        /** [files] are all of the transfer's files under [path]. Returns the review or why there is none. */
+        fun capture(owner: LocalFolderOwner, path: String, files: List<LocalTransferFile>): Pair<LocalRenameFolderSource?, String?> {
+            if (files.isEmpty() || files.size > MAX_FILES || files.any { !it.path.startsWith("$path/") })
+                return null to "Choose a folder with up to $MAX_FILES files of this transfer"
+            val root = File(owner.place).toPath()
+            val real = LocalExclusiveRename.exactFolder(root, path) ?: return null to "The folder cannot be confirmed"
+            val folder = LocalExclusiveRename.folder(real) ?: return null to "The folder cannot be confirmed"
+            val parent = real.parent?.let(LocalExclusiveRename::folder) ?: return null to "The folder cannot be confirmed"
+            val sources = files.map { file ->
+                LocalRenameSource.capture(owner, file)
+                    ?: return null to "A file in the folder is unavailable or has shared backing"
+            }
+            if (!holdsOnly(root, path, files.mapTo(HashSet()) { it.path })) return null to STRANGER
+            return LocalRenameFolderSource(owner, path, parent, folder, sources) to null
+        }
+
+        /** True only when every entry below [path] was read and each non-folder is one of [known]. */
+        fun holdsOnly(root: Path, path: String, known: Set<String>): Boolean = try {
+            var seen = 0
+            Files.walk(root.resolve(path)).use { walk ->
+                walk.allMatch { entry ->
+                    ++seen <= 4 * MAX_FILES && (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) ||
+                        Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) && root.relativize(entry).joinToString("/") in known)
+                }
+            }
+        } catch (_: Exception) { false }
+    }
+}
+
+/** What a rename changes: the names of [files], or the name of the [folder] that holds all of them. */
+internal class LocalRenameRequest(
+    val files: List<Pair<LocalRenameSource, String>>, val folder: LocalRenameFolderSource? = null, folderName: String = ""
+) {
+    /** The folder's path after the rename; empty for a rename of files. */
+    val target: String = folder?.path?.let { it.dropLast(it.substringAfterLast('/').length) + folderName }.orEmpty()
+
+    fun renamed(from: String, name: String): String = when {
+        folder != null -> target + from.removePrefix(folder.path)
+        else -> from.dropLast(from.substringAfterLast('/').length) + name
+    }
+}
