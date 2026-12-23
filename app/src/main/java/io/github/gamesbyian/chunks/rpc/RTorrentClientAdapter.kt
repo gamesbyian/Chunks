@@ -234,6 +234,12 @@ internal class RTorrentClientAdapter(
         hash: String,
         priorities: Map<Int, ClientFilePriority>,
         validateSnapshot: (List<ClientFile>) -> Boolean
+    ) = io.github.gamesbyian.chunks.model.TransferActionLog.batch({ _: Unit -> true }) { setEachFilePriority(hash, priorities, validateSnapshot) }
+
+    private suspend fun setEachFilePriority(
+        hash: String,
+        priorities: Map<Int, ClientFilePriority>,
+        validateSnapshot: (List<ClientFile>) -> Boolean
     ) {
         val exact = ClientHashes.requireHash(hash)
         val before = remote.listFiles(exact)

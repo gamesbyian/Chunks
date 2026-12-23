@@ -261,6 +261,20 @@ class RemoteBackgroundMonitorTest {
         assertFalse(entry().automation)
     }
 
+    @Test fun anUnreadableRosterKeepsTheChoiceWhileAForgottenClientLosesIt() {
+        val store = RemoteBackgroundMonitor.Store(context)
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)) && store.setTraffic(profile.id, true))
+        fun go(readable: Boolean) = runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { failed -> if (!readable) failed(); emptyList() },
+                clientFor = { error("nothing is read") })
+        }
+        go(readable = false)
+        assertTrue(entry().traffic)
+        assertEquals("The saved login could not be read.", entry().problem)
+        go(readable = true)
+        assertTrue(store.entries().isEmpty())
+    }
+
     @Test fun chosenPhoneConditionsHoldOnlyThisClientsAutomationAndStopItMidway() {
         val client = Client()
         val store = RemoteBackgroundMonitor.Store(context)
@@ -292,11 +306,16 @@ class RemoteBackgroundMonitorTest {
         go { device = device.copy(charging = false) }
         assertEquals(2, ran)
         assertNull(entry().waitingFor)
-        // A result saved after the person changed the conditions keeps their choice.
+        device = device.copy(charging = false)
+        go()
+        assertEquals("charging", entry().waitingFor)
+        // A result saved after the person changed the conditions is kept, with their choice.
         val before = entry()
         assertTrue(store.setPhone(profile.id, false, false))
         assertTrue(store.update(before, before.copy(summary = "later")))
         assertFalse(entry().phone.enabled)
+        assertEquals("later", entry().summary)
+        assertNull(entry().waitingFor)
     }
 
     @Test fun theJobIsScheduledOnlyWhileAClientIsEnabledAndSurvivesARestart() {

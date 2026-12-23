@@ -91,6 +91,16 @@ class TransferActionHistoryTest {
         assertNotNull(store.requested(local, hash, TransferActionKind.START, person))
     }
 
+    @Test fun aLateResultNeverLandsOnACommandSentAfterClearing() {
+        val store = store()
+        val removed = requireNotNull(store.requested(local, hash, TransferActionKind.REMOVE_DATA, person))
+        assertTrue(store.clear())
+        val other = requireNotNull(store.requested(local, "ef".repeat(20), TransferActionKind.STOP, person))
+        store.settled(other, TransferActionResult.VERIFIED)
+        store.settled(removed, TransferActionResult.FOUND_ABSENT)
+        assertEquals(listOf(TransferActionKind.STOP to TransferActionResult.VERIFIED), store.read().map { it.kind to it.result })
+    }
+
     @Test fun aRulesHeldRequestIsDroppedWhileAPersonsRefusalIsKept() {
         val store = store()
         val rule = requireNotNull(store.requested(local, hash, TransferActionKind.START, TransferActionOrigin.RETRY))

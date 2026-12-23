@@ -634,7 +634,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitor.kt",
   "kind": "broad-catch",
-  "fingerprint": "2cd47c7ed7aea66a6b401351",
+  "fingerprint": "ad420c896a332b8a536a3403",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Reads the saved client list synchronously with no suspension point; an unreadable list skips this client's automation, failing closed."
@@ -670,6 +670,14 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Parses Plex's section list already in memory with no suspension point; a malformed answer reads as not Plex and nothing is sent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/model/TransferActionLog.kt",
+  "kind": "broad-catch",
+  "fingerprint": "0ec9bce38422f98ddbca06db",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Settles the batch record as uncertain and rethrows every failure, cancellation included. Settling does not suspend."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/model/TransferActionLog.kt",

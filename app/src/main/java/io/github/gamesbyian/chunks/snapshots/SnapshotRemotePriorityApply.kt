@@ -42,6 +42,17 @@ internal object SnapshotRemotePriorityApply {
         confirmed: Boolean,
         stillCurrent: () -> Boolean,
         port: Port
+    ): Result = io.github.gamesbyian.chunks.model.TransferActionLog.batch({ it.outcome == Outcome.VERIFIED }) {
+        applyEach(accountScope, entry, reviewed, confirmed, stillCurrent, port)
+    }
+
+    private suspend fun applyEach(
+        accountScope: String,
+        entry: SnapshotRestorePreviewV1.Entry,
+        reviewed: SnapshotRemotePriorityComparison,
+        confirmed: Boolean,
+        stillCurrent: () -> Boolean,
+        port: Port
     ): Result {
         val total = reviewed.changeCount
         fun result(outcome: Outcome, verified: Int = 0) = Result(outcome, verified, total)

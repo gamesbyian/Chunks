@@ -86,6 +86,25 @@ class TransferActionLogTest {
             sink.rows.map { Triple(it.kind, it.origin, it.results.toList()) })
     }
 
+    @Test fun aChangeToManyFilesIsOneActionAndUncertainWhenItStopsPartway() = runBlocking {
+        suspend fun write(result: TransferActionResult, sends: Boolean = true) =
+            TransferActionLog.remote(profile, hash, TransferActionKind.FILE_PRIORITY, { r: TransferActionResult -> r }) {
+                if (sends) it()
+                result
+            }
+        TransferActionLog.batch({ _: Unit -> true }) { repeat(600) { write(TransferActionResult.VERIFIED) } }
+        assertEquals(listOf(TransferActionResult.VERIFIED), sink.rows.single().results)
+        TransferActionLog.batch({ done: Boolean -> done }) { write(TransferActionResult.VERIFIED); false }
+        assertEquals(listOf(TransferActionResult.UNCERTAIN), sink.rows.last().results)
+        TransferActionLog.batch({ _: Unit -> true }) {
+            write(TransferActionResult.ACCEPTED)
+            write(TransferActionResult.VERIFIED)
+        }
+        assertEquals(listOf(TransferActionResult.ACCEPTED), sink.rows.last().results)
+        TransferActionLog.batch({ _: Unit -> true }) { write(TransferActionResult.VERIFIED, sends = false) }
+        assertEquals("a batch that sent nothing leaves no record", 3, sink.rows.size)
+    }
+
     @Test fun aReceiptRecordsFromDispatchAndALaterReadRefinesIt() {
         val owner = ProtocolOperationReceiptOwner()
         val key = ProtocolOperationReceiptOwner.Key(profile, hash)

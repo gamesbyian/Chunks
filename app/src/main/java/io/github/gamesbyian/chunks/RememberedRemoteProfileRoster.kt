@@ -70,6 +70,9 @@ internal class RememberedRemoteProfileRoster(
     // the entire old vault as though it had been genuinely empty.
     private var migrationBlocked = false
 
+    /** The last [list] was empty because it could not be read, not because nothing is saved. */
+    internal val unreadable: Boolean get() = synchronized(RemoteCredentialLock.monitor) { migrationBlocked }
+
     /** Inject a durable-save refusal in device tests, without touching the live key. */
     @androidx.annotation.VisibleForTesting
     internal var rejectPersistForTest = false

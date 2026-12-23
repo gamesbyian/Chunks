@@ -101,9 +101,11 @@ internal object RemoteBackgroundMonitor {
         /** Saves a check's result only if its observations were not changed meanwhile; the automation choice is kept as stored. */
         fun update(expected: Entry, next: Entry): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
-            val same: (Entry) -> Boolean = { it.choicesOf(expected) == expected }
+            val same: (Entry) -> Boolean = { it.choicesOf(expected).copy(waitingFor = expected.waitingFor) == expected }
             if (all.none(same)) return@synchronized false
-            write(all.map { if (same(it)) next.choicesOf(it) else it })
+            // What automation waited for says nothing about conditions chosen since.
+            write(all.map { if (same(it)) next.choicesOf(it).copy(
+                waitingFor = next.waitingFor.takeIf { _ -> it.phone == expected.phone }) else it })
         }
 
         /** Saves a traffic sample only while this client's history is still on under the same binding. */
@@ -168,12 +170,18 @@ internal object RemoteBackgroundMonitor {
         }
     }
 
-    /** Both saved rosters in one shape. rTorrent keeps its own encrypted roster and ID. */
-    fun savedClients(context: Context): List<RememberedRemoteProtocolProfiles.Profile> =
-        RememberedRemoteProtocolProfiles(context).list() + RememberedRemoteProfileRoster(context).list().map {
+    /**
+     * Both saved rosters in one shape. rTorrent keeps its own encrypted roster and ID. [unreadable] is called when a
+     * roster could not be read, so a missing client is then unknown and not forgotten.
+     */
+    fun savedClients(context: Context, unreadable: () -> Unit = {}): List<RememberedRemoteProtocolProfiles.Profile> {
+        val typed = RememberedRemoteProtocolProfiles(context)
+        val rtorrent = RememberedRemoteProfileRoster(context)
+        return (typed.list() + rtorrent.list().map {
             RememberedRemoteProtocolProfiles.Profile(it.id, RemoteBackendKind.RTORRENT, it.label, it.credentials, null,
                 it.lastVerifiedAt ?: 0)
-        }
+        }).also { if (typed.unreadable || rtorrent.unreadable) unreadable() }
+    }
 
     /** The clients that can be monitored: saved and verified, with their exact identity intact. */
     fun eligible(p: RememberedRemoteProtocolProfiles.Profile) = p.lastVerifiedAtMillis > 0 &&
@@ -255,7 +263,7 @@ internal object RemoteBackgroundMonitor {
         context: Context,
         cancelled: () -> Boolean = { false },
         now: () -> Long = System::currentTimeMillis,
-        profiles: () -> List<RememberedRemoteProtocolProfiles.Profile> = { savedClients(context) },
+        profiles: (unreadable: () -> Unit) -> List<RememberedRemoteProtocolProfiles.Profile> = { savedClients(context, it) },
         clientFor: (RememberedRemoteProtocolProfiles.Profile) -> TorrentClient = {
             if (automatable(it)) RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId) else reader(it)
         },
@@ -271,10 +279,16 @@ internal object RemoteBackgroundMonitor {
         val found = mutableListOf<Found>()
         // Automation acts only under the login generation in force before any saved client was read.
         val generation = RemoteCredentialLock.capture()
-        val saved = profiles()
+        var unreadable = false
+        val saved = profiles { unreadable = true }
         for (entry in store.entriesOrNull() ?: return found) {
             if (cancelled()) break
             val profile = saved.firstOrNull { it.id == entry.profileId }
+            if (profile == null && unreadable) {
+                // The phone's key store can be briefly unavailable. Nothing the person chose or collected is dropped.
+                store.update(entry, entry.copy(lastAttemptMillis = now(), problem = "The saved login could not be read."))
+                continue
+            }
             if (profile == null) {
                 // A forgotten client is never read again; its choice goes with it.
                 store.set(entry.profileId, null)
@@ -340,7 +354,7 @@ internal object RemoteBackgroundMonitor {
                 // Never alongside the foreground's own intake and handoff for this client.
                 val gate = AutomationGate.forProfile(profile.id)
                 val unchanged = try {
-                    profiles().firstOrNull { it.id == profile.id }?.let { it == profile && eligible(it) } == true
+                    profiles {}.firstOrNull { it.id == profile.id }?.let { it == profile && eligible(it) } == true
                 } catch (_: Exception) { false }
                 if (!unchanged || !owner() || !gate.tryLock()) continue
                 try {

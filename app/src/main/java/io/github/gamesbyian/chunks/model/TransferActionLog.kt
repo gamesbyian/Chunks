@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 
 /** F13.14: what Chunks asked one exact client to do. Fixed words only; never a name, path, address or reply. */
 enum class TransferActionKind(val label: String) {
@@ -109,6 +110,29 @@ object TransferActionLog {
         } finally { nested.remove() }
     }
 
+    /** The one action that the separate file writes of a reviewed change belong to. */
+    private class Batch : AbstractCoroutineContextElement(Batch) {
+        companion object Key : CoroutineContext.Key<Batch>
+        var asked = false
+        var id: Long? = null
+        var result = TransferActionResult.VERIFIED
+        fun add(next: TransferActionResult) { if (next != TransferActionResult.VERIFIED && result != TransferActionResult.UNCERTAIN) result = next }
+    }
+
+    /**
+     * Reports every [remote] command that [block] sends for one transfer as a single action, so a change to hundreds
+     * of files is one row. A change that stopped partway is uncertain as a whole, whatever its first writes showed.
+     */
+    suspend fun <T> batch(complete: (T) -> Boolean, block: suspend () -> T): T {
+        val batch = Batch()
+        val value = try { withContext(batch) { block() } } catch (failure: Throwable) {
+            settle(batch.id, TransferActionResult.UNCERTAIN)
+            throw failure
+        }
+        settle(batch.id, if (complete(value)) batch.result else TransferActionResult.UNCERTAIN)
+        return value
+    }
+
     /**
      * Reports one suspending command. [block] calls its argument immediately before the first write, so a refusal by
      * the checks before it leaves no record. Null [environment] means the exact client is not proven.
@@ -116,6 +140,13 @@ object TransferActionLog {
     suspend fun <T> remote(environment: String?, identity: String, kind: TransferActionKind,
                            result: (T) -> TransferActionResult, block: suspend (beforeWrite: () -> Unit) -> T): T {
         val rule = currentCoroutineContext()[TransferActionRule]?.origin ?: origin.get()
+        val batch = currentCoroutineContext()[Batch]
+        if (batch != null) return block {
+            if (!batch.asked && environment != null) {
+                batch.asked = true
+                batch.id = request(environment, identity, kind, rule)
+            }
+        }.also { batch.add(result(it)) }
         var id: Long? = null
         val value = try {
             block { if (id == null && environment != null) id = request(environment, identity, kind, rule) }

@@ -27,6 +27,8 @@ internal class TransferActionStore(
 ) : TransferActionLog.Sink {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var rows: List<TransferAction>? = null
+    /** Never reused while this process runs: a command may settle after its row was cleared, dropped or trimmed. */
+    private var lastId = 0L
 
     val enabled: Boolean get() = prefs.getBoolean(K_ENABLED, true)
 
@@ -35,7 +37,8 @@ internal class TransferActionStore(
         if (!enabled) return null
         val now = clock()
         val current = load()
-        val id = (current.lastOrNull()?.id ?: 0L) + 1
+        val id = maxOf(lastId, current.lastOrNull()?.id ?: 0L) + 1
+        lastId = id
         save((current + TransferAction(id, now, privateTransferRecordKey(environment, identity),
             environmentKey(environment), kind, origin, TransferActionResult.REQUESTED)).recent(now))
         id

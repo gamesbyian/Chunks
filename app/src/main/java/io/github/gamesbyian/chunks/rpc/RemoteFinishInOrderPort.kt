@@ -39,6 +39,12 @@ internal class RemoteFinishInOrderPort(
 
     override suspend fun apply(
         infoHash: String, record: FinishInOrderRecord, changes: List<FinishInOrderPlanner.Change>
+    ): LocalFileBatchOutcome = io.github.gamesbyian.chunks.model.TransferActionLog.batch({ it == LocalFileBatchOutcome.VERIFIED }) {
+        applyEach(infoHash, record, changes)
+    }
+
+    private suspend fun applyEach(
+        infoHash: String, record: FinishInOrderRecord, changes: List<FinishInOrderPlanner.Change>
     ): LocalFileBatchOutcome {
         val identity = record.policy.order.associateBy { it.index }
         var landed = 0
