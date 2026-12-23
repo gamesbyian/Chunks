@@ -13,7 +13,8 @@ import kotlinx.coroutines.CancellationException
 enum class CommandEvidence { VERIFIED, ALREADY_SATISFIED, ACKNOWLEDGED, REFUSED, UNCERTAIN, NOT_ATTEMPTED }
 
 /** Engine-neutral reply from an environment's existing guarded adapter. */
-enum class LifecycleReply { VERIFIED, ACKNOWLEDGED, REFUSED, UNCERTAIN, NOT_FOUND }
+/** HELD: nothing was sent; this one needs its own review, and the rest of the batch may continue. */
+enum class LifecycleReply { VERIFIED, ACKNOWLEDGED, REFUSED, UNCERTAIN, NOT_FOUND, HELD }
 
 /**
  * Reviewed Start/Stop over an explicit cross-environment selection.
@@ -120,6 +121,8 @@ object UnifiedBatchLifecycle {
                         "Engine refused this change; inspect the transfer's storage warning")
                     halted = target.key
                 }
+                LifecycleReply.HELD -> out += ItemResult(target.key, CommandEvidence.REFUSED,
+                    "Open it in Details: it needs a queue choice, fresh details or an earlier request checked")
                 LifecycleReply.NOT_FOUND -> {
                     out += ItemResult(target.key, CommandEvidence.REFUSED, "No longer in this client")
                     // Actual adapter readback invalidated the reviewed list.
