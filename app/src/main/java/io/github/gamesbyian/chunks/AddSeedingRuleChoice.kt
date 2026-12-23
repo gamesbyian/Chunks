@@ -26,10 +26,11 @@ internal const val ADD_SEEDING_RULE_TAG = "chunks.add.seeding_rule"
 
 /** Shared Add-form choice of a saved seeding rule. Absent until a rule applies to [environment]. */
 @Composable
-internal fun AddSeedingRuleChoice(environment: String, selected: String?, enabled: Boolean, onSelect: (String?) -> Unit) {
+internal fun AddSeedingRuleChoice(environment: String, selected: String?, enabled: Boolean,
+    torrent: ByteArray? = null, onSelect: (String?) -> Unit) {
     val context = LocalContext.current.applicationContext
-    val options by produceState(emptyList<SeedingAddChoice.Option>(), environment) {
-        value = withContext(Dispatchers.IO) { SeedingAddChoice.options(context, environment) }
+    val options by produceState(emptyList<SeedingAddChoice.Option>(), environment, torrent) {
+        value = withContext(Dispatchers.IO) { SeedingAddChoice.options(context, environment, torrent) }
     }
     if (options.isEmpty()) return
     Column(Modifier.fillMaxWidth().testTag(ADD_SEEDING_RULE_TAG)) {

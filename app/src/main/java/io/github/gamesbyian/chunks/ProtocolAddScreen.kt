@@ -657,7 +657,8 @@ internal fun ProtocolAddScreen(
                 FinishCategoryChoice(orderStore, orderCategory, !attempt.busy && !unresolved)
             }
             if (seedingRuleOffered) AddSeedingRuleChoice(seedingEnvironment, seedingRule,
-                !attempt.busy && !unresolved) { seedingRule = it }
+                !attempt.busy && !unresolved,
+                torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }) { seedingRule = it }
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +

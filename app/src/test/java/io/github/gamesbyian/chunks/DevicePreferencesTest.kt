@@ -77,6 +77,7 @@ class DevicePreferencesTest {
         "network.localDht" to "on", "network.localAnonymousMode" to "on", "network.localTrackerPolicy" to "35",
         "network.localPeerExchange" to "blocked", "network.localPeerTransports" to "13/REQUIRE",
         "network.localWebSeedLimit" to "7", "network.localListenPort" to "51413",
+        "network.localVpnRequired" to "on",
         "downloads.originalTorrent" to "keep", "downloads.finishInOrderDefault" to "on",
         "downloads.lowSpaceGuard" to "on", "downloads.lowSpaceFloor" to "5368709120",
         "downloads.lowSpaceSavedLimits" to "on", "downloads.dataBudget" to "on",
@@ -103,8 +104,10 @@ class DevicePreferencesTest {
         assertEquals(50100, LocalEngineHolder.peerTuningReview(context).saved.portLast)
         assertEquals(51413, LocalPeerListenPortStore(context).read())
         assertTrue(LocalEngineHolder.exchangeReview(context).blocked)
-        assertEquals(setOf(Result.SAVED), DevicePreferences.apply(context, changed, defaults).values.toSet())
-        assertEquals(defaults, DevicePreferences.read(context))
+        val reset = DevicePreferences.apply(context, changed, defaults)
+        // Turning VPN required off is left to its own control.
+        assertEquals(mapOf("network.localVpnRequired" to Result.NOT_SAVED), reset.filterValues { it != Result.SAVED })
+        assertEquals(defaults + ("network.localVpnRequired" to "on"), DevicePreferences.read(context))
     }
 
     @Test fun importedTransferConditionsKeepTheSavedActivityWindow() = offMain {

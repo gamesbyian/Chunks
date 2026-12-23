@@ -60,6 +60,20 @@ class SeedingAddChoiceTest {
         assertEquals("r1" to policy.describe(), twice.id to twice.limits)
     }
 
+    @Test fun automaticNamesWhatTheChosenFileResolvesTo() {
+        rules(LocalSeeding.ENVIRONMENT)
+        fun file(tracker: String) = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("a", listOf(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("a"), 4L) {
+                    ByteArray(4).inputStream() }), listOf(listOf(tracker)), pieceLength = 16 * 1024)).torrent
+        fun automatic(tracker: String) =
+            SeedingAddChoice.options(context, LocalSeeding.ENVIRONMENT, file(tracker)).first()
+        assertEquals("Automatic · Twice" to policy.describe(),
+            automatic("https://tracker.example.org/announce").let { it.name to it.limits })
+        assertEquals("Automatic · this client’s default" to SeedingPolicy().describe(),
+            automatic("https://elsewhere.invalid/announce").let { it.name to it.limits })
+    }
+
     @Test fun anUnknownTransferKeySavesNothing() {
         rules(LocalSeeding.ENVIRONMENT)
         assertTrue(SeedingAddChoice.assign(context, LocalSeeding.ENVIRONMENT, null, "r1").contains("not saved"))
