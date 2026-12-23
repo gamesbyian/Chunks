@@ -22,6 +22,8 @@ internal object WebDavRetrieval {
         val stage = File(context.cacheDir, "dav-$id.part")
         val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
         if (prior != null) {
+            // A large staged copy cannot be published again, even when the earlier attempt was not confirmed.
+            if (record.size > MAX_DAV_UPLOAD_BYTES) stage.delete()
             if (prior.expectedSize != record.size || prior.expectedSha256 != record.digest) return null
             val result = OwnedMediaStorePublicationJournal.assess(context, id) { !current() }
             if (result.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED || !authorized()) return null

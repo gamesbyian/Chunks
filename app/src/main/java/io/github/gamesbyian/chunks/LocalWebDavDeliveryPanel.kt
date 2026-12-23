@@ -177,7 +177,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             }
                             status = when {
                                 !valid() -> "Review changed. Check Downloads for an unconfirmed copy."
-                                result == null -> "Could not verify this copy. Check Downloads and the delivery receipt."
+                                result == null -> "Could not verify this copy. Check Downloads, free space and the delivery receipt."
                                 result.recovered -> "Verified existing Downloads copy · ${result.name}"
                                 else -> "Created verified Downloads copy · ${result.name}"
                             }
