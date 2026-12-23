@@ -1,4 +1,4 @@
-**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified; substantial current implementation exists, with remaining variant/identity boundaries in the [December 22 reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). The [work queue](WORK-QUEUE.md) sets execution order.
 
 # Cross-seed intelligence and verified payload copies
 
