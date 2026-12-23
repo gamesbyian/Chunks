@@ -10,7 +10,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
-import io.github.gamesbyian.chunks.storage.SftpSeedUpload
+import io.github.gamesbyian.chunks.storage.SeedUpload
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,17 +46,17 @@ internal object RemoteCreateSeed {
     }
 
     /** The files as a client expects them inside its download folder. */
-    fun parts(request: TorrentMetainfoBuilder.Request): List<SftpSeedUpload.Part> {
+    fun parts(request: TorrentMetainfoBuilder.Request): List<SeedUpload.Part> {
         val single = request.entries.size == 1 && request.entries[0].path == listOf(request.name)
         return request.entries.map {
-            SftpSeedUpload.Part(if (single) it.path else listOf(request.name) + it.path, it.sizeBytes, it.open)
+            SeedUpload.Part(if (single) it.path else listOf(request.name) + it.path, it.sizeBytes, it.open)
         }
     }
 
     suspend fun run(
         request: TorrentMetainfoBuilder.Request, created: TorrentMetainfoBuilder.Created,
         /** The client's own folder, and the new folder's name inside it. */
-        clientRoot: String, name: String, connect: () -> SftpSeedUpload, operations: ClientOperations,
+        clientRoot: String, name: String, connect: () -> SeedUpload, operations: ClientOperations,
         current: () -> Boolean, pollMillis: Long = 2_000, checkLimitMillis: Long = 6 * 3_600_000L,
         progress: (Step, Long) -> Unit
     ): Outcome {
@@ -83,7 +83,7 @@ internal object RemoteCreateSeed {
 
     private suspend fun attempt(
         request: TorrentMetainfoBuilder.Request, created: TorrentMetainfoBuilder.Created,
-        clientRoot: String, name: String, connect: () -> SftpSeedUpload, operations: ClientOperations,
+        clientRoot: String, name: String, connect: () -> SeedUpload, operations: ClientOperations,
         current: () -> Boolean, pollMillis: Long, checkLimitMillis: Long, progress: (Step, Long) -> Unit
     ): Outcome = withContext(Dispatchers.IO + RemoteWriteOwnerFence(current)) {
         unsupported(created, request)?.let { return@withContext Outcome.Refused(it) }

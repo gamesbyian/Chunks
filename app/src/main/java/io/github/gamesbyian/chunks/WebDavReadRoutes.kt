@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavPlace
+import io.github.gamesbyian.chunks.storage.WebDavSeedUpload
 import java.io.IOException
 import java.io.InputStream
 
@@ -60,7 +61,7 @@ internal class WebDavReadTree(
  * but no password. A sign-in lives in memory until the person ends it, removes the folder, or Chunks closes.
  */
 internal object WebDavReadRoutes {
-    private class SignIn(val tree: MappedTree) { @Volatile var open = true }
+    private class SignIn { @Volatile var open = true; lateinit var tree: MappedTree; lateinit var place: WebDavPlace }
     private val signIns = HashMap<String, SignIn>()
     private val changes = mutableIntStateOf(0)
 
@@ -86,8 +87,9 @@ internal object WebDavReadRoutes {
         if (password.length !in 1..512) return false
         val place = LocalFolderDeliveries.DavRoute.of(value)?.place(password) ?: return false
         signOut(value)
-        lateinit var entry: SignIn
-        entry = SignIn(WebDavReadTree(place, server()) { entry.open })
+        val entry = SignIn()
+        entry.place = place
+        entry.tree = WebDavReadTree(place, server()) { entry.open }
         synchronized(signIns) { signIns[value] = entry }
         changes.intValue++
         return true
@@ -97,6 +99,12 @@ internal object WebDavReadRoutes {
         val old = synchronized(signIns) { signIns.remove(value) } ?: return
         old.open = false
         changes.intValue++
+    }
+
+    /** Separately confirmed: one new folder under this route's folder. The read tree never writes. */
+    fun upload(value: String, name: String, current: () -> Boolean): WebDavSeedUpload {
+        val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
+        return WebDavSeedUpload(server(), entry.place, name) { entry.open && current() }
     }
 
     fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
@@ -111,6 +119,8 @@ internal object WebDavReadRoutes {
 
 /** A rule or file reached through a signed-in server instead of a folder on this device. */
 internal fun isServerRoute(value: String) = SftpReadRoutes.isSftp(value) || WebDavReadRoutes.isWebDav(value)
+
+internal fun serverRouteLabel(value: String) = SftpReadRoutes.place(value)?.label ?: WebDavReadRoutes.label(value)
 
 internal fun signOutServerRoute(value: String) {
     if (SftpReadRoutes.isSftp(value)) SftpReadRoutes.signOut(value) else WebDavReadRoutes.signOut(value)
@@ -147,7 +157,7 @@ internal fun WebDavReadSetup(enabled: Boolean, test: (String) -> Unit) {
     val route = WebDavReadRoutes.route(folder, user)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("WebDAV", style = MaterialTheme.typography.titleSmall)
-        Text("Chunks only reads. It keeps the address and account. The password stays in memory until you sign out or " +
+        Text("Chunks only reads, unless you later confirm an upload. It keeps the address and account. The password stays in memory until you sign out or " +
             "Chunks closes. HTTPS with a certificate this device trusts is required.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(folder, { if (it.length <= 1400) { password = ""; folder = it } }, enabled = enabled, singleLine = true,

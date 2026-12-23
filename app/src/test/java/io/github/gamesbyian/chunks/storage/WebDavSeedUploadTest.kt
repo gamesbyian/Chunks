@@ -1,0 +1,68 @@
+package io.github.gamesbyian.chunks.storage
+
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import kotlin.random.Random
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** O160: a new torrent's files uploaded to a REAL WebDAV server (tools/interop/start_webdav_fixture.py). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WebDavSeedUploadTest {
+    private val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
+    private val password = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
+    private val transport = WebDavLoopback()
+    private val server = WebDavDelivery({ listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) },
+        transport)
+
+    private fun bytes(seed: Int, size: Int) = Random(seed).nextBytes(size)
+    private fun parts(vararg files: Pair<List<String>, ByteArray>) =
+        files.map { (path, data) -> SeedUpload.Part(path, data.size.toLong()) { data.inputStream() } }
+
+    @Test fun aNewFolderIsFilledResentAfterACutAndOnlyItsOwnFilesAreRemoved() {
+        assumeTrue("Only with the disposable WebDAV process", root.isNotEmpty() && password.isNotEmpty())
+        val place = requireNotNull(WebDavPlace.review("https://dav.interop.example/collection/", "fixture", password))
+        val name = "chunks-seed-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+        val main = bytes(1, 300_000)
+        val small = bytes(2, 9_000)
+        val set = parts(listOf("Sh\u00f6w & (1)", "one #1.mkv") to main,
+            listOf("Sh\u00f6w & (1)", "Subs", "en.srt") to small, listOf("Sh\u00f6w & (1)", "empty") to ByteArray(0))
+        val folder = File(root, name)
+        try {
+            var seen = 0L
+            val upload = WebDavSeedUpload(server, place, name, listOf(20L, 50L)) { true }
+            transport.cutUploadAfter = 100_000
+            upload.send(set) { seen = it }
+            assertEquals(309_000L, seen)
+            assertArrayEquals(main, File(folder, "Sh\u00f6w & (1)/one #1.mkv").readBytes())
+            assertArrayEquals(small, File(folder, "Sh\u00f6w & (1)/Subs/en.srt").readBytes())
+            assertEquals(1, transport.verbs.count { it == "DELETE" })
+
+            // A name that is already taken is refused before anything is written into it.
+            transport.verbs.clear()
+            assertThrows(IOException::class.java) { WebDavSeedUpload(server, place, name, listOf(20L)) { true }.send(set) {} }
+            assertTrue(transport.verbs.none { it == "PUT" || it == "DELETE" })
+
+            // Cleanup removes this upload's files only; a folder is never deleted.
+            File(folder, "Sh\u00f6w & (1)/theirs.txt").writeText("keep")
+            assertFalse(upload.discard())
+            assertEquals(listOf("theirs.txt"), folder.walk().filter { it.isFile }.map { it.name }.toList())
+
+            // A source that no longer matches the torrent stops at once.
+            val short = WebDavSeedUpload(server, place, "$name-short", listOf(20L)) { true }
+            assertThrows(IOException::class.java) {
+                short.send(listOf(SeedUpload.Part(listOf("x"), 10) { bytes(3, 4).inputStream() })) {}
+            }
+            println("CHUNKS_WEBDAV_SEED: resent=true taken_refused=true own_files_only=true")
+        } finally {
+            folder.deleteRecursively()
+            File(root, "$name-short").deleteRecursively()
+        }
+    }
+}
