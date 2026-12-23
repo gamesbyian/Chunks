@@ -97,7 +97,7 @@ internal class TransferMoveStore(context: Context) {
     fun forgetAbsentSources(listed: Map<String, Set<String>>) {
         val records = all(Direction.CLIENT_TO_CLIENT)
         val byScope = listed.mapKeys { scopeDigest(it.key) }
-        records.filter { record -> byScope[record.serverScopeDigest]?.let { record.infoHash !in it } == true }
+        records.filter { record -> byScope[record.serverScopeDigest]?.let { !record.listedIn(it) } == true }
             .forEach(::remove)
         noteClientMoves()
     }

@@ -301,11 +301,23 @@ class TransferMediaController(
 
     /** Transfer only a negative lookup preference, after a fresh target absence check. */
     internal fun prepareJobCopy(hash: String, origin: String, destination: String): Boolean {
-        val source = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
-            io.github.gamesbyian.chunks.model.EnvironmentId(origin), hash))
-        val target = MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
-            io.github.gamesbyian.chunks.model.EnvironmentId(destination), hash))
-        if (source == target || !hash.matches(Regex("[a-f0-9]{40}"))) return false
+        if (!hash.matches(Regex("[a-f0-9]{40}"))) return false
+        return keepLookupExclusion(MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+            io.github.gamesbyian.chunks.model.EnvironmentId(origin), hash)),
+            MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+                io.github.gamesbyian.chunks.model.EnvironmentId(destination), hash)))
+    }
+
+    /** The same opt-out carry for a v2 or hybrid job, keyed by its complete identity on both clients. */
+    internal fun prepareJobCopy(identity: io.github.gamesbyian.chunks.model.TorrentIdentity, origin: String,
+                                destination: String): Boolean =
+        keepLookupExclusion(MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.verified(
+            io.github.gamesbyian.chunks.model.EnvironmentId(origin), identity)),
+            MediaTransferKey.of(io.github.gamesbyian.chunks.model.UnifiedTransferKey.verified(
+                io.github.gamesbyian.chunks.model.EnvironmentId(destination), identity)))
+
+    private fun keepLookupExclusion(source: MediaTransferKey, target: MediaTransferKey): Boolean {
+        if (source == target) return false
         if (!automationStore.isExcluded(source)) return true
         return setAutomaticLookupEnabled(target, false) && automationStore.isExcluded(target)
     }
