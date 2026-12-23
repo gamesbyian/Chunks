@@ -143,6 +143,13 @@ internal object DevicePreferences {
     private val anonymous = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.anonymousModePreferred(it) }, live = true) { context, reviewed, target ->
         LocalEngineHolder.anonymousModePreferred(context) == reviewed && LocalEngineHolder.setAnonymousModePreferred(context, target)
     }
+    /** An import or reset can only turn this on: turning protection off stays with its own control. */
+    private val vpn = PreferenceOwner("$NOW_AND_LATER It can only be turned on here, and not while a peer proxy is saved.",
+        { LocalEngineHolder.vpnRequiredSaved(it) }, live = true,
+        refuses = { context, on -> !on && LocalEngineHolder.vpnRequiredSaved(context) }) { context, reviewed, target ->
+        target && LocalEngineHolder.vpnRequiredSaved(context) == reviewed &&
+            LocalEngineHolder.requireVpn(context) is LocalVpnRequiredSettings.Result.Applied
+    }
     private val rates = PreferenceOwner("$NOW_AND_LATER A speed calendar or network limit can still set a lower speed.",
         { LocalEngineHolder.rateLimitsPreferred(it) }, live = true) { context, reviewed, target ->
         LocalEngineHolder.rateLimitsPreferred(context) == reviewed && LocalEngineHolder.setRateLimitsPreferred(context, target)
@@ -290,6 +297,7 @@ internal object DevicePreferences {
         peerSwitch(SettingsRegistry.limitLan, get = { it.limitLan }) { all, on -> all.copy(limitLan = on) },
         DevicePreference(refresh, SettingsRegistry.remoteRefresh, RemoteInventoryRefresh.ADAPTIVE,
             PreferenceCodec.choice(RemoteInventoryRefresh.entries) { it.persisted }, { it }, { _, value -> value }, show = { it.label }),
+        DevicePreference(vpn, SettingsRegistry.vpnRequired, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         DevicePreference(dht, SettingsRegistry.localDht, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         DevicePreference(anonymous, SettingsRegistry.localAnonymousMode, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         // Custom bootstrap addresses stay on this device, and a change here keeps them.

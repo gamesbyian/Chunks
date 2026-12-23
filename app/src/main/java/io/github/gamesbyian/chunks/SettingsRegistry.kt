@@ -202,6 +202,8 @@ internal object SettingsRegistry {
         SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("power", "battery", "pause"))
     val activityWindow = SettingDescriptor("conditions.activityWindow", "Weekly activity window",
         SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("schedule", "hours", "pause"))
+    val vpnRequired = SettingDescriptor("network.localVpnRequired", "VPN required",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.PRIVACY, setOf("vpn", "leak", "network"))
     val storageAndAdd = listOf(originalTorrent, finishInOrderDefault, lowSpaceGuard, lowSpaceFloor, lowSpaceSavedLimits,
         dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly,
         requireWifi, requireUnmetered, requireCharging, minimumBattery,
@@ -233,7 +235,7 @@ internal object SettingsRegistry {
             setOf("images", "posters")
         ),
         appTheme, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
-        localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
+        localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort, vpnRequired
     ) + queueTuning + peerTuning + storageAndAdd + networkSpeed
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
@@ -247,7 +249,7 @@ internal object SettingsRegistry {
         SettingsPageDefinition(OptionsCategory.SEEDING,
             listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id) + (queueTuning + peerTuning + networkSpeed).map { it.id }),
         SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id)),
-        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id)),
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id, vpnRequired.id)),
         SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })
     )
 
