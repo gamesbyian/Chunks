@@ -151,6 +151,7 @@ if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$
     cases+=(
         'engine.LocalPeerDefinitionInstrumentedTest#livePeerReviewRetiresOnCancelAndRouteHold'
         'engine.LocalPeerDefinitionInstrumentedTest#isolatedPeerMetadataHasNoAddAuthorityUntilFullReview'
+        'engine.LocalPeerDefinitionInstrumentedTest#anOrdinaryMagnetIsReviewedWithoutAnAdd'
         'engine.LocalPeerDefinitionInstrumentedTest#multipleCopiesProvePeerLayersBeforeStoppedAddAndColdReadback'
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
         'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'

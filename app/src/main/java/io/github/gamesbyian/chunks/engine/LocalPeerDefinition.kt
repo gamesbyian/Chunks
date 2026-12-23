@@ -27,8 +27,22 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
     fun lookupVia(index: Int): LocalPeerDefinition? = if (index in trackers.indices)
         LocalPeerDefinition(topics, trackers, selected, index, mirrors) else null
 
-    val digest: String = requireNotNull(topics.btmh)
+    /** The digest its swarm is looked up by: v2 whenever the magnet has one. */
+    val digest: String = topics.btmh ?: requireNotNull(topics.btih)
     val requiredV1: String? get() = topics.btih
+
+    /** The same request once its metadata names a v2 half: both digests are required, and the v2 swarm can prove its layers. */
+    private fun withV2(v2: String) = LocalPeerDefinition(TorrentMagnetTopics.parse("magnet:?xt=urn:btih:$digest&xt=urn:btmh:1220$v2"),
+        trackers, selected, lookupTracker, mirrors)
+
+    /** The hybrid request to continue with, or null when [info] is complete as v1. */
+    fun hybridOf(info: TorrentInfo): LocalPeerDefinition? =
+        if (v1Only) LocalResumeIdentity.read(info).v2?.let(::withV2) else null
+    /** An ordinary btih magnet. It can be added as it is; the review only shows its files first. */
+    val v1Only: Boolean get() = topics.btmh == null
+    /** A v1 swarm often has to be found through DHT alone. */
+    val lookupSeconds: Long get() = if (v1Only) 60 else 30
+    fun accepts(identity: TorrentIdentity) = topics.matches(identity)
     val mirrorHosts: List<String> get() = mirrors.map { URI(it).host }
     val trackerHosts: List<String> get() = trackers.map { URI(it).host }
     override fun toString() = "Local peer metadata request"
@@ -45,7 +59,9 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         private fun inspect(text: String, allowSelection: Boolean): LocalPeerDefinition? {
             return try {
                 val topics = TorrentMagnetTopics.parse(text)
-                if (topics.btmh == null) return null
+                // Reviewing an ordinary magnet is a choice in the Local draft, never a requirement elsewhere.
+                if (topics.btmh == null && !allowSelection) return null
+                val trackerLimit = if (topics.btmh == null) 64 else 16
                 val trackers = mutableListOf<String>()
                 val mirrors = mutableListOf<String>()
                 var selected: Set<Int>? = null
@@ -72,7 +88,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                             mirrors += value
                         }
                         "tr" -> {
-                            if (trackers.size >= 16 || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null
+                            if (trackers.size >= trackerLimit || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null
                             val uri = URI(value)
                             if (uri.scheme !in setOf("https", "http", "udp") || uri.host.isNullOrEmpty() ||
                                 uri.userInfo != null || uri.fragment != null || uri.port > 65535 || uri.port == 0 ||
@@ -88,12 +104,12 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         }
     }
 
-    /** Look up the v2 swarm only. A proposed v1 is a required assertion on the
+    /** Look up the v2 swarm only, unless the magnet has just a v1 topic. A proposed v1 is a required assertion on the
      * returned info bytes, never a second independently trusted swarm. */
     internal fun reviewedParameters(engine: LocalTorrentEngine): AddTorrentParams? {
-        val params = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220$digest")
+        val params = AddTorrentParams.parseMagnetUri(if (v1Only) "magnet:?xt=urn:btih:$digest" else "magnet:?xt=urn:btmh:1220$digest")
         val native = LocalResumeIdentity.read(params.infoHashes)
-        if (native.v1 != null || native.v2 != digest) return null
+        if (native != TorrentIdentity(digest.takeIf { v1Only }, digest.takeUnless { v1Only })) return null
         val endpoints = lookupTracker?.let { listOf(trackers[it]) } ?: trackers
         if (endpoints.isNotEmpty()) {
             if (!endpoints.all(engine::nativeTrackerUrlAdmitted)) return null
@@ -141,6 +157,11 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
      * its announcements, web seeds, private metadata or deletion authority. */
     fun matchDocument(document: ByteArray, copies: List<PieceBytes>? = null): ByteArray? {
         return try {
+            if (v1Only && !TorrentMetainfoReader.declaresV2(document)) {
+                val plain = TorrentMetainfoReader.preview(document)
+                if (copies != null || plain.isPrivate || !topics.matches(plain.identity)) return null
+                return withRequestedSources(TorrentMetainfoReader.infoOnlyCopy(document).bytes)
+            }
             val complete = if (copies == null) document else {
                 val input = TorrentMetainfoReader.layerInput(document)
                 if (!topics.matches(input.identity)) return null
@@ -202,7 +223,7 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
 
     // Use the full native lookup too. A hybrid is indexed by v1, and a prefix can collide.
     private fun absent(identity: TorrentIdentity) = try {
-        engine.exactStatus(identity) == null
+        (if (identity.v2 == null) engine.exactStatus(requireNotNull(identity.v1)) else engine.exactStatus(identity)) == null
     } catch (_: java.io.IOException) { false }
 
     fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<PieceBytes>?,
@@ -213,14 +234,17 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         var token = -1L
         var peerLayers: LocalPeerLayerRead? = null
         var definition: (() -> ByteArray?)? = null
+        var hybrid: LocalPeerDefinition? = null
         var emptyScratch: Boolean
         try {
             val handle = synchronized(engine) {
                 if (active != null || !current()) return null
                 if (binding == null) {
-                    if (!absent(TorrentIdentity(null, request.digest))) return null
+                    if (request.v1Only) {
+                        if (layerSource != null || !absent(TorrentIdentity(request.digest, null))) return null
+                    } else if (!absent(TorrentIdentity(null, request.digest))) return null
                     // A pending btih magnet may already occupy this native owner.
-                    if (request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
+                    if (!request.v1Only && request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
                 } else if (request.digest != binding.v2 || request.requiredV1 != binding.v1 ||
                     request.trackerHosts.size > 1 || layerSource != null ||
                     (request.trackerHosts.isNotEmpty() && peers.isNotEmpty())) return null
@@ -231,24 +255,28 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
                 token = ++generation
                 request.open(engine, native, folder, peers, binding = binding != null) ?: return null
             }
-            val end = System.nanoTime() + 30_000_000_000L
+            val end = System.nanoTime() + request.lookupSeconds * 1_000_000_000L
             while (System.nanoTime() < end) {
                 synchronized(engine) {
                     if (generation != token || !current() || !handle.isValid || !request.accepts(handle)) return null
                     val info = handle.torrentFile()
                     if (info != null) {
                         if (!request.accepts(info)) return null
-                        if (layerSource != null) {
+                        if (LocalResumeIdentity.read(info).v2 == null) {
+                            val raw = LocalResumeIdentity.rawInfoSection(info) ?: return null
+                            definition = { "d4:info".toByteArray() + raw + "e".toByteArray() }
+                        } else if (layerSource != null) {
                             val selected = LocalPeerLayers.capture(info, request.digest, layerSource.map { it.size }) ?: return null
                             definition = { selected.rebuild(layerSource) }
                         } else {
                             val read = peerLayers ?: LocalPeerLayerRead.capture(info)?.also { peerLayers = it } ?: return null
                             val bytes = read.read(handle)
                             if (bytes != null && request.accepts(handle)) definition = { bytes }
+                            else hybrid = request.hybridOf(info)
                         }
                     }
                 }
-                if (definition != null) break
+                if (definition != null || hybrid != null) break
                 Thread.sleep(100)
             }
         } finally {
@@ -257,11 +285,14 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
             emptyScratch = folder.delete()
         }
         if (!emptyScratch || !synchronized(engine) { token == generation && current() }) return null
+        hybrid?.let { return fetch(it, cache, peers, null, current = current) }
         val raw = definition?.invoke() ?: return null
         // Existing jobs keep their own tracker roster. No passkey enters the rebuilt definition.
         val bytes = if (binding != null) raw else request.withRequestedSources(raw) ?: return null
-        val owner = TorrentMetainfoReader.inspectV2(bytes).identity
-        if (LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes))?.identity != owner) return null
+        val owner = TorrentMetainfoReader.reviewLocalFile(bytes).identity
+        val native = TorrentInfo.bdecode(bytes)
+        val proven = if (owner.v2 == null) LocalResumeIdentity.read(native) else LocalResumeIdentity.verifyV2Definition(bytes, native)?.identity
+        if (proven != owner || !request.accepts(owner)) return null
         return bytes.takeIf { synchronized(engine) {
             token == generation && current() && (binding?.let { it == owner } ?: absent(owner))
         } }
