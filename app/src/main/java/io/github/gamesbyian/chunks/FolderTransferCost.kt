@@ -14,7 +14,7 @@ internal data class FolderTransferCost(val upload: Long, val readback: Long, val
 
     companion object {
         fun from(files: List<Pair<Long, Boolean>>, remoteSource: Boolean): FolderTransferCost {
-            require(files.size in 1..32 && files.all { it.first in 1L..8388608L })
+            require(files.size in 1..32 && files.all { it.first in 1L..MAX_DAV_STREAM_BYTES })
             val missing = files.filterNot { it.second }.sumOf { it.first }
             return FolderTransferCost(missing, files.sumOf { it.first }, if (remoteSource) missing else 0)
         }

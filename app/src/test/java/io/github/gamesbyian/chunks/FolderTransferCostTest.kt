@@ -10,6 +10,8 @@ class FolderTransferCostTest {
         assertEquals(500L, FolderTransferCost.from(rows, false).total)
         assertEquals(300L, FolderTransferCost.from(rows.map { it.first to true }, true).total)
         assertEquals(805306368L, FolderTransferCost.from(List(32) { 8388608L to false }, true).total)
+        // A folder with a large delivered file is costed, not refused while the screen is drawn.
+        assertEquals(2L * MAX_DAV_STREAM_BYTES, FolderTransferCost.from(listOf(MAX_DAV_STREAM_BYTES to false), false).total)
         assertThrows(IllegalArgumentException::class.java) { FolderTransferCost.from(List(33) { 1L to false }, true) }
         assertThrows(IllegalArgumentException::class.java) { FolderTransferCost.from(listOf(0L to true), false) }
     }

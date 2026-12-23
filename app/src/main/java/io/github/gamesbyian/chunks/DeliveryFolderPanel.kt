@@ -217,7 +217,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     }
 
     KeepScreenOnWhile(busy)
-    Text("Choose one completed file. Only eligible direct files are shown. Folder-wide retrieval, relay and SFTP copies stop at 8 MiB; open a larger file to retrieve it. Choosing a file does not upload it.")
+    Text("Choose one completed file. Only eligible direct files are shown. Relay and SFTP copies stop at 8 MiB. Choosing a file does not upload it.")
     Text(destination.place.collection.toASCIIString() + " · " + destination.place.principal)
     if (sources.size > 5) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
         Text(if (all) "Show five at a time" else "Show all ${sources.size} eligible files")
@@ -300,13 +300,14 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 OutlinedButton({ sync(rows, displayed, quota) }, button) { Text(if (uploads.size == 1) "Sync 1 missing file to WebDAV" else "Sync ${uploads.size} missing files to WebDAV") }
             }
             val eligible = rows.mapNotNull { it.receipt }
-            if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled &&
-                eligible.all { it.size <= MAX_DAV_UPLOAD_BYTES }) {
-                if (shown.map { it.file } == shown.first().inventory) DavToSftpFolder(shown, destination, eligible, !busy) {
+            if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
+                val holdable = eligible.all { it.size <= MAX_DAV_UPLOAD_BYTES }
+                if (!holdable) Text("SFTP and other-server copies of these files stop at 8 MiB.")
+                else if (shown.map { it.file } == shown.first().inventory) DavToSftpFolder(shown, destination, eligible, !busy) {
                     !busy && plan === rows && enabledNow && active()
                 }
                 else Text("SFTP folder copy requires the complete inventory. Show all files or review individual copies.")
-                CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
+                if (holdable) CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
                     "Sync ${eligible.size} saved copies to another WebDAV folder…", !busy, {
                         !busy && plan === rows && enabledNow && active()
                     }, destination.place, batch = shown.zip(eligible)) { app, target, _, allowed ->
@@ -314,7 +315,8 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 }
                 Text("Copy all ${eligible.size} saved WebDAV files shown above to shared Downloads as separate .bin files. " +
                     "Other apps may read these copies. Up to ${eligible.sumOf { it.size }} bytes. " +
-                    "Recheck Local files and resume interrupted reads from private cache. Check previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
+                    "Recheck Local files. Reads of files up to 8 MiB resume from private cache; larger ones start over and need twice their size free. " +
+                    "Check previous copies and stop on the first uncertain result. WebDAV and seeding stay unchanged.")
                 FolderNetworkReview()
                 FolderConditions(requirements, busy) { requirements = it }
                 OutlinedButton({ retrieve(rows) }, button) {
