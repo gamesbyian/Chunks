@@ -38,6 +38,8 @@ internal suspend fun tickProtocolRemotePolicies(
     if (session == null || inventory == null) return@withContext
     val store = FinishInOrderStore(context, scope)
     val eligible = inventory.filter { it.reportedBep52 == null }
+    planClientOrderRequests(ops, store, eligible.mapTo(mutableSetOf()) { it.hash.lowercase(java.util.Locale.ROOT) },
+        ownerCurrent)
     if (policies.unattributed && eligible.size == inventory.size)
         store.rememberOwners(eligible.map { it.hash }, ownerCurrent)
     for (transfer in eligible) {
