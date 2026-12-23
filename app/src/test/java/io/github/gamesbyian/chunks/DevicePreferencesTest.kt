@@ -83,6 +83,7 @@ class DevicePreferencesTest {
         "downloads.dataBudgetLimit" to "21474836480", "downloads.dataBudgetResetDay" to "15",
         "downloads.dataBudgetMeteredOnly" to "all", "conditions.requireWifi" to "on",
         "conditions.requireUnmetered" to "on", "conditions.requireCharging" to "on", "conditions.minimumBattery" to "35",
+        "conditions.activityWindow" to "31|22:00|06:30|Europe/London",
         "speed.network.metered.download" to "1024", "speed.network.metered.upload" to "2048",
         "speed.network.unmetered.download" to "3072", "speed.network.unmetered.upload" to "4096",
         "speed.network.vpn.download" to "5120", "speed.network.vpn.upload" to "6144")
