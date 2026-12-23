@@ -59,6 +59,8 @@ internal class DelugeClient(
     override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
 
     override suspend fun session() = routed { core.session() }
+    override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) =
+        routed { core.setNativeDefaultDirectory(reviewed, directory) }
     override suspend fun childDirectories(path: String) = routed { core.childDirectories(path) }
     override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
@@ -609,6 +611,15 @@ internal class DelugeClientCore(
         if ("core.set_config" !in daemonMethods.orEmpty())
             throw ClientRefusedException("Deluge cannot change its download defaults")
         call("core.set_config", JSONArray().put(JSONObject().put(key, on)), mutating = true, reauthenticate = false)
+    }
+
+    override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) {
+        val folder = ClientHashes.requireDirectory(directory)
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its download defaults")
+        call("core.set_config", JSONArray().put(JSONObject().put("download_location", folder)),
+            mutating = true, reauthenticate = false)
     }
 
     /** Network settings from one exact daemon config read (-1 peers = unlimited; `utpex` is PeX). */
