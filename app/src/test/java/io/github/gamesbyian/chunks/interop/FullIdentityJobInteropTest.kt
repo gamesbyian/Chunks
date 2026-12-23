@@ -242,6 +242,35 @@ class FullIdentityJobInteropTest {
         assertNull("$removed", a.torrent(hash))
     }
 
+    @Test fun aReviewedSelectionRemovesThisDevicesV1JobAndLeavesItsFullIdentityJobForDetails() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ProtocolOperationReceipts.install(context)
+        val device = local()
+        val name = "chunks-v1-" + System.nanoTime()
+        val source = ClientAddSource.TorrentFile(("d4:infod6:lengthi16384e4:name" + name.length + ":" + name +
+            "12:piece lengthi16384e6:pieces20:" + "a".repeat(20) + "ee").encodeToByteArray())
+        val hash = source.infoHash
+        val added = withContext(RemoteWriteOwnerFence { true }) {
+            ClientOperations(device).add(ClientAddRequest(source, null, false))
+        }
+        assertTrue("$added", added is ClientOperationOutcome.Verified)
+        val bytes = definition(true)
+        val full = TorrentMetainfoReader.inspectV2(bytes).identity
+        withContext(RemoteWriteOwnerFence { true }) { device.addFullStopped(full, bytes) {} }
+        val job = requireNotNull(device.torrent(hash))
+        val rows = listOf(
+            UnifiedTransferObservation(UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, hash), job.name, job.name,
+                null, null, false, null, null, null),
+            UnifiedTransferObservation(UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, full), "full", "full",
+                null, null, false, null, null, null))
+        val lines = removeSelectedJobs(context, rows, mapOf(EnvironmentSnapshots.LOCAL to TypedRemoveTarget(
+            "this device", { ClientOperations(device) }, removesFullIdentity = false) { true })) { true }
+        assertNull("$lines", device.torrent(hash))
+        assertNotNull("$lines", device.fullJob(full))
+        assertEquals("$lines", listOf("${job.name}: Removed from this device; files kept.",
+            "full: Not removed. Remove it in Details."), lines)
+    }
+
     @Test fun aReviewedBatchStartsAndStopsFullIdentityAndV1JobsOnASavedClient() = runBlocking {
         val first = env("QB5_URL")
         assumeTrue("A real qBittorrent 5.x daemon is not configured", first.isNotEmpty())

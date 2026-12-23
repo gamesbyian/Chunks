@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -44,8 +45,19 @@ internal suspend fun removeSelectedJobs(
 internal class TypedRemoveTarget(
     val label: String,
     /** Null when this client can no longer address that listed job. */
-    val createOperations: (hash: String) -> ClientOperations?, val ownerCurrent: () -> Boolean
+    val createOperations: (hash: String) -> ClientOperations?,
+    /** An unconfirmed v2 or hybrid removal can only be checked again on a saved client. */
+    val removesFullIdentity: Boolean = true,
+    val ownerCurrent: () -> Boolean
 )
+
+/** This device's running engine as a removal target; its v2 and hybrid jobs stay in Details. */
+internal fun localRemoveTarget(context: android.content.Context): Map<EnvironmentId, TypedRemoveTarget> {
+    val engine = LocalEngineHolder.current() ?: return emptyMap()
+    val client = LocalTorrentClient.forApp(context)
+    return mapOf(EnvironmentSnapshots.LOCAL to TypedRemoveTarget("this device", { ClientOperations(client) },
+        removesFullIdentity = false) { LocalEngineHolder.current() === engine })
+}
 
 internal data class TypedRemoveLine(val text: String, val stop: Boolean)
 
@@ -80,6 +92,11 @@ private suspend fun removeOneJob(
 ): TypedRemoveLine = withContext(Dispatchers.IO) {
     if (!owner()) return@withContext TypedRemoveLine("Not removed. The connection changed.", true)
     val clientId = row.key.environment.value
+    if (row.key.identity.v2 != null && !target.removesFullIdentity)
+        return@withContext TypedRemoveLine("Not removed. Remove it in Details.", false)
+    // The device list must have been read again since its previous change.
+    if (!awaitLocalList(clientId))
+        return@withContext TypedRemoveLine("Not removed. Waiting for a fresh list of this device.", true)
     try {
         val operations = target.createOperations(row.key.infoHash)
             ?: return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
@@ -166,6 +183,6 @@ internal fun CombinedBatchRemove(
 
 internal fun combinedRemovePreview(names: List<String>): String =
     "Remove these ${names.size} jobs from their clients, one at a time. Downloaded files are kept and " +
-        "keep using storage. Only saved qBittorrent, Transmission, Deluge and paused aria2 jobs are removed here. The " +
+        "keep using storage. Jobs on this device and saved qBittorrent, Transmission, Deluge and paused aria2 jobs are removed here. The " +
         "first uncertain result stops the batch.\n" + names.take(20).joinToString("\n") { "• $it" } +
         (if (names.size > 20) "\nand ${names.size - 20} more" else "")
