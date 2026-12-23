@@ -169,6 +169,19 @@ class AddHandoffStateTest {
         state.stage("magnet:?xt=urn:btih:$hashB")
         state.revokeIfLocked { false }
         assertNotNull("an Android-share handoff is not account data", state.staged)
+        // A copy from a client without a server session here still belongs to that client's lock,
+        // and an unrelated server session ending does not take it away.
+        val client = requireNotNull(CombinedReadOnlyProtocolAdmission.accountPrivacyScope(
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, io.github.gamesbyian.chunks.model
+                .RemoteBackendIdentity.of(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION,
+                    "https://seed.example/transmission/rpc", "me", null).value))
+        state.stage("magnet:?xt=urn:btih:$hashB", privacyScope = client)
+        state.dropIfSessionChanged(null, "")
+        state.revokeIfLocked { CombinedReadOnlyProtocolAdmission.handoffPrivacyScope(it) == client }
+        assertNotNull(state.staged)
+        assertNull(CombinedReadOnlyProtocolAdmission.handoffPrivacyScope("not an account"))
+        state.revokeIfLocked { it != client }
+        assertNull(state.staged)
     }
 
     @Test fun aLockedScopeCancelsAPreparationAndAFinishingLookupStagesNothing() = runBlocking {

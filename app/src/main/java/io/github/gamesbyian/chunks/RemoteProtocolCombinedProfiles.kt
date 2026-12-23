@@ -21,6 +21,9 @@ internal object RemoteProtocolCombinedProfiles {
         ClientOperations(Aria2Rpc(endpoint, secret).AddClient(id) { RemoteCredentialLock.current(owner) })
     }
 
+    private fun hostOf(endpoint: String): String? =
+        runCatching { java.net.URI(endpoint).host?.removeSurrounding("[", "]") }.getOrNull()
+
     fun saved(
         profiles: List<RememberedRemoteProtocolProfiles.Profile>,
         reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
@@ -36,7 +39,7 @@ internal object RemoteProtocolCombinedProfiles {
         }
         CombinedReadOnlyProtocolProfile(
             id = profile.id, backend = profile.backend, label = profile.label,
-            verifiedAtMillis = profile.lastVerifiedAtMillis,
+            verifiedAtMillis = profile.lastVerifiedAtMillis, host = hostOf(profile.credentials.endpoint),
             inspect = {
                 val result = reader.inspect(RemoteProtocolReadOnlyClient.Configuration(
                     profile.backend, profile.credentials, profile.delugeDaemonHostId
@@ -73,7 +76,7 @@ internal object RemoteProtocolCombinedProfiles {
             label.none { it.isISOControl() })
         return CombinedReadOnlyProtocolProfile(
             id = id.value, backend = config.backend, label = label,
-            verifiedAtMillis = requireNotNull(verified.snapshot.observedAtEpochMillis),
+            verifiedAtMillis = requireNotNull(verified.snapshot.observedAtEpochMillis), host = hostOf(config.credentials.endpoint),
             inspect = {
                 val fresh = reader.inspect(config)
                 if (fresh.environment != id || fresh.backend != config.backend) {

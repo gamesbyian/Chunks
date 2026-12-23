@@ -1395,6 +1395,9 @@ internal fun CombinedTransfersScreen(
                 )
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
+                    ClientToLocalCopyControl(focusedKey.infoHash, profile, details, { createOperations().client }) {
+                        protocolOwnerCurrent(profile)
+                    }
                     ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
                         loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
                     }

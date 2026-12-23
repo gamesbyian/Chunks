@@ -47,6 +47,8 @@ internal data class CombinedReadOnlyProtocolProfile(
     val operations: (() -> io.github.gamesbyian.chunks.rpc.ClientOperations)? = null,
     /** Add-only authority cannot grant Details, search, queue or rule operations. */
     val addOnly: (() -> io.github.gamesbyian.chunks.rpc.ClientOperations)? = null,
+    /** The host this client is reached at, offered as a peer address. Never shown as the client's identity. */
+    val host: String? = null,
     /** Must perform fresh exact-client, challenged/cookie-authenticated read. */
     val inspect: suspend () -> CombinedReadOnlyProtocolReceipt
 ) {
@@ -85,8 +87,14 @@ internal object CombinedReadOnlyProtocolAdmission {
     /** Resolve the privacy lock before authentication. Never a LIVE or credential receipt. */
     fun accountPrivacyScope(backend: RemoteBackendKind, id: String): String? =
         if (backend != RemoteBackendKind.RTORRENT && ID.matches(id))
-            "chunks-readonly-remote-client-v1:" + backend.name + ":" + id
+            SCOPE_PREFIX + backend.name + ":" + id
         else null
+
+    private const val SCOPE_PREFIX = "chunks-readonly-remote-client-v1:"
+
+    /** The lock an Add handoff belongs to: this client's own scope, or the signed-in server's account. */
+    fun handoffPrivacyScope(scope: String): String? = if (scope.startsWith(SCOPE_PREFIX)) scope
+        else io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(scope)
 
     fun accept(
         profile: CombinedReadOnlyProtocolProfile,
