@@ -31,8 +31,13 @@ internal fun CombinedSelectedFileSearch(
     protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
     viewWitness: Any,
     viewStillCurrent: () -> Boolean,
+    priorityRun: SelectedFilePriorityRun,
+    /** Owned by the list screen: results close whenever a list refreshes. */
+    priorityScope: kotlinx.coroutines.CoroutineScope,
+    priorityOwnerCurrent: () -> Boolean,
     onOpen: (UnifiedTransferKey) -> Unit
 ) {
+    SelectedFilePriorityReceipt(priorityRun)
     if (selected.isEmpty()) return
     if (selected.size > SelectedFileSearch.MAX_TRANSFERS) {
         androidx.compose.material3.Text("Find files: select at most " +
@@ -45,6 +50,7 @@ internal fun CombinedSelectedFileSearch(
         androidx.compose.material3.Text("Some selected transfers are hidden. Clear the selection before finding files.")
         return
     }
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val localEngine = LocalEngineHolder.current()
     val remote = verifiedCombinedLifecycleOwner(server, serverId)
     val localNow = rememberUpdatedState(localAllowed)
@@ -115,6 +121,8 @@ internal fun CombinedSelectedFileSearch(
                 }
                 else -> null
             }
+        val changeOperations = priorityOperations(env, exact, app, remote, profile,
+            verifiedServer = env == serverId && authenticatedExactRemovalRow(exact, server, serverId) != null)
         SelectedFileSearch.Target(
             key = exact,
             clientLabel = labels[env] ?: "Client",
@@ -126,6 +134,16 @@ internal fun CombinedSelectedFileSearch(
             routeLabels = if (ordered.size != 1) emptyMap() else labels.entries
                 .filter { sources[it.key]?.canClaimCompleteLiveInventory == true }
                 .associate { it.key.value to it.value },
+            writer = if (read == null || changeOperations == null) null else SelectedFilePriority.Writer(
+                generation = when {
+                    env == EnvironmentSnapshots.LOCAL -> EnvironmentSnapshots.LOCAL.value
+                    profile != null -> profile.identityWitness
+                    else -> requireNotNull(remote).commandGeneration
+                },
+                authorized = { priorityOwnerCurrent() && ownerCheck() },
+                ready = { env != EnvironmentSnapshots.LOCAL || !LocalMutationFence.revision.blocksMutations() },
+                operations = changeOperations
+            ),
             authorized = {
                 viewNow.value() && exact in visibleNow.value &&
                     sourceNow.value[env]?.canClaimCompleteLiveInventory == true && ownerCheck()
@@ -144,6 +162,30 @@ internal fun CombinedSelectedFileSearch(
             viewNow.value() && visibleNow.value == selected &&
                 targets.all { it.read == null || it.authorized() }
         },
+        priorityRun = priorityRun,
+        onPriority = { files, priority ->
+            ProtocolOperationReceipts.install(app)
+            priorityRun.start(priorityScope, files, priority,
+                targets.mapNotNull { target -> target.writer?.let { target.key to it } }.toMap())
+        },
         onOpen = onOpen
     )
+}
+
+/** The shared file-priority workflow for an exact v1 job; v2 and hybrid jobs keep their own typed reviews. */
+private fun priorityOperations(
+    env: EnvironmentId, exact: UnifiedTransferKey, app: android.content.Context,
+    remote: io.github.gamesbyian.chunks.rpc.RTorrentRemote?, profile: CombinedReadOnlyProtocolProfile?,
+    verifiedServer: Boolean
+): (() -> io.github.gamesbyian.chunks.rpc.ClientOperations)? {
+    if (exact.identity.v2 != null) return null
+    return when {
+        env == EnvironmentSnapshots.LOCAL -> {
+            { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(app)) }
+        }
+        verifiedServer && remote != null -> {
+            { io.github.gamesbyian.chunks.rpc.ClientOperations(RTorrentClientAdapter(remote)) }
+        }
+        else -> profile?.operations
+    }
 }

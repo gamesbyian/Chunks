@@ -76,6 +76,38 @@ class SelectedFileSearchSectionTest {
         assertEquals(1, reads)
     }
 
+    @Test fun aPriorityChangeNeedsChosenFilesALevelAndReview() {
+        val exact = UnifiedTransferKey.of(EnvironmentId("test-local"), "a".repeat(40))
+        val target = SelectedFileSearch.Target(exact, "Device", "Films", false, read = {
+            listOf(ClientFile(0, "a.mkv", 42, 0, ClientFilePriority.NORMAL),
+                ClientFile(1, "b.mkv", 10, 0, ClientFilePriority.SKIP))
+        }, authorized = { true }, writer = SelectedFilePriority.Writer("session", { true }) { error("Review only") })
+        val run = SelectedFilePriorityRun()
+        val applied = ArrayList<Pair<List<Int>, ClientFilePriority>>()
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectedFileSearchSection(listOf(target), "session", { true }, run,
+                        { files, level -> applied += files.map { it.index } to level }) {}
+                }
+            }
+        }
+        rule.onNodeWithText("Find files across selected transfers").performClick()
+        rule.onNodeWithTag("selected-file-search-query").performTextInput("mkv")
+        rule.onNodeWithText("Search selected files").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Choose all matches").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("0 of 2 matching files chosen").assertExists()
+        rule.onNodeWithText("Review priority change").assertDoesNotExist()
+        rule.onNodeWithText("Choose all matches").performScrollTo().performClick()
+        rule.onNodeWithText("High").performScrollTo().performClick()
+        rule.onNodeWithText("Review priority change").performScrollTo().performClick()
+        rule.onNodeWithText("a.mkv · now Normal").assertExists()
+        rule.onNodeWithText("b.mkv · now Skip").assertExists()
+        assertTrue(applied.isEmpty())
+        rule.onNodeWithTag("selected-file-priority-apply").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(listOf(0, 1) to ClientFilePriority.HIGH), applied) }
+    }
+
     @Test fun explicitSearchPagesMetadataAndDropsResultsOnPrivacyChange() {
         val exact = UnifiedTransferKey.of(EnvironmentId("test-local"), "a".repeat(40))
         val unavailable = UnifiedTransferKey.of(EnvironmentId("test-remote"), "b".repeat(40))
@@ -216,7 +248,7 @@ class SelectedFileSearchSectionTest {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     SelectedFileSearchSection(listOf(target), boundOwner,
-                        { owner.value == boundOwner }, {})
+                        { owner.value == boundOwner }, onOpen = {})
                 }
             }
         }
@@ -262,7 +294,7 @@ class SelectedFileSearchSectionTest {
                     Surface {
                         LazyColumn {
                             item {
-                                SelectedFileSearchSection(targets, "narrow", { true }, { opened = it })
+                                SelectedFileSearchSection(targets, "narrow", { true }, onOpen = { opened = it })
                             }
                         }
                     }
