@@ -127,7 +127,7 @@ internal class SafMappedTree(private val context: Context, private val tree: Uri
 
 /**
  * Saved path rules, per exact remote client. Paths and folder links are device-private
- * Chunks metadata; no sign-in, passkey or torrent is stored. The client's identity is
+ * Chunks metadata; no password, passkey or torrent is stored. An SFTP rule keeps the server, account name and host key. The client's identity is
  * fingerprinted before it becomes a key.
  */
 internal class RemotePathRuleStore(context: Context) {
@@ -243,7 +243,8 @@ internal fun RemoteFilesOnThisDevice(
     /** The client's own original torrent for [hash]; rTorrent's comes through its read-only ruTorrent source export. */
     metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) },
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
-    treeFactory: (Context, String) -> MappedTree = { c, uri -> SafMappedTree(c, Uri.parse(uri)) },
+    treeFactory: (Context, String) -> MappedTree = { c, uri ->
+        if (SftpReadRoutes.isSftp(uri)) SftpReadRoutes.tree(uri) else SafMappedTree(c, Uri.parse(uri)) },
     clock: () -> Long = System::currentTimeMillis,
     copyOwner: DetailCopyOwner? = null,
     folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() }
@@ -345,10 +346,24 @@ internal fun RemoteFilesOnThisDevice(
                     else RemotePathMapper.inspectionSnapshot(rule, directory, tree, selected, ::access)
                 }
             }
+            var handingOff by remember { mutableStateOf<RemoteHandoffFile?>(null) }
+            handingOff?.let { RemoteFileHandoffDialog(it,
+                binding?.first?.treeUri?.let(SftpReadRoutes::place)?.label ?: "your folder for $clientLabel") { handingOff = null } }
+            val privacyScope = copyOwner?.privacyScope
+            val handOff: ((MappingCheck.Found) -> Unit)? = if (binding == null || privacyScope == null) null else ({ file ->
+                val rule = binding.first
+                val app = context.applicationContext
+                val bytes = file.checkedBytes
+                val size = file.node.size
+                if (bytes != null && size != null) handingOff = RemoteHandoffFile(file.path, size, file.payloadSha256, privacyScope,
+                    // The saved folder is the authority. Removing it ends every open reader.
+                    { rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty() },
+                    { live -> bytes(treeFactory(app, rule.treeUri), live) })
+            })
             val openScope = rememberCoroutineScope()
             var opening by remember { mutableStateOf(false) }
             MappedFileResults(found, copyOwner, if (canReview && !opening) ({ file -> reviewing = file }) else null,
-                if (canReview && !opening && selected == null) ({ file -> find(false, file) }) else null) { file ->
+                if (canReview && !opening && selected == null) ({ file -> find(false, file) }) else null, handOff) { file ->
                 if (binding != null && !opening && !busy && file in found) {
                     val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
                     val (rule, directory) = binding
@@ -391,17 +406,61 @@ internal fun RemoteFilesOnThisDevice(
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear saved folders") }
         }
         saved.forEach { rule ->
-            Text("$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces.",
+            val sftp = SftpReadRoutes.place(rule.treeUri)
+            Text(if (sftp == null) "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
+                else "$clientLabel's ${rule.remoteRoot} is read over SFTP from ${sftp.label}, checked with ${rule.proof.pieces} pieces.",
                 style = MaterialTheme.typography.bodySmall)
+            if (sftp != null) SftpReadSignIn(rule.treeUri, sftp, enabled = current && !busy)
             TextButton(onClick = {
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         store.remove(clientId, rule.remoteRoot)
-                        AndroidTreeReadGrants.releaseUnused(context, Uri.parse(rule.treeUri))
+                        if (!SftpReadRoutes.isSftp(rule.treeUri)) AndroidTreeReadGrants.releaseUnused(context, Uri.parse(rule.treeUri))
+                        else if (!store.treeInUse(rule.treeUri)) SftpReadRoutes.signOut(rule.treeUri)
                     }
                     found = emptyList(); status = "${rule.remoteRoot} is no longer mapped."; generation++
                 }
             }, modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.remove")) { Text("Remove ${rule.remoteRoot}") }
+        }
+
+        fun testAndSave(tree: String) {
+            val root = RemotePaths.normalRoot(draft.remoteRoot.trim())
+            if (busy) return
+            if (root == null) { status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return }
+            if (saved.any { RemotePaths.overlaps(it.remoteRoot, root) }) {
+                status = "$root overlaps a folder already set up. Remove that one first."; return
+            }
+            busy = true; status = null
+            scope.launch {
+                try {
+                    val (torrent, metainfo) = readTransfer()
+                    status = if (torrent == null) "$clientLabel no longer lists this transfer." else {
+                        suspend fun test(): Pair<MappingCheck, RemotePathRule?> {
+                            val result = RemotePathMapper.check(root, treeFactory(context, tree), torrent, metainfo)
+                            return result to if (result is MappingCheck.Verified) RemotePathRule(root, tree,
+                                RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock()))
+                                .takeIf { store.add(clientId, it) } else null
+                        }
+                        val (check, stored) = withContext(Dispatchers.IO) {
+                            if (SftpReadRoutes.isSftp(tree)) test()
+                            else AndroidTreeReadGrants.whileUsing(context, Uri.parse(tree)) { test() }
+                        }
+                        when (check) {
+                            is MappingCheck.Verified -> if (stored != null) {
+                                checkedRoot = torrent.downloadDirectory?.let { stored to it }
+                                draft.expanded = false; found = check.files; generation++
+                                "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
+                            } else "The pieces matched, but the folder could not be saved."
+                            is MappingCheck.Refused -> "Not saved. " + RemotePathMapper.explain(check)
+                        }
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
+                } catch (error: Exception) { status = "Not saved. " + clientFailure(error) }
+                if (SftpReadRoutes.isSftp(tree)) withContext(Dispatchers.IO) {
+                    if (!store.treeInUse(tree)) SftpReadRoutes.signOut(tree)
+                }
+                busy = false
+            }
         }
 
         if (!draft.expanded) OutlinedButton(onClick = {
@@ -411,61 +470,24 @@ internal fun RemoteFilesOnThisDevice(
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { }
             }
         }, enabled = current, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.setup")) {
-            Text("Set up a folder on this device…")
+            Text("Set up a folder or SFTP…")
         } else {
-            Text("If $clientLabel's files are also reachable here, for example through a shared folder, Chunks can find them. " +
+            Text("If $clientLabel's files are also reachable here, through a shared folder or SFTP, Chunks can find them. " +
                 "Names are matched exactly, and the folder is only saved after this transfer's pieces match.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
+            Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
             OutlinedButton(onClick = folderPicker.choose, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.choose")) {
                 Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
             }
-            OutlinedButton(onClick = {
-                val tree = draft.tree ?: return@OutlinedButton
-                val root = RemotePaths.normalRoot(draft.remoteRoot.trim())
-                if (root == null) { status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return@OutlinedButton }
-                if (saved.any { RemotePaths.overlaps(it.remoteRoot, root) }) {
-                    status = "$root overlaps a folder already set up. Remove that one first."; return@OutlinedButton
-                }
-                busy = true; status = null
-                scope.launch {
-                    try {
-                        val (torrent, metainfo) = readTransfer()
-                        status = if (torrent == null) "$clientLabel no longer lists this transfer." else {
-                            val (check, stored) = withContext(Dispatchers.IO) {
-                                AndroidTreeReadGrants.whileUsing(context, tree) {
-                                    val result = RemotePathMapper.check(root, treeFactory(context, tree.toString()), torrent, metainfo)
-                                    val stored = if (result is MappingCheck.Verified) {
-                                        RemotePathRule(root, tree.toString(),
-                                            RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock()))
-                                            .takeIf { store.add(clientId, it) }
-                                    } else null
-                                    result to stored
-                                }
-                            }
-                            when (check) {
-                                is MappingCheck.Verified -> {
-                                    if (stored != null) {
-                                        checkedRoot = torrent.downloadDirectory?.let { stored to it }
-                                        draft.expanded = false; found = check.files; generation++
-                                        "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
-                                    } else {
-                                        "The pieces matched, but the folder could not be saved."
-                                    }
-                                }
-                                is MappingCheck.Refused -> "Not saved. " + RemotePathMapper.explain(check)
-                            }
-                        }
-                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
-                    } catch (error: Exception) { status = "Not saved. " + clientFailure(error) }
-                    busy = false
-                }
-            }, enabled = current && !busy && draft.tree != null && draft.remoteRoot.isNotBlank(),
+            OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString()) } },
+                enabled = current && !busy && draft.tree != null && draft.remoteRoot.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.test")) {
                 Text("Test with this transfer and save")
             }
+            SftpReadSetup(draft.remoteRoot, enabled = current && !busy) { testAndSave(it) }
             TextButton(onClick = { draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     }
@@ -477,6 +499,7 @@ private const val MAX_LISTED = 20
 internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: DetailCopyOwner? = null,
                                inspect: ((MappingCheck.Found) -> Unit)? = null,
                                checkMember: ((MappingCheck.Found) -> Unit)? = null,
+                               handOff: ((MappingCheck.Found) -> Unit)? = null,
                                open: (MappingCheck.Found) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
@@ -505,8 +528,14 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
     for (index in matches.subList(start, end)) {
         val file = files[index]
         key(index) {
-            OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
+            // Only a document on this device can be passed on as it is. SFTP files go through checked bytes.
+            if (!SftpReadRoutes.isSftp(file.node.uri)) OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
                 Text("Open ${file.path}")
+            }
+            if (handOff != null && file.checkedBytes != null) {
+                OutlinedButton(onClick = { handOff(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.handoff")) {
+                    Text("Open, share or save checked bytes · ${file.path}")
+                }
             }
             if (file.payloadSha256 == null && checkMember != null && (file.node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES) {
                 Text("Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data.",

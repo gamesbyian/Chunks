@@ -276,6 +276,8 @@ class LocalEngineService : Service() {
         }
     }
 
+    private val storageLimits = LocalStorageLimits.Survey()
+
     private fun refresh(generation: Long) {
         if (stopping) return
         val speedConfirmed = try { LocalEngineHolder.refreshSpeedCalendar(this) }
@@ -309,11 +311,13 @@ class LocalEngineService : Service() {
             try {
                 liveEngine?.let { engine ->
                     val store = LocalSpaceGuardStore(this)
+                    val limits = storageLimits.read(this, engine, store.read(), observed)
                     val held = TransferActionLog.by(TransferActionOrigin.STORAGE) { LocalSpaceGuard.tick(store, LocalSpaceGuard.Port { reviewed ->
                         engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
-                            !stopping && LocalEngineHolder.current() === engine && LocalSpaceGuard.mayPause(store, latest)
+                            !stopping && LocalEngineHolder.current() === engine && LocalSpaceGuard.mayPause(store, latest,
+                                overLimit = { storageLimits.over(this, it) })
                         }.outcome
-                    }, observed) }
+                    }, observed, limits) }
                     if (held.newlyHeld > 0) postSpaceHoldNotice(held)
                 }
             } catch (_: Exception) {}
@@ -466,7 +470,7 @@ class LocalEngineService : Service() {
 
     /** Counts and sizes only: no transfer names, whatever the privacy mode. */
     private fun postSpaceHoldNotice(result: LocalSpaceGuard.TickResult) {
-        val text = LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes)
+        val text = LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes, result.limitHeld)
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

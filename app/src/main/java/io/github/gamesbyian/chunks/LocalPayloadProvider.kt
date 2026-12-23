@@ -48,7 +48,7 @@ class LocalPayloadProvider : ContentProvider() {
         return MatrixCursor(columns).apply {
             addRow(columns.map { when (it) {
                 OpenableColumns.DISPLAY_NAME -> source.name
-                OpenableColumns.SIZE -> source.file.sizeBytes
+                OpenableColumns.SIZE -> source.size
                 else -> null
             } }.toTypedArray())
         }
@@ -59,6 +59,7 @@ class LocalPayloadProvider : ContentProvider() {
         val ctx = requireNotNull(context).applicationContext
         val grant = LocalPayloadAccess.acquire(ctx, uri)
             ?: throw FileNotFoundException("File access expired, unavailable or reader limit reached")
+        if (grant.source is LocalPayloadAccess.Remote) return openRemote(ctx, uri, grant, grant.source)
         val fd = try { LocalPayloadAccess.open(ctx, uri, grant) } catch (_: Exception) { null }
         if (fd == null) {
             LocalPayloadAccess.release(grant)
@@ -77,11 +78,11 @@ class LocalPayloadProvider : ContentProvider() {
             }
             override fun onGetSize(): Long {
                 checkCurrent()
-                return grant.source.file.sizeBytes
+                return grant.source.size
             }
             override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
                 checkCurrent()
-                val length = grant.source.file.sizeBytes
+                val length = grant.source.size
                 if (offset < 0 || size < 0 || size > data.size)
                     throw ErrnoException("Invalid read range", OsConstants.EINVAL)
                 if (offset >= length || size == 0) return 0
@@ -104,6 +105,49 @@ class LocalPayloadProvider : ContentProvider() {
             val manager = ctx.getSystemService(StorageManager::class.java)
                 ?: throw FileNotFoundException("Seekable access unavailable")
             manager.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, handler)
+        } catch (_: Exception) {
+            release()
+            throw FileNotFoundException("Seekable file access unavailable")
+        }
+    }
+
+    /** Each open file has its own thread, so a slow remote read never holds up another reader. */
+    private fun openRemote(ctx: Context, uri: Uri, grant: LocalPayloadAccess.Grant,
+                           source: LocalPayloadAccess.Remote): ParcelFileDescriptor {
+        val thread = HandlerThread("Chunks remote file reader")
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun release() {
+            if (released.compareAndSet(false, true)) {
+                LocalPayloadAccess.release(grant)
+                thread.quitSafely()
+            }
+        }
+        return try {
+            val reader = source.bytes { !released.get() && LocalPayloadAccess.current(ctx, uri, grant) }
+            check(reader.size == source.size)
+            val callback = object : ProxyFileDescriptorCallback() {
+                private fun checkCurrent() {
+                    if (released.get() || !LocalPayloadAccess.current(ctx, uri, grant))
+                        throw ErrnoException("File access revoked", OsConstants.EACCES)
+                }
+                override fun onGetSize(): Long { checkCurrent(); return source.size }
+                override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
+                    checkCurrent()
+                    if (offset < 0 || size < 0 || size > data.size)
+                        throw ErrnoException("Invalid read range", OsConstants.EINVAL)
+                    // A piece that no longer matches fails the read; its bytes never leave Chunks.
+                    val bytes = try { reader.read(offset, size) }
+                        catch (_: Exception) { throw ErrnoException("Remote file read failed", OsConstants.EIO) }
+                    checkCurrent()
+                    bytes.copyInto(data)
+                    LocalPayloadAccess.renew(grant)
+                    return bytes.size
+                }
+                override fun onRelease() { release() }
+            }
+            thread.start()
+            requireNotNull(ctx.getSystemService(StorageManager::class.java))
+                .openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(thread.looper))
         } catch (_: Exception) {
             release()
             throw FileNotFoundException("Seekable file access unavailable")

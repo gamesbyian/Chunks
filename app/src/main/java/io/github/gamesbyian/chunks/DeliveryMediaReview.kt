@@ -68,7 +68,7 @@ internal fun DeliveryMediaReview(source: LocalWebDavDelivery.Source, record: Loc
                     !active() || failed -> Text("Could not confirm access or exact contents. Close and review the delivery again.")
                     checked != null -> {
                         Text("SHA-256 matched the receipt. Inspection and preview use this snapshot. The remote file may change later.")
-                        MediaTechnicalDetails(source.name, { checked }, copyOwner = DetailCopyOwner(record, ::active),
+                        MediaTechnicalDetails(source.name, { checked }, copyOwner = DetailCopyOwner(record, current = ::active),
                             readAllowed = ::active, relativePathForNaming = source.memberPath)
                     }
                     started -> Text("Reading and verifying the copy…")

@@ -18,7 +18,8 @@ import java.io.File
  * this app, not a guarantee against every concurrent write on the device.
  */
 internal object LocalSpaceGuardPolicy {
-    data class Settings(val enabled: Boolean = false, val floorBytes: Long = DEFAULT_FLOOR)
+    /** [enforceLimits]: also hold a download that would pass a saved folder or volume limit. */
+    data class Settings(val enabled: Boolean = false, val floorBytes: Long = DEFAULT_FLOOR, val enforceLimits: Boolean = false)
 
     /** Journal states per exact transfer identity; ATTEMPT is written before the Pause and never re-sent. */
     enum class Mark { ATTEMPT, HELD, OVERRIDE }
@@ -48,6 +49,7 @@ internal object LocalSpaceGuardPolicy {
         settings: Settings,
         marks: Map<String, Mark>,
         observed: List<LocalTransferStatus>,
+        limits: Map<String, LocalStorageLimits.Verdict> = emptyMap(),
         freeBytes: (String) -> Long?
     ): Plan {
         val next = LinkedHashMap<String, Mark>()
@@ -59,13 +61,18 @@ internal object LocalSpaceGuardPolicy {
             val free = freeBytes(t.savePath)
             next[hash] = when (mark) {
                 Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else Mark.OVERRIDE
-                Mark.OVERRIDE -> if (free != null && recovered(free, settings.floorBytes)) return@forEach else Mark.OVERRIDE
+                Mark.OVERRIDE -> {
+                    val space = (settings.enforceLimits && !settings.enabled) || (free != null && recovered(free, settings.floorBytes))
+                    val limit = !settings.enforceLimits || limits[hash] == LocalStorageLimits.Verdict.FITS
+                    if (space && limit) return@forEach else Mark.OVERRIDE
+                }
             }
         }
-        if (settings.enabled) observed.forEach { t ->
+        if (settings.enabled || settings.enforceLimits) observed.forEach { t ->
             if (!holdable(t) || t.pauseJournalKey() in next) return@forEach
-            val free = freeBytes(t.savePath) ?: return@forEach
-            if (free < settings.floorBytes) hold += t.pauseJournalKey()
+            val free = if (settings.enabled) freeBytes(t.savePath) else null
+            val over = settings.enforceLimits && limits[t.pauseJournalKey()] == LocalStorageLimits.Verdict.OVER
+            if (over || (free != null && free < settings.floorBytes)) hold += t.pauseJournalKey()
         }
         return Plan(hold, next)
     }
@@ -96,7 +103,8 @@ internal class LocalSpaceGuardStore(context: Context) : LocalSpaceGuardJournal {
             runCatching { hash to LocalSpaceGuardPolicy.Mark.valueOf(json.getString(hash)) }.getOrNull()
         }.toMap()
         State(LocalSpaceGuardPolicy.Settings(prefs.getBoolean(K_ENABLED, false),
-            prefs.getLong(K_FLOOR, LocalSpaceGuardPolicy.DEFAULT_FLOOR).coerceIn(256L * 1024 * 1024, 1024 * LocalSpaceGuardPolicy.GIB)),
+            prefs.getLong(K_FLOOR, LocalSpaceGuardPolicy.DEFAULT_FLOOR).coerceIn(256L * 1024 * 1024, 1024 * LocalSpaceGuardPolicy.GIB),
+            prefs.getBoolean(K_LIMITS, false)),
             marks, prefs.getLong(K_FREE, -1).takeIf { it >= 0 })
     } catch (_: Exception) {
         // An unreadable journal must not drop a hold: report the guard off with no marks,
@@ -105,7 +113,8 @@ internal class LocalSpaceGuardStore(context: Context) : LocalSpaceGuardJournal {
     }
 
     fun setSettings(settings: LocalSpaceGuardPolicy.Settings): Boolean =
-        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putLong(K_FLOOR, settings.floorBytes).commit()
+        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putLong(K_FLOOR, settings.floorBytes)
+            .putBoolean(K_LIMITS, settings.enforceLimits).commit()
 
     /** Synchronous write: a hold is attempted only after its mark is durable. */
     override fun writeMarks(marks: Map<String, LocalSpaceGuardPolicy.Mark>, freeBytes: Long?): Boolean {
@@ -115,6 +124,7 @@ internal class LocalSpaceGuardStore(context: Context) : LocalSpaceGuardJournal {
 
     private companion object {
         const val K_ENABLED = "enabled"; const val K_FLOOR = "floor_bytes"; const val K_MARKS = "marks"; const val K_FREE = "last_free"
+        const val K_LIMITS = "enforce_limits"
     }
 }
 
@@ -123,7 +133,8 @@ internal object LocalSpaceGuard {
         fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome
     }
 
-    data class TickResult(val newlyHeld: Int, val freeBytes: Long?)
+    /** [limitHeld] of [newlyHeld] were held for a saved limit rather than for low free space. */
+    data class TickResult(val newlyHeld: Int, val freeBytes: Long?, val limitHeld: Int = 0)
 
     /** Free bytes on the volume holding [path] (or its nearest existing parent); null when unknown. */
     fun freeBytes(path: String): Long? = try {
@@ -133,12 +144,14 @@ internal object LocalSpaceGuard {
     } catch (_: Exception) { null }
 
     fun mayPause(
-        store: LocalSpaceGuardJournal, current: LocalTransferStatus, free: (String) -> Long? = ::freeBytes
+        store: LocalSpaceGuardJournal, current: LocalTransferStatus,
+        overLimit: (LocalTransferStatus) -> Boolean = { false }, free: (String) -> Long? = ::freeBytes
     ): Boolean {
         val state = store.read()
-        return state.settings.enabled && state.marks[current.pauseJournalKey()] == LocalSpaceGuardPolicy.Mark.ATTEMPT &&
+        fun low() = state.settings.enabled && free(current.savePath)?.let { it < state.settings.floorBytes } == true
+        return state.marks[current.pauseJournalKey()] == LocalSpaceGuardPolicy.Mark.ATTEMPT &&
             LocalSpaceGuardPolicy.holdable(current) &&
-            free(current.savePath)?.let { it < state.settings.floorBytes } == true
+            (low() || (state.settings.enforceLimits && overLimit(current)))
     }
 
     /** One step from the foreground-service poll lane, after a complete inventory read. */
@@ -146,13 +159,14 @@ internal object LocalSpaceGuard {
         store: LocalSpaceGuardJournal,
         port: Port,
         observed: List<LocalTransferStatus>,
+        limits: Map<String, LocalStorageLimits.Verdict> = emptyMap(),
         free: (String) -> Long? = ::freeBytes
     ): TickResult {
         val state = store.read()
-        if (!state.settings.enabled && state.marks.isEmpty()) return TickResult(0, null)
+        if (!state.settings.enabled && !state.settings.enforceLimits && state.marks.isEmpty()) return TickResult(0, null)
         val cache = HashMap<String, Long?>()
         val cachedFree = { path: String -> cache.getOrPut(path) { free(path) } }
-        val plan = LocalSpaceGuardPolicy.plan(state.settings, state.marks, observed, cachedFree)
+        val plan = LocalSpaceGuardPolicy.plan(state.settings, state.marks, observed, limits, cachedFree)
         val lowest = cache.values.filterNotNull().minOrNull()
         val marks = LinkedHashMap(plan.marks)
         // A full identity selects the journal entry. A non-unique native locator
@@ -172,11 +186,14 @@ internal object LocalSpaceGuard {
         // Record every attempt before dispatching any Pause; if that fails, send nothing.
         if (!store.writeMarks(marks.toMap(), lowest)) return TickResult(0, lowest)
         var held = 0
+        var limitHeld = 0
         targets.forEach { reviewed ->
             val hash = reviewed.pauseJournalKey()
             val outcome = try { port.pause(reviewed) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
             when (outcome) {
-                LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalSpaceGuardPolicy.Mark.HELD; held++ }
+                LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalSpaceGuardPolicy.Mark.HELD; held++
+                    val low = state.settings.enabled && cachedFree(reviewed.savePath)?.let { it < state.settings.floorBytes } == true
+                    if (!low) limitHeld++ }
                 // Gone or refused: nothing was paused by us. Keep no hold record.
                 LocalCommandOutcome.NOT_FOUND, LocalCommandOutcome.REFUSED -> marks.remove(hash)
                 // Possibly paused: remains ATTEMPT and is never sent again; the next read decides.
@@ -184,6 +201,6 @@ internal object LocalSpaceGuard {
             }
         }
         store.writeMarks(marks.toMap(), lowest)
-        return TickResult(held, lowest)
+        return TickResult(held, lowest, limitHeld)
     }
 }

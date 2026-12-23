@@ -45,10 +45,12 @@ internal object LocalSpaceGuardText {
         String.format(java.util.Locale.ROOT, "%.1f GiB", bytes.toDouble() / LocalSpaceGuardPolicy.GIB)
         else String.format(java.util.Locale.ROOT, "%.0f MiB", bytes.toDouble() / (1024 * 1024))
 
-    fun notice(held: Int, free: Long?): String =
+    fun notice(held: Int, free: Long?, overLimit: Int = 0): String =
         (if (held == 1) "1 download was paused" else "$held downloads were paused") +
-            (free?.let { " because only ${size(it)} is free" } ?: " because storage is low") +
-            ". Completed transfers keep sharing. Free some space, then resume them in Transfers."
+            (if (overLimit > 0) " to stay within your storage limits or free-space floor. Completed transfers keep " +
+                "sharing. Free some space or change the limit, then resume them in Transfers."
+            else (free?.let { " because only ${size(it)} is free" } ?: " because storage is low") +
+            ". Completed transfers keep sharing. Free some space, then resume them in Transfers.")
 
     fun status(state: LocalSpaceGuardStore.State): String? {
         val pending = state.unconfirmed
@@ -68,6 +70,7 @@ internal object LocalSpaceGuardText {
     fun report(state: LocalSpaceGuardStore.State): String = buildList {
         add("Local low-storage protection")
         add("Saved protection · ${if (state.settings.enabled) "On" else "Off"}")
+        if (state.settings.enforceLimits) add("Saved storage limits · Enforced")
         add("Saved free-space floor · ${state.settings.floorBytes} bytes")
         add(state.lastFreeBytes?.let { "Lowest recorded free space among checked locations · $it bytes" }
             ?: "No free-space reading is recorded")
@@ -142,6 +145,7 @@ internal fun LocalSpaceGuardOptions(
                 }
             }
         }
+        LocalStorageLimitSwitch(settings, current != null) { save(settings.copy(enforceLimits = it)) }
         current?.let(LocalSpaceGuardText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.options.space_guard.status"))
@@ -193,4 +197,31 @@ internal fun LocalSpaceGuardOptions(
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
+}
+
+/** Enforcement of the limits saved in Storage; without one there is nothing to enforce. */
+@Composable
+private fun LocalStorageLimitSwitch(settings: LocalSpaceGuardPolicy.Settings, ready: Boolean, change: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    var saved by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(settings.enforceLimits) {
+        while (true) {
+            saved = withContext(Dispatchers.IO) {
+                try { LocalStorageLimits.anySaved(context) } catch (_: Exception) { null }
+            }
+            delay(5_000)
+        }
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+        value = settings.enforceLimits, enabled = ready, role = Role.Switch, onValueChange = change
+    ).testTag("chunks.options.storage_limits"), verticalAlignment = Alignment.CenterVertically) {
+        Text("Pause downloads that would pass my storage limits", Modifier.weight(1f))
+        Switch(checked = settings.enforceLimits, onCheckedChange = null)
+    }
+    Text("Uses the folder and combined volume limits saved in Storage. A download on this device is paused when the space " +
+        "it still needs would pass a limit. Downloads already running keep their room first, and one you resume stays " +
+        "running. Nothing is deleted. The estimate can lag behind other writes to the same storage.",
+        style = MaterialTheme.typography.bodySmall)
+    if (settings.enforceLimits && saved == false) Text("No storage limit is saved, so nothing is paused for one.",
+        style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
 }

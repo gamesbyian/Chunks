@@ -476,6 +476,7 @@ class LocalArchiveInventoryInstrumentedTest {
     private fun revokeArchiveFixtureApproval(
         settings: LocalArchiveAutomaticSettings, infoHash: String, savePath: String, token: String
     ) {
+        assertTrue(settings.setRule(LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, savePath), false))
         assertTrue(settings.setApproved(infoHash, savePath, token, false))
         assertFalse(settings.approved(infoHash, savePath, token))
     }
@@ -560,6 +561,10 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, revoked)
                 assertEquals("Revoked decoder has no publication intent", before, journalNames())
                 Log.i("ChunksArchiveStages", "archive_reenabled_does_not_revive_decoder=true")
+                // Publish the real output under a saved Place rule alone, without this registration's approval.
+                assertTrue(settings.setApproved(exact.infoHash, exact.savePath, exact.nativeReviewToken, false))
+                assertTrue(settings.setRule(LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, exact.savePath), true))
+                assertFalse(settings.approved(exact.infoHash, exact.savePath, exact.nativeReviewToken))
             }
             val phase = if (interruptPublication) OwnedMediaStorePublicationJournal.Phase.BYTES_SYNCED
                 else OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED
@@ -668,6 +673,9 @@ class LocalArchiveInventoryInstrumentedTest {
             assertNotEquals(receipt.getProperty("nativeToken"), added.nativeReviewToken)
             assertFalse(settings.approved(added.infoHash, added.savePath, added.nativeReviewToken))
             assertNull(settings.automaticApproval(added.infoHash, added.savePath, added.nativeReviewToken))
+            // The rule saved before the process died covers the new registration; nothing else does.
+            assertEquals(!interrupted, settings.automaticApproval(added.infoHash, added.savePath, added.nativeReviewToken,
+                recordIdentity = added.infoHash) != null)
             assertEquals(before, journalRoot.toFile().list().orEmpty().toSet())
             assertTrue(settings.setApproved(added.infoHash, added.savePath, added.nativeReviewToken, true))
             assertTrue(engine.beginStoppedVerification(added.infoHash))

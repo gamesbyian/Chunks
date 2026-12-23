@@ -686,5 +686,13 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Every failure, cancellation included, is rethrown unchanged after the command's record is marked unconfirmed."
+  },
+  {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuardOptions.kt",
+  "kind": "broad-catch",
+  "fingerprint": "bd8c3dbb61b25da427b8d376",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Blocking reads of saved storage limits and mounted volumes with no suspension point. A failed read shows the limits as unknown; the loop's delay still observes cancellation."
  }
 ]

@@ -86,7 +86,7 @@ internal object LocalRarDownloadsExtraction {
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
         if (candidate.form == RarVolumeCandidates.Form.MIXED ||
-            candidate.volumes.size !in (if (request == null) 2 else 1)..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
+            candidate.volumes.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             stopped()) return Outcome.Refused
         val privateRoot = runCatching { context.cacheDir.canonicalFile.toPath() }.getOrNull()
             ?: return Outcome.Refused

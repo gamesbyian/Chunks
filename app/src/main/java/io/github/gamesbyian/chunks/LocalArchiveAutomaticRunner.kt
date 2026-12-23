@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -33,7 +34,7 @@ internal object LocalArchiveAutomaticRunner {
     ) {
         val app = context.applicationContext
         val settings = LocalArchiveAutomaticSettings(app)
-        if (!settings.read().enabled || !observationCurrent() || !LocalRarAndroidWorker.packaged(app) ||
+        if (!settings.read().enabled || !observationCurrent() ||
             !active.compareAndSet(false, true)) return
         executor.execute {
             try {
@@ -41,10 +42,13 @@ internal object LocalArchiveAutomaticRunner {
                     TransferPrivacyPolicyStore(app)
                         .mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
                 if (!canRun()) return@execute
+                // ZIP and 7z do not need the optional RAR worker.
+                val rar = LocalRarAndroidWorker.packaged(app)
                 for (observed in inventory) {
                     if (!canRun()) break
                     if (!observed.metadataKnown || observed.error != null) continue
-                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath, observed.nativeReviewToken, observed.verifiedV2Identity)
+                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath, observed.nativeReviewToken, observed.verifiedV2Identity,
+                        observed.seedingIdentity())
                         ?: continue
                     if (!approval.values.early && observed.progressPpm != 1_000_000) continue
                     val review = LocalArchiveInventory.review(engine, observed.infoHash) ?: continue
@@ -53,8 +57,8 @@ internal object LocalArchiveAutomaticRunner {
                     fun authorized() = settings.stillApproved(approval) && canRun() &&
                         engine.fileCopyGeneration(observed.infoHash) == review.nativeToken
                     for (candidate in review.candidates) {
-                        if (!authorized()) break
-                        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size < 2 ||
+                        if (!rar || !authorized()) break
+                        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.isEmpty() ||
                             !(LocalArchiveInventory.canStageExactBytes(candidate) ||
                                 LocalArchiveInventory.canPinExactBytes(candidate))) continue
                         val attempt = Attempt(review.nativeToken, candidate, approval.values)
