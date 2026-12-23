@@ -41,6 +41,7 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.seeding.RateLimit
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import io.github.gamesbyian.chunks.seeding.SeedingPolicy
 import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
@@ -234,7 +235,7 @@ class FullIdentityJobInteropTest {
         val environment = RemoteSeeding.protocolEnvironment(profile)
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
         assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(),
-            mapOf(environment to SeedingPolicy(maxSeedSeconds = 1)))))
+            mapOf(environment to SeedingPolicy(maxSeedSeconds = 1, uploadLimit = RateLimit(64 * 1024L, RateLimit.Unit.KIB))))))
         suspend fun seed(v2Only: Boolean): TorrentIdentity {
             val payload = temp.newFolder()
             val bytes = definition(v2Only, payload)
@@ -259,6 +260,9 @@ class FullIdentityJobInteropTest {
         Thread.sleep(2500)
         repeat(4) { tick() }
         later.forEach { assertEquals("new job $it", ClientRunState.STOPPED, a.reportedMagnet(it)?.runState) }
+        later.forEach { assertEquals("limit $it", 64 * 1024L,
+            a.reportedUploadCap(requireNotNull(a.reportedMagnet(it)?.reportedBep52))) }
+        assertEquals(0L, a.reportedUploadCap(requireNotNull(a.reportedMagnet(earlier)?.reportedBep52)))
         assertEquals("present before Smart Seeding saw it", ClientRunState.SEEDING, a.reportedMagnet(earlier)?.runState)
         withContext(RemoteWriteOwnerFence { true }) {
             (later + earlier).forEach { assertTrue(a.removeFullJob(requireNotNull(a.fullJob(it))) {} is ClientOperationOutcome.Verified) }
