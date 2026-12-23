@@ -15,6 +15,22 @@ internal object SeedingAddChoice {
         return if (snapshot.unreadable) emptyList() else snapshot.rules.filter { it.appliesTo(environment) }
     }
 
+    /** One choice on the Add form, with the limits it would apply. */
+    data class Option(val id: String?, val name: String, val limits: String)
+
+    /**
+     * Automatic first, then every rule that applies to [environment]; empty when none does.
+     * Automatic names only this client's saved default, because matching rules need tracker facts.
+     */
+    fun options(context: Context, environment: String): List<Option> {
+        val rules = rulesFor(context, environment)
+        if (rules.isEmpty()) return emptyList()
+        val fallback = SeedingRuleStore(context).load().defaults[environment] ?: SeedingPolicy()
+        return listOf(Option(null, "Automatic (saved rules and default)",
+            "A rule matching the trackers wins; otherwise ${fallback.describe()}")) +
+            rules.map { Option(it.id, it.name, it.policy.describe()) }
+    }
+
     /**
      * Freeze [ruleId] as this transfer's own policy and say what happened. [transferKey] is the
      * key the controller reads: the local seeding identity, or a client's lower-case hash.
