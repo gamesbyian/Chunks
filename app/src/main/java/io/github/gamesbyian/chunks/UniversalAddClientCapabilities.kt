@@ -76,7 +76,7 @@ internal data class UniversalAddClientCapabilities(
                 // Stored under the exact profile's ProtocolAliasScope after a verified new Add.
                 displayName = true,
                 artworkChoice = true,
-                originalSourcePolicy = !stoppedOnly, stoppedOnly = stoppedOnly)
+                originalSourcePolicy = true, stoppedOnly = stoppedOnly)
         }
     }
 }

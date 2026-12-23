@@ -15,11 +15,11 @@ class UniversalAddClientCapabilitiesTest {
     private fun session(caps: Set<ClientCapability>, levels: Set<ClientFilePriority> = ClientFilePriority.entries.toSet()) =
         ClientSessionInfo(TorrentClientKind.QBITTORRENT, "4.6", "/dl", caps, levels)
 
-    @Test fun additionalClientsOnlyRegisterStoppedAndAlwaysKeepTheOriginal() {
+    @Test fun additionalClientsOnlyRegisterStoppedAndShareTheOriginalPolicy() {
         for (kind in listOf(TorrentClientKind.ARIA2, TorrentClientKind.BIGLYBT)) {
             val actual = UniversalAddClientCapabilities.protocol(
                 session(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), emptySet()).copy(kind = kind))
-            assertFalse(actual.originalSourcePolicy)
+            assertTrue(actual.originalSourcePolicy)
             assertTrue(actual.refusal(false, true, "Client") != null)
             assertTrue(actual.refusal(true, false, "Client") != null)
             assertNull(actual.refusal(false, false, "Client"))
@@ -32,7 +32,7 @@ class UniversalAddClientCapabilitiesTest {
         val aria = native.copy(kind = TorrentClientKind.ARIA2)
         val review = UniversalAddClientCapabilities.protocol(aria)
         assertTrue(review.fileChoices && review.stoppedOnly && review.priorityLevels.isEmpty())
-        assertFalse(review.magnet || review.customFolder || review.originalSourcePolicy)
+        assertFalse(review.magnet || review.customFolder)
         assertFalse(UniversalAddClientCapabilities.protocol(native).fileChoices)
         for (capability in aria.capabilities) {
             assertFalse(UniversalAddClientCapabilities.protocol(aria.copy(capabilities = aria.capabilities - capability)).fileChoices)

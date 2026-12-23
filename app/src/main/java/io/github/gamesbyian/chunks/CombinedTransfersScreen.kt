@@ -936,6 +936,7 @@ internal fun CombinedTransfersScreen(
     val capacityDialog = remember(batchIdentity) { LocalCapacityDialog() }
     capacityDialog.Host()
     val batchControls = remember(batchIdentity) { CombinedBatchViewControls() }
+    val nameReviews = remember(batchIdentity) { mutableMapOf<EnvironmentId, TransferNamesReviewState>() }
     // Rows are compact by default; one tap expands a row in place for quick controls.
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
     var expandedRows by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -2227,6 +2228,13 @@ internal fun CombinedTransfersScreen(
                     }
                 )
             }
+        }
+        if (disclosures.showingBatchTools && !textSelection.value) combinedNameReviews(
+            result.sources.filter { it.environment != EnvironmentSnapshots.LOCAL && it.environment != serverId },
+            aliasScopes, labels, nameReviews, batchScope, snapshotRevision = privacyVisibilityRevision.toLong()) {
+            latestBatchIdentity.value == batchIdentity && TransferPrivacyPolicyStore.revision == policyRevision &&
+                TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
         }
         // Inventory count and aggregate live speeds belong together ABOVE the
         // transfer rows, not at the end of the list. Preserve incomplete-source
