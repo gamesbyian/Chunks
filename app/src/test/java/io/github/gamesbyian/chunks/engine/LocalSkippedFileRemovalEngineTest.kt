@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalArchiveCleanupIntents
+import io.github.gamesbyian.chunks.LocalArchiveSourceCleanup
 import java.io.File
 import kotlin.random.Random
 import org.junit.After
@@ -174,5 +176,58 @@ class LocalSkippedFileRemovalEngineTest {
         assertFalse("$competingAdd", competingAdd is LocalAddResult.AddedStopped)
         assertTrue(File(f.root, "Release/release.part1.rar").exists())
         assertTrue(File(f.root, "Release/release.part2.rar").exists())
+    }
+
+    /** Stopping after the skip, with one volume already gone, leaves exactly the rest to finish after a restart. */
+    @Test fun anInterruptedArchiveDeletionIsFinishedAfterRestartFromUnchangedVolumesOnly() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val intents = temp.root.toPath().resolve("intents")
+        val device = engine(state)
+        val hash = stoppedSeed(device, f)
+        wait(10_000) { device.readStoppedFilePriorities(hash) != null }
+        val review = requireNotNull(device.readStoppedFilePriorities(hash))
+        fun sha(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        val operation = "a".repeat(32)
+        val record = LocalArchiveCleanupIntents.Record(LocalArchiveCleanupIntents.newId(),
+            io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null), review.place, operation,
+            review.files.filter { it.path.endsWith(".rar") }.map {
+                LocalArchiveCleanupIntents.Volume(it.index, it.path, it.sizeBytes, sha(File(f.root, it.path).readBytes()))
+            })
+        assertTrue(LocalArchiveCleanupIntents.write(intents, record))
+        assertTrue("wanted volumes are not an unfinished deletion",
+            LocalArchiveCleanupIntents.interrupted(intents, device, hash).isEmpty())
+        skipArchive(device, hash)
+        val part1 = File(f.root, "Release/release.part1.rar")
+        val part2 = File(f.root, "Release/release.part2.rar")
+        assertTrue(part1.delete())
+        device.close(); engines.remove(device)
+
+        val again = engine(state)
+        wait(20_000) { LocalArchiveCleanupIntents.interrupted(intents, again, hash).isNotEmpty() }
+        val origin = LocalArchiveCleanupIntents.interrupted(intents, again, hash).single()
+        assertEquals(record, origin.record)
+        fun check(outputs: (String) -> Pair<String, Long>) = LocalArchiveSourceCleanup.checkInterrupted(
+            intents, again, origin, { false }, {}, outputs)
+        val eligible = check { assertEquals(operation, it); "video.mkv" to 9L } as LocalArchiveSourceCleanup.Check.Eligible
+        assertEquals(listOf("Release/release.part2.rar"), eligible.volumes.map { it.path })
+
+        // The same size with other bytes is not the file that was extracted.
+        val original = part2.readBytes()
+        part2.writeBytes(ByteArray(original.size))
+        assertTrue(check { "video.mkv" to 9L } is LocalArchiveSourceCleanup.Check.NotEligible)
+        assertTrue("changed since the check", LocalArchiveSourceCleanup.deleteSkipped(again, eligible, intents, record.id)
+            is LocalArchiveSourceCleanup.Removal.Refused)
+        assertTrue(part2.exists())
+        part2.writeBytes(original)
+
+        val fresh = check { "video.mkv" to 9L } as LocalArchiveSourceCleanup.Check.Eligible
+        assertEquals(LocalArchiveSourceCleanup.Removal.Removed(1, original.size.toLong()),
+            LocalArchiveSourceCleanup.deleteSkipped(again, fresh, intents, record.id))
+        assertFalse(part2.exists())
+        assertArrayEquals(f.video, File(f.root, "Release/release.sample.mkv").readBytes())
+        assertTrue(LocalArchiveCleanupIntents.interrupted(intents, again, hash).isEmpty())
+        assertEquals(null, LocalArchiveCleanupIntents.read(intents, record.id))
     }
 }

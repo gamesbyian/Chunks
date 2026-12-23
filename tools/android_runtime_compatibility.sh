@@ -139,6 +139,7 @@ if [[ "$scope" == storage ]]; then
         'InstalledLocalPayloadRelocationTest#copiedTransferVerifiesFromItsNewPlaceThenOnlyItsOriginalsAreRemoved'
         'InstalledArchiveSourceCleanupTest#verifiedExtractionAllowsDeletingOnlyItsExactVolumesAndTheyStaySkipped'
         'InstalledArchiveSourceCleanupTest#oneVolumeOfAHybridTransferIsCheckedAndDeletedUnderItsFullIdentity'
+        'InstalledArchiveSourceCleanupTest#anInterruptedDeletionIsCheckedAgainAndFinishedAfterReopening'
         'storage.OwnedDownloadsMediaTypesInstrumentedTest#everyExtractableTypeIsPublishedAndReadBackWithTheMimeMediaStoreKeeps'
         'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
