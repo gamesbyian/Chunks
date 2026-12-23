@@ -352,6 +352,11 @@ class LocalEngineService : Service() {
             )
             if (outcome.confirmed > 0 || outcome.uncertain > 0) postConditionsNotice(outcome)
         } catch (_: Exception) {}
+        LocalStallRecovery.session.poll(liveEngine, observed, android.os.SystemClock.elapsedRealtime()) {
+            speedConfirmed && !stopping && liveEngine === LocalEngineHolder.current() &&
+                !LocalMutationFence.revision.blocksMutations() && LocalWatchdog.validated(this) &&
+                localConditionsPermitActivity(this) == true
+        }
         // F12.11 (opt-in per transfer): an ordinary, journaled Start after a verified engine or disk error.
         var retriesWaiting = 0
         var inventoryForService = observed

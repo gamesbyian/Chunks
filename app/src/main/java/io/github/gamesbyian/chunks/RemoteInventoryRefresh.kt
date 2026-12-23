@@ -33,15 +33,35 @@ internal enum class RemoteInventoryRefresh(val persisted: String, val label: Str
     THIRTY_SECONDS("every_30_seconds", "Every 30 seconds", 30_000L),
     NINETY_SECONDS("every_90_seconds", "Every 90 seconds", 90_000L);
 
-    fun due(loading: Boolean, failed: Boolean, hasListing: Boolean, lastAttempt: Long?, now: Long): Boolean {
-        val period = periodMillis ?: return false
-        if (loading) return false
+    /** Milliseconds from the last attempt to the next automatic one: the chosen period, doubled per failure in a row. */
+    fun delayAfter(failures: Int): Long? = periodMillis?.let { period ->
+        if (failures <= 0) period
+        else minOf(MAX_FAILURE_BACKOFF_MILLIS, maxOf(period, MIN_FAILURE_BACKOFF_MILLIS) shl minOf(failures - 1, 10))
+    }
+
+    /** [failures] in a row on this exact account. A refused sign-in is never retried by itself. */
+    fun due(loading: Boolean, failures: Int, hasListing: Boolean, lastAttempt: Long?, now: Long,
+            signInRefused: Boolean = false): Boolean {
+        val wait = delayAfter(failures) ?: return false
+        if (loading || signInRefused) return false
         if (!hasListing || lastAttempt == null || now < lastAttempt) return true
-        return now - lastAttempt >= if (failed) FAILURE_BACKOFF_MILLIS else period
+        return now - lastAttempt >= wait
+    }
+
+    /** Client status: what happens next after a failed read. */
+    fun retryText(failures: Int, lastAttempt: Long?, now: Long, signInRefused: Boolean = false): String? {
+        if (failures <= 0) return null
+        val count = if (failures == 1) "1 failed read" else "$failures failed reads in a row"
+        if (signInRefused) return "$count. Sign-in was refused, so Chunks will not retry by itself."
+        val wait = delayAfter(failures) ?: return "$count. Automatic refresh is off."
+        val left = lastAttempt?.let { (it + wait - now).coerceAtLeast(0L) } ?: 0L
+        return if (left == 0L) "$count. Retrying shortly." else "$count. Next retry in " +
+            if (left < 60_000L) "${(left + 999) / 1_000} seconds." else "${(left + 59_999) / 60_000} minutes."
     }
 
     companion object {
-        const val FAILURE_BACKOFF_MILLIS = 300_000L
+        const val MIN_FAILURE_BACKOFF_MILLIS = 60_000L
+        const val MAX_FAILURE_BACKOFF_MILLIS = 30 * 60_000L
 
         fun read(value: String?): RemoteInventoryRefresh = when (value) {
             null -> ADAPTIVE
@@ -107,7 +127,7 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
     var failed by remember { mutableStateOf(false) }
     Column(modifier.selectableGroup()) {
         Text("Remote transfer refresh", style = MaterialTheme.typography.titleMedium)
-        Text("Controls automatic reads of saved remote clients and connected Transmission, qBittorrent and Deluge while Transfers is visible. Refresh is available under Client status.",
+        Text("Controls automatic reads of saved and connected remote clients while Transfers is visible. After a failed read, each retry waits twice as long, up to 30 minutes. Refresh is available under Client status.",
             style = MaterialTheme.typography.bodySmall)
         for (mode in RemoteInventoryRefresh.entries) {
             val selected = choice == mode
