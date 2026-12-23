@@ -51,7 +51,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h1600dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "w412dp-h5000dp-xhdpi")
 class LocalDetailsOperationsTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "ab".repeat(20)

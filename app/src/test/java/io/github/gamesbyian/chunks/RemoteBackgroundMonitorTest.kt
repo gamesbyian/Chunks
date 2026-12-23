@@ -261,6 +261,44 @@ class RemoteBackgroundMonitorTest {
         assertFalse(entry().automation)
     }
 
+    @Test fun chosenPhoneConditionsHoldOnlyThisClientsAutomationAndStopItMidway() {
+        val client = Client()
+        val store = RemoteBackgroundMonitor.Store(context)
+        var device = DeviceTransferConditions(wifi = false, unmetered = false, charging = true, batteryPercent = 50)
+        var ran = 0
+        fun go(during: () -> Unit = {}) = runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { false },
+                shown = { false }, notify = { notices += it }, phone = { device }, automate = { _, _, owner ->
+                    ran++
+                    assertTrue(owner())
+                    during()
+                    assertEquals(device.charging == true, owner())
+                })
+        }
+        assertFalse(store.setPhone(profile.id, true, true))
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)) && store.setAutomation(profile.id, true))
+        go()
+        assertEquals("the phone's state is never assumed to matter", 1, ran)
+        assertTrue(store.setPhone(profile.id, unmetered = true, charging = true))
+        client.put(1)
+        go()
+        assertEquals(1, ran)
+        assertEquals("an unmetered connection", entry().waitingFor)
+        assertEquals("monitoring itself goes on", 1, notices.single().completed)
+        device = device.copy(unmetered = null)
+        go()
+        assertEquals("an unknown state waits", 1, ran)
+        device = device.copy(unmetered = true)
+        go { device = device.copy(charging = false) }
+        assertEquals(2, ran)
+        assertNull(entry().waitingFor)
+        // A result saved after the person changed the conditions keeps their choice.
+        val before = entry()
+        assertTrue(store.setPhone(profile.id, false, false))
+        assertTrue(store.update(before, before.copy(summary = "later")))
+        assertFalse(entry().phone.enabled)
+    }
+
     @Test fun theJobIsScheduledOnlyWhileAClientIsEnabledAndSurvivesARestart() {
         val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
         assertTrue(RemoteBackgroundMonitor.sync(context))
@@ -330,9 +368,13 @@ class RemoteBackgroundMonitorTest {
             "n$n", "n$n", 10, ppm, true, 0, 0, 0, hasError = error, reportedSaveFolder = "/dl")
         var seen = listOf(obs(1, 500_000))
         val automated = mutableListOf<String>()
+        fun list(p: RememberedRemoteProtocolProfiles.Profile,
+                 read: suspend () -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>): TorrentClient {
+            assertEquals(RemoteBackendKind.ARIA2, p.backend)
+            return io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.ARIA2, read = read)
+        }
         fun go() = runBlocking {
-            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { error("no typed client for aria2") },
-                readOther = { seen }, locked = { false }, shown = { false }, notify = { notices += it },
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { p -> list(p) { seen } }, locked = { false }, shown = { false }, notify = { notices += it },
                 automate = { p, c, _ ->
                     assertTrue(c is io.github.gamesbyian.chunks.media.InventoryReadClient)
                     assertTrue(runCatching { c.add(io.github.gamesbyian.chunks.rpc.ClientAddRequest(
@@ -357,13 +399,84 @@ class RemoteBackgroundMonitorTest {
         saved = listOf(ariaProfile, typed)
         val other = Client()
         runBlocking {
-            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { other },
-                readOther = { kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000) }; seen },
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { p -> if (p.id == typed.id) other else
+                    list(p) { kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000) }; seen } },
                 locked = { false }, shown = { false }, notify = { notices += it })
         }
         assertEquals("The last background check could not reach this client.",
             RemoteBackgroundMonitor.Store(context).entries().first { it.profileId == ariaProfile.id }.problem)
         assertEquals(1, other.reads)
+    }
+
+    /** The production reader against an authenticated rTorrent endpoint: reads only, private metadata downloads left out. */
+    @Test fun rtorrentIsMonitoredFromItsWholeSessionWithItsOwnTotalCounters() = runBlocking {
+        var hidden = 0
+        var challenge = true
+        var done = 5L
+        var counters = 1_000L to 100L
+        val seen = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        fun xml(value: Any): String = when (value) {
+            is Long -> "<value><i8>$value</i8></value>"
+            is List<*> -> value.joinToString("", "<value><array><data>", "</data></array></value>") { xml(it!!) }
+            else -> "<value><string>$value</string></value>"
+        }
+        server.createContext("/RPC2") { exchange ->
+            val request = exchange.requestBody.bufferedReader().readText()
+            val method = Regex("<methodName>([^<]+)</methodName>").find(request)!!.groupValues[1]
+            if (challenge && exchange.requestHeaders.getFirst("Authorization") == null) {
+                exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"Fixture\"")
+                exchange.sendResponseHeaders(401, -1); exchange.close(); return@createContext
+            }
+            seen += method
+            fun row(n: Int, size: Long, completed: Long, meta: Long) =
+                listOf(h(n), "private name $n", size, completed, 1L, "/dl", 0L, 0L, 0L, meta)
+            val body = "<methodResponse><params><param>" + xml(when (method) {
+                "view.size_not_visible" -> hidden.toLong()
+                // A magnet still fetching metadata reports a small finished size.
+                "d.multicall2" -> listOf(row(1, 10, 10, 0), row(2, 10, done, 0), row(3, 1, 1, 1))
+                "system.multicall" -> listOf(listOf(counters.first), listOf(counters.second))
+                else -> error("unexpected $method")
+            }) + "</param></params></methodResponse>"
+            exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(body.toByteArray()) }
+        }
+        server.start()
+        try {
+            val endpoint = "http://127.0.0.1:${server.address.port}/RPC2"
+            val rt = RememberedRemoteProtocolProfiles.Profile(RememberedRemoteProfileRoster.identityOf(endpoint, "user"),
+                RemoteBackendKind.RTORRENT, "Seedbox", RemoteCredentials(endpoint, "user", "pass"), null, 1000L)
+            assertTrue(RemoteBackgroundMonitor.eligible(rt))
+            assertFalse("never verified, never read", RemoteBackgroundMonitor.eligible(rt.copy(lastVerifiedAtMillis = 0)))
+            val store = RemoteBackgroundMonitor.Store(context)
+            val binding = CompletionHandoff.clientBinding(rt)
+            assertTrue(store.set(rt.id, binding) && store.setTraffic(rt.id, true) && store.setAutomation(rt.id, true))
+            var clock = 1_000_000_000L
+            suspend fun check() = RemoteBackgroundMonitor.runOnce(context, profiles = { listOf(rt) }, now = { clock },
+                shown = { false }, notify = { notices += it }, automate = { _, _, _ -> fail("rTorrent has no background automation") })
+            check()
+            assertEquals("2 transfers, 1 complete. rTorrent does not list errors", entry().summary)
+            assertTrue(notices.isEmpty())
+            done = 10; clock += 1_800_000; counters = 5_000L to 700L
+            check()
+            assertEquals(1, notices.single().completed)
+            val report = RemoteTrafficHistory.report(RemoteTrafficHistory.Store(context).samples(rt.id, binding), clock, 86_400_000)
+            assertEquals(4_000L to 600L, report.downloaded to report.uploaded)
+            assertEquals(setOf("view.size_not_visible", "d.multicall2", "system.multicall"), seen.toSet())
+            // The person's lock for this exact account applies in the background too.
+            val scope = io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(endpoint, "user")!!
+            val privacy = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore(context)
+            assertTrue(privacy.setMode(scope, io.github.gamesbyian.chunks.privacy.TransferLockMode.ONCE_PER_PROCESS, false))
+            seen.clear(); check()
+            assertTrue(entry().problem!!.contains("transfer lock") && seen.isEmpty())
+            assertTrue(privacy.setMode(scope, io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER, true))
+            // A filtered session or a server that no longer asks for the login proves nothing.
+            hidden = 1; check()
+            assertEquals("The last background check could not reach this client.", entry().problem)
+            hidden = 0; challenge = false; check()
+            assertEquals("The last background check could not reach this client.", entry().problem)
+            assertEquals(1, notices.size)
+        } finally { server.stop(0) }
     }
 
     /** aria2 1.37.0 from CHUNKS_INTEROP_ARIA2_URL/SECRET downloading into CHUNKS_INTEROP_ARIA2_DIR. */

@@ -91,7 +91,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     SERVER_BACKUP("Remote inventory backup", "Export the authenticated remote inventory · opens Inventory backup",
         "remote client connection server snapshot backup export inventory"),
     SPEED_LIMITS("Speed limits", "Download and upload limits for this device · in Options",
-        "speed limit limits bandwidth throttle rate download upload kib mib unlimited schedule calendar alternate overnight timezone override low traffic"),
+        "speed limit limits bandwidth throttle rate download upload kib mib unlimited schedule calendar alternate overnight timezone override low traffic network mobile data cellular metered wifi vpn"),
     QUEUE_ACTIVITY("Queue activity", "Native limits and observed activity on this device · in Seeding & limits",
         "local device queue queueing downloads seeding checking slots active limits automatic management slow transfers exemptions queue next prefer seeds priority thresholds inactivity delay queue interval reassessment checking memory disk read file checking blocks recheck"),
     CONNECTION_PRESET("Connection preset", "Connection preset for this device · in Seeding & limits",

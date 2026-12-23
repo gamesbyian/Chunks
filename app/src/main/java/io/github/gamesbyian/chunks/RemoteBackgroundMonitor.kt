@@ -26,13 +26,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * O097 / F14.10: opt-in background monitoring of saved Transmission, qBittorrent and Deluge clients.
+ * O097 / F14.10: opt-in background monitoring of every saved remote client.
  *
  * Each client is enabled separately. Android runs the check about every half hour when a network is available and
  * may delay or skip it (Doze, battery limits); it persists across a restart of the phone. A check reads the client's
  * transfer list only: it never adds, starts, stops or changes anything, and never runs feed intake or handoffs. A
  * private notification counts newly completed transfers and new errors, without names. The first check records
- * the client as it is. A client whose server or account changed, or that has a transfer lock, is skipped.
+ * the client as it is. rTorrent does not report errors in its list, so only its finished transfers are counted. A client whose server or account changed, or that has a transfer lock, is skipped.
  */
 /** One automatic intake and handoff pass at a time per saved client, whether started in the foreground or background. */
 internal object AutomationGate {
@@ -62,8 +62,18 @@ internal object RemoteBackgroundMonitor {
         /** Separately consented: feed intake and completion handoffs for this client also run in the background. */
         val automation: Boolean = false,
         /** O080: separately chosen, each check also saves the client's own traffic counters. */
-        val traffic: Boolean = false
+        val traffic: Boolean = false,
+        /** O040: this client's background automation also waits for this phone. Never assumed; off unless chosen. */
+        val phoneUnmetered: Boolean = false,
+        val phoneCharging: Boolean = false,
+        /** What automation waited for at the last check, or null when it did not wait. */
+        val waitingFor: String? = null
     ) {
+        val phone get() = LocalTransferConditions(requireUnmetered = phoneUnmetered, requireCharging = phoneCharging)
+
+        /** The person's own choices stay as stored when a check saves its result. */
+        internal fun choicesOf(other: Entry) = copy(automation = other.automation, traffic = other.traffic,
+            phoneUnmetered = other.phoneUnmetered, phoneCharging = other.phoneCharging)
         override fun toString() = "Background monitor entry (redacted)"
     }
 
@@ -91,9 +101,9 @@ internal object RemoteBackgroundMonitor {
         /** Saves a check's result only if its observations were not changed meanwhile; the automation choice is kept as stored. */
         fun update(expected: Entry, next: Entry): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
-            val same: (Entry) -> Boolean = { it.copy(automation = expected.automation, traffic = expected.traffic) == expected }
+            val same: (Entry) -> Boolean = { it.choicesOf(expected) == expected }
             if (all.none(same)) return@synchronized false
-            write(all.map { if (same(it)) next.copy(automation = it.automation, traffic = it.traffic) else it })
+            write(all.map { if (same(it)) next.choicesOf(it) else it })
         }
 
         /** Saves a traffic sample only while this client's history is still on under the same binding. */
@@ -118,6 +128,14 @@ internal object RemoteBackgroundMonitor {
             write(all.map { if (it.profileId == profileId) it.copy(automation = on) else it })
         }
 
+        /** What this phone must be before this client's background automation runs. Remote transfers themselves go on. */
+        fun setPhone(profileId: String, unmetered: Boolean, charging: Boolean): Boolean = synchronized(LOCK) {
+            val all = entriesOrNull() ?: return@synchronized false
+            if (all.none { it.profileId == profileId }) return@synchronized false
+            write(all.map { if (it.profileId == profileId)
+                it.copy(phoneUnmetered = unmetered, phoneCharging = charging, waitingFor = null) else it })
+        }
+
         /** Turns monitoring off for every client. */
         fun reset(): Boolean = synchronized(LOCK) { traffic.retain(emptySet()); write(emptyList()) }
 
@@ -127,7 +145,9 @@ internal object RemoteBackgroundMonitor {
 
         private fun encode(e: Entry) = JSONObject().put("profile", e.profileId).put("binding", e.binding)
             .put("attempt", e.lastAttemptMillis).put("success", e.lastSuccessMillis)
-            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).put("traffic", e.traffic).apply {
+            .put("shownCompleted", e.shownCompleted).put("shownErrors", e.shownErrors).put("automation", e.automation).put("traffic", e.traffic)
+            .put("phoneUnmetered", e.phoneUnmetered).put("phoneCharging", e.phoneCharging).apply {
+                e.waitingFor?.let { put("waitingFor", it) }
                 e.complete?.let { put("complete", JSONArray(it)) }
                 e.errors?.let { put("errors", JSONArray(it)) }
                 e.summary?.let { put("summary", it) }
@@ -139,7 +159,8 @@ internal object RemoteBackgroundMonitor {
             o.optJSONArray("errors")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             o.getLong("attempt"), o.getLong("success"),
             if (o.has("summary")) o.getString("summary") else null, if (o.has("problem")) o.getString("problem") else null,
-            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"), o.optBoolean("traffic"))
+            o.optInt("shownCompleted"), o.optInt("shownErrors"), o.optBoolean("automation"), o.optBoolean("traffic"),
+            o.optBoolean("phoneUnmetered"), o.optBoolean("phoneCharging"), if (o.has("waitingFor")) o.getString("waitingFor") else null)
 
         private companion object {
             val LOCK = Any()
@@ -147,15 +168,56 @@ internal object RemoteBackgroundMonitor {
         }
     }
 
-    /** The clients that can be monitored: saved, verified, typed or aria2, with their exact identity intact. */
+    /** Both saved rosters in one shape. rTorrent keeps its own encrypted roster and ID. */
+    fun savedClients(context: Context): List<RememberedRemoteProtocolProfiles.Profile> =
+        RememberedRemoteProtocolProfiles(context).list() + RememberedRemoteProfileRoster(context).list().map {
+            RememberedRemoteProtocolProfiles.Profile(it.id, RemoteBackendKind.RTORRENT, it.label, it.credentials, null,
+                it.lastVerifiedAt ?: 0)
+        }
+
+    /** The clients that can be monitored: saved and verified, with their exact identity intact. */
     fun eligible(p: RememberedRemoteProtocolProfiles.Profile) = p.lastVerifiedAtMillis > 0 &&
-        (automatable(p) || p.backend == RemoteBackendKind.ARIA2 && p.delugeDaemonHostId == null) &&
+        (p.backend == RemoteBackendKind.DELUGE || p.delugeDaemonHostId == null) &&
         p.id == io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
             p.backend, p.credentials.endpoint, p.credentials.username, p.delugeDaemonHostId).value
 
     /** Feed intake needs a typed command client. Completion handoffs also work for aria2, which is only read. */
     fun automatable(p: RememberedRemoteProtocolProfiles.Profile) = p.backend in setOf(
         RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE)
+
+    /** Completion handoffs exist for these. rTorrent and BiglyBT are only monitored. */
+    fun handsOff(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.ARIA2
+
+    /** Clients that report byte counters of their own. */
+    fun tracksTraffic(p: RememberedRemoteProtocolProfiles.Profile) = automatable(p) || p.backend == RemoteBackendKind.RTORRENT
+
+    /** The person's lock for this exact server and account; an unknown scope counts as locked. */
+    fun privacyLocked(context: Context, p: RememberedRemoteProtocolProfiles.Profile): Boolean {
+        val scope = if (p.backend == RemoteBackendKind.RTORRENT)
+            io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(p.credentials.endpoint, p.credentials.username)
+            else CombinedReadOnlyProtocolAdmission.accountPrivacyScope(p.backend, p.id)
+        return scope == null || TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER
+    }
+
+    /** A read-only view of a client without typed background commands. Nothing here can write to it. */
+    fun reader(p: RememberedRemoteProtocolProfiles.Profile): TorrentClient = when (p.backend) {
+        RemoteBackendKind.RTORRENT -> {
+            val remote = io.github.gamesbyian.chunks.rpc.RTorrentRemote(p.credentials)
+            fun signedIn() = remote.readAuthenticationEvidence() ==
+                io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
+            io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT,
+                traffic = { remote.throttleCounters().takeIf { signedIn() } }) {
+                val listed = remote.listCompleteSessionTransfers(withMetadata = true)
+                // An open server cannot show that this saved account is the one that answered.
+                if (!signedIn()) throw java.io.IOException("The client did not ask for this login")
+                val environment = io.github.gamesbyian.chunks.model.EnvironmentId(p.id)
+                listed.map { io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromRTorrent(environment, it) }
+            }
+        }
+        RemoteBackendKind.BIGLYBT -> BiglyMonitorClient(io.github.gamesbyian.chunks.rpc.BiglyBtRpc(p.credentials))
+        else -> io.github.gamesbyian.chunks.media.InventoryReadClient(
+            io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) { readAria2(p) }
+    }
 
     /** aria2 through the same authenticated read-only inventory as Transfers, bound to the saved exact identity. */
     suspend fun readAria2(p: RememberedRemoteProtocolProfiles.Profile): List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> {
@@ -188,17 +250,14 @@ internal object RemoteBackgroundMonitor {
         context: Context,
         cancelled: () -> Boolean = { false },
         now: () -> Long = System::currentTimeMillis,
-        profiles: () -> List<RememberedRemoteProtocolProfiles.Profile> = { RememberedRemoteProtocolProfiles(context).list() },
+        profiles: () -> List<RememberedRemoteProtocolProfiles.Profile> = { savedClients(context) },
         clientFor: (RememberedRemoteProtocolProfiles.Profile) -> TorrentClient = {
-            RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId)
+            if (automatable(it)) RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId) else reader(it)
         },
-        readOther: suspend (RememberedRemoteProtocolProfiles.Profile) -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> = { readAria2(it) },
-        locked: (RememberedRemoteProtocolProfiles.Profile) -> Boolean = { p ->
-            val scope = CombinedReadOnlyProtocolAdmission.accountPrivacyScope(p.backend, p.id)
-            scope == null || TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER
-        },
+        locked: (RememberedRemoteProtocolProfiles.Profile) -> Boolean = { privacyLocked(context, it) },
         shown: (String) -> Boolean = { id -> shown(context, id) },
         notify: (Found) -> Unit = { notify(context, it) },
+        phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
         automate: suspend (RememberedRemoteProtocolProfiles.Profile, TorrentClient, () -> Boolean) -> Unit = { p, c, owner ->
             automate(context, p, c, owner)
         }
@@ -216,7 +275,7 @@ internal object RemoteBackgroundMonitor {
                 store.set(entry.profileId, null)
                 continue
             }
-            val attempt = entry.copy(lastAttemptMillis = now())
+            val attempt = entry.copy(lastAttemptMillis = now(), waitingFor = null)
             val problem = when {
                 !eligible(profile) -> "This client is no longer verified."
                 CompletionHandoff.clientBinding(profile) != entry.binding ->
@@ -225,9 +284,7 @@ internal object RemoteBackgroundMonitor {
                 else -> null
             }
             if (problem != null) { store.update(entry, attempt.copy(problem = problem)); continue }
-            val client = if (!automatable(profile)) io.github.gamesbyian.chunks.media.InventoryReadClient(
-                io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) { readOther(profile) }
-            else try { clientFor(profile) } catch (_: Exception) {
+            val client = try { clientFor(profile) } catch (_: Exception) {
                 store.update(entry, attempt.copy(problem = "This client cannot be read in the background."))
                 continue
             }
@@ -245,16 +302,20 @@ internal object RemoteBackgroundMonitor {
             }
             if (cancelled()) break
             val complete = listed.filter { CompletionHandoff.finished(it, client.kind) }.map { it.hash }.distinct()
+            val reportsErrors = profile.backend != RemoteBackendKind.RTORRENT
             val errors = listed.filter { it.runState == ClientRunState.ERROR }.map { it.hash }.distinct()
             val newComplete = entry.complete?.toHashSet()?.let { seen -> complete.count { it !in seen } } ?: 0
             val newErrors = entry.errors?.toHashSet()?.let { seen -> errors.count { it !in seen } } ?: 0
-            val summary = "${listed.size} transfers, ${complete.size} complete, ${errors.size} with errors"
+            val summary = "${listed.size} transfers, ${complete.size} complete" +
+                if (reportsErrors) ", ${errors.size} with errors" else ". rTorrent does not list errors"
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
             val unread = shown(profile.id)
             val totalCompleted = newComplete + if (unread) entry.shownCompleted else 0
             val totalErrors = newErrors + if (unread) entry.shownErrors else 0
             val notifying = newComplete > 0 || newErrors > 0
-            val next = attempt.copy(complete = complete, errors = errors, lastSuccessMillis = attempt.lastAttemptMillis,
+            fun unmet(e: Entry) = if (e.phone.enabled) e.phone.unmet(phone()) else emptyList()
+            val waiting = if (entry.automation && handsOff(profile)) unmet(entry) else emptyList()
+            val next = attempt.copy(waitingFor = waiting.takeIf { it.isNotEmpty() }?.joinToString(" and "), complete = complete, errors = errors, lastSuccessMillis = attempt.lastAttemptMillis,
                 summary = summary, problem = null,
                 shownCompleted = if (notifying) totalCompleted else if (unread) entry.shownCompleted else 0,
                 shownErrors = if (notifying) totalErrors else if (unread) entry.shownErrors else 0)
@@ -262,13 +323,13 @@ internal object RemoteBackgroundMonitor {
             if (updated && notifying) {
                 Found(profile.id, profile.label, totalCompleted, totalErrors).also { found += it; notify(it) }
             }
-            if (updated && entry.traffic && !cancelled() && !locked(profile)) recordTraffic(store, profile, entry.binding, client, now)
-            if (entry.automation && !cancelled()) {
+            if (updated && entry.traffic && tracksTraffic(profile) && !cancelled() && !locked(profile)) recordTraffic(store, profile, entry.binding, client, now)
+            if (entry.automation && handsOff(profile) && waiting.isEmpty() && !cancelled()) {
                 // The same exact saved client, login generation, unlocked state and consent must hold through every write.
                 val owner: () -> Boolean = {
                     !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
                         store.entriesOrNull()?.firstOrNull { it.profileId == profile.id }?.let {
-                            it.automation && it.binding == entry.binding
+                            it.automation && it.binding == entry.binding && unmet(it).isEmpty()
                         } == true
                 }
                 // Never alongside the foreground's own intake and handoff for this client.
@@ -361,6 +422,24 @@ internal object RemoteBackgroundMonitor {
             // Without notification permission the result still shows in Connections.
         }
     }
+}
+
+/** BiglyBT's whole job list with error states, private jobs included. Every command is refused. */
+internal class BiglyMonitorClient(private val rpc: io.github.gamesbyian.chunks.rpc.BiglyBtRpc) : TorrentClient by
+    io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT, read = { emptyList() }) {
+    override suspend fun torrents(): List<io.github.gamesbyian.chunks.rpc.ClientTorrent> = rpc.monitor().jobs
+        .filter { it.metadataKnown }.map { job ->
+            // Selected bytes stand for the payload only when every file is wanted.
+            val done = job.selectedCompletedBytes.takeIf { job.selectedBytes == job.totalBytes }
+            val complete = done != null && done > 0 && done == job.totalBytes
+            io.github.gamesbyian.chunks.rpc.ClientTorrent(job.reportedHash.lowercase(), job.name, when {
+                job.hasError == true -> ClientRunState.ERROR
+                job.reportedStatus in 1..2 -> ClientRunState.CHECKING
+                complete -> if (job.reportedStatus == 0) ClientRunState.STOPPED else ClientRunState.SEEDING
+                job.reportedStatus == 0 -> ClientRunState.STOPPED
+                else -> ClientRunState.DOWNLOADING
+            }, job.totalBytes, done, job.downloadBytesPerSecond, job.uploadBytesPerSecond, job.reportedDirectory)
+        }
 }
 
 /** Android-scheduled background check of the clients the person chose to monitor. Read-only. */

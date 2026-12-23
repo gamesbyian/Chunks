@@ -41,7 +41,9 @@ internal object LocalEngineHolder {
             return it
         }
         val savedCalendar = checkNotNull(LocalSpeedCalendarStore(context).read()) { "Local speed calendar is unreadable" }
-        val startupLimits = savedCalendar.effective(rateLimitsPreferred(context), Instant.now())
+        val startupLimits = checkNotNull(effectiveSpeed(context, savedCalendar, rateLimitsPreferred(context), Instant.now())) {
+            "Local limits by network are unreadable"
+        }
         // The upstream portable backend avoids the reproduced Android 15 FUSE
         // NodeTracker abort during memory-mapped writes. Paths and file policy stay unchanged.
         // F13.01: a saved peer proxy is part of the start settings, so the session never runs direct first.
@@ -415,7 +417,7 @@ internal object LocalEngineHolder {
     @Synchronized
     fun setRateLimitsPreferred(context: Context, limits: LocalRateLimits): Boolean {
         val calendar = LocalSpeedCalendarStore(context).read() ?: return false
-        val desired = calendar.effective(limits, Instant.now())
+        val desired = effectiveSpeed(context, calendar, limits, Instant.now()) ?: return false
         val running = engine
         return LocalRateLimitPreferenceTransaction.commitIfApplied(
             requested = desired,
@@ -435,7 +437,7 @@ internal object LocalEngineHolder {
         val store = LocalSpeedCalendarStore(context)
         val state = store.read() ?: return false
         if (state.overrideWindow?.let { now >= it.end } == true) store.save(state.copy(overrideWindow = null))
-        val desired = state.effective(rateLimitsPreferred(context), now)
+        val desired = effectiveSpeed(context, state, rateLimitsPreferred(context), now) ?: return false
         return speedEnforcement.reconcile(desired, read = live::rateLimits, apply = live::setRateLimits)
     }
 
@@ -448,7 +450,7 @@ internal object LocalEngineHolder {
         val now = Instant.now()
         val state = LocalSpeedCalendarStore(context).read()
         val live = engine
-        return LocalSpeedCalendarStatus(state, now, state?.effective(rateLimitsPreferred(context), now),
+        return LocalSpeedCalendarStatus(state, now, state?.let { effectiveSpeed(context, it, rateLimitsPreferred(context), now) },
             live != null, live?.let { runCatching { it.rateLimits() }.getOrNull() })
     }
 
@@ -459,7 +461,32 @@ internal object LocalEngineHolder {
         val now = Instant.now()
         if (proposed.overrideWindow != null && (proposed.calendar != expected?.calendar ||
                 proposed.calendar?.windowAt(now) != proposed.overrideWindow)) return false
-        val desired = proposed.effective(rateLimitsPreferred(context), now)
+        val desired = effectiveSpeed(context, proposed, rateLimitsPreferred(context), now) ?: return false
+        val live = engine
+        if (live != null && !speedEnforcement.reconcile(desired, explicit = true,
+                read = live::rateLimits, apply = live::setRateLimits)) return false
+        return store.save(proposed)
+    }
+
+    /** The one limit the engine should have now: normal or calendar, lowered for the current network. */
+    private fun effectiveSpeed(context: Context, calendar: LocalSpeedCalendarState, normal: LocalRateLimits, now: Instant,
+        network: LocalNetworkSpeedLimits? = LocalNetworkSpeedLimitStore(context).read()): LocalRateLimits? =
+        network?.cap(calendar.effective(normal, now)) { LocalNetworkKind.observe(context) }
+
+    @Synchronized
+    fun readNetworkSpeed(context: Context): LocalNetworkSpeedStatus {
+        val speed = readSpeedCalendar(context)
+        return LocalNetworkSpeedStatus(LocalNetworkSpeedLimitStore(context).read(), LocalNetworkKind.observe(context),
+            speed.expectedLimits, speed.hasLiveEngine, speed.liveLimits)
+    }
+
+    /** As with the calendar: a running engine confirms the new effective limit before anything is saved. */
+    @Synchronized
+    fun saveNetworkSpeed(context: Context, expected: LocalNetworkSpeedLimits?, proposed: LocalNetworkSpeedLimits): Boolean {
+        val store = LocalNetworkSpeedLimitStore(context)
+        if (store.read() != expected || (expected == null && proposed.caps.isNotEmpty())) return false
+        val calendar = LocalSpeedCalendarStore(context).read() ?: return false
+        val desired = effectiveSpeed(context, calendar, rateLimitsPreferred(context), Instant.now(), proposed) ?: return false
         val live = engine
         if (live != null && !speedEnforcement.reconcile(desired, explicit = true,
                 read = live::rateLimits, apply = live::setRateLimits)) return false

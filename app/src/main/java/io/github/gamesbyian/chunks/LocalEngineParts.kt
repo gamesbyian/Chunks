@@ -1056,6 +1056,7 @@ internal fun LocalSpeedLimits() {
     }
     result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     LocalSpeedCalendarSettings()
+    LocalNetworkSpeedSettings()
 }
 
 /**

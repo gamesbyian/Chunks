@@ -18,11 +18,13 @@ import io.github.gamesbyian.chunks.rpc.TorrentClientKind
  */
 internal class InventoryReadClient(
     override val kind: TorrentClientKind,
+    private val traffic: suspend () -> io.github.gamesbyian.chunks.rpc.ClientTrafficTotals? = { null },
     private val read: suspend () -> List<UnifiedTransferObservation>
 ) : TorrentClient {
     override suspend fun torrents(): List<ClientTorrent> = read().mapNotNull(::row)
 
     override suspend fun torrent(hash: String): ClientTorrent? = torrents().firstOrNull { it.hash == hash }
+    override suspend fun trafficTotals() = traffic()
     override suspend fun session(): ClientSessionInfo = refuse()
     override suspend fun files(hash: String): List<ClientFile> = refuse()
     override suspend fun add(request: ClientAddRequest): Unit = refuse()

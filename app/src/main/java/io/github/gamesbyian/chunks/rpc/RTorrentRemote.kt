@@ -485,7 +485,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /** The visible main view can hide jobs that still exist in this session. */
-    internal suspend fun listCompleteSessionTransfers(): List<RemoteTransfer> {
+    internal suspend fun listCompleteSessionTransfers(withMetadata: Boolean = false): List<RemoteTransfer> {
         suspend fun requireUnfilteredDefault() {
             // Every session job belongs to the default view, but that view can
             // hide jobs. Verify its visibility before and after the inventory.
@@ -494,7 +494,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
         }
         requireUnfilteredDefault()
-        val transfers = listTransfers("default")
+        val transfers = if (withMetadata) listTransfersWithMetadata("default") else listTransfers("default")
         requireUnfilteredDefault()
         return transfers
     }

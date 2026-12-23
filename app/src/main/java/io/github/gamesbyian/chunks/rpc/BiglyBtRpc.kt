@@ -111,6 +111,11 @@ internal class BiglyBtRpc(
         inventory(authenticate(), INVENTORY_TAG, false)
     }
 
+    /** Every job with its error state, private and unfinished-metadata ones included. No magnet link is requested. */
+    suspend fun monitor(): Snapshot = withContext(Dispatchers.IO) {
+        inventory(authenticate(), INVENTORY_TAG, false, errors = true)
+    }
+
     /** An inspection alone does not authorize even a read-only catalog. Do not retain magnet links. */
     suspend fun transfers(): Snapshot = withContext(Dispatchers.IO) {
         transfers(authenticate())
@@ -126,10 +131,10 @@ internal class BiglyBtRpc(
         return last.copy(instance = session.instance)
     }
 
-    private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
+    private suspend fun inventory(session: Session, tag: Long, catalog: Boolean, errors: Boolean = catalog): Snapshot {
         val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced", "sequential",
             "speedLimitDownload", "speedLimitUpload", "peersConnected", "seeders", "leechers")
-            else INVENTORY_FIELDS
+            else if (errors) INVENTORY_FIELDS + "error" else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
         val rows = inventory.opt("torrents") as? JSONArray ?: throw IOException("Incomplete BiglyBT inventory")
@@ -172,7 +177,7 @@ internal class BiglyBtRpc(
                 forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
                     ?: throw IOException("No BiglyBT registration time") else null,
-                hasError = if (catalog) row.exactFileInteger("error")?.takeIf { it in 0..3 }?.let { it != 0L }
+                hasError = if (errors) row.exactFileInteger("error")?.takeIf { it in 0..3 }?.let { it != 0L }
                     ?: throw IOException("Unknown BiglyBT error status") else null,
                 reportedHash = hash,
                 nativeId = id,
