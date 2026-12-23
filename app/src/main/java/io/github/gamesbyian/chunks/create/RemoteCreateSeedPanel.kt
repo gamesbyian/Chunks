@@ -1,0 +1,188 @@
+package io.github.gamesbyian.chunks.create
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.CombinedReadOnlyProtocolAdmission
+import io.github.gamesbyian.chunks.CombinedReadOnlyProtocolProfile
+import io.github.gamesbyian.chunks.RemoteCredentialLock
+import io.github.gamesbyian.chunks.RemotePathRule
+import io.github.gamesbyian.chunks.RemotePathRuleStore
+import io.github.gamesbyian.chunks.SftpReadRoutes
+import io.github.gamesbyian.chunks.SftpReadSignIn
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** One connected client. [admitted] reads its saved transfer lock; [current] is the check that stays with every write. */
+internal class RemoteSeedTarget(val clientId: String, val label: String, val admitted: () -> Boolean, val current: () -> Boolean,
+                                val operations: () -> ClientOperations)
+
+internal fun createSeedTargets(context: Context, server: MutableState<RTorrentRemote?>, aliasScope: String,
+                               profiles: List<CombinedReadOnlyProtocolProfile>): List<RemoteSeedTarget> {
+    val app = context.applicationContext
+    fun admitted(scope: String) = { TransferPrivacyPolicyStore(app).loadInto(TransferPrivacyRuntime.session, scope) }
+    fun visible(scope: String) = TransferPrivacyRuntime.session.mayView(scope)
+    val remote = server.value
+    val rtorrent = remote?.let {
+        val id = EnvironmentSnapshots.serverIdOfAliasScope(aliasScope) ?: return@let null
+        val scope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) ?: return@let null
+        RemoteSeedTarget(id.value, "rTorrent", admitted(scope), { server.value === it && visible(scope) }) { ClientOperations(RTorrentClientAdapter(it)) }
+    }
+    val generation = RemoteCredentialLock.capture()
+    val typed = profiles.mapNotNull { profile ->
+        val operations = profile.operations ?: return@mapNotNull null
+        val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return@mapNotNull null
+        RemoteSeedTarget(profile.id, profile.label, admitted(scope), { RemoteCredentialLock.current(generation) && visible(scope) }, operations)
+    }.distinctBy { it.clientId }
+    return listOfNotNull(rtorrent) + typed
+}
+
+/** One upload at a time. It outlives the screen, not the process. */
+internal object RemoteCreateSeedRuns {
+    class Run(val created: TorrentMetainfoBuilder.Created, val label: String, val account: String) {
+        var step by mutableStateOf(RemoteCreateSeed.Step.UPLOADING)
+        var count by mutableStateOf(0L)
+        var outcome by mutableStateOf<RemoteCreateSeed.Outcome?>(null)
+        @Volatile var stopped = false
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    var latest by mutableStateOf<Run?>(null)
+        private set
+
+    @Synchronized fun start(context: Context, request: TorrentMetainfoBuilder.Request, created: TorrentMetainfoBuilder.Created,
+                            target: RemoteSeedTarget, rule: RemotePathRule): Boolean {
+        if (latest.let { it != null && it.outcome == null }) return false
+        val place = SftpReadRoutes.place(rule.treeUri) ?: return false
+        val store = RemotePathRuleStore(context)
+        val run = Run(created, target.label, place.label)
+        latest = run
+        fun current() = !run.stopped && target.current() &&
+            rule in (store.read(target.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+        val name = "chunks-seed-" + UUID.randomUUID().toString().take(8)
+        scope.launch {
+            run.outcome = RemoteCreateSeed.run(request, created, rule.remoteRoot, name,
+                connect = { SftpReadRoutes.upload(rule.treeUri, name) { !run.stopped } }, operations = target.operations(),
+                current = ::current) { step, count ->
+                run.step = step
+                run.count = count
+            }
+        }
+        return true
+    }
+}
+
+internal fun describe(run: RemoteCreateSeedRuns.Run): String = when (val outcome = run.outcome) {
+    null -> when (run.step) {
+        RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. Keep Chunks open."
+        RemoteCreateSeed.Step.ADDING -> "Adding the torrent to ${run.label}, stopped."
+        RemoteCreateSeed.Step.CHECKING -> "${run.label} is checking every piece: ${run.count} of ${run.created.totalBytes} bytes."
+        RemoteCreateSeed.Step.STARTING -> "Every piece matched. Starting on ${run.label}."
+    }
+    is RemoteCreateSeed.Outcome.Started -> "${run.label} matched every piece and " +
+        (if (outcome.seeding) "reports it is seeding" else "queued it to seed") + " from ${outcome.folder}. " +
+        "Peers reaching it has not been checked."
+    is RemoteCreateSeed.Outcome.Refused -> outcome.reason.trimEnd('.') + ". The torrent was not added." +
+        (outcome.leftover?.let { " Some uploaded files may remain in $it." } ?: "")
+    is RemoteCreateSeed.Outcome.Review -> outcome.reason + " Check it in Transfers on ${run.label}. The files are in ${outcome.folder}."
+}
+
+@Composable
+internal fun RemoteCreateSeedPanel(created: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request,
+                                   targets: List<RemoteSeedTarget>, current: () -> Boolean) {
+    val run = RemoteCreateSeedRuns.latest?.takeIf { it.created === created || it.outcome == null }
+    if (run == null && targets.isEmpty()) return
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    var open by remember(created) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (run != null) {
+            Text(describe(run), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            val stoppable = run.outcome == null && run.step == RemoteCreateSeed.Step.UPLOADING
+            if (stoppable) OutlinedButton(onClick = { run.stopped = true }, modifier = button) { Text("Stop the upload") }
+        }
+        val finished = run == null || run.outcome is RemoteCreateSeed.Outcome.Refused
+        if (finished && !open) OutlinedButton(onClick = { open = true }, modifier = button.testTag(CREATE_REMOTE_SEED_TAG)) {
+            Text("Seed from a connected client…")
+        }
+        if (finished && open) RemoteSeedChoices(created, request, targets, current) { open = false }
+    }
+}
+
+@Composable
+private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request,
+                              targets: List<RemoteSeedTarget>, current: () -> Boolean, close: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val refusal = remember(created) { RemoteCreateSeed.unsupported(created, request) }
+    val choices by produceState<List<Pair<RemoteSeedTarget, RemotePathRule>>?>(null, targets) {
+        value = withContext(Dispatchers.IO) {
+            val store = RemotePathRuleStore(context)
+            targets.filter { it.admitted() && it.current() }.flatMap { target ->
+                (store.read(target.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
+                    .filter { SftpReadRoutes.isSftp(it.treeUri) }.map { target to it }
+            }
+        }
+    }
+    val rows = choices
+    when {
+        refusal != null -> Text(refusal)
+        rows == null -> Text("Reading saved SFTP folders…")
+        rows.isEmpty() -> Text("No connected client has an SFTP folder yet. Open one of its finished transfers, then Files on " +
+            "this device, and choose Use SFTP instead.")
+        else -> rows.forEach { (target, rule) ->
+            key(target.clientId, rule.remoteRoot) {
+                RemoteSeedChoice(created, target, rule) {
+                    if (current() && target.current() && RemoteCreateSeedRuns.start(context, request, created, target, rule)) close()
+                }
+            }
+        }
+    }
+    OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+}
+
+@Composable
+private fun RemoteSeedChoice(created: TorrentMetainfoBuilder.Created, target: RemoteSeedTarget, rule: RemotePathRule,
+                             start: () -> Unit) {
+    val place = SftpReadRoutes.place(rule.treeUri) ?: return
+    Text("${target.label} · ${rule.remoteRoot}", style = MaterialTheme.typography.titleSmall)
+    SftpReadSignIn(rule.treeUri, place, enabled = true)
+    if (!SftpReadRoutes.signedIn(rule.treeUri)) return
+    Text("Chunks uploads ${created.totalBytes} bytes to a new folder there as ${place.label}. It adds the torrent stopped, " +
+        "${target.label} checks every piece, and only a complete result starts seeding. Nothing already on the server is " +
+        "replaced. Trackers and peers will see that server's address.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("Upload, verify and seed on ${target.label}")
+    }
+}
+
+internal const val CREATE_REMOTE_SEED_TAG = "chunks.create.remote_seed"

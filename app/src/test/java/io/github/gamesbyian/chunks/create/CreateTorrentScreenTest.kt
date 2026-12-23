@@ -113,6 +113,33 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Done selecting").performClick()
     }
 
+    @Test fun aConnectedClientWithAnSftpFolderIsOfferedOnlyWhileItIsVisible() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val place = requireNotNull(io.github.gamesbyian.chunks.storage.SftpReadPlace.of("box.example", "me",
+            "SHA256:" + "A".repeat(43), "/home/me/files"))
+        val route = io.github.gamesbyian.chunks.SftpReadRoutes.encode(place)
+        val store = io.github.gamesbyian.chunks.RemotePathRuleStore(context)
+        val proof = io.github.gamesbyian.chunks.RemotePathRule.Proof("a".repeat(40), 1, 1, 1)
+        assertTrue(store.add("open", io.github.gamesbyian.chunks.RemotePathRule("/downloads", route, proof)))
+        assertTrue(store.add("locked", io.github.gamesbyian.chunks.RemotePathRule("/private", route, proof)))
+        fun target(id: String, visible: Boolean) = RemoteSeedTarget(id, "Client $id", { true }, { visible }) { error("Nothing is sent") }
+        val picked = source("Show")
+        val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries)
+        val made = TorrentMetainfoBuilder.build(request)
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column {
+            RemoteCreateSeedPanel(made, request, listOf(target("open", true), target("locked", false))) { true }
+        } } }
+        rule.onNodeWithText("Seed from a connected client…").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Client open · /downloads").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Client locked · /private").assertDoesNotExist()
+        rule.onNodeWithText("Sign in to me@box.example").assertExists()
+        rule.onNodeWithText("Upload, verify and seed on Client open").assertDoesNotExist()
+        rule.runOnIdle { assertTrue(io.github.gamesbyian.chunks.SftpReadRoutes.signIn(route, "secret")) }
+        rule.onNodeWithText("Upload, verify and seed on Client open").assertExists()
+        io.github.gamesbyian.chunks.SftpReadRoutes.signOut(route)
+        rule.runOnIdle { assertEquals(null, RemoteCreateSeedRuns.latest) }
+    }
+
     @Test fun publicTorrentOffersSaveShareAndCopyWithAnHonestSeedingNote() {
         val picked = source("Café  Season")
         val current = AtomicBoolean(true)
