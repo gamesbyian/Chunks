@@ -177,8 +177,8 @@ internal class WebDavDelivery(
         val headers = mapOf("Authorization" to place.authorization, "Accept-Encoding" to "identity",
             "Range" to "bytes=$offset-$last")
         val pinned = addresses(uri, current)
-        val response = if (length > MAX_DAV_UPLOAD_BYTES) transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
-            else transport.getSigned(uri, pinned, TIMEOUT, headers, current)
+        // The range is streamed to its reader, so a slow link gets the long reply deadline at any size.
+        val response = transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
         try {
             refuse(response.status)
             val exact = response.status == 206 &&

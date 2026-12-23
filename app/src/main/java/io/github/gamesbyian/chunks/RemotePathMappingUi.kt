@@ -355,7 +355,8 @@ internal fun RemoteFilesOnThisDevice(
             }
             var handingOff by remember { mutableStateOf<RemoteHandoffFile?>(null) }
             handingOff?.let { RemoteFileHandoffDialog(it,
-                binding?.first?.treeUri?.let(SftpReadRoutes::place)?.label ?: "your folder for $clientLabel") { handingOff = null } }
+                binding?.first?.treeUri?.let { SftpReadRoutes.place(it)?.label ?: WebDavReadRoutes.label(it) }
+                    ?: "your folder for $clientLabel") { handingOff = null } }
             val privacyScope = copyOwner?.privacyScope
             val handOff: ((MappingCheck.Found) -> Unit)? = if (binding == null || privacyScope == null) null else ({ file ->
                 val rule = binding.first
@@ -436,10 +437,12 @@ internal fun RemoteFilesOnThisDevice(
 
         fun testAndSave(tree: String) {
             val root = RemotePaths.normalRoot(draft.remoteRoot.trim())
-            if (busy) return
-            if (root == null) { status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return }
+            // A server setup signs in first; a setup that cannot be tested must not keep that sign-in.
+            fun abandon() { if (isServerRoute(tree) && saved.none { it.treeUri == tree }) signOutServerRoute(tree) }
+            if (busy) return abandon()
+            if (root == null) { status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return abandon() }
             if (saved.any { RemotePaths.overlaps(it.remoteRoot, root) }) {
-                status = "$root overlaps a folder already set up. Remove that one first."; return
+                status = "$root overlaps a folder already set up. Remove that one first."; return abandon()
             }
             busy = true; status = null
             scope.launch {

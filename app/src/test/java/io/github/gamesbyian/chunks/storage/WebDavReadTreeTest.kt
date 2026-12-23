@@ -63,6 +63,21 @@ class WebDavReadTreeTest {
             assertThrows(IOException::class.java) { again.read(2_100_000, 10) }
             val refused = RemotePathMapper.check("/downloads", tree("not the password"), row, fx.torrent)
             assertTrue("$refused", refused is MappingCheck.Refused)
+            // A server that starts refusing is an unreadable folder, never another kind of failure.
+            val forbidden = WebDavReadTree(requireNotNull(WebDavPlace.review("https://dav.interop.example/collection/", "fixture",
+                password)), WebDavDelivery({ listOf(pin) }, object : io.github.gamesbyian.chunks.TorrentLinkTransport by transport {
+                override fun davCommand(uri: java.net.URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
+                    method: String, headers: Map<String, String>, current: () -> Boolean) =
+                    object : io.github.gamesbyian.chunks.TorrentLinkHop {
+                        override val status = 403
+                        override val contentLength = 0L
+                        override fun header(name: String): String? = null
+                        override fun body() = java.io.ByteArrayInputStream(ByteArray(0))
+                        override fun close() = Unit
+                    }
+            })) { true }
+            assertThrows(IOException::class.java) { forbidden.root() }
+
             live = false
             assertThrows(IOException::class.java) { tree.root() }
             println("CHUNKS_WEBDAV_READ: verified=true sought=true changed_refused=true")

@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import java.io.IOException
@@ -32,22 +33,26 @@ internal class WebDavReadTree(
         MappedTree.Node(it, name, folder, size, "webdav:$it", null)
     }
 
+    /** Readers expect a failed read, whatever the server's reason was. */
+    private fun <T> reading(action: () -> T): T = try { action() }
+        catch (refused: SftpFolderDelivery.Conflict) { throw IOException(refused.message, refused) }
+
     override fun root(): MappedTree.Node? {
-        if (server.entry(place, emptyList(), current) != WebDavDelivery.Entry.FOLDER) return null
+        if (reading { server.entry(place, emptyList(), current) } != WebDavDelivery.Entry.FOLDER) return null
         return node(emptyList(), place.collection.path.trimEnd('/').substringAfterLast('/'), true, null)
     }
 
     override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing {
         checkActive()
         val parent = path(folder)
-        val listing = server.list(place, parent, rowLimit, current)
+        val listing = reading { server.list(place, parent, rowLimit, current) }
         checkActive()
         return MappedTree.Listing(listing.rows.map { node(parent + it.name, it.name, it.folder, it.size) },
             listing.seen, listing.truncated)
     }
 
     override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream =
-        server.read(place, path(file), offset, length, current)
+        reading { server.read(place, path(file), offset, length, current) }
 }
 
 /**
