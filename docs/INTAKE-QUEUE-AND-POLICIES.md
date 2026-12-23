@@ -1,5 +1,7 @@
 # Intake, queue, scheduling and discovery policies
 
+**Owner-authorized implementation convergence (2026-12-22):** Connect actual RemoteInventoryRefresh due-time/owner to active rTorrent as well as typed saved profiles; retain mutation readback under Manual. Share existing scoped policy scheduling/retry/history and exact registration data across affected implementations without replaying uncertain commands or bypassing native limits. Extend existing feed runner/consent for full-topic and eligible saved-client Add, keeping independent Start. See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 > **Authority:** feature-level product/UX/technical contract for previously under-specified ecosystem inventory items. The binding owner outcomes remain [PRODUCT](PRODUCT.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), [CREATE-AND-SHARE](CREATE-AND-SHARE.md), and [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md). Item IDs **Fxx.yy** refer to the independently researched 240-item catalogue in [research PR #537](https://github.com/gamesbyian/Chunks/pull/537). This contract does not adopt all 240 features. **Status: specification target; no new implementation or verification implied.**
 
 ## Default intake without deferred setup debt (owner UX, 2026-10-30)
