@@ -82,7 +82,9 @@ internal data class ProtocolMoveTarget(
 private data class VerifiedMoveCopy(
     val target: ProtocolMoveTarget,
     val transfer: ClientJobTransfer,
-    val receipt: ClientJobTransfer.CopyResult.Copied
+    val receipt: ClientJobTransfer.CopyResult.Copied,
+    /** The durable journal of this Copy, when it could be saved. */
+    val record: io.github.gamesbyian.chunks.model.TransferMove.Record?
 )
 
 private data class FinishInOrderAction(val lease: AutoCloseable, val ownerCurrent: () -> Boolean)
@@ -214,23 +216,7 @@ internal fun ProtocolClientOperationsPanel(
         else routingFileNames?.let { suggestForFiles?.invoke(it) }
             ?: if (routingFileNames == null) suggestedTarget else null
     val proposedDestination = moveTargets.singleOrNull { it.id == proposedMove?.first }
-    val destinationId = proposedDestination?.id
-    val destinationConnection = proposedDestination?.connectionWitness
-    val startOnDestination = observedStarted == true
-    var verifiedMoveDestination by remember(destinationId, destinationConnection, startOnDestination) {
-        mutableStateOf(false)
-    }
-    LaunchedEffect(destinationId, destinationConnection, startOnDestination) {
-        val destination = proposedDestination ?: return@LaunchedEffect
-        val destinationSession = readRoutingTarget { destination.createOperations().session(refresh = true) }
-        // Copy prefers original metainfo and can fall back to a public magnet.
-        // Check both formats without exporting private source data for an advisory.
-        val file = SmartRoutingAddSuggestion.candidateFor(destination.id, destination.label, destinationSession,
-            magnetSource = false, startNow = startOnDestination)
-        val magnet = SmartRoutingAddSuggestion.candidateFor(destination.id, destination.label, destinationSession,
-            magnetSource = true, startNow = startOnDestination)
-        verifiedMoveDestination = file.live && file.placeKnown && file.acceptsAdd && magnet.acceptsAdd
-    }
+    val verifiedMoveDestination = rememberVerifiedMoveDestination(proposedDestination, observedStarted == true)
     val routingSuggestion = proposedMove?.takeIf { verifiedMoveDestination }
     var copied by remember(operations) { mutableStateOf<VerifiedMoveCopy?>(null) }
     val currentConnections by rememberUpdatedState(moveConnections)
@@ -311,6 +297,9 @@ internal fun ProtocolClientOperationsPanel(
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
+                if (kind == ProtocolOperationKind.REMOVE && outcome is ClientOperationOutcome.Verified ||
+                    outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent)
+                    withContext(Dispatchers.IO) { TransferMoveStore(context).forgetAbsentSource(sourceClientId, key.hash) }
                 val admitted = if (kind == ProtocolOperationKind.START && outcome is ClientOperationOutcome.Verified)
                     admission?.confirmed else null
                 val result = admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel)
@@ -336,6 +325,7 @@ internal fun ProtocolClientOperationsPanel(
                     currentReadOwner === operations && isOwnerCurrent()
                 }) {
                     ProtocolReceiptCheck.RELEASED -> {
+                        forgetMovesFromAbsentJob(context, receiptOwner, receipt.ticket.key)
                         notice = null
                         localQueueNotice = null
                         onChanged()
@@ -365,6 +355,20 @@ internal fun ProtocolClientOperationsPanel(
                 RemoteCredentialLock.current(credentialEpoch) &&
                 policyEpoch == TransferPrivacyPolicyStore.revision &&
                 lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+        }
+    }
+
+    /** One consented source retirement, journaled when this Copy has a durable [record]. */
+    fun finishMove(target: ProtocolMoveTarget, record: io.github.gamesbyian.chunks.model.TransferMove.Record?,
+                   retire: suspend (journal: () -> Boolean, authorized: () -> Boolean) -> ClientOperationOutcome) {
+        val authorized = {
+            !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(target.id, hash.lowercase(java.util.Locale.ROOT))) &&
+                (moveOnly || currentOwner === operations) && isOwnerCurrent() && target.ownerCurrent() &&
+                currentConnections[target.id] == target.connectionWitness
+        }
+        run("Remove from $clientLabel after moving to ${target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
+            if (record == null) retire({ true }, authorized)
+            else retireJournaledClientJob(TransferMoveStore(context), record, sourceClientId, target.id) { retire(it, authorized) }
         }
     }
 
@@ -556,6 +560,16 @@ internal fun ProtocolClientOperationsPanel(
                 Text(if (showMove) "Hide copy or move" else "Copy or move job to another client…")
             }
         }
+        if (receiptKey != null) UnfinishedClientMoves(sourceClientId, receiptKey.hash, clientLabel, moveTargets,
+            finishableCopy?.target?.id, current && !busy && !latched,
+            { !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(it.id, receiptKey.hash)) },
+            operations, { currentOwner === operations && isOwnerCurrent() }) { record, target, job ->
+            finishMove(target, record) { journal, authorized ->
+                val destination = target.createOperations()
+                ClientJobTransfer(operations, operations.client, destination, destination.client, sourceClientId, target.id)
+                    .retireReviewed(record.infoHash, job, journal, authorized)
+            }
+        }
         if (showMove) {
             val copyHash = runCatching { ClientHashes.requireHash(hash) }.getOrNull()
             JobCopySummary(clientLabel, moveTargets, routingSuggestion, copyHash)
@@ -654,7 +668,8 @@ internal fun ProtocolClientOperationsPanel(
                             var artResult: CarriedArt? = null
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
-                                    copied = VerifiedMoveCopy(target, requireNotNull(transfer), result)
+                                    copied = VerifiedMoveCopy(target, requireNotNull(transfer), result,
+                                        journalVerifiedCopy(TransferMoveStore(context), transfer, result, sourceClientId, target.id))
                                     notice = "Job copied to ${target.label} (confirmed). Its files download there separately."
                                     // Carry the device-local name only for the still-current pair.
                                     val from = sourceAliasScope
@@ -738,12 +753,8 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
             if (finishableCopy != null && destinationClear(finishableCopy)) Button(onClick = {
-                run("Remove from $clientLabel after moving to ${finishableCopy.target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
-                    finishableCopy.transfer.retireSource(hash, finishableCopy.receipt) {
-                        destinationClear(finishableCopy) && (moveOnly || currentOwner === operations) &&
-                            isOwnerCurrent() && finishableCopy.target.ownerCurrent() &&
-                            currentConnections[finishableCopy.target.id] == finishableCopy.target.connectionWitness
-                    }
+                finishMove(finishableCopy.target, finishableCopy.record) { journal, authorized ->
+                    finishableCopy.transfer.retireSource(hash, finishableCopy.receipt, journal, authorized)
                 }
                 copied = null
             }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1268,6 +1279,24 @@ private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTa
 @Composable
 private fun ProtocolFileReview(files: List<ClientFile>?, editor: @Composable (List<ClientFile>) -> Unit) {
     if (files != null) editor(files)
+}
+
+/** Whether the suggested destination, read just now, accepts either form a Copy can take. Advisory only. */
+@Composable
+private fun rememberVerifiedMoveDestination(destination: ProtocolMoveTarget?, startNow: Boolean): Boolean {
+    var verified by remember(destination?.id, destination?.connectionWitness, startNow) { mutableStateOf(false) }
+    LaunchedEffect(destination?.id, destination?.connectionWitness, startNow) {
+        if (destination == null) return@LaunchedEffect
+        val session = readRoutingTarget { destination.createOperations().session(refresh = true) }
+        // Copy prefers original metainfo and can fall back to a public magnet.
+        // Check both formats without exporting private source data for an advisory.
+        val file = SmartRoutingAddSuggestion.candidateFor(destination.id, destination.label, session,
+            magnetSource = false, startNow = startNow)
+        val magnet = SmartRoutingAddSuggestion.candidateFor(destination.id, destination.label, session,
+            magnetSource = true, startNow = startNow)
+        verified = file.live && file.placeKnown && file.acceptsAdd && magnet.acceptsAdd
+    }
+    return verified
 }
 
 private suspend fun copiedJobArt(context: android.content.Context, hash: String, source: String, target: String,

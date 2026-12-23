@@ -48,7 +48,56 @@ internal class TransferMoveStore(context: Context) {
         direction.name + "_" + serverDigest + "_" + infoHash.lowercase(Locale.ROOT)
 
     private fun scopedKey(record: TransferMove.Record) =
-        scopedKey(record.direction, record.infoHash, record.serverScopeDigest)
+        if (record.targetScopeDigest == null)
+            scopedKey(record.direction, record.infoHash, record.serverScopeDigest)
+        else record.direction.name + "_" + record.serverScopeDigest + "_" + record.targetScopeDigest +
+            "_" + record.infoHash
+
+    /** The stored journal for this record's exact clients and job, whatever its stage. */
+    private fun stored(record: TransferMove.Record): TransferMove.Record? =
+        if (record.targetScopeDigest == null)
+            get(record.direction, record.infoHash, record.serverScopeDigest)
+        else try {
+            prefs.getString(scopedKey(record), null)?.let(TransferMove::decode)
+                ?.takeIf { scopedKey(it) == scopedKey(record) }
+        } catch (_: RuntimeException) { null }
+
+    /** Client-to-client Moves whose original job is [infoHash] on this exact client. */
+    fun fromClient(clientId: String, infoHash: String): List<TransferMove.Record> {
+        val source = scopeDigest(clientId)
+        return all(Direction.CLIENT_TO_CLIENT).filter {
+            it.serverScopeDigest == source && it.infoHash.equals(infoHash, ignoreCase = true)
+        }
+    }
+
+    /**
+     * Records a destination that a new Copy just verified. The Copy also read the source
+     * job as present, which settles any earlier removal attempt for this pair. An
+     * unreadable journal is still never replaced.
+     */
+    fun saveVerifiedCopy(record: TransferMove.Record): Boolean = synchronized(JOURNAL_LOCK) {
+        if (record.targetScopeDigest == null || record.stage != Stage.TARGET_VERIFIED) return@synchronized false
+        try {
+            (!prefs.contains(scopedKey(record)) || stored(record) != null) &&
+                prefs.edit().putString(scopedKey(record), record.encode()).commit()
+        } catch (_: RuntimeException) { false }
+    }.also { if (it) clientRevision.value++ }
+
+    /**
+     * Complete current inventories, by client, settle Moves whose original job was removed
+     * some other way. A later job with the same identity must not inherit the old Move.
+     */
+    fun forgetAbsentSources(listed: Map<String, Set<String>>) {
+        val records = all(Direction.CLIENT_TO_CLIENT)
+        if (records.isEmpty()) return
+        val byScope = listed.mapKeys { scopeDigest(it.key) }
+        records.filter { record -> byScope[record.serverScopeDigest]?.let { record.infoHash !in it } == true }
+            .forEach(::remove)
+    }
+
+    /** The original job was just confirmed gone, so no Move from it can still be finished. */
+    fun forgetAbsentSource(clientId: String, infoHash: String): Boolean =
+        fromClient(clientId, infoHash).map(::remove).all { it }
 
     private fun exactlyMatches(record: TransferMove.Record?, direction: Direction,
                                hash: String, serverDigest: String?): Boolean =
@@ -98,7 +147,7 @@ internal class TransferMoveStore(context: Context) {
     fun save(record: TransferMove.Record): Boolean = synchronized(JOURNAL_LOCK) {
         try {
             val scopedPresent = prefs.contains(scopedKey(record))
-            val previous = get(record.direction, record.infoHash, record.serverScopeDigest)
+            val previous = stored(record)
             // Never replace a corrupt existing scoped journal: its attempted
             // write and recovery state are unknown until explicitly repaired.
             // A replacement source generation/name/directory cannot silently
@@ -122,14 +171,14 @@ internal class TransferMoveStore(context: Context) {
                 edit.commit()
             }
         } catch (_: RuntimeException) { false }
-    }
+    }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
 
     /** Forget one exact journal only, never another account's same-hash job. */
     @Synchronized
     fun remove(record: TransferMove.Record): Boolean = synchronized(JOURNAL_LOCK) { try {
         // A stale callback cannot discard a newer stage or a replacement
         // source review, even within the same exact server/hash identity.
-        if (get(record.direction, record.infoHash, record.serverScopeDigest) !=
+        if (stored(record) !=
             TransferMove.recovered(record)) false
         else {
             val old = prefs.getString(legacyKey(record.direction, record.infoHash), null)
@@ -139,7 +188,7 @@ internal class TransferMoveStore(context: Context) {
                 edit.remove(legacyKey(record.direction, record.infoHash))
             edit.commit()
         }
-    } catch (_: RuntimeException) { false } }
+    } catch (_: RuntimeException) { false } }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
 
     /** Compatibility for existing batch callers until they pass exact records.
      * Multiple accounts sharing a hash must fail closed, not guess which one. */
@@ -170,13 +219,16 @@ internal class TransferMoveStore(context: Context) {
                 null else key to record
         }.sortedBy { (key, record) -> if (key == scopedKey(record)) 0 else 1 }
             .map { it.second }
-            .distinctBy { Triple(it.direction, it.infoHash, it.serverScopeDigest) }
+            .distinctBy { scopedKey(it) }
     } catch (_: RuntimeException) { emptyList() }
 
     companion object {
         // MainActivity and local/Combined cards instantiate independent Store
         // wrappers. Serialize read-modify-commit across those instances.
         private val JOURNAL_LOCK = Any()
+
+        /** Changes whenever a client-to-client journal does. */
+        val clientRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
         /** Opaque identity of one rTorrent endpoint + account; the URL is not stored. */
         fun scopeDigest(aliasScope: String): String =
