@@ -77,7 +77,7 @@ internal fun interface TorrentLinkTransport {
     /** [createDavObject] for a file too large to hold: exactly [size] bytes of [source], with no overall deadline. */
     fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, size: Long,
                         source: InputStream, progress: (Long) -> Unit, range: DavRange? = null,
-                        current: () -> Boolean): TorrentLinkHop =
+                        headers: Map<String, String> = emptyMap(), current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
     /** One MKCOL, MOVE, DELETE or PROPFIND on an exact address, for a folder delivery. Never retried. */
@@ -192,7 +192,8 @@ internal class PinnedTorrentLinkTransport(
 
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
-                                 range: DavRange?, current: () -> Boolean): TorrentLinkHop {
+                                 range: DavRange?, headers: Map<String, String>,
+                                 current: () -> Boolean): TorrentLinkHop {
         if (size !in 0..MAX_DAV_STREAM_BYTES || range != null && (size == 0L || range.start !in 1..range.total - size))
             throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
         val body = object : RequestBody() {
@@ -213,7 +214,7 @@ internal class PinnedTorrentLinkTransport(
             }
         }
         // A server may take a while to store a large file before it answers.
-        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization,
+        return exchange(uri, addresses, timeoutMs, headers + mapOf("Authorization" to authorization,
             if (range == null) "If-None-Match" to "*"
             else "Content-Range" to "bytes ${range.start}-${range.start + size - 1}/${range.total}"),
             current = current, replyMs = LARGE_REPLY_MS) { put(body) }

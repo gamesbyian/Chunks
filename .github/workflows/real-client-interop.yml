@@ -406,9 +406,25 @@ jobs:
           command -v apache2 >/dev/null || { sudo apt-get update -q; sudo apt-get install -y -q apache2; }
           export CHUNKS_WEBDAV_APACHE_ROOT="$(mktemp -d /tmp/chunks-apache.XXXXXX)" CHUNKS_WEBDAV_APACHE_PORT=20880
           bash tools/interop/start_apache_dav.sh "$CHUNKS_WEBDAV_APACHE_ROOT" "$CHUNKS_WEBDAV_APACHE_PORT"
+          # Nextcloud takes large files in pieces. It runs as this user, so the tests can inspect and damage its files.
+          install -d "$RUNNER_TEMP/chunks-nextcloud"
+          export CHUNKS_NEXTCLOUD_DATA="$RUNNER_TEMP/chunks-nextcloud/data" CHUNKS_NEXTCLOUD_PORT=20897
+          export CHUNKS_NEXTCLOUD_KEY
+          CHUNKS_NEXTCLOUD_KEY="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+          docker run --detach --rm --name chunks-nextcloud --user "$(id -u):$(id -g)" --publish 127.0.0.1:20897:80 \
+            --volume "$RUNNER_TEMP/chunks-nextcloud:/var/www/html" --env SQLITE_DATABASE=nextcloud \
+            --env NEXTCLOUD_ADMIN_USER=fixture --env NEXTCLOUD_ADMIN_PASSWORD="$CHUNKS_NEXTCLOUD_KEY" \
+            --env NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 nextcloud:33-apache
+          trap 'kill "$fixture" 2>/dev/null || true; docker stop chunks-nextcloud >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 60); do
+            curl --silent http://127.0.0.1:20897/status.php | grep -q '"installed":true' && break
+            sleep 3
+          done
+          curl --silent http://127.0.0.1:20897/status.php | grep '"installed":true' || { docker logs chunks-nextcloud; exit 1; }
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
             --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
             --tests io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest \
@@ -444,6 +460,10 @@ jobs:
           assert len(list(ranged.iter('testcase'))) == 2
           assert not any(case.find(tag) is not None for case in ranged.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
+          pieces = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest.xml')).getroot()
+          assert len(list(pieces.iter('testcase'))) == 11
+          assert not any(case.find(tag) is not None for case in pieces.iter('testcase') for tag in ('skipped', 'failure', 'error'))
+          assert 'CHUNKS_NEXTCLOUD:' in (pieces.findtext('system-out') or '')
           read = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavReadTreeTest.xml')).getroot()
           assert not any(case.find(tag) is not None for case in read.iter('testcase') for tag in ('skipped', 'failure', 'error'))
           assert 'CHUNKS_WEBDAV_READ:' in (read.findtext('system-out') or '')

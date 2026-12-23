@@ -12,8 +12,8 @@ import java.util.UUID
 /**
  * The WebDAV counterpart of [SftpFolderDelivery], recording the same [State]: it creates one folder itself, gives a
  * file its own name only when complete, never replaces one, and counts it only after reading every byte back. A large
- * file is sent in ranges when the server accepts them, so an interrupted one continues after its bytes there are
- * compared. Elsewhere it is removed and sent again. Only the private name recorded for it is ever deleted.
+ * file is sent in pieces to Nextcloud and ownCloud, or in ranges when the server accepts them, so an interrupted one
+ * continues and its bytes there are compared. Elsewhere it is removed and sent again. Only the private name recorded for it is ever deleted.
  */
 internal class WebDavFolderDelivery(
     private val server: WebDavDelivery, private val place: WebDavPlace, private val name: String,
@@ -21,14 +21,18 @@ internal class WebDavFolderDelivery(
 ) {
     private var state = State()
     private val ranges = WebDavRangedUpload(server, place, current)
+    private val pieces = WebDavPieceUpload(server, place, current)
 
     private fun record(next: State) { save(next); state = next }
 
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
     fun discard(from: State) {
         val path = listOf(name, from.part ?: return)
+        val dropped = from.pieces && pieces.drop(path)
         when (entry(path)) {
-            null -> Unit
+            // The server may have been joining them just now. Without its pieces it cannot finish, but the end of an
+            // almost finished one could still appear, so only the next look can say that nothing is left.
+            null -> if (dropped && from.joining) throw IOException("The unfinished file may still appear.")
             Entry.FILE -> if (!server.delete(place, path, current)) throw IOException("The unfinished file was not removed.")
             Entry.FOLDER -> throw Conflict("${from.part} is no longer the file Chunks was writing.")
         }
@@ -77,25 +81,31 @@ internal class WebDavFolderDelivery(
 
     private fun discardPart() {
         val old = state.part ?: return
-        if (entry(listOf(name, old)) == Entry.FILE && !server.delete(place, listOf(name, old), current))
+        val dropped = state.pieces && pieces.drop(listOf(name, old))
+        val found = entry(listOf(name, old))
+        // As in [discard]: its name is forgotten only after a second look.
+        if (found == null && dropped && state.joining) throw IOException("The unfinished file may still appear.")
+        if (found == Entry.FILE && !server.delete(place, listOf(name, old), current))
             throw IOException("An unfinished upload could not be removed.")
-        record(state.copy(part = null, partOf = null, appends = false))
+        record(state.copy(part = null, partOf = null, appends = false, pieces = false, joining = false))
     }
 
     private fun begin(member: Member) {
-        val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + ".part"
-        record(state.copy(part = part, partOf = member.key, appends = false))
+        val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + PRIVATE_SUFFIX
+        record(state.copy(part = part, partOf = member.key, appends = false, pieces = false, joining = false))
     }
 
     private fun upload(member: Member, target: List<String>, progress: (Long) -> Unit) {
-        while (ranges.suits(member.size)) {
+        while (pieces.suits(member.size) || ranges.suits(member.size)) {
             var sent = false
             member.read { input, sha256 ->
-                sent = inRanges(member, input, progress)
+                val inRangesAlready = state.part != null && state.appends && !state.pieces
+                sent = if (pieces.suits(member.size) && !inRangesAlready) inPieces(member, input, sha256, progress)
+                    else inRanges(member, input, progress)
                 if (sent) named(member, target, sha256)
             }
             if (sent) return
-            // Either the kept file could not be continued, or this server takes no ranges.
+            // Either the kept file could not be continued, or this server does not take part of a file this way.
             discardPart()
         }
         discardPart()
@@ -113,7 +123,7 @@ internal class WebDavFolderDelivery(
         record(state.copy(sent = state.sent + (member.key to sha256)))
         if (!server.move(place, listOf(name, requireNotNull(state.part)), target, current))
             throw IOException("The server did not give the file its name.")
-        record(state.copy(part = null, partOf = null, appends = false))
+        record(state.copy(part = null, partOf = null, appends = false, pieces = false, joining = false))
     }
 
     /** False when the file has to be sent again from its start. */
@@ -123,6 +133,20 @@ internal class WebDavFolderDelivery(
         else if (held !in 1..member.size || !ranges.matches(partPath(), input, held)) return false
         return ranges.send(partPath(), input, member.size, held, state.appends,
             { record(state.copy(appends = true)) }, progress)
+    }
+
+    /** False when the file has to be sent again from its start. */
+    private fun inPieces(member: Member, input: InputStream, sha256: String, progress: (Long) -> Unit): Boolean {
+        if (state.part == null) begin(member)
+        var pending = state.joining
+        return when (pieces.send(partPath(), input, member.size, state.pieces,
+            { pending = false; record(state.copy(appends = it, pieces = it, joining = false)) },
+            // Only an earlier request without an answer could still join them after this one was refused.
+            { if (it || !pending) record(state.copy(joining = it)) }, progress)) {
+            WebDavPieceUpload.Sent.WHOLE -> true
+            WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == sha256
+            WebDavPieceUpload.Sent.NO -> false
+        }
     }
 
     private fun partPath() = listOf(name, requireNotNull(state.part))
@@ -146,4 +170,9 @@ internal class WebDavFolderDelivery(
     }
 
     private fun active() { if (!current()) throw IOException("Delivery paused") }
+
+    companion object {
+        /** Nextcloud always refuses names ending in `.part`, which it uses itself. */
+        const val PRIVATE_SUFFIX = ".partial"
+    }
 }
