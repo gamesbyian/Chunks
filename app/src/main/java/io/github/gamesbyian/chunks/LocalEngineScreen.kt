@@ -640,6 +640,9 @@ internal fun LocalEngineScreen(
         addFolderState ?: rememberSaveable { mutableStateOf("") }
     var addFolderDraft by addFolderHolder
     var dht by remember { mutableStateOf(LocalEngineHolder.dhtPreferred(context)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        DevicePreferences.revision.collect { dht = withContext(Dispatchers.IO) { LocalEngineHolder.dhtPreferred(context) } }
+    }
     var dhtSaving by remember { mutableStateOf(false) }
     var dhtError by remember { mutableStateOf<String?>(null) }
     // Both the preferences switch and a trackerless-magnet shortcut use this
@@ -3157,6 +3160,7 @@ internal fun LocalEngineScreen(
                     }
                     LocalOptionsShortcut.COMMAND_HISTORY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.actionHistoryRequester.bringIntoView() }
                     LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
+                    LocalOptionsShortcut.DEVICE_PREFERENCES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.devicePreferencesRequester.bringIntoView() }
                     LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
                     LocalOptionsShortcut.COLLECTION_NAMES -> {
                         focusManager.clearFocus()
@@ -3294,20 +3298,24 @@ internal fun LocalEngineScreen(
             LocalPeerProxyOptions()
             WebProxyOptions()
             LocalVpnRequiredOptions()
+            ReloadedAfterPreferenceChange {
             LocalAnonymousModeOptions()
             LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester))
             LocalPeerExchangeOptions(Modifier.bringIntoViewRequester(scrollTargets.exchangeRequester))
             LocalPeerTransportOptions(Modifier.bringIntoViewRequester(scrollTargets.transportRequester))
             LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester))
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
+            }
             DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LocalSpeedLimits()
-                LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
-                LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester))
+                ReloadedAfterPreferenceChange {
+                    LocalSpeedLimits()
+                    LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+                    LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester))
+                }
             }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
@@ -3706,6 +3714,7 @@ internal fun LocalEngineScreen(
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT) {
+        DevicePreferencesPanel(Modifier.bringIntoViewRequester(scrollTargets.devicePreferencesRequester))
         OutlinedButton(
             onClick = { showLocalTools = !showLocalTools },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -4065,6 +4074,7 @@ private class LocalScrollTargets {
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()
+    val devicePreferencesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
     val swarmRequester = BringIntoViewRequester()

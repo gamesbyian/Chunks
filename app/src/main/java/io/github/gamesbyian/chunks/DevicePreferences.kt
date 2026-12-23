@@ -1,0 +1,372 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
+import io.github.gamesbyian.chunks.engine.LocalHandshake
+import io.github.gamesbyian.chunks.engine.LocalPeerTransports
+import io.github.gamesbyian.chunks.engine.LocalPeerTuning
+import io.github.gamesbyian.chunks.engine.LocalQueuePolicy
+import io.github.gamesbyian.chunks.engine.LocalRateLimits
+import io.github.gamesbyian.chunks.engine.LocalSeedRotation
+import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
+import io.github.gamesbyian.chunks.media.ChunksMedia
+import io.github.gamesbyian.chunks.media.MediaPrivacySettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+
+/** The one text form of a value. [read] accepts exactly what [write] produces for a value in range. */
+internal class PreferenceCodec<V : Any>(val write: (V) -> String, private val parse: (String) -> V?) {
+    fun read(text: String): V? = try { parse(text)?.takeIf { write(it) == text } } catch (_: IllegalArgumentException) { null }
+
+    companion object {
+        val switch = PreferenceCodec<Boolean>({ if (it) "on" else "off" }, { text -> when (text) { "on" -> true; "off" -> false; else -> null } })
+        fun number(range: IntRange) = PreferenceCodec<Int>({ it.toString() }, { text -> text.toIntOrNull()?.takeIf { it in range } })
+        fun <E : Any> choice(values: List<E>, name: (E) -> String) =
+            PreferenceCodec<E>(name, { text -> values.singleOrNull { name(it) == text } })
+    }
+}
+
+/**
+ * The existing store behind a family of settings. [save] is that store's own reviewed write: it refuses when the
+ * saved value is no longer the reviewed one, and it alone decides how a running engine is handled.
+ */
+internal class PreferenceOwner<P : Any>(
+    val effect: String,
+    private val read: suspend (Context) -> P?,
+    /** The save also reaches a running engine, so a failed one may still have had an effect. */
+    val live: Boolean = false,
+    /** A known reason why [target] is not even tried. */
+    val refuses: (Context, target: P) -> Boolean = { _, _ -> false },
+    private val save: suspend (Context, reviewed: P, target: P) -> Boolean
+) {
+    suspend fun open(context: Context): P? = try { withContext(Dispatchers.IO) { read(context) } }
+        catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+
+    suspend fun write(context: Context, reviewed: P, target: P): Boolean =
+        try { withContext(Dispatchers.IO) { save(context, reviewed, target) } }
+        catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+}
+
+/** A registered setting bound to one typed field of its owner. It keeps no value of its own. */
+internal class DevicePreference<P : Any, V : Any>(
+    val owner: PreferenceOwner<P>,
+    val setting: SettingDescriptor,
+    default: V,
+    private val codec: PreferenceCodec<V>,
+    private val get: (P) -> V,
+    private val set: (P, V) -> P,
+    val label: String = setting.label,
+    /** Another registered setting that only makes sense together with this one. */
+    val includes: SettingDescriptor? = null,
+    private val show: (V) -> String = { value -> when (value) { true -> "On"; false -> "Off"; else -> value.toString() } }
+) {
+    val id get() = setting.id
+    val default: String = codec.write(default)
+
+    fun current(state: P): String? = codec.write(get(state)).takeIf { codec.read(it) != null }
+    fun accepts(text: String) = codec.read(text) != null
+    fun describe(text: String): String? = codec.read(text)?.let(show)
+
+    /** Null when the value cannot stand beside the owner's other values. */
+    fun changed(state: P, text: String): P? = codec.read(text)?.let { value ->
+        try { set(state, value) } catch (_: IllegalArgumentException) { null }
+    }
+}
+
+internal object DevicePreferences {
+    private const val NEXT_START = "Applies when the engine on this device next starts."
+    private const val NOW = "Applies now."
+    private const val NOW_AND_LATER = "Applies now if the engine on this device is running, and at each later start."
+
+    private val theme = PreferenceOwner(NOW, { AppThemePreference.current }) { context, reviewed, target ->
+        withContext(Dispatchers.Main.immediate) {
+            AppThemePreference.current == reviewed && AppThemePreference.choose(context, target)
+        }
+    }
+    private val refresh = PreferenceOwner(NOW, { RemoteInventoryRefreshStore(it).read() }) { context, reviewed, target ->
+        RemoteInventoryRefreshStore(context).let { it.read() == reviewed && it.save(target) }
+    }
+    private val media = PreferenceOwner(NOW, { ChunksMedia.get(it).loadSettings() }) { context, reviewed, target ->
+        ChunksMedia.get(context).let { owner ->
+            if (owner.loadSettings() != reviewed) false else {
+                owner.updateSettings(target)
+                owner.settingsStore.load() == target
+            }
+        }
+    }
+    private val tuning = PreferenceOwner(NEXT_START, { LocalEngineHolder.peerTuningReview(it).saved }) { context, reviewed, target ->
+        LocalEngineHolder.peerTuningReview(context).let {
+            it.saved == reviewed && LocalEngineHolder.savePeerTuning(context, it, target)
+        }
+    }
+    private val queue = PreferenceOwner(NEXT_START, { LocalEngineHolder.queuePolicyReview(it).saved }) { context, reviewed, target ->
+        LocalEngineHolder.queuePolicyReview(context).let {
+            it.saved == reviewed && LocalEngineHolder.saveQueuePolicy(context, it, target)
+        }
+    }
+    private val slow = PreferenceOwner(NEXT_START, { LocalEngineHolder.slowQueueReview(it).count }) { context, reviewed, target ->
+        LocalEngineHolder.slowQueueReview(context).let {
+            it.count == reviewed && target != reviewed && LocalEngineHolder.changeSlowQueue(context, it)
+        }
+    }
+    private val exchange = PreferenceOwner(NEXT_START, { LocalEngineHolder.exchangeReview(it).blocked }) { context, reviewed, target ->
+        LocalEngineHolder.exchangeReview(context).let {
+            it.blocked == reviewed && target != reviewed && LocalEngineHolder.changeExchange(context, it)
+        }
+    }
+    private val transports = PreferenceOwner(NEXT_START, { LocalEngineHolder.transportReview(it).saved }) { context, reviewed, target ->
+        LocalEngineHolder.transportReview(context).let {
+            it.saved == reviewed && LocalEngineHolder.saveTransports(context, it, target)
+        }
+    }
+    private val webSeeds = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.webSeedReview(it).saved }, live = true) { context, reviewed, target ->
+        LocalEngineHolder.webSeedReview(context).let {
+            it.saved == reviewed && LocalEngineHolder.changeWebSeedLimit(context, it, target)
+        }
+    }
+    private val trackers = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.trackerPolicy(it).saved }, live = true) { context, reviewed, target ->
+        LocalEngineHolder.trackerPolicy(context).let {
+            it.saved == reviewed && LocalEngineHolder.changeTrackerPolicy(context, it, target)
+        }
+    }
+    private val listenPort = PreferenceOwner(NEXT_START, { LocalPeerListenPortStore(it).read() }) { context, reviewed, target ->
+        LocalPeerListenPortStore(context).save(reviewed, target)
+    }
+    private val dht = PreferenceOwner("$NOW_AND_LATER It cannot be turned on while a peer proxy is saved.",
+        { LocalEngineHolder.dhtPreferred(it) }, live = true, refuses = { context, on -> on && LocalEngineHolder.peerProxySaved(context) }) { context, reviewed, target ->
+        LocalEngineHolder.dhtPreferred(context) == reviewed && LocalEngineHolder.setDhtPreferred(context, target)
+    }
+    private val anonymous = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.anonymousModePreferred(it) }, live = true) { context, reviewed, target ->
+        LocalEngineHolder.anonymousModePreferred(context) == reviewed && LocalEngineHolder.setAnonymousModePreferred(context, target)
+    }
+    private val rates = PreferenceOwner("$NOW_AND_LATER A speed calendar or network limit can still set a lower speed.",
+        { LocalEngineHolder.rateLimitsPreferred(it) }, live = true) { context, reviewed, target ->
+        LocalEngineHolder.rateLimitsPreferred(context) == reviewed && LocalEngineHolder.setRateLimitsPreferred(context, target)
+    }
+
+    private fun artwork(id: String, get: (MediaPrivacySettings) -> Boolean, set: (MediaPrivacySettings, Boolean) -> MediaPrivacySettings) =
+        DevicePreference(media, requireNotNull(SettingsRegistry.definition(id)), get(MediaPrivacySettings()),
+            PreferenceCodec.switch, get, set)
+
+    private val peers = LocalPeerTuning()
+    private fun peer(setting: SettingDescriptor, range: IntRange, get: (LocalPeerTuning) -> Int, set: (LocalPeerTuning, Int) -> LocalPeerTuning) =
+        DevicePreference(tuning, setting, get(peers), PreferenceCodec.number(range), get, set)
+    private fun peerSwitch(setting: SettingDescriptor, on: String = "On", off: String = "Off",
+        get: (LocalPeerTuning) -> Boolean, set: (LocalPeerTuning, Boolean) -> LocalPeerTuning) =
+        DevicePreference(tuning, setting, get(peers), PreferenceCodec.switch, get, set, show = { if (it) on else off })
+
+    private val slots = LocalQueuePolicy()
+    private fun slot(setting: SettingDescriptor, range: IntRange, get: (LocalQueuePolicy) -> Int, set: (LocalQueuePolicy, Int) -> LocalQueuePolicy) =
+        DevicePreference(queue, setting, get(slots), PreferenceCodec.number(range), get, set)
+
+    private fun rate(setting: SettingDescriptor, get: (LocalRateLimits) -> Int, set: (LocalRateLimits, Int) -> LocalRateLimits) =
+        DevicePreference(rates, setting, 0, PreferenceCodec<Int>({ it.toString() }, { text ->
+            // The speed editor works in whole KiB; anything else would change there unnoticed.
+            text.toIntOrNull()?.takeIf { it >= 0 && it % 1024 == 0 }
+        }), get, set, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
+
+    private val portPair = PreferenceCodec<Pair<Int, Int>>({ "${it.first}-${it.second}" }, { text ->
+        text.split('-').takeIf { it.size == 2 }?.let { (first, last) -> first.toInt() to last.toInt() }
+            ?.takeIf { LocalPeerTuning.validPorts(it.first, it.second) }
+    })
+    private val transportCodec = PreferenceCodec<LocalPeerTransports>({ "${it.bits}/${it.handshake.name}" }, { text ->
+        text.split('/').takeIf { it.size == 2 }?.let { (bits, mode) ->
+            LocalPeerTransports.saved(bits.toInt()).copy(handshake = LocalHandshake.valueOf(mode))
+        }
+    })
+
+    /** Every registered device setting, in registry order within each owner. */
+    val all: List<DevicePreference<*, *>> = listOf(
+        DevicePreference(theme, SettingsRegistry.appTheme, AppTheme.DARK,
+            PreferenceCodec.choice(AppTheme.entries) { it.name.lowercase() }, { it }, { _, value -> value }, show = { it.label }),
+        artwork("artwork.automaticLookup", { it.automaticLookup }) { all, on -> all.copy(automaticLookup = on) },
+        artwork("artwork.showArtwork", { it.showArtwork }) { all, on -> all.copy(showArtwork = on) },
+        artwork("artwork.downloadArtwork", { it.downloadArtwork }) { all, on -> all.copy(downloadArtwork = on) },
+        rate(SettingsRegistry.localDownloadLimit, { it.downloadBytesPerSecond }) { all, value -> all.copy(downloadBytesPerSecond = value) },
+        rate(SettingsRegistry.localUploadLimit, { it.uploadBytesPerSecond }) { all, value -> all.copy(uploadBytesPerSecond = value) },
+        DevicePreference(slow, SettingsRegistry.localCountSlow, false, PreferenceCodec.switch, { it }, { _, value -> value },
+            show = { if (it) "Count toward active limits" else "Do not count toward active limits" }),
+        DevicePreference(queue, SettingsRegistry.preferSeeds, slots.preferSeeds, PreferenceCodec.switch, { it.preferSeeds },
+            { all, on -> all.copy(preferSeeds = on) }, show = { if (it) "Seeds first" else "Downloads first" }),
+        slot(SettingsRegistry.downloadThreshold, LocalQueuePolicy.rates, { it.downloadBytes }) { all, v -> all.copy(downloadBytes = v) },
+        slot(SettingsRegistry.uploadThreshold, LocalQueuePolicy.rates, { it.uploadBytes }) { all, v -> all.copy(uploadBytes = v) },
+        slot(SettingsRegistry.startupDelay, LocalQueuePolicy.delays, { it.delaySeconds }) { all, v -> all.copy(delaySeconds = v) },
+        slot(SettingsRegistry.queueInterval, LocalQueuePolicy.intervals, { it.intervalSeconds }) { all, v -> all.copy(intervalSeconds = v) },
+        slot(SettingsRegistry.checkingTarget, LocalQueuePolicy.blocks, { it.checkingBlocks }) { all, v -> all.copy(checkingBlocks = v) },
+        peer(SettingsRegistry.outgoingAttempts, 1..100, { it.attempts }) { all, v -> all.copy(attempts = v) },
+        peer(SettingsRegistry.connectTimeout, 5..60, { it.connectSeconds }) { all, v -> all.copy(connectSeconds = v) },
+        peer(SettingsRegistry.idleTimeout, 60..600, { it.idleSeconds }) { all, v -> all.copy(idleSeconds = v) },
+        peerSwitch(SettingsRegistry.trafficBalance, "Balanced", "Prefer TCP", { it.balance }) { all, on -> all.copy(balance = on) },
+        peerSwitch(SettingsRegistry.partialPieces, get = { it.partialFirst }) { all, on -> all.copy(partialFirst = on) },
+        peerSwitch(SettingsRegistry.uploadSlots, "Rate-based", "Fixed", { it.rateBased }) { all, on -> all.copy(rateBased = on) },
+        DevicePreference(tuning, SettingsRegistry.seedRotation, peers.rotation,
+            PreferenceCodec.choice(LocalSeedRotation.entries) { it.name.lowercase() }, { it.rotation },
+            { all, value -> all.copy(rotation = value) }, show = { it.label }),
+        peerSwitch(SettingsRegistry.strictEndGame, get = { it.strictEndGame }) { all, on -> all.copy(strictEndGame = on) },
+        peerSwitch(SettingsRegistry.groupPieces, get = { it.groupPieces }) { all, on -> all.copy(groupPieces = on) },
+        peer(SettingsRegistry.requestWindow, LocalPeerTuning.queueRange, { it.queueSeconds }) { all, v -> all.copy(queueSeconds = v) },
+        peer(SettingsRegistry.wholePiece, LocalPeerTuning.wholeRange, { it.wholeSeconds }) { all, v -> all.copy(wholeSeconds = v) },
+        peer(SettingsRegistry.runningPeers, LocalPeerTuning.knownRange, { it.knownPeers }) { all, v -> all.copy(knownPeers = v) },
+        peer(SettingsRegistry.pausedPeers, LocalPeerTuning.pausedRange, { it.pausedPeers }) { all, v -> all.copy(pausedPeers = v) },
+        peer(SettingsRegistry.incomingRequests, LocalPeerTuning.incomingRequestsRange, { it.incomingRequests }) { all, v -> all.copy(incomingRequests = v) },
+        peer(SettingsRegistry.outgoingRequests, LocalPeerTuning.outgoingRequestsRange, { it.outgoingRequests }) { all, v -> all.copy(outgoingRequests = v) },
+        peer(SettingsRegistry.pieceSeconds, LocalPeerTuning.pieceSecondsRange, { it.pieceSeconds }) { all, v -> all.copy(pieceSeconds = v) },
+        peer(SettingsRegistry.requestSeconds, LocalPeerTuning.requestSecondsRange, { it.requestSeconds }) { all, v -> all.copy(requestSeconds = v) },
+        peer(SettingsRegistry.handshakeSeconds, LocalPeerTuning.handshakeSecondsRange, { it.handshakeSeconds }) { all, v -> all.copy(handshakeSeconds = v) },
+        peer(SettingsRegistry.inactiveSeconds, LocalPeerTuning.inactiveSecondsRange, { it.inactiveSeconds }) { all, v -> all.copy(inactiveSeconds = v) },
+        peer(SettingsRegistry.unchokeSeconds, LocalPeerTuning.unchokeSecondsRange, { it.unchokeSeconds }) { all, v -> all.copy(unchokeSeconds = v) },
+        peer(SettingsRegistry.optimisticSeconds, LocalPeerTuning.optimisticSecondsRange, { it.optimisticSeconds }) { all, v -> all.copy(optimisticSeconds = v) },
+        peer(SettingsRegistry.minimumKiB, LocalPeerTuning.minimumKiBRange, { it.minimumKiB }) { all, v -> all.copy(minimumKiB = v) },
+        peer(SettingsRegistry.maximumKiB, LocalPeerTuning.maximumKiBRange, { it.maximumKiB }) { all, v -> all.copy(maximumKiB = v) },
+        peer(SettingsRegistry.bufferFactor, LocalPeerTuning.bufferFactorRange, { it.bufferFactor }) { all, v -> all.copy(bufferFactor = v) },
+        peer(SettingsRegistry.reconnectSeconds, LocalPeerTuning.reconnectRange, { it.reconnectSeconds }) { all, v -> all.copy(reconnectSeconds = v) },
+        peer(SettingsRegistry.failureLimit, LocalPeerTuning.failureRange, { it.failureLimit }) { all, v -> all.copy(failureLimit = v) },
+        DevicePreference(tuning, SettingsRegistry.portFirst, peers.portFirst to peers.portLast, portPair,
+            { it.portFirst to it.portLast }, { all, (first, last) -> all.copy(portFirst = first, portLast = last) },
+            label = "Outgoing TCP ports", includes = SettingsRegistry.portLast,
+            show = { if (it.first == 0) "Automatic" else "${it.first} to ${it.second}" }),
+        peer(SettingsRegistry.dscp, LocalPeerTuning.dscpRange, { it.dscp }) { all, v -> all.copy(dscp = v) },
+        peer(SettingsRegistry.dhtBytes, LocalPeerTuning.dhtRange, { it.dhtBytes }) { all, v -> all.copy(dhtBytes = v) },
+        peerSwitch(SettingsRegistry.countOverhead, get = { it.countOverhead }) { all, on -> all.copy(countOverhead = on) },
+        peerSwitch(SettingsRegistry.limitLan, get = { it.limitLan }) { all, on -> all.copy(limitLan = on) },
+        DevicePreference(refresh, SettingsRegistry.remoteRefresh, RemoteInventoryRefresh.ADAPTIVE,
+            PreferenceCodec.choice(RemoteInventoryRefresh.entries) { it.persisted }, { it }, { _, value -> value }, show = { it.label }),
+        DevicePreference(dht, SettingsRegistry.localDht, false, PreferenceCodec.switch, { it }, { _, value -> value }),
+        DevicePreference(anonymous, SettingsRegistry.localAnonymousMode, false, PreferenceCodec.switch, { it }, { _, value -> value }),
+        // Custom bootstrap addresses stay on this device, and a change here keeps them.
+        DevicePreference(trackers, SettingsRegistry.localTrackerPolicy, LocalAnnouncePolicy().bits, PreferenceCodec.number(0..63),
+            { it.bits }, { all, bits -> LocalAnnouncePolicy.decode(bits).copy(bootstrap = all.bootstrap) },
+            show = { LocalAnnouncePolicy.decode(it).summary() }),
+        DevicePreference(exchange, SettingsRegistry.localPeerExchange, false,
+            PreferenceCodec<Boolean>({ if (it) "blocked" else "allowed" }, { text -> when (text) { "blocked" -> true; "allowed" -> false; else -> null } }),
+            { it }, { _, value -> value }, show = { if (it) "Blocked" else "Use transfer settings" }),
+        DevicePreference(transports, SettingsRegistry.localPeerTransports, LocalPeerTransports(), transportCodec,
+            { it }, { _, value -> value }, show = { it.description() }),
+        DevicePreference(webSeeds, SettingsRegistry.localWebSeedLimit, LocalWebSeedLimit.DEFAULT,
+            PreferenceCodec.number(LocalWebSeedLimit.range), { it }, { _, value -> value }),
+        DevicePreference(listenPort, SettingsRegistry.localListenPort, 0, PreferenceCodec.number(0..65535),
+            { it }, { _, value -> value }, show = { if (it == 0) "Automatic" else it.toString() })
+    )
+    private val byId = all.associateBy { it.id }
+    fun of(id: String): DevicePreference<*, *>? = byId[id]
+
+    /** Counts changes made here, so editors that already read these stores read them again. */
+    private val changes = MutableStateFlow(0L)
+    val revision: StateFlow<Long> get() = changes
+
+    /** Saved values as text. A setting whose store cannot be read, or holds an unknown value, is left out. */
+    suspend fun read(context: Context): Map<String, String> {
+        val values = linkedMapOf<String, String>()
+        for ((owner, fields) in all.groupBy { it.owner }) values += read(context, owner, fields)
+        return all.mapNotNull { field -> values[field.id]?.let { field.id to it } }.toMap()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <P : Any> read(context: Context, owner: PreferenceOwner<P>, fields: List<DevicePreference<*, *>>): Map<String, String> {
+        val state = owner.open(context) ?: return emptyMap()
+        return (fields as List<DevicePreference<P, *>>).mapNotNull { field -> field.current(state)?.let { field.id to it } }.toMap()
+    }
+
+    enum class Result(val text: String) {
+        SAVED("Saved."),
+        CHANGED("Not changed: its saved value changed after your review."),
+        CONFLICT("Not changed: it does not fit this device's other settings."),
+        NOT_SAVED("Not changed: this device refused it."),
+        UNCONFIRMED("Not confirmed. Check its current value before trying again.")
+    }
+
+    /**
+     * Changes only what was reviewed. Settings of one owner are saved together, so values that depend on each other
+     * never pass through an invalid mix. Each result comes from reading the store again; nothing is sent twice.
+     */
+    suspend fun apply(context: Context, reviewed: Map<String, String>, targets: Map<String, String>): Map<String, Result> {
+        val results = linkedMapOf<String, Result>()
+        try {
+            for ((owner, fields) in all.filter { it.id in targets }.groupBy { it.owner })
+                results += withContext(NonCancellable) { apply(context, owner, fields, reviewed, targets) }
+        } finally { changes.value++ }
+        return results
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    internal suspend fun <P : Any> apply(context: Context, owner: PreferenceOwner<P>, bound: List<DevicePreference<*, *>>,
+        reviewed: Map<String, String>, targets: Map<String, String>): Map<String, Result> {
+        val fields = bound as List<DevicePreference<P, *>>
+        val before = owner.open(context) ?: return fields.associate { it.id to Result.NOT_SAVED }
+        val results = linkedMapOf<String, Result>()
+        var waiting = fields.filter { field ->
+            (field.current(before) == reviewed[field.id]).also { if (!it) results[field.id] = Result.CHANGED }
+        }
+        val taken = mutableListOf<DevicePreference<P, *>>()
+        var target = before
+        // Some values only fit once another has changed, such as a lower and an upper limit.
+        while (waiting.isNotEmpty()) {
+            val left = waiting.filter { field ->
+                val next = field.changed(target, targets.getValue(field.id))
+                if (next != null) { target = next; taken += field }
+                next == null
+            }
+            if (left.size == waiting.size) break
+            waiting = left
+        }
+        waiting.forEach { results[it.id] = Result.CONFLICT }
+        if (owner.refuses(context, target)) return results + taken.associate { it.id to Result.NOT_SAVED }
+        val saved = target == before || owner.write(context, before, target)
+        val after = owner.open(context)
+        taken.forEach { field ->
+            val now = after?.let(field::current)
+            // After a failed save Android can still show the new value until the app restarts.
+            results[field.id] = when {
+                saved && now == targets[field.id] -> Result.SAVED
+                !saved && !owner.live && now != null && now == field.current(before) -> Result.NOT_SAVED
+                else -> Result.UNCONFIRMED
+            }
+        }
+        return results
+    }
+}
+
+/** Preferences of this device as text: setting names and values only. Reading it never changes anything. */
+internal object PortableDevicePreferences {
+    private const val FAMILY = "Chunks device preferences v"
+    const val HEADER = FAMILY + "1"
+    const val MAX_CHARS = PortableNativeSettings.MAX_CHARS
+
+    sealed interface Parsed {
+        /** [unknown] counts settings this version does not have; [unusable] names settings with a value it refuses. */
+        data class Ok(val values: Map<String, String>, val unknown: Int, val unusable: List<String>) : Parsed
+        data class Refused(val reason: String) : Parsed
+    }
+
+    fun export(values: Map<String, String>): String {
+        require(values.isNotEmpty() && values.all { (id, value) -> DevicePreferences.of(id)?.accepts(value) == true })
+        return HEADER + "\n" + values.entries.joinToString("\n") { "${it.key}=${it.value}" }
+    }
+
+    fun parse(input: String): Parsed {
+        if (input.length > MAX_CHARS) return Parsed.Refused("This file is too large to be device preferences.")
+        val lines = input.trim().replace("\r\n", "\n").split("\n")
+        if (!lines.first().startsWith(FAMILY)) return Parsed.Refused("This is not a Chunks device preferences file.")
+        if (lines.first() != HEADER) return Parsed.Refused("These preferences are from a different version of Chunks.")
+        val values = linkedMapOf<String, String>()
+        val seen = mutableSetOf<String>()
+        val unusable = mutableListOf<String>()
+        var unknown = 0
+        for (line in lines.drop(1)) {
+            val id = line.substringBefore('=')
+            if ('=' !in line || id.isEmpty() || !seen.add(id)) return Parsed.Refused("This file is damaged, so none of it was used.")
+            val field = DevicePreferences.of(id)
+            val value = line.substringAfter('=')
+            when {
+                field == null -> unknown++
+                field.accepts(value) -> values[id] = value
+                else -> unusable += field.label
+            }
+        }
+        return Parsed.Ok(values, unknown, unusable)
+    }
+}

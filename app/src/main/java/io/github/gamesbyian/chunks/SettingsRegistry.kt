@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks
 
 /**
- * Declarative metadata for existing preferences. This catalog does not own values, defaults,
- * persistence or remote operations. Domain controllers remain the single authority.
+ * Declarative metadata for existing preferences. This catalog does not own values, persistence
+ * or remote operations. [DevicePreferences] binds each device setting to the store that owns it.
  *
  * This is the incremental foundation described in docs/SETTINGS-REGISTRY.md. Do not wire a
  * generic renderer until typed domain bindings can preserve the actual effective value.
@@ -50,6 +50,22 @@ internal object SettingsRegistry {
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.SEEDING,
         setOf("slow", "automatic", "slots", "exemptions", "queue next", "dont_count_slow_torrents")
     )
+
+    val localDownloadLimit = SettingDescriptor("speed.localDownload", "Download limit",
+        SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.SEEDING, setOf("speed", "bandwidth", "throttle"))
+    val localUploadLimit = SettingDescriptor("speed.localUpload", "Upload limit",
+        SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.SEEDING, setOf("speed", "bandwidth", "throttle"))
+    val localDht = SettingDescriptor("network.localDht", "DHT peer discovery",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("dht", "peer", "peers", "discovery", "trackerless", "magnet", "distributed", "hash", "table"))
+    val localAnonymousMode = SettingDescriptor("network.localAnonymousMode", "Anonymous mode",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("anonymous", "anonymity", "identity", "identify", "fingerprint", "user", "agent", "useragent", "client",
+            "version", "hide", "privacy", "peer", "id", "tracker"))
+    val remoteRefresh = SettingDescriptor("network.remoteRefresh", "Remote transfer refresh",
+        SettingControl.CHOICE, SettingScope.GLOBAL, OptionsCategory.PRIVACY,
+        setOf("remote", "foreground", "inventory", "refresh", "polling", "update", "interval", "adaptive", "manual",
+            "automatic", "reconnect", "list"))
 
     private fun tuning(id: String, label: String, nativeKey: String, control: SettingControl) =
         SettingDescriptor(id, label, control, SettingScope.CLIENT, OptionsCategory.SEEDING, setOf(nativeKey))
@@ -173,6 +189,7 @@ internal object SettingsRegistry {
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
         ),
+        appTheme, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
     ) + queueTuning + peerTuning
 
@@ -185,8 +202,9 @@ internal object SettingsRegistry {
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
         SettingsPageDefinition(OptionsCategory.SEEDING,
-            listOf(localCountSlow.id) + (queueTuning + peerTuning).map { it.id }),
-        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
+            listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id) + (queueTuning + peerTuning).map { it.id }),
+        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id)),
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
     )
 
     fun definition(id: String): SettingDescriptor? = byId[id]
