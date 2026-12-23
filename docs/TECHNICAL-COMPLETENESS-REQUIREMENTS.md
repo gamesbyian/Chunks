@@ -1,5 +1,7 @@
 # Technical completeness ledger — detailed product requirements annex
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 Owner-authorized 2026-11-27 after the product specification review. This is the detailed requirement inventory of [TECHNICAL-COMPLETENESS-LEDGER](TECHNICAL-COMPLETENESS-LEDGER.md), not a second backlog. [WORK-QUEUE](WORK-QUEUE.md) alone sets order; [#2176](https://github.com/gamesbyian/Chunks/issues/2176) tracks closure. Baseline review: production tree at `bf5c4990cab5a4b73677f1bd9af88f09c4565be2`, reconciliation base `3b3e9251c28b825e1b2be801450a5a006e9affc3`. Tree and targeted source review, not a full caller or runtime audit. No new test evidence claimed.
 
 The [2026-12-07 Android functionality and entry-point audit](audits/ANDROID-V1-FUNCTIONAL-AUDIT-2026-12-07.md) traces the current core, specialist and 58 adopted outcomes to production paths and identifies the remaining functional work.
