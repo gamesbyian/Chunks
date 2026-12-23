@@ -85,6 +85,10 @@ internal object LocalRollingBudget {
             .putLong("limit", settings.limit).putInt("days", settings.days).commit()
     }
 
+    /** An editor's own change, made to what is saved now and not to what it last showed. */
+    @Synchronized fun update(context: Context, change: (Settings) -> Settings): Boolean =
+        save(context, change(read(context).first))
+
     @Synchronized fun tick(context: Context, rows: List<LocalTransferStatus>, now: Long) {
         val p = prefs(context)
         if (!p.getBoolean("enabled", false)) return

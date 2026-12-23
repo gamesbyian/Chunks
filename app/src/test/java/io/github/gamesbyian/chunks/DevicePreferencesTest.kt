@@ -142,6 +142,14 @@ class DevicePreferencesTest {
             LocalNetworkKind.METERED to io.github.gamesbyian.chunks.engine.LocalRateLimits(0, 4096)), store.read()?.caps)
     }
 
+    @Test fun aRollingWarningEditKeepsWhatAnImportJustChanged() = offMain {
+        DevicePreferences.apply(context, defaults, mapOf("downloads.rollingWarning" to "on",
+            "downloads.rollingWarningDays" to "30", "downloads.rollingWarningMeteredOnly" to "all"))
+        val limit = LocalDataBudgetPolicy.LIMITS.last()
+        assertTrue(LocalRollingBudget.update(context) { it.copy(limit = limit) })
+        assertEquals(LocalRollingBudget.Settings(true, 30, limit, false), LocalRollingBudget.read(context).first)
+    }
+
     @Test fun aValueChangedAfterReviewIsKept() = offMain {
         assertTrue(LocalPeerListenPortStore(context).save(0, 6000))
         assertEquals(mapOf("network.localListenPort" to Result.CHANGED),

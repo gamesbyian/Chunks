@@ -224,9 +224,13 @@ internal object LocalEngineHolder {
     @Synchronized
     fun saveQueueSlots(context: Context, reviewed: Map<LocalSlot, Int>, target: Map<LocalSlot, Int>): Boolean {
         if (savedQueueSlots(context) != reviewed || target.any { (slot, count) -> !slot.accepts(count) }) return false
-        val edit = prefs(context).edit()
-        LocalSlot.entries.forEach { slot -> target[slot]?.let { edit.putInt(slot.key, it) } ?: edit.remove(slot.key) }
-        return edit.commit()
+        fun save(counts: Map<LocalSlot, Int>) = prefs(context).edit().also { edit ->
+            LocalSlot.entries.forEach { slot -> counts[slot]?.let { edit.putInt(slot.key, it) } ?: edit.remove(slot.key) }
+        }.commit()
+        if (runCatching { save(target) }.getOrDefault(false)) return true
+        // Android keeps a value in memory even when it could not be written to disk.
+        runCatching { save(reviewed) }
+        return false
     }
 
     @Synchronized

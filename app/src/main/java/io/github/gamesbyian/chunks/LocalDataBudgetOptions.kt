@@ -15,6 +15,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -287,7 +288,8 @@ private fun RollingWarningOptions(now: Long) {
     var snapshot by remember { mutableStateOf<Pair<LocalRollingBudget.Settings, LocalRollingBudget.History?>?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    LaunchedEffect(now, saving) {
+    val changed by DevicePreferences.revision.collectAsState()
+    LaunchedEffect(now, saving, changed) {
         if (!saving) {
             snapshot = withContext(Dispatchers.IO) {
                 try { LocalRollingBudget.read(context) }
@@ -296,19 +298,19 @@ private fun RollingWarningOptions(now: Long) {
             }
         }
     }
-    fun save(next: LocalRollingBudget.Settings) {
+    fun save(change: (LocalRollingBudget.Settings) -> LocalRollingBudget.Settings) {
         if (saving) return
         saving = true
         scope.launch {
             try {
-                error = !withContext(Dispatchers.IO) { LocalRollingBudget.save(context, next) }
+                error = !withContext(Dispatchers.IO) { LocalRollingBudget.update(context, change) }
                 snapshot = null
             } finally { saving = false }
         }
     }
     if (error) Text("Could not save the rolling warning.", color = MaterialTheme.colorScheme.error)
     val (settings, history) = snapshot ?: return
-    OutlinedButton(onClick = { save(settings.copy(enabled = !settings.enabled)) },
+    OutlinedButton(onClick = { save { it.copy(enabled = !settings.enabled) } },
         enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(if (settings.enabled) "Turn off rolling warning and clear history" else "Show a rolling data warning in Options")
     }
@@ -317,16 +319,16 @@ private fun RollingWarningOptions(now: Long) {
         "This warning never pauses transfers. Changing networks below clears the rolling history.")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (days in LocalRollingBudget.WINDOWS) FilterChip(selected = days == settings.days,
-            onClick = { save(settings.copy(days = days)) }, label = { Text("$days days") },
+            onClick = { save { it.copy(days = days) } }, label = { Text("$days days") },
             modifier = Modifier.heightIn(min = 48.dp))
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (limit in LocalDataBudgetPolicy.LIMITS) FilterChip(selected = limit == settings.limit,
-            onClick = { save(settings.copy(limit = limit)) }, label = { Text("Warn at " + LocalDataBudgetText.size(limit)) },
+            onClick = { save { it.copy(limit = limit) } }, label = { Text("Warn at " + LocalDataBudgetText.size(limit)) },
             modifier = Modifier.heightIn(min = 48.dp))
     }
     for (metered in listOf(true, false)) FilterChip(selected = metered == settings.metered,
-        onClick = { save(settings.copy(metered = metered)) },
+        onClick = { save { it.copy(metered = metered) } },
         label = { Text(if (metered) "Metered and unknown readings" else "Every network") },
         modifier = Modifier.heightIn(min = 48.dp))
     val used = history?.total(now, settings.days)
