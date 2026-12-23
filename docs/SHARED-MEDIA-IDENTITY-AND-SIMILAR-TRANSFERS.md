@@ -1,5 +1,7 @@
 # Shared name interpretation, media identity and Similar Transfers
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 **Status:** binding owner-approved feature contract. Standalone name parsing, provider-neutral media evidence/cache/dispatch policies and the read-only exact-transfer related index have merged source-level implementations; **Similar Transfers UI, real provider adapters, durable derived index and installed-device feature acceptance remain unimplemented**. This contract extends [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md), [PLEX-FILENAME-REPAIR](PLEX-FILENAME-REPAIR.md), [MEDIA-INSPECTION](MEDIA-INSPECTION.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), and [UX](UX.md). No runtime correctness implied.
 
 ## One universal interpretation service
