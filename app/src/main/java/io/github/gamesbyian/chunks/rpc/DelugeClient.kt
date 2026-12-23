@@ -59,6 +59,7 @@ internal class DelugeClient(
     override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
 
     override suspend fun session() = routed { core.session() }
+    override suspend fun childDirectories(path: String) = routed { core.childDirectories(path) }
     override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
         routed { core.setNativeBandwidth(reviewed, field, target) }
@@ -208,7 +209,21 @@ internal class DelugeClientCore(
         val levels = if (legacyPriorities)
             setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL, ClientFilePriority.HIGH)
         else ClientFilePriority.entries.toSet()
-        return ClientSessionInfo(kind, daemonVersion ?: "unknown", dir, caps, levels)
+        return ClientSessionInfo(kind, daemonVersion ?: "unknown", dir, caps, levels,
+            browsesDirectories = "core.get_completion_paths" in methods)
+    }
+
+    /** `core.get_completion_paths` with a trailing separator: that folder's non-hidden subfolders. */
+    override suspend fun childDirectories(path: String): List<String> {
+        val folder = ClientHashes.requireDirectory(path)
+        connect()
+        if ("core.get_completion_paths" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("This Deluge cannot list folders")
+        val result = call("core.get_completion_paths", JSONArray().put(JSONObject()
+            .put("completion_text", folder.trimEnd('/') + "/").put("show_hidden_files", false))) as? JSONObject
+            ?: throw java.io.IOException("Deluge did not report folders")
+        val rows = result.optJSONArray("paths") ?: throw java.io.IOException("Deluge did not report folders")
+        return childFolders(folder, (0 until minOf(rows.length(), MAX_CHILD_FOLDERS)).map { rows.opt(it) as? String })
     }
 
     override suspend fun transferSource(hash: String): ClientAddSource? {

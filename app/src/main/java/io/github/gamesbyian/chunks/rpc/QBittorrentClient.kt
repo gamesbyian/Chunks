@@ -60,8 +60,19 @@ internal class QBittorrentClient(
         return ClientSessionInfo(
             kind, version, dir,
             ClientCapability.entries.toSet() - ClientCapability.ADD_WITH_FILE_CHOICES,
-            filePriorities = setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL, ClientFilePriority.HIGH)
+            filePriorities = setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL, ClientFilePriority.HIGH),
+            browsesDirectories = compare(webApi.orEmpty(), listOf(2, 11, 2)) >= 0
         )
+    }
+
+    /** `app/getDirectoryContent` (qBittorrent 5.0 and newer). */
+    override suspend fun childDirectories(path: String): List<String> {
+        val folder = ClientHashes.requireDirectory(path)
+        val sent = folder.trimEnd('/').ifEmpty { "/" }
+        val reply = request("GET", "app/getDirectoryContent?mode=dirs&dirPath=" +
+            URLEncoder.encode(sent, "UTF-8").replace("+", "%20"), maxResponseBytes = DIRECTORY_MAX_BYTES)
+        val rows = ExactRpcJson.arrayBody(reply)
+        return childFolders(folder, (0 until rows.length()).map { rows.opt(it) as? String })
     }
 
     override suspend fun effectiveBandwidth(): EffectiveBandwidth? = optionalRead {
