@@ -1,5 +1,7 @@
 # Compatibility-oriented filename repair and Plex preset
 
+**Owner-authorized implementation convergence (2026-12-22):** Recover #3842 and extend existing MediaNameInterpretation/PlexNameAnalyzer and verified publication workflow for the affected O140 path. The actual displayed control, pairing, verified output and required scan/Undo outcomes are the exit; do not implement a separately maintained filename parser or copy transaction. See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22). No additional release scope.
+
 ## Shared interpretation seam (2026-11-01)
 
 Use the one canonical, lossless, versioned `MediaNameInterpretation` and sourced optional media identity from [SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS](SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS.md) as **inputs to this analyzer**, without replacing the narrow Plex-specific compatibility rules. The same parsed facts feed Smart Rename, Bulk Rename, Similar Transfers and artwork; **this analyzer alone** determines minimal Plex name repairs from proven liabilities and explicit preview. No normalized title or connected creator relationship authorizes whole-name rewriting, path mutation or implicit edits. Source/provider licensing and query consent: [MEDIA-PROVIDER-REGISTRY](MEDIA-PROVIDER-REGISTRY.md) and [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md). Unimplemented.
