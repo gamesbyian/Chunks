@@ -1936,7 +1936,7 @@ internal fun ChunksApp(
                 },
                 pendingSharedMagnet = pendingSharedMagnet != null && incomingTorrent == null,
                 pendingSharedLink = pendingSharedMagnet?.let {
-                    TorrentLinkCheck.inspect(it) is TorrentLinkCheck.Fetchable
+                    TorrentLinkCheck.inspect(it, allowHttp = true) is TorrentLinkCheck.Fetchable
                 } == true && incomingTorrent == null,
                 pendingSharedTorrent = incomingTorrent != null,
                 readingSharedTorrent = sharedTorrentReading,

@@ -539,6 +539,22 @@ object TorrentMetainfoReader {
         return scheme != "udp" || uri.port in 1..65535
     }
 
+    /** Every tracker and web-seed address the document declares, or null if any entry cannot be read. */
+    internal fun declaredAddresses(bytes: ByteArray): List<String>? = try {
+        require(bytes.size in 1..MAX_BYTES)
+        val root = Reader(bytes).readRoot()
+        val addresses = ArrayList<String>()
+        fun add(value: Any?) {
+            when (value) {
+                null -> Unit
+                is List<*> -> value.forEach(::add)
+                else -> addresses += (value as ByteArray).decodeToString(throwOnInvalidSequence = true)
+            }
+        }
+        listOf("announce", "announce-list", "url-list", "httpseeds").forEach { add(root[it]) }
+        addresses.filter { it.isNotEmpty() }
+    } catch (_: Exception) { null }
+
     private fun trackerHosts(root: Map<*, *>): List<String> {
         val hosts = LinkedHashSet<String>()
         fun add(value: Any?) {
