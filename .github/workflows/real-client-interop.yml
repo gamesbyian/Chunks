@@ -118,7 +118,10 @@ jobs:
           fi
       - name: Start loopback daemons
         if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
-        run: bash tools/interop/start_corrected_deluge_clients.sh
+        run: |
+          # The created-seed upload uses its own loopback sshd (never the system service).
+          [ -x /usr/sbin/sshd ] || sudo apt-get install -y --no-install-recommends openssh-server
+          bash tools/interop/start_corrected_deluge_clients.sh
       - name: Start disposable Prowlarr with a Torznab fixture
         if: env.CHUNKS_INTEROP_SCOPE != 'clients'
         run: tools/interop/start_prowlarr.sh "$RUNNER_TEMP/interop"
