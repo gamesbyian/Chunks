@@ -23,6 +23,33 @@ Development in this lane stopped here at the owner's request. Nothing is left un
 
 **Running the WebDAV tests:** start `tools/interop/start_webdav_fixture.py`, set `CHUNKS_WEBDAV_LOCAL_ROOT` and `CHUNKS_WEBDAV_KEY`, and pass `--no-configuration-cache`; a cached old key makes every request fail with 401.
 
+## Add, settings and installed-app lane — handoff of December 23
+
+Development in this lane stopped here at the owner's request. Its last merge was [#3904](https://github.com/gamesbyian/Chunks/pull/3904); this note ships with one small Connect-screen hint.
+
+**Open defect: a session recreation test fails on main.** `RemoteSessionRecreationTest.aReadCancelledByRecreationNeverMarksTheRetainedSessionStale` fails every run with `no extra read was needed expected:<2> but was:<3>` (checked at `645f6f5`, with the hint applied).
+
+- It passes at `fe9d1fc` (December 20) and fails at `406bafc`, `eaac26d`, `22f6a47`, `0ac7940` and `0e7323f`. The culprit is among the 57 first-parent commits in `fe9d1fc..406bafc`, which include this lane's own early merges. It has **not** been bisected further or diagnosed.
+- Unknown whether an extra server read after recreation is a product fault or a stale expectation. Do not loosen the assertion without finding out.
+- Development PR checks were skipped in the Actions runs inspected, so other broken tests could be unnoticed.
+
+**Installed app, partly exercised.** A debug APK of `ec2b45d` installed, launched without a crash and showed the welcome screen, footer, Connections and the Connect form. Nothing past that was run: no connection was completed, no torrent added, no Local download.
+
+- The one fault found: Connect greyed out with no reason when the password was empty. The hint was seen on the emulator for Transmission; the BiglyBT wording was not.
+- Without `/dev/kvm`, the `system-images;android-30;aosp_atd;x86_64` image boots in about 6 minutes with `ANDROID_I_WANT_MY_TCG=yes`, `-accel off -cores 1`. Screenshots are black until `adb shell setprop debug.hwui.drawing_enabled 1` and an app restart. `adb reverse` lets the app reach loopback test daemons over HTTP. A cold launch took 36 seconds.
+- Transmission needs authentication turned on (`-t -u -v`): the app requires a password.
+
+**Residuals left by this lane**
+
+- O011: a server magnet with no recognisable order drops its Finish in Order request without saying so.
+- O010/O130: no seeding rules at Add for aria2, BiglyBT, or v2 torrents on servers.
+- O121: no default folder change for rTorrent or BiglyBT. O135: no group pin/reorder at Add.
+- O150: peer proxy and remote client bindings are not in the preferences export.
+- O186: BiglyBT parity is untested against a real BiglyBT.
+- No tests drive the aria2 default folder panel or the seeding rule export/import buttons.
+
+**Evidence not yet recorded elsewhere:** against real qBittorrent 5.1.2, folder browsing, both download folder changes, stopped Add and the unfinished-transfer refusal behaved as designed (relevant to [#3870](https://github.com/gamesbyian/Chunks/pull/3870), [#3895](https://github.com/gamesbyian/Chunks/pull/3895), [#3900](https://github.com/gamesbyian/Chunks/pull/3900)).
+
 ## Active development priorities — December 22 restart
 
 **December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
