@@ -265,6 +265,16 @@ internal fun SeedingRulesScreen(
                         false, emptySet(), policy = SeedingPolicy(), environments = environments.map { it.id }.toSet(),
                         knownEnvironments = environments.map { it.id }.toSet())
                 }, Modifier.fillMaxWidth(), stacked = false)
+                ExportSeedingRules(snapshot.rules)
+                ImportSeedingRules(enabled = !snapshot.unreadable, saved = snapshot.rules) { entries ->
+                    val current = store.load()
+                    val known = environments.map { it.id }.toSet()
+                    val added = entries.filterNot { entry -> current.rules.any(entry::matches) }.map {
+                        it.rule(known).copy(environments = emptySet(), includeFutureEnvironments = false)
+                    }
+                    if (persist(current.copy(rules = current.rules + added)))
+                        message = "Added ${added.size} rules. Edit each one to choose its clients."
+                }
                 PasteSeedingRuleTemplate(enabled = !snapshot.unreadable) { template ->
                     message = null
                     ruleSearch = ""
