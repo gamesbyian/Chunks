@@ -472,6 +472,19 @@ internal class WebDavDelivery(
             if (etag != null) put("If-Match", etag)
             if (prefix > 0) put("Range", "bytes=$prefix-")
         }
+        val digest = MessageDigest.getInstance("SHA-256")
+        // Kept bytes are hashed before the request, so a long rehash never leaves a reply waiting.
+        if (file != null && prefix > 0) file.inputStream().use { kept ->
+            val block = ByteArray(64 * 1024)
+            var left = prefix
+            while (left > 0) {
+                if (!current()) return Readback.UNKNOWN
+                val count = kept.read(block, 0, minOf(left, block.size.toLong()).toInt())
+                if (count <= 0) return Readback.UNKNOWN
+                digest.update(block, 0, count)
+                left -= count
+            }
+        }
         val pinned = addresses(uri, current)
         val hop = if (size > MAX_DAV_UPLOAD_BYTES) transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
             else transport.getSigned(uri, pinned, TIMEOUT, headers, current)
@@ -481,10 +494,11 @@ internal class WebDavDelivery(
                 401, 403 -> return Readback.DENIED
                 404, 410 -> return Readback.NOT_FOUND
                 412 -> return if (etag != null) Readback.VERSION else Readback.UNKNOWN
-                416 -> return if (prefix > 0) Readback.LENGTH else Readback.UNKNOWN
+                // A server that cannot serve this range would refuse it every time: give up what was kept.
+                400, 416, 501 -> return if (file != null && prefix > 0) Readback.LENGTH else Readback.UNKNOWN
                 200 -> if (response.header("Content-Range") != null) return Readback.UNKNOWN
-                206 -> if (prefix == 0L || response.header("Content-Range") !=
-                    "bytes $prefix-${size - 1}/$size") return Readback.UNKNOWN
+                206 -> if (prefix == 0L || response.header("Content-Range") != "bytes $prefix-${size - 1}/$size")
+                    return if (file != null && prefix > 0) Readback.LENGTH else Readback.UNKNOWN
                 else -> return Readback.UNKNOWN
             }
             val observed = strongEtag(response.header("ETag")) ?: return Readback.UNKNOWN
@@ -492,7 +506,7 @@ internal class WebDavDelivery(
             // A server ignoring Range may return a complete 200. Hash that body from byte zero.
             val offset = if (response.status == 206) prefix else 0L
             if (response.contentLength >= 0 && response.contentLength != size - offset) return Readback.LENGTH
-            val digest = MessageDigest.getInstance("SHA-256")
+            if (offset == 0L) digest.reset()
             version(observed)
             if (offset > 0 && capture != null) digest.update(capture, 0, offset.toInt())
             val buffer = ByteArray(if (capture == null) 64 * 1024 else 8192)
@@ -500,16 +514,8 @@ internal class WebDavDelivery(
             sink.use {
             response.body().use { stream ->
                 if (sink != null) {
-                    // Hash exactly what is kept, then append the rest after it.
                     sink.setLength(offset)
-                    var kept = 0L
-                    while (kept < offset) {
-                        if (!current()) return Readback.UNKNOWN
-                        val count = sink.read(buffer, 0, minOf(offset - kept, buffer.size.toLong()).toInt())
-                        if (count <= 0) return Readback.UNKNOWN
-                        digest.update(buffer, 0, count)
-                        kept += count
-                    }
+                    sink.seek(offset)
                 }
                 var remaining = size - offset
                 while (remaining > 0) {

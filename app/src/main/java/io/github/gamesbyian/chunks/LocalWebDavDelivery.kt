@@ -221,13 +221,17 @@ internal object LocalWebDavDelivery {
               checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
-        // What a copy that was cut off left behind goes first, even if its receipt now forbids another attempt.
         if (!to.place.relayDestination() || from.place.sameFolder(to.place) ||
             source.size != record.size || !current()) return refused
         fun active() = current() && matches(source) &&
             record in journal.verified(source.scope, from.place.scope) && current()
-        if (!active() || journal.findPending(source.scope, to.place.scope) != null ||
-            journal.verified(source.scope, to.place.scope).isNotEmpty()) return refused
+        if (!active()) return refused
+        if (journal.findPending(source.scope, to.place.scope) != null ||
+            journal.verified(source.scope, to.place.scope).isNotEmpty()) {
+            // No further attempt can use what a cut-off copy to this folder left behind.
+            relayStage(context, record, to).delete()
+            return refused
+        }
         if (source.size > MAX_DAV_UPLOAD_BYTES)
             return relayStaged(context, journal, source, from, record, to, checkpoint, current, ::active)
         val bytes = WebDavRetrieval.relayBytes(context, source, from, record, to.place.scope, checkpoint) {
@@ -238,17 +242,18 @@ internal object LocalWebDavDelivery {
     }
 
     /** Too large to hold: the verified object waits in private cache and is sent from there, then removed. */
-    private fun relayStaged(context: Context, journal: LocalWebDavReceiptJournal, source: Source,
+    @Synchronized private fun relayStaged(context: Context, journal: LocalWebDavReceiptJournal, source: Source,
                             from: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending,
                             to: WebDavDelivery.ReviewedPlace, checkpoint: (Long) -> Unit, current: () -> Boolean,
                             active: () -> Boolean): Outcome {
         val stage = relayStage(context, record, to)
         // A partial read stays for the next attempt. Once complete it is sent or discarded now.
-        if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current) || !active())
+        if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current))
             return Outcome.Refused("The saved source copy could not be verified, or there is not room for twice its size. " +
                 "No upload was requested.")
         return try {
-            stage.inputStream().use { input ->
+            if (!active()) Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
+            else stage.inputStream().use { input ->
                 publish(journal, source, to.owner, to, { name, sent, allowed ->
                     to.owner.create(to, name, input, source.size, sent, periodically(current, allowed))
                 }, record.digest, false, active, true, readback = periodically(current, active)) {}

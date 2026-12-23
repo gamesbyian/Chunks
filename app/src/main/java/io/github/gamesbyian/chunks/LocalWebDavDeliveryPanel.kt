@@ -326,11 +326,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Retrieve ${record.name} to Downloads…")
                         }
+                        ReviewReadCache(record, enabled && !busy, {
+                            !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
+                        }) { RetrievalCheckpoint.dav(context, source, destination, record) }
                         if (holdable) {
-                            ReviewReadCache(record, enabled && !busy, {
-                                !busy && startCurrent() && review?.first === source && review?.second === destination &&
-                                    history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
-                            }) { RetrievalCheckpoint.dav(context, source, destination, record) }
                             DeliveryMediaReview(source, record, "${destination.place.collection} · ${destination.place.principal}",
                                 WebTraffic.DELIVERY, enabled && !busy, current = {
                                     !busy && startCurrent() && review?.first === source && review?.second === destination &&

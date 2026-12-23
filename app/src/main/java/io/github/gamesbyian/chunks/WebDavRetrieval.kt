@@ -12,6 +12,8 @@ import io.github.gamesbyian.chunks.storage.sha256
 internal object WebDavRetrieval {
     data class Copy(val name: String, val uri: android.net.Uri, val recovered: Boolean, val priorBytes: Long = 0)
 
+    private const val MIN_FREE_AFTER_FAILURE = 256L * 1024 * 1024
+
     @Synchronized fun copy(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
              record: LocalWebDavReceiptJournal.Pending, checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
         val journal = LocalWebDavReceiptJournal(context)
@@ -57,7 +59,7 @@ internal object WebDavRetrieval {
      * the next attempt asks only for the rest; nothing is used until the complete file matches its digest, and a
      * stage that cannot match is removed.
      */
-    internal fun download(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
+    @Synchronized internal fun download(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
         record: LocalWebDavReceiptJournal.Pending, stage: File, checkpoint: (Long) -> Unit,
         current: () -> Boolean): Boolean {
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return false
@@ -69,12 +71,18 @@ internal object WebDavRetrieval {
             record in LocalWebDavReceiptJournal(context).verified(source.scope, place.place.scope) && current()
         if (!saved()) return false
         // The receipt check is not repeated for every block; [current] is.
-        val result = place.owner.download(place, record.name, record.size, record.digest, record.etag, stage, checkpoint,
-            current)
+        val result = try {
+            place.owner.download(place, record.name, record.size, record.digest, record.etag, stage, checkpoint, current)
+        } catch (failure: java.io.IOException) {
+            // A partial that filled the device goes; one cut off by the network stays for the next attempt.
+            if (stage.parentFile?.let { it.usableSpace < MIN_FREE_AFTER_FAILURE } == true) stage.delete()
+            throw failure
+        }
         // A changed or wrong object leaves nothing worth continuing. A lost connection or a sign-in problem does.
         if (result != WebDavDelivery.Readback.MATCH && result != WebDavDelivery.Readback.UNKNOWN &&
             result != WebDavDelivery.Readback.DENIED) stage.delete()
-        return result == WebDavDelivery.Readback.MATCH && saved()
+        if (result != WebDavDelivery.Readback.MATCH) return false
+        return saved().also { if (!it) stage.delete() }
     }
 
     /** Private prefix per reviewed source and relay destination. Only a fresh full digest can authorize PUT. */
