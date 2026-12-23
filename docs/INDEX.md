@@ -4,9 +4,9 @@
 
 > **Universal Add client parity:** [One shared Add UX, architecture, status model and acceptance plan](design/UNIVERSAL-ADD-CLIENT-PARITY.md) governs the shared submission authority, navigation continuity and per-client capability behavior. Use [WORK-QUEUE](WORK-QUEUE.md) and [SPEC-COVERAGE](SPEC-COVERAGE.md) for remaining implementation and acceptance obligations.
 
-**Current outcome status:** [work queue](WORK-QUEUE.md) and [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md).
+**Current outcome status:** [work queue](WORK-QUEUE.md) and [December 22 exact-variant register reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). Older dated status descriptions are historical; product contracts remain binding.
 
-> **Settings architecture (2026-11-15):** [Declarative settings registry and page composition](SETTINGS-REGISTRY.md) defines stable reusable setting IDs, canonical owning stores, typed bindings and page assembly. An initial metadata-only foundation exists; generic renderer and migration remain future implementation, not accepted UI behavior.
+> **Settings architecture (2026-11-15):** [Declarative settings registry and page composition](SETTINGS-REGISTRY.md) defines stable reusable setting IDs, canonical owning stores, typed bindings and page assembly. Real per-field editors, typed settings and search/recovery paths exist. Remaining canonical descriptors/bindings, reciprocal placement and aggregate nonsecret portability are O087/O096/O098/O121/O150; see the [December 22 reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals).
 
 > **Current UI naming rule (2026-11-15):** [User-facing client terminology and included source count](design/CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md) replaces *environment* on UI surfaces and mandates a correctly computed **N clients included** summary (not misleading *sources excluded*), preserving internal stable environment IDs.
 
