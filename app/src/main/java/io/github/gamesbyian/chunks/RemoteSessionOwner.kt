@@ -49,6 +49,13 @@ internal class RemoteSessionOwner : ViewModel() {
     val inspectionFence = RemoteUiRequestFence()
     val mutationGate = RemoteMutationReadbackGate()
 
+    private var activeReads: Pair<RTorrentRemote?, ActiveRemoteReads>? = null
+
+    /** The read pacing of one exact live session: kept through recreation, never carried to another session. */
+    fun activeReadsFor(session: RTorrentRemote?): ActiveRemoteReads =
+        activeReads?.takeIf { it.first === session }?.second
+            ?: ActiveRemoteReads().also { activeReads = session to it }
+
     /**
      * Incremented when a mutation settles. A write that outlives the
      * composition which started it (the retained rTorrent Add) would otherwise

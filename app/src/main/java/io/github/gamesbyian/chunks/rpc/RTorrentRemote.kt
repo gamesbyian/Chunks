@@ -1777,7 +1777,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * AlreadyAbsent or VerifiedRemoved result. A reappearance is inconclusive
      * and must never trigger another d.erase.
      */
-    private suspend fun confirmedAbsentExactHash(hash: String): Boolean {
+    internal suspend fun confirmedAbsentExactHash(hash: String): Boolean {
         if (sessionContainsExactHash(hash)) return false
         kotlinx.coroutines.delay(350L)
         return !sessionContainsExactHash(hash)

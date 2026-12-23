@@ -40,6 +40,9 @@ class ClientOrderRequestTest {
         override suspend fun recheck(hash: String) = error("unused")
     }
 
+    private val row = io.github.gamesbyian.chunks.rpc.ClientTorrent(hash, "Show",
+        io.github.gamesbyian.chunks.rpc.ClientRunState.STOPPED, 1_000, 0, 0, 0, "/downloads")
+
     private fun episode(index: Int) =
         ClientFile(index, "Show/Show S01E0${index + 1}.mkv", 1_000, 0, ClientFilePriority.NORMAL)
 
@@ -47,7 +50,7 @@ class ClientOrderRequestTest {
         val store = FinishInOrderStore(context, FinishInOrderScopes.protocol("studio"))
         val other = FinishInOrderStore(context, FinishInOrderScopes.protocol("elsewhere"))
         val client = Magnet()
-        val plan = suspend { planClientOrderRequests(ClientOperations(client), store, setOf(hash)) { true } }
+        val plan = suspend { planClientOrderRequests(store, { true }) { protocolOrderJob(ClientOperations(client), listOf(row), it) } }
         assertTrue(store.requestClientOrder(hash.uppercase()))
         assertEquals(emptySet<String>(), other.clientOrderRequests())
         assertTrue(FinishInOrderStore.scheduledPolicies(context).mayHaveWork(FinishInOrderScopes.protocol("studio")))
@@ -63,8 +66,53 @@ class ClientOrderRequestTest {
     @Test fun aRemovedTransferDropsItsRequest(): Unit = runBlocking {
         val store = FinishInOrderStore(context, FinishInOrderScopes.protocol("studio"))
         assertTrue(store.requestClientOrder(hash))
-        planClientOrderRequests(ClientOperations(Magnet()), store, emptySet()) { true }
+        planClientOrderRequests(store, { true }) { protocolOrderJob(ClientOperations(Magnet()), emptyList(), it) }
         assertEquals(emptySet<String>(), store.clientOrderRequests())
         assertNull(store.get(hash))
+    }
+
+    @Test fun theScheduledTickSetsUpAWaitingRequest(): Unit = runBlocking {
+        val scope = FinishInOrderScopes.protocol("ticked")
+        val store = FinishInOrderStore(context, scope)
+        val magnet = Magnet().apply { listed = listOf(episode(0), episode(1)) }
+        val client = object : TorrentClient by magnet {
+            override suspend fun session() = io.github.gamesbyian.chunks.rpc.ClientSessionInfo(TorrentClientKind.QBITTORRENT,
+                "v5.1.0", null, setOf(io.github.gamesbyian.chunks.rpc.ClientCapability.FILE_PRIORITIES),
+                filePriorities = setOf(ClientFilePriority.NORMAL, ClientFilePriority.HIGH))
+            override suspend fun torrents() = listOf(row)
+        }
+        assertTrue(store.requestClientOrder(hash))
+        tickProtocolRemotePolicies(context, "ticked", FinishInOrderStore.scheduledPolicies(context), { true },
+            ProtocolOperationReceiptOwner()) { ClientOperations(client) }
+        assertNotNull("the periodic tick turned the saved request into a policy", store.get(hash))
+        assertEquals(emptySet<String>(), store.clientOrderRequests())
+    }
+
+    @Test fun filesWithoutAnOrderAreReportedInsteadOfDroppedSilently(): Unit = runBlocking {
+        val store = FinishInOrderStore(context, FinishInOrderScopes.protocol("plain"))
+        val client = Magnet().apply {
+            listed = listOf(episode(0).copy(path = "Set/alpha.bin"), episode(1).copy(path = "Set/beta.bin"))
+        }
+        assertTrue(store.requestClientOrder(hash))
+        planClientOrderRequests(store, { true }) { protocolOrderJob(ClientOperations(client), listOf(row), it) }
+        assertNull(store.get(hash))
+        assertEquals(emptySet<String>(), store.clientOrderRequests())
+        assertTrue(store.unordered(hash))
+        assertTrue(store.setUnordered(hash, false))
+        assertTrue(!store.unordered(hash))
+    }
+
+    @Test fun anArrangedOrderBindsOnlyToTheReviewedFiles() {
+        val layout = listOf(DeclaredAddFile(0, "Set/alpha.bin", 5), DeclaredAddFile(1, "Set/beta.bin", 7))
+        val text = AddFinishOrder.encoded(io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.FINISH_FIRST, listOf(1, 0))
+        val arranged = requireNotNull(AddFinishOrder.decode(text, layout))
+        assertNull("a skipped file leaves the order", AddFinishOrder.decode(text, layout, setOf(1)))
+        fun file(index: Int, path: String, size: Long) =
+            io.github.gamesbyian.chunks.engine.LocalTransferFile(index, path, size, 0, true)
+        val same = AddFinishOrder.plan(listOf(file(0, "alpha.bin", 5), file(1, "Set/beta.bin", 7)), arranged)
+        assertEquals(listOf(1, 0), same.policy?.order?.map { it.index })
+        val other = AddFinishOrder.plan(listOf(file(0, "alpha.bin", 5), file(1, "beta.bin", 8)), arranged)
+        assertNull(other.policy)
+        assertNotNull(other.refusal)
     }
 }

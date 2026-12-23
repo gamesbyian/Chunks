@@ -20,6 +20,9 @@ internal class ActiveRemoteReads {
         private set
     private var reading = false
 
+    /** A read the previous composition was making was cancelled with it: neither a success nor a failure. */
+    fun attached() { reading = false }
+
     fun dispatched(now: Long) { lastAttempt = now }
 
     fun observe(loading: Boolean, failed: Boolean, now: Long) {
@@ -42,16 +45,17 @@ internal class ActiveRemoteState(
 /**
  * O210: the connected rTorrent client follows the same saved refresh choice as every other client. This only decides
  * when the existing fenced [refresh] runs. Manual stops this timer, never the read that settles an uncertain write.
+ * [reads] is retained with the session, so recreating the screen neither reads again early nor forgets a retry delay.
  */
 @Composable
-internal fun ActiveRemoteRefresh(session: Any?, state: ActiveRemoteState, refresh: () -> Unit) {
+internal fun ActiveRemoteRefresh(session: Any?, reads: ActiveRemoteReads, state: ActiveRemoteState, refresh: () -> Unit) {
     val mode = rememberRemoteInventoryRefresh()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val current by rememberUpdatedState(state)
     val latestRefresh by rememberUpdatedState(refresh)
-    LaunchedEffect(session, lifecycle, mode) {
+    LaunchedEffect(session, reads, lifecycle, mode) {
         if (session == null || mode?.periodMillis == null) return@LaunchedEffect
-        val reads = ActiveRemoteReads()
+        reads.attached()
         launch {
             snapshotFlow { current.loading() to current.failed() }.collect { (loading, failed) ->
                 reads.observe(loading, failed, SystemClock.elapsedRealtime())

@@ -162,6 +162,25 @@ internal class ProtocolSeedingPort(
 
     fun holdFull() { fullHeld = true }
 
+    /**
+     * A v2 magnet's rule was chosen before its metadata could show the v1 topic of a hybrid. The same v2 topic
+     * then carries that explicit choice to the complete identity; no other record moves.
+     */
+    fun assignments(store: SeedingController.AssignmentStore) = object : SeedingController.AssignmentStore by store {
+        override fun get(infoHash: String): SeedingController.Assignment? {
+            val saved = store.get(infoHash)
+            if (saved != null && saved != SeedingController.Assignment(null, null, null)) return saved
+            val topic = full[infoHash]?.identity?.takeIf { it.v1 != null }?.v2 ?: return saved
+            val chosen = store.get(topic)?.takeIf {
+                it.source == SeedingResolution.Source.OVERRIDE && it.stopAttemptedReason == null &&
+                    it.stoppedByRule == null && !it.capPending
+            } ?: return saved
+            return if (store.replace(infoHash, saved, chosen)) chosen else saved
+        }
+        override fun replace(infoHash: String, expected: SeedingController.Assignment?, next: SeedingController.Assignment) =
+            store.replace(infoHash, expected, next)
+    }
+
     private val qbittorrent get() = operations.client as QBittorrentClient
 
     private suspend fun facts(infoHash: String) = full[infoHash]?.let { qbittorrent.reportedSeedingFacts(it) }
@@ -381,7 +400,11 @@ internal object RemoteSeeding {
                 if (engine.mayMutate()) store.establishFullBaseline(it, engine::mayMutate)
                 engine.holdFull()
             }
-            SeedingController(engine, if (engine is Aria2SeedingPort) engine.assignments(store) else store)
+            SeedingController(engine, when (engine) {
+                is Aria2SeedingPort -> engine.assignments(store)
+                is ProtocolSeedingPort -> engine.assignments(store)
+                else -> store
+            })
                 .tick(environment, snapshot.rules, if (engine is Aria2SeedingPort) SeedingPolicy()
                     else snapshot.defaults[environment] ?: SeedingPolicy(), nowMs)
         } catch (cancel: CancellationException) {

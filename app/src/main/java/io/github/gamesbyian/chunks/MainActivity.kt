@@ -1738,7 +1738,7 @@ internal fun ChunksApp(
 
         LocalFeedIntakeLoop(context, retainedAddOwner.attempts, policyLifecycle) { credentialChanges.isSettled() }
 
-        ActiveRemoteRefresh(server, ActiveRemoteState(
+        ActiveRemoteRefresh(server, remoteSession.activeReadsFor(server), ActiveRemoteState(
             loading = { loading }, failed = { error != null },
             signInRefused = { connectionUi.loginRefusedError != null && connectionUi.loginRefusedError == error },
             hasListing = { transfersObservedAt != null },

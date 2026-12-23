@@ -286,6 +286,15 @@ internal fun VerifiedAddScreen(
             }
             outcome = outcome.orEmpty() + " " + note
         }
+        if (draft.frozenOrderLater && finishInOrderScope != null && hash.equals(submittedHash, ignoreCase = true)) {
+            draft.frozenOrderLater = false
+            val appContext = context.applicationContext
+            val saved = withContext(Dispatchers.IO + NonCancellable) {
+                FinishInOrderStore(appContext, finishInOrderScope).requestClientOrder(hash)
+            }
+            outcome = outcome.orEmpty() + if (saved) " Finish in Order will be set up when the file list arrives."
+                else " Finish in Order was not saved for this magnet."
+        }
     }
     LaunchedEffect(verifiedHash, draft.coordinator.phase) {
         verifiedHash?.let { publishVerifiedAdd(it) }
@@ -302,6 +311,7 @@ internal fun VerifiedAddScreen(
     if (!draft.finishInOrderInitialized || draft.finishInOrderHash != selectedTorrent?.infoHashV1) {
         draft.finishInOrder.value = finishInOrderStore?.forReview(orderCategory, finishInOrderDefault) ?: false
         draft.finishInOrderInitialized = true
+        draft.arrangedOrder = null
         draft.finishInOrderHash = selectedTorrent?.infoHashV1
     }
     var finishInOrderAfterAdd by draft.finishInOrder
@@ -938,7 +948,20 @@ internal fun VerifiedAddScreen(
                     defaultOn = finishInOrderDefault,
                     onDefault = { on -> if (fioStore.setDefaultForNewAdds(on)) finishInOrderDefault = on })
                 FinishCategoryChoice(fioStore, orderCategory, !submitting)
+                if (finishInOrderAfterAdd) declaredFiles?.let { layout ->
+                    AddFinishOrderChoice(layout, emptySet(), draft.arrangedOrder, !submitting, twoBands = true) {
+                        draft.arrangedOrder = it
+                        awaitingConfirmation = false
+                    }
+                }
             }
+            if (!alreadyAttempted && plan != null && fioStore != null && !useFile) FinishInOrderAddChoice(
+                "Finish in Order once the file list arrives (episodes or numbered files). " +
+                    "Set up while Chunks is open and connected.",
+                checked = draft.orderLater?.takeIf { it.first == sourceText }?.second ?: finishInOrderDefault,
+                enabled = !submitting, onChecked = { draft.orderLater = sourceText to it; awaitingConfirmation = false },
+                defaultOn = finishInOrderDefault,
+                onDefault = { on -> if (fioStore.setDefaultForNewAdds(on)) finishInOrderDefault = on })
             if (!alreadyAttempted && plan != null && seedingEnvironment != null &&
                 (!useFile || selectedTorrent?.v2InfoHash == null)) AddSeedingRuleChoice(seedingEnvironment,
                 draft.seedingRule?.takeIf { it.first == seedingSourceKey }?.second, !submitting,
@@ -993,10 +1016,11 @@ internal fun VerifiedAddScreen(
                 // Finish in Order manages every file's priority itself: only
                 // when the person made no file choices of their own.
                 val orderScope = finishInOrderScope?.takeIf {
-                    bytes != null && requestedStart && finishInOrderAfterAdd &&
+                    bytes != null && finishInOrderAfterAdd &&
                         (selectedTorrent?.fileCount ?: 0) >= 2 && skippedAtClick.isEmpty() &&
                         highAtClick.isEmpty()
                 }
+                val orderAtClick = AddFinishOrder.decode(draft.arrangedOrder, layoutAtClick)
                 val prioritiesFirst = orderScope != null || skippedAtClick.isNotEmpty() ||
                     highAtClick.isNotEmpty()
                 val intent = runCatching {
@@ -1046,6 +1070,8 @@ internal fun VerifiedAddScreen(
                 draft.submittedDisplayName = environmentLabel?.trim()?.takeIf(String::isNotBlank)
                 draft.attemptSource = magnet
                 draft.frozenAlias = aliasAtClick
+                draft.frozenOrderLater = bytes == null && finishInOrderStore != null &&
+                    (draft.orderLater?.takeIf { it.first == sourceText }?.second ?: finishInOrderDefault)
                 draft.frozenSeedingRule = draft.seedingRule?.takeIf {
                     it.first == seedingSourceKey && (!useFile || selectedTorrent?.v2InfoHash == null)
                 }?.second
@@ -1062,7 +1088,7 @@ internal fun VerifiedAddScreen(
                     } else if (orderScope == null) null
                     else { hash: String ->
                         RemotePreStartSetup(enableRemoteFinishInOrderAfterAdd(
-                            context, remote, orderScope, hash))
+                            context, remote, orderScope, hash, orderAtClick))
                     }
                 val executor = io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor(
                     remote, prioritiesFirst, priorityCallback,

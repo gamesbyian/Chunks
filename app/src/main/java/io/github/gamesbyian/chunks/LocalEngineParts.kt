@@ -1090,17 +1090,16 @@ internal fun FinishInOrderAddChoice(
  * user-facing note; never starts the transfer or changes skipped files.
  */
 internal suspend fun enableFinishInOrderAfterAdd(
-    context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus
+    context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus,
+    arranged: AddFinishOrder? = null
 ): String {
     val infoHash = row.infoHash
     val owner = localTransferKey(row)?.storedIdentity()
         ?: return "Finish in Order was not set up. Confirm the transfer identity first."
     val files = engine.files(infoHash) ?: return "Finish in Order was not set up: the file list is not readable yet."
-    val suggestion = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.suggest(files)
-        ?: return "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from Files."
+    val plan = AddFinishOrder.plan(files, arranged)
+    val policy = plan.policy ?: return plan.refusal ?: AddFinishOrder.NO_ORDER
     val store = FinishInOrderStore(context)
-    val policy = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.policyFor(
-        io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.BALANCED, files, suggestion.order)
     if (!FinishInOrderController.exclusive {
             engine.registrationCurrent(row) && store.saveNew(owner,
                 io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
@@ -1111,7 +1110,7 @@ internal suspend fun enableFinishInOrderAfterAdd(
     return when (step) {
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Applied,
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Idle ->
-            "Finish in Order is on for ${suggestion.order.size} files (Balanced)."
+            "Finish in Order is on for ${policy.order.size} files."
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Suspended ->
             "Finish in Order is paused: " + step.record.suspendedReason
         else -> "Finish in Order is saved and will apply once the engine reports this transfer."

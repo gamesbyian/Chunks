@@ -996,6 +996,7 @@ internal fun LocalEngineScreen(
             var finishInOrderAfterAdd by remember(add?.preview?.identity) {
                 mutableStateOf(finishInOrderStore.forReview(orderCategory, finishInOrderDefault))
             }
+            var arrangedOrder by remember(add?.preview?.identity) { mutableStateOf<String?>(null) }
             // Null until the saved default and the provider's delete support are read on IO;
             // an Add confirmed before then keeps the original untouched.
             val originalPolicy = rememberUniversalAddOriginalPolicy(
@@ -1245,6 +1246,7 @@ internal fun LocalEngineScreen(
                 // Finish in Order manages every file's priority itself: only without the
                 // person's own Low/High choices.
                 val orderAfterAdd = finishInOrderAfterAdd && frozenLevels.isEmpty()
+                val orderAtClick = AddFinishOrder.decode(arrangedOrder, addFiles, skippedFiles)
                 val inventoryReadyAtClick = addInventoryReady
                 // Frozen at the click: only this exact reviewed offer may be renamed.
                 val ruleAtClick = seedingRule
@@ -1372,7 +1374,7 @@ internal fun LocalEngineScreen(
                                             }
                                         },
                                         beforeStart = { registration ->
-                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, registration)
+                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, registration, orderAtClick)
                                         },
                                         onAdded = { result ->
                                             returned.set(result)
@@ -1847,6 +1849,13 @@ internal fun LocalEngineScreen(
                         )
                         FinishCategoryChoice(finishInOrderStore, orderCategory,
                             !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null)
+                        val orderLayout = addFiles
+                        if (finishInOrderAfterAdd && fileLevels.isNotEmpty())
+                            Text("Finish in Order will not be set up because you chose file priorities.",
+                                style = MaterialTheme.typography.bodySmall)
+                        else if (finishInOrderAfterAdd && orderLayout != null) AddFinishOrderChoice(orderLayout, skippedFiles,
+                            arrangedOrder, !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
+                            twoBands = false, sequentialSupported = true) { arrangedOrder = it }
                     }
                     if (add?.watchedOrigin != null && place != null && proposedAddDestination != null &&
                         canAddTorrent && localAddAttemptSession != null && !useRecovery && !finishInOrderAfterAdd &&
