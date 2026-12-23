@@ -147,7 +147,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         AlertDialog(onDismissRequest = { requested = null }, title = { Text("Retrieve from WebDAV?") },
             text = { Text("Read up to ${shownRequest.size} bytes from ${shownRequest.name}. Verify SHA-256 " +
                 "${shownRequest.digest} before creating a new WebDAV-….bin file in Downloads/Chunks Exports. " +
-                "Other apps may see it. Interrupted reads can resume from a private cache after checking the Local source. Previous publications are checked only. No seeding files change.") },
+                "Other apps may see it. " + (if (shownRequest.size > MAX_DAV_UPLOAD_BYTES)
+                    "A file this large is read whole into private cache first, needs twice its size free, and starts over if interrupted. "
+                else "Interrupted reads can resume from a private cache after checking the Local source. ") +
+                "Previous publications are checked only. No seeding files change.") },
             confirmButton = {
                 OutlinedButton(onClick = retrieve@{
                     val selected = review ?: return@retrieve
@@ -174,7 +177,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             }
                             status = when {
                                 !valid() -> "Review changed. Check Downloads for an unconfirmed copy."
-                                result == null -> "Could not verify this copy. Check Downloads and the delivery receipt."
+                                result == null -> "Could not verify this copy. Check Downloads, free space and the delivery receipt."
                                 result.recovered -> "Verified existing Downloads copy · ${result.name}"
                                 else -> "Created verified Downloads copy · ${result.name}"
                             }
@@ -208,7 +211,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                 }
             } else if (review == null) {
-                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file. Retrieval, relay and SFTP copies of a delivered file stop at 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
+                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file. Relay, media review and SFTP copies of a delivered file stop at 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
                 OutlinedTextField(address, { password = ""; address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { password = ""; username = it.take(128); status = null }, enabled = !busy, singleLine = true,
@@ -301,7 +304,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             records.drop(page * 5).take(5) == displayed
                     }
                     val holdable = source.size <= MAX_DAV_UPLOAD_BYTES
-                    if (!holdable) Text("Files over 8 MiB can be rechecked and compared here. Retrieve them with your server's own tools.")
+                    if (!holdable) Text("Files over 8 MiB can be retrieved, rechecked and compared here. Media review and copies to another server stop at 8 MiB.")
                     if (displayed.isNotEmpty()) {
                         if (holdable) DeliveryDocumentPicker(displayed, !busy, ::startCurrent) { uri ->
                             run(source, false, displayed, compareLocal = true, document = uri)
@@ -317,13 +320,13 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                     displayed.forEach { record ->
                         Text(record.name)
+                        OutlinedButton(onClick = {
+                            if (!busy && startCurrent() && review?.first === source && history === records &&
+                                records.drop(page * 5).take(5) == displayed) requested = record
+                        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Retrieve ${record.name} to Downloads…")
+                        }
                         if (holdable) {
-                            OutlinedButton(onClick = {
-                                if (!busy && startCurrent() && review?.first === source && history === records &&
-                                    records.drop(page * 5).take(5) == displayed) requested = record
-                            }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("Retrieve ${record.name} to Downloads…")
-                            }
                             ReviewReadCache(record, enabled && !busy, {
                                 !busy && startCurrent() && review?.first === source && review?.second === destination &&
                                     history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine

@@ -82,6 +82,16 @@ class LocalWebDavLargeDeliveryTest {
             assertTrue("$compared", compared is LocalWebDavDelivery.Outcome.Comparison &&
                 "Local bytes match receipt" in compared.report && "Verified against receipt" in compared.report)
 
+            // Retrieval keeps the staged file only when the server still returns the delivered bytes.
+            val stage = File(temp.newFolder(), "stage.part")
+            fun fetch() = io.github.gamesbyian.chunks.WebDavRetrieval.download(context, source, place, record, stage, {}, { true })
+            assertTrue(fetch())
+            assertArrayEquals(bytes, stage.readBytes())
+            val original = saved.readBytes()
+            saved.writeBytes(original.copyOf().also { it[0] = (it[0] + 1).toByte() })
+            assertTrue(!fetch() && !stage.exists())
+            saved.writeBytes(original)
+
             // Folder review takes a large member beside a small one instead of failing the page.
             val folder = io.github.gamesbyian.chunks.DeliveryFolderCheck(LocalWebDavReceiptJournal(context), place.place.scope)
             val rows = folder.plan(listOf(io.github.gamesbyian.chunks.DeliveryFolderCheck.Member(source.scope, source.size),

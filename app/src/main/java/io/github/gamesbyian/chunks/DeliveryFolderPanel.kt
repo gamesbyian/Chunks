@@ -217,7 +217,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     }
 
     KeepScreenOnWhile(busy)
-    Text("Choose one completed file. Only eligible direct files are shown; retrieval, relay and SFTP copies stop at 8 MiB. Choosing a file does not upload it.")
+    Text("Choose one completed file. Only eligible direct files are shown. Folder-wide retrieval, relay and SFTP copies stop at 8 MiB; open a larger file to retrieve it. Choosing a file does not upload it.")
     Text(destination.place.collection.toASCIIString() + " · " + destination.place.principal)
     if (sources.size > 5) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
         Text(if (all) "Show five at a time" else "Show all ${sources.size} eligible files")
