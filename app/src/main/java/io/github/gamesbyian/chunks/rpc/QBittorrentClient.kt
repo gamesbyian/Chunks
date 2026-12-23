@@ -2020,6 +2020,60 @@ internal class QBittorrentClient(
         return value.takeIf { registered() && generation === loginGeneration }
     }
 
+    /** This registration's files, also while it runs, between two registration reads. Null when unsure. */
+    suspend fun reportedOrderFiles(expected: QBittorrentReportedIdentity): List<ClientFile>? {
+        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return null
+        val generation = loginGeneration
+        suspend fun registered() = info(null).singleOrNull { it.reportedBep52 == expected } != null &&
+            generation === loginGeneration
+        if (!registered()) return null
+        val files = decodeFiles(fileRows(expected.locator, null))
+        return files.takeIf { registered() }
+    }
+
+    /**
+     * Moves wanted files between Normal and High only, so the selection and the job's size never
+     * change. One write per level on the reviewed registration, then a fresh read of every file.
+     */
+    suspend fun setReportedFileLevels(
+        expected: QBittorrentReportedIdentity, changes: Map<Int, ClientFilePriority>,
+        precondition: (List<ClientFile>) -> Boolean
+    ): ClientOperationOutcome {
+        val key = expected.receiptHash
+        fun refused() = ClientOperationOutcome.Refused(key, "Refresh the transfer and its files")
+        val context = kotlinx.coroutines.currentCoroutineContext()
+        val boundary = context[ClientOperationWriteBoundary]
+        val levels = setOf(ClientFilePriority.NORMAL, ClientFilePriority.HIGH)
+        if (boundary == null || context[RemoteWriteOwnerFence] == null || changes.isEmpty() ||
+            !levels.containsAll(changes.values)) return refused()
+        var dispatched = false
+        return try {
+            val before = reportedOrderFiles(expected) ?: return refused()
+            val byIndex = before.associateBy { it.index }
+            if (!precondition(before) || changes.keys.any { byIndex[it]?.priority !in levels }) return refused()
+            val generation = loginGeneration
+            for ((level, group) in changes.entries.groupBy({ it.value }, { it.key })) {
+                form("torrents/filePrio", "hash" to expected.locator, "id" to group.sorted().joinToString("|"),
+                    "priority" to if (level == ClientFilePriority.HIGH) "6" else "1", reauthenticate = false) {
+                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    boundary.beforeWrite()
+                    dispatched = true
+                }
+            }
+            val wanted = before.associate { it.index to (changes[it.index] ?: it.priority) }
+            repeat(4) { attempt ->
+                if (attempt > 0) kotlinx.coroutines.delay(400)
+                if (reportedOrderFiles(expected)?.associate { it.index to it.priority } == wanted)
+                    return ClientOperationOutcome.Verified(key, null)
+            }
+            ClientOperationOutcome.Pending(key, null, "The file priorities could not be confirmed")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (dispatched) ClientOperationOutcome.Uncertain(key, "Check priorities without retrying") else refused()
+        }
+    }
+
     private suspend fun seedingFacts(exact: String, owner: String, row: (JSONArray) -> JSONObject?): ClientSeedingFacts? {
         val rows = try { ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")) } catch (e: CancellationException) {
             throw e

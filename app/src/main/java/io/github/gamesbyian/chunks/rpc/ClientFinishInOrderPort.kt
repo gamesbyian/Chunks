@@ -25,15 +25,26 @@ import kotlinx.coroutines.CancellationException
  *   that write is verified by the shared readback and never replayed.
  */
 internal class ClientFinishInOrderPort(
-    private val operations: ClientOperations,
+    private val readFiles: suspend (infoHash: String) -> List<ClientFile>?,
+    /** One checked, verified priority write. The layout must hold before and after; the precondition before. */
+    private val writeLevels: suspend (infoHash: String, wanted: Map<Int, ClientFilePriority>,
+        layoutValid: (List<ClientFile>) -> Boolean, precondition: (List<ClientFile>) -> Boolean) -> ClientOperationOutcome,
     storedLevels: Set<ClientFilePriority>,
     private val environment: String? = null,
     private val saveRecord: (String, FinishInOrderRecord) -> Boolean
 ) : FinishInOrderRunner.Port {
+    constructor(
+        operations: ClientOperations, storedLevels: Set<ClientFilePriority>, environment: String? = null,
+        saveRecord: (String, FinishInOrderRecord) -> Boolean
+    ) : this({ operations.files(it) }, { infoHash, wanted, layoutValid, precondition ->
+        operations.setFilePrioritiesChecked(infoHash, wanted, layoutValid, precondition)
+    }, storedLevels, environment, saveRecord)
+
+
     override val twoBands: Boolean = ClientFilePriority.LOW !in storedLevels
 
     override suspend fun observe(infoHash: String): List<FinishInOrderPlanner.Observed>? = try {
-        operations.files(infoHash).let { files ->
+        readFiles(infoHash)?.let { files ->
             if (files.any { it.completedBytes == null }) null
             else files.map { file ->
                 FinishInOrderPlanner.Observed(asPlannerFile(file), verifiedBytes = requireNotNull(file.completedBytes))
@@ -52,8 +63,8 @@ internal class ClientFinishInOrderPort(
 
         val wanted = changes.associate { it.index to toClient(it.requestedPriority) }
         return when (recordedRule(environment, infoHash, TransferActionKind.FILE_PRIORITY, TransferActionOrigin.ORDER) {
-            operations.setFilePrioritiesChecked(infoHash, wanted,
-            layoutValid = { files ->
+            writeLevels(infoHash, wanted,
+            { files ->
                 // These paths came from this adapter. Check the whole reviewed
                 // order at the write boundary and on independent readback.
                 val byIndex = files.associateBy { it.index }
@@ -62,7 +73,7 @@ internal class ClientFinishInOrderPort(
                     now != null && now.sizeBytes == file.sizeBytes && now.path == file.path
                 }
             },
-            precondition = { files ->
+            { files ->
                 val byIndex = files.associateBy { it.index }
                 changes.all { change ->
                     val now = byIndex.getValue(change.index)

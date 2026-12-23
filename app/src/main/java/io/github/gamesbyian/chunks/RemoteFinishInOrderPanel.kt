@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,6 +60,32 @@ internal suspend fun stepClientFinishInOrder(
         FinishInOrderRunner(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort(operations, storedLevels, environment) { h, r ->
             ownerCurrent() && store.update(h, r)
         }).step(hash, record)
+    }
+}
+
+/** The same runner step for one v2 or hybrid qBittorrent job, bound to the complete registration. */
+internal suspend fun stepReportedFinishInOrder(
+    client: io.github.gamesbyian.chunks.rpc.QBittorrentClient,
+    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    store: FinishInOrderStore, ownerCurrent: () -> Boolean, environment: String
+): FinishInOrderRunner.Step? = FinishInOrderController.exclusive {
+    val hash = registration.receiptHash
+    if (!ownerCurrent()) return@exclusive null
+    store.get(hash)?.let { record ->
+        val port = io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort(
+            { client.reportedOrderFiles(registration) },
+            { _, wanted, layoutValid, precondition ->
+                kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent) +
+                    io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {
+                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("The connection changed")
+                    }) {
+                    client.setReportedFileLevels(registration, wanted) { layoutValid(it) && precondition(it) }
+                }
+            },
+            setOf(io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL,
+                io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH),
+            environment) { h, r -> ownerCurrent() && store.update(h, r) }
+        FinishInOrderRunner(port).step(hash, record)
     }
 }
 

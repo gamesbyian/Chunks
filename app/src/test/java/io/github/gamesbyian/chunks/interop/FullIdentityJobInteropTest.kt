@@ -1,5 +1,14 @@
 package io.github.gamesbyian.chunks.interop
 
+import io.github.gamesbyian.chunks.tickProtocolRemotePolicies
+import io.github.gamesbyian.chunks.rpc.receiptHash
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort
+import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
+import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
+import io.github.gamesbyian.chunks.stepReportedFinishInOrder
+import io.github.gamesbyian.chunks.FinishInOrderScopes
+import io.github.gamesbyian.chunks.FinishInOrderStore
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.removeSelectedJobs
@@ -269,6 +278,48 @@ class FullIdentityJobInteropTest {
         assertNotNull("$lines", device.fullJob(full))
         assertEquals("$lines", listOf("${job.name}: Removed from this device; files kept.",
             "full: Not removed. Remove it in Details."), lines)
+    }
+
+    @Test fun finishInOrderMovesARunningFullIdentityJobThroughItsFilesAndKeepsAPersonsChoice() = runBlocking {
+        val first = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", first.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(first, env("QB5_USER"), env("QB5_PASS")))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ProtocolOperationReceipts.install(context)
+        for (v2Only in listOf(true, false)) {
+            val bytes = definition(v2Only)
+            val identity = TorrentMetainfoReader.inspectV2(bytes).identity
+            val added = withContext(RemoteWriteOwnerFence { true }) { a.addFullStopped(identity, bytes) {} }
+            assertTrue("$added", added is ClientOperationOutcome.Verified)
+            val registration = requireNotNull(a.reportedMagnet(identity)?.reportedBep52)
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                a.setReportedStarted(registration, true)
+            }
+            val files = requireNotNull(a.reportedOrderFiles(registration))
+            assertTrue("${files.size}", files.size > 1)
+            val store = FinishInOrderStore(context, FinishInOrderScopes.protocol("d".repeat(64)))
+            val planner = files.map(ClientFinishInOrderPort::asPlannerFile)
+            val order = planner.map { it.index }
+            val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, planner, order)
+            val hash = registration.receiptHash
+            assertTrue(store.save(hash, FinishInOrderRecord(policy)))
+            // The background pass applies the first step.
+            tickProtocolRemotePolicies(context, "d".repeat(64), FinishInOrderStore.scheduledPolicies(context),
+                { true }) { ClientOperations(a) }
+            val after = requireNotNull(a.reportedOrderFiles(registration)).associate { it.index to it.priority }
+            assertEquals("$after", ClientFilePriority.HIGH, after[order.first()])
+            assertEquals(ClientFilePriority.NORMAL, after[order.last()])
+            // A person's own later change is kept, not overwritten.
+            val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                a.setReportedFileLevels(registration, mapOf(order.last() to ClientFilePriority.HIGH)) { true }
+            }
+            assertTrue("$outcome", outcome is ClientOperationOutcome.Verified)
+            stepReportedFinishInOrder(a, registration, store, { true }, "d".repeat(64))
+            assertEquals(ClientFilePriority.HIGH,
+                requireNotNull(a.reportedOrderFiles(registration)).associate { it.index to it.priority }[order.last()])
+            performFullJobRemove(ProtocolOperationReceipts.owner, "d".repeat(64), a,
+                requireNotNull(a.fullJob(identity))) { true }
+        }
     }
 
     @Test fun aReviewedBatchStartsAndStopsFullIdentityAndV1JobsOnASavedClient() = runBlocking {

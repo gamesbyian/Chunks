@@ -3,7 +3,9 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,18 +39,20 @@ internal suspend fun tickProtocolRemotePolicies(
     }
     if (session == null || inventory == null) return@withContext
     val store = FinishInOrderStore(context, scope)
-    val eligible = inventory.filter { it.reportedBep52 == null }
-    planClientOrderRequests(ops, store, eligible.mapTo(mutableSetOf()) { it.hash.lowercase(java.util.Locale.ROOT) },
-        ownerCurrent)
-    if (policies.unattributed && eligible.size == inventory.size)
-        store.rememberOwners(eligible.map { it.hash }, ownerCurrent)
-    for (transfer in eligible) {
+    // A v2 or hybrid job's policy is kept and run under its complete registration.
+    val eligible = inventory.map { it to (it.reportedBep52?.receiptHash ?: it.hash) }
+    if (policies.unattributed) store.rememberOwners(eligible.map { it.second }, ownerCurrent)
+    val qbittorrent = ops.client as? QBittorrentClient
+    for ((transfer, hash) in eligible) {
         if (!ownerCurrent()) return@withContext
-        val record = store.get(transfer.hash) ?: continue
+        val record = store.get(hash) ?: continue
         if (transfer.runState.started != true || !record.isScheduled()) continue
-        val lease = receipts.reservePolicy(profileId, transfer.hash, ProtocolOperationKind.FINISH_IN_ORDER) ?: continue
+        val registration = transfer.reportedBep52
+        if (registration != null && qbittorrent == null) continue
+        val lease = receipts.reservePolicy(profileId, hash, ProtocolOperationKind.FINISH_IN_ORDER) ?: continue
         lease.use {
-            stepClientFinishInOrder(ops, session.filePriorities, store, transfer.hash, ownerCurrent, profileId)
+            if (registration == null) stepClientFinishInOrder(ops, session.filePriorities, store, hash, ownerCurrent, profileId)
+            else stepReportedFinishInOrder(requireNotNull(qbittorrent), registration, store, ownerCurrent, profileId)
         }
     }
 }
