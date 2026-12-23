@@ -308,6 +308,8 @@ Each row narrows the owning acceptance question. Finish supported missing behavi
 
 ### Dispatch order for fresh development agents
 
+**Owner-authorized convergence after the duplication review:** execute these remaining gate families through the [existing-owner convergence map](../ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22). Extend shared full identity, typed settings, Add preparation and receipt/Move ownership first where they unblock current functionality; converge affected automation, snapshot, publication, grant and media paths in their existing work packages. No new gates, refactor campaign, scoring revision or global qualification solely for this direction. Actual integrated behavior/new material evidence is necessary for score movement.
+
 1. **Recover/integrate** #3652/#3661/#3842 in independent ownership lanes rather than reject working old heads outright. Use focused qualification and record final integrated SHA.
 2. **Common ownership/identity and Add parity** (highest fan-out): full-identity receipts/stores and typed Add policy before Start; destination capability; use existing shared owners. This unblocks copy/move, migration, full-topic automation.
 3. **Policy/lifecycle/settings parity**: client-native version matrix, real controls only, route safety and exact readback, consolidate missing automation/retry/queue capabilities. Do not use generic broad "make every client identical" directions.
