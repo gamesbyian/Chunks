@@ -81,6 +81,8 @@ internal fun RTorrentBandwidthSettingsEntry(
         val editor = remember(adapter) { ClientBandwidthEditor(adapter) }
         val networkEditor = remember(adapter) { ClientNetworkEditor(adapter) }
         val diskEditor = remember(adapter) { ClientDiskCacheEditor(adapter) }
+        val downloadsEditor = remember(adapter) { io.github.gamesbyian.chunks.rpc.ClientDownloadsEditor(adapter) }
+        val folderEditor = remember(adapter) { io.github.gamesbyian.chunks.rpc.ClientDefaultFolderEditor(adapter) }
         val boundIdentity = remember(adapter) { identity }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             GroupedNativeSettings("rTorrent", adapter, { latestIdentity.value == boundIdentity }) {
@@ -94,6 +96,10 @@ internal fun RTorrentBandwidthSettingsEntry(
                     remote.nativeNetwork()
                 }
                 ClientPortFromHere(label, adapter, { latestIdentity.value == boundIdentity }) { remote.peerListener() }
+                NativeDownloadsSettings(label, "rTorrent", downloadsEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
+                    ownerCurrent = { latestIdentity.value == boundIdentity }, folderEditor = folderEditor) {
+                    remote.nativeDownloads()
+                }
                 NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
                     ownerCurrent = { latestIdentity.value == boundIdentity }) {
                     remote.nativeDiskCache()

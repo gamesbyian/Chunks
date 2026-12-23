@@ -38,8 +38,9 @@ internal object RemoteCapabilities {
     private val rates = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
     private val network = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
     private val disk = listOf("pieces.memory.max", "network.max_open_files")
+    private val downloads = listOf("directory.default", "system.file.allocate")
     private val ceilings = listOf("throttle.max_uploads.global", "throttle.max_downloads.global")
-    val settingKeys = rates + network + disk + ceilings + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
+    val settingKeys = rates + network + disk + downloads + ceilings + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
 
     fun panel(probe: RemoteProbe): List<Graded> {
         val settings = buildList {
@@ -69,6 +70,8 @@ internal object RemoteCapabilities {
                 add(Feature("Edit default $direction slots", read + "$maximum.set"))
                 add(Feature("Edit minimum $direction slots", read + "$minimum.set"))
             }
+            family("Read download defaults", downloads, "Edit default folder" to "directory.default.set",
+                "Edit disk space reservation" to "system.file.allocate.set")
             family("Read disk settings", disk, "Edit piece memory limit" to "pieces.memory.max.set")
             if (io.github.gamesbyian.chunks.rpc.openFileLimitReadOnlyReason(probe.version) == null)
                 add(Feature("Edit open-file limit", listOf("system.multicall") + disk + "network.max_open_files.set"))

@@ -35,7 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun NativeDownloadsSettings(label: String, kind: String, editor: ClientDownloadsEditor,
     ownerCurrent: () -> Boolean = { true }, folderEditor: ClientDefaultFolderEditor? = null,
-    folderBrowser: ClientFolderBrowser? = null,
+    folderBrowser: ClientFolderBrowser? = null, restartNote: String? = null,
     load: suspend () -> NativeDownloads?) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
@@ -121,6 +121,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                     Text("Save new transfers on $label to $chosen instead of ${current.defaultDirectory}?")
                     Text("This changes the client itself. Existing transfers are not moved. Chunks does not " +
                         "check that the folder exists or can be written.")
+                    restartNote?.let { Text(it) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             guard.start(scope, authority,
@@ -204,6 +205,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                         "by ${if (on) "removing" else "adding"} .!qB. This also affects future downloads.")
                 } else Text("Turn ${downloadsFieldName(field)} ${if (on) "off" else "on"} on $label? This changes the client " +
                     "itself and applies to every transfer added to it later.")
+                restartNote?.let { Text(it) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         guard.start(scope, authority,

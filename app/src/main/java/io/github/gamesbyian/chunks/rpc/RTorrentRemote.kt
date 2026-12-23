@@ -287,6 +287,20 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             ?.let { mapOf(DiskCacheField.FILE_POOL to it) }.orEmpty())
     }
 
+    /**
+     * Folder and space reservation for later Adds, from one multicall. A folder that is not a literal absolute
+     * path is left out, so it cannot be replaced unseen. Live values: rTorrent restores `rtorrent.rc` at restart.
+     */
+    internal suspend fun nativeDownloads(): NativeDownloads? {
+        val reply = call("system.multicall", listOf(DOWNLOAD_GETTERS)) as? List<*> ?: return null
+        if (reply.size != DOWNLOAD_GETTERS.size) return null
+        fun single(row: Any?) = (row as? List<*>)?.singleOrNull()
+        val folder = (single(reply[0]) as? String)?.takeIf(ClientDefaultFolderEditor::validDefaultFolder)
+        val reserve = when (single(reply[1]) as? Long) { 0L -> false; 1L -> true; else -> null }
+        if (folder == null && reserve == null) return null
+        return NativeDownloads(folder, null, null, reserve, null)
+    }
+
     /** ONE write of the piece memory limit (bytes) or the open-file limit; never replayed.
      * Callers offer the open-file write only where [openFileLimitReadOnlyReason] allows it. */
     internal suspend fun setDiskValue(memoryBytes: Long?, openFiles: Long?) {
@@ -3019,6 +3033,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads",
             "throttle.max_uploads.global", "throttle.max_downloads.global", "throttle.global_up.max_rate", "throttle.global_down.max_rate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
+        private val DOWNLOAD_GETTERS = listOf("directory.default", "system.file.allocate")
+            .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
@@ -3077,7 +3093,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
-                if (nested == TRAFFIC_GETTERS || nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS) return true
+                if (nested == TRAFFIC_GETTERS || nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS ||
+                    nested == DOWNLOAD_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * (EXTENDED_FIELDS.size + 1) &&

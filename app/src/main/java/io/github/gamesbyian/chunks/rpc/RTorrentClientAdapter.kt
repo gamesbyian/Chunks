@@ -42,6 +42,21 @@ internal class RTorrentClientAdapter(
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
 
     override suspend fun nativeDiskCache() = remote.nativeDiskCache()
+    override suspend fun nativeDownloads() = remote.nativeDownloads()
+
+    override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
+        if (field != DownloadsField.PREALLOCATE) throw ClientRefusedException("rTorrent has no such download setting")
+        downloadWrite("system.file.allocate.set", if (on) 1L else 0L)
+    }
+
+    override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) =
+        downloadWrite("directory.default.set", directory)
+
+    private suspend fun downloadWrite(setter: String, value: Any) {
+        try { remote.call(setter, listOf("", value)) } catch (fault: RpcFault) {
+            throw ClientRefusedException("rTorrent refused the download setting change")
+        }
+    }
 
     /** One piece-memory or open-file limit write; a fault is a processed refusal. */
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {

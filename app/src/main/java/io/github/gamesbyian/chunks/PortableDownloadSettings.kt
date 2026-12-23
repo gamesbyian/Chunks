@@ -11,6 +11,7 @@ internal object PortableDownloadSettings {
         "Transmission" -> Client.TRANSMISSION_DOWNLOADS
         "qBittorrent" -> Client.QBITTORRENT_DOWNLOADS
         "Deluge" -> Client.DELUGE_DOWNLOADS
+        "rTorrent" -> Client.RTORRENT_DOWNLOADS
         else -> null
     }
 
@@ -19,6 +20,7 @@ internal object PortableDownloadSettings {
         Client.QBITTORRENT_DOWNLOADS -> listOf(DownloadsField.ADD_PAUSED, DownloadsField.PARTIAL_SUFFIX,
             DownloadsField.PREALLOCATE, DownloadsField.QUEUE_NEW_FIRST)
         Client.DELUGE_DOWNLOADS -> listOf(DownloadsField.ADD_PAUSED, DownloadsField.PREALLOCATE, DownloadsField.QUEUE_NEW_FIRST)
+        Client.RTORRENT_DOWNLOADS -> listOf(DownloadsField.PREALLOCATE)
         else -> emptyList()
     }
 
