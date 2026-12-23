@@ -2,23 +2,30 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.FilterInputStream
 import java.io.IOException
+import java.util.UUID
 
 /**
- * The WebDAV counterpart of [SftpSeedUpload]. The folder is new and every file is created only where nothing is.
- * WebDAV cannot continue a file, so an interrupted one is removed and sent again. A folder is never deleted: that
- * would take whatever anyone else put inside it.
+ * The WebDAV counterpart of [SftpSeedUpload]. The folder is new. Each file is uploaded under a private name that
+ * nothing else uses and moved to its own name without replacing, so only what this upload made is ever removed.
+ * WebDAV cannot continue a file: an interrupted one is sent again. A folder is never deleted, because that would
+ * take whatever anyone else put inside it.
  */
 internal class WebDavSeedUpload(
     private val server: WebDavDelivery, private val place: WebDavPlace, private val name: String,
-    private val waitsMillis: List<Long> = listOf(1_000, 3_000, 10_000, 20_000, 30_000), private val current: () -> Boolean
+    private val waitsMillis: List<Long> = listOf(1_000, 3_000, 10_000, 20_000, 30_000),
+    /** Whether the person is still signed in. Removing this upload's own files needs that and nothing more. */
+    private val signedIn: () -> Boolean = { true }, private val current: () -> Boolean
 ) : SeedUpload {
     /** The source file is not what the torrent was made from, or the server holds something else. */
     private class Changed(message: String) : IOException(message)
 
     private val folders = LinkedHashSet<List<String>>()
-    /** Files this upload asked to create inside its own folder, whether or not the answer arrived. */
+    /** Files this upload moved into place. */
     private val files = LinkedHashSet<List<String>>()
-    private val finished = HashSet<List<String>>()
+    /** Private names it asked the server to create, whether or not the answer arrived. */
+    private val partial = LinkedHashSet<List<String>>()
+    /** A move whose answer did not arrive: the file's name and the private name it had. */
+    private val moving = HashMap<List<String>, List<String>>()
     private var unsure: List<String>? = null
 
     override fun send(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) {
@@ -28,8 +35,8 @@ internal class WebDavSeedUpload(
             try { return pass(parts, progress) } catch (failure: SftpFolderDelivery.Conflict) {
                 throw Changed(failure.message ?: "The server refused the upload")
             } catch (failure: IOException) {
-                if (finished.size > done) failures = 0
-                done = finished.size
+                if (files.size > done) failures = 0
+                done = files.size
                 if (failure is Changed || failure is WebDavDelivery.SignInRefused || !current() ||
                     failures >= waitsMillis.size) throw failure
                 pause(waitsMillis[failures++])
@@ -43,10 +50,7 @@ internal class WebDavSeedUpload(
         for (part in parts) {
             val path = listOf(name) + part.path
             for (depth in 2 until path.size) makeFolder(path.take(depth))
-            if (path !in finished) {
-                write(path, part) { progress(before + it) }
-                finished += path
-            }
+            if (path !in files) write(path, part) { progress(before + it) }
             before += part.size
             progress(before)
         }
@@ -73,12 +77,18 @@ internal class WebDavSeedUpload(
 
     private fun write(path: List<String>, part: SeedUpload.Part, progress: (Long) -> Unit) {
         active()
-        // Only a file this upload itself asked for, inside its own new folder, is cleared before sending again.
-        if (path in files && server.entry(place, path, current) != null) {
-            if (server.entry(place, path, current) != WebDavDelivery.Entry.FILE ||
-                !server.delete(place, path, current)) throw Changed("The server kept something else there")
+        moving.remove(path)?.let { sent ->
+            // The private name is gone, which only this upload's own move does.
+            if (server.entry(place, sent, current) == null &&
+                server.entry(place, path, current) == WebDavDelivery.Entry.FILE) {
+                partial -= sent
+                files += path
+                return
+            }
         }
-        files += path
+        removePartial(current)
+        val private = path.dropLast(1) + ".chunks-${UUID.randomUUID()}.part"
+        partial += private
         part.open().use { source ->
             val exact = object : FilterInputStream(source) {
                 private var left = part.size
@@ -91,22 +101,43 @@ internal class WebDavSeedUpload(
                     return read
                 }
             }
-            if (!server.put(place, path, exact, part.size, progress, current))
+            if (!server.put(place, private, exact, part.size, progress, current))
                 throw IOException("The server did not confirm the upload")
             if (source.read() != -1) throw Changed("A source file is longer than when the torrent was created")
         }
+        if (server.entry(place, path, current) != null) throw Changed("Something else is already on the server there")
+        moving[path] = private
+        if (!server.move(place, private, path, current)) {
+            moving -= path
+            throw Changed("The server did not move the file into place")
+        }
+        moving -= path
+        partial -= private
+        files += path
     }
 
-    override fun discard(): Boolean = try {
-        files.toList().asReversed().forEach { path ->
-            when (server.entry(place, path) { true }) {
-                null -> files -= path
-                WebDavDelivery.Entry.FILE -> if (server.delete(place, path) { true }) files -= path
-                else -> Unit
-            }
+    private fun removePartial(allowed: () -> Boolean) = partial.toList().forEach { path ->
+        when (server.entry(place, path, allowed)) {
+            null -> partial -= path
+            WebDavDelivery.Entry.FILE -> if (server.delete(place, path, allowed)) partial -= path
+            else -> Unit
         }
-        files.isEmpty() && server.entry(place, listOf(name)) { true } == null
-    } catch (_: IOException) { false } catch (_: SftpFolderDelivery.Conflict) { false }
+    }
+
+    override fun discard(): Boolean {
+        if (folders.isEmpty() && files.isEmpty() && partial.isEmpty() && unsure == null) return true
+        return try {
+            removePartial(signedIn)
+            files.toList().asReversed().forEach { path ->
+                when (server.entry(place, path, signedIn)) {
+                    null -> files -= path
+                    WebDavDelivery.Entry.FILE -> if (server.delete(place, path, signedIn)) files -= path
+                    else -> Unit
+                }
+            }
+            files.isEmpty() && partial.isEmpty() && server.entry(place, listOf(name), signedIn) == null
+        } catch (_: IOException) { false } catch (_: SftpFolderDelivery.Conflict) { false }
+    }
 
     private fun pause(millis: Long) {
         val until = System.nanoTime() + millis * 1_000_000

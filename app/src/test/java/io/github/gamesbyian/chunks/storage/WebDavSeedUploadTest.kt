@@ -54,15 +54,35 @@ class WebDavSeedUploadTest {
             assertFalse(upload.discard())
             assertEquals(listOf("theirs.txt"), folder.walk().filter { it.isFile }.map { it.name }.toList())
 
+            // A file someone else puts where this upload was going is neither replaced nor removed.
+            val raced = "$name-raced"
+            val other = File(root, "$raced/x")
+            val second = WebDavSeedUpload(server, place, raced, listOf(20L)) { true }
+            assertThrows(IOException::class.java) {
+                second.send(parts(listOf("x") to main)) { if (it > 0 && !other.exists()) other.writeText("theirs") }
+            }
+            assertFalse(second.discard())
+            assertEquals(listOf("theirs"), File(root, raced).listFiles()!!.map { it.readText() })
+
+            // Signed out, cleanup sends nothing.
+            var signedIn = true
+            val left = WebDavSeedUpload(server, place, "$name-left", listOf(20L), { signedIn }) { true }
+            left.send(parts(listOf("x") to small)) {}
+            signedIn = false
+            transport.verbs.clear()
+            assertFalse(left.discard())
+            assertTrue(transport.verbs.isEmpty())
+            assertArrayEquals(small, File(root, "$name-left/x").readBytes())
+
             // A source that no longer matches the torrent stops at once.
             val short = WebDavSeedUpload(server, place, "$name-short", listOf(20L)) { true }
             assertThrows(IOException::class.java) {
                 short.send(listOf(SeedUpload.Part(listOf("x"), 10) { bytes(3, 4).inputStream() })) {}
             }
-            println("CHUNKS_WEBDAV_SEED: resent=true taken_refused=true own_files_only=true")
+            println("CHUNKS_WEBDAV_SEED: resent=true taken_refused=true own_files_only=true raced_kept=true")
         } finally {
             folder.deleteRecursively()
-            File(root, "$name-short").deleteRecursively()
+            for (suffix in listOf("-short", "-raced", "-left")) File(root, name + suffix).deleteRecursively()
         }
     }
 }

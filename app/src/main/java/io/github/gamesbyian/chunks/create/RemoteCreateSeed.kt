@@ -103,7 +103,7 @@ internal object RemoteCreateSeed {
         if (before != null) return@withContext Outcome.Refused(before)
 
         val upload = try { connect() } catch (_: IOException) {
-            return@withContext Outcome.Refused("SFTP sign-in failed. Check the password and host fingerprint.")
+            return@withContext Outcome.Refused("Could not sign in to the server. Check the saved folder's sign-in.")
         }
         val added = upload.use {
             fun undo(reason: String) = Outcome.Refused(reason, if (upload.discard()) null else folder)

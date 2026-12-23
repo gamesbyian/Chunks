@@ -104,7 +104,7 @@ internal object WebDavReadRoutes {
     /** Separately confirmed: one new folder under this route's folder. The read tree never writes. */
     fun upload(value: String, name: String, current: () -> Boolean): WebDavSeedUpload {
         val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
-        return WebDavSeedUpload(server(), entry.place, name) { entry.open && current() }
+        return WebDavSeedUpload(server(), entry.place, name, signedIn = { entry.open }) { entry.open && current() }
     }
 
     fun tree(value: String): MappedTree = synchronized(signIns) { signIns[value]?.tree } ?: SignedOut
