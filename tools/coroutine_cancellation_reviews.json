@@ -726,5 +726,13 @@
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/VerifiedAddScreen.kt",
+  "kind": "runCatching",
+  "fingerprint": "fc01568c991a9b719b253d46",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "onVerifiedAlias is a plain (String, String) -> Boolean function."
  }
 ]
