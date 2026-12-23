@@ -227,11 +227,31 @@ internal object LocalWebDavDelivery {
             record in journal.verified(source.scope, from.place.scope) && current()
         if (!active() || journal.findPending(source.scope, to.place.scope) != null ||
             journal.verified(source.scope, to.place.scope).isNotEmpty()) return refused
+        if (source.size > MAX_DAV_UPLOAD_BYTES)
+            return relayStaged(context, journal, source, from, record, to, checkpoint, current, ::active)
         val bytes = WebDavRetrieval.relayBytes(context, source, from, record, to.place.scope, checkpoint) {
             current() && matches(source)
         } ?: return Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
         if (!active()) return refused
         return publish(journal, source, to.owner, to, held(to.owner, to, bytes), record.digest, false, ::active, true) {}
+    }
+
+    /** Too large to hold: the verified object waits in private cache and is sent from there, then removed. */
+    private fun relayStaged(context: Context, journal: LocalWebDavReceiptJournal, source: Source,
+                            from: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending,
+                            to: WebDavDelivery.ReviewedPlace, checkpoint: (Long) -> Unit, current: () -> Boolean,
+                            active: () -> Boolean): Outcome {
+        val key = "relay-v1:${to.place.scope}:${record.place}:${record.source}:${record.id}:${record.digest}"
+        val stage = java.io.File(context.cacheDir, "dav-${io.github.gamesbyian.chunks.storage.sha256(key.toByteArray())}.part")
+        return try {
+            if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current) || !active())
+                Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
+            else stage.inputStream().use { input ->
+                publish(journal, source, to.owner, to, { name, sent, allowed ->
+                    to.owner.create(to, name, input, source.size, sent, periodically(current, allowed))
+                }, record.digest, false, active, true) {}
+            }
+        } finally { stage.delete() }
     }
 
     internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,

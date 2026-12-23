@@ -92,6 +92,18 @@ class LocalWebDavLargeDeliveryTest {
             assertTrue(!fetch() && !stage.exists())
             saved.writeBytes(original)
 
+            // A copy to another folder goes through private cache and is read back there.
+            val second = "relay-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+            assertTrue(File(root, second).mkdirs())
+            val other = delivery.inspect(requireNotNull(WebDavPlace.review(
+                "https://dav.interop.example/collection/$second/", "fixture", key))) { true }
+            val relayed = LocalWebDavDelivery.relay(context, source, place, record, other, current = { true })
+            assertTrue(relayed.toString(), relayed is LocalWebDavDelivery.Outcome.Verified)
+            val copy = File(root, "$second/${(relayed as LocalWebDavDelivery.Outcome.Verified).name}")
+            assertArrayEquals(bytes, copy.readBytes())
+            assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.endsWith(".part") })
+            copy.delete(); File(root, second).delete()
+
             // Folder review takes a large member beside a small one instead of failing the page.
             val folder = io.github.gamesbyian.chunks.DeliveryFolderCheck(LocalWebDavReceiptJournal(context), place.place.scope)
             val rows = folder.plan(listOf(io.github.gamesbyian.chunks.DeliveryFolderCheck.Member(source.scope, source.size),
