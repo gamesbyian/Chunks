@@ -16,6 +16,8 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
+import io.github.gamesbyian.chunks.engine.LocalFileRelink
+import io.github.gamesbyian.chunks.engine.LocalRenameFolderSource
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
@@ -111,6 +113,93 @@ class InstalledLocalFileRenameTest {
     @Test fun renameSmallestFileAfterPagingAndPathSearchRetainsAllLargerSiblings() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         exerciseRename(context, context.filesDir, paged = true)
+    }
+
+    @Test fun aVideoItsSubtitleAndTheirFolderAreRenamedInPrivateStorageAndReturned() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        exerciseFolder(context, context.filesDir)
+    }
+
+    @Test fun aVideoItsSubtitleAndTheirFolderAreRenamedInAppDownloadsAndReturned() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val downloads = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return assertFalse(downloads in LocalDownloadPlaces.fileRenameRoots(context))
+        exerciseFolder(context, downloads)
+    }
+
+    private fun exerciseFolder(context: Context, root: File) {
+        val place = Files.createTempDirectory(root.toPath(), "rename-folder-").toFile()
+        val state = Files.createTempDirectory(context.cacheDir.toPath(), "rename-folder-state-").toFile()
+        val folder = File(place, "Show/Staffel 01").apply { check(mkdirs()) }
+        val declared = listOf("Show.1x03.mkv", "Show.1x03.en.srt").mapIndexed { index, name ->
+            File(folder, name).apply { writeBytes(Random(index).nextBytes(70_000 + index)) }
+        }
+        val before = declared.map { identity(it) to it.readBytes().toList() }
+        val definition = TorrentBuilder().path(File(place, "Show")).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state,
+            fileRenameRoots = { LocalDownloadPlaces.fileRenameRoots(context) })).also { it.start() }
+        fun seeding(device: LocalTorrentEngine, hash: String) {
+            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            val end = System.currentTimeMillis() + 30_000
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                assertTrue("seeding", System.currentTimeMillis() < end)
+                Thread.sleep(100)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+        }
+        fun files(device: LocalTorrentEngine, hash: String) =
+            requireNotNull(LocalFileRenamePlan.capture(EngineLocalDetailsPort(device), hash).first)
+        fun renameFolder(device: LocalTorrentEngine, hash: String, path: String, name: String) {
+            val review = requireNotNull(LocalFolderRenamePlan.capture(EngineLocalDetailsPort(device), hash).first)
+            val choice = review.folders.single { it.path == path }
+            assertTrue("the name is suggested", choice.suggestions.any { it.second == name })
+            val source = LocalRenameFolderSource.capture(review.registration, path, choice.files).first
+            expectOutcome("Folder renamed. Every piece", LocalFolderRenamePlan.message(device.renameFolder(requireNotNull(source), name)))
+        }
+        fun holds(directory: String, vararg names: String) {
+            val now = names.map { File(place, "Show/$directory/$it") }
+            assertEquals("the same files, renamed in place", before, now.map { identity(it) to it.readBytes().toList() })
+            assertEquals(listOf(directory), File(place, "Show").list()!!.toList())
+        }
+        var device = engine()
+        try {
+            val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
+            seeding(device, hash)
+            val plex = files(device, hash).let { review ->
+                val video = review.files.single { it.path.endsWith(".mkv") }
+                listOf(LocalFileRenamePlan.Change(review.sources.getValue(video.index), "Show.s01e03.mkv")) +
+                    LocalFileRenamePlan.withCompanions(review, video, "Show.s01e03.mkv")
+            }
+            expectOutcome("Renamed 2 files. Every piece",
+                LocalFileRenamePlan.message(device.renameFiles(plex.map { it.source to it.name }), plex.size))
+            holds("Staffel 01", "Show.s01e03.mkv", "Show.s01e03.en.srt")
+            // An existing folder, even an empty one, is never replaced.
+            val occupied = File(place, "Show/Season 01").apply { check(mkdir()) }
+            val review = requireNotNull(LocalFolderRenamePlan.capture(EngineLocalDetailsPort(device), hash).first)
+            val season = review.folders.single { it.path == "Show/Staffel 01" }
+            val source = requireNotNull(LocalRenameFolderSource.capture(review.registration, season.path, season.files).first)
+            assertEquals(LocalFileRelink.Refused(LocalExclusiveRename.FOLDER_EXISTS), device.renameFolder(source, "Season 01"))
+            assertTrue(occupied.delete())
+            renameFolder(device, hash, "Show/Staffel 01", "Season 01")
+            holds("Season 01", "Show.s01e03.mkv", "Show.s01e03.en.srt")
+            seeding(device, hash)
+
+            device.close()
+            device = engine()
+            assertTrue(device.restoreProblems.toString(), device.restoreProblems.isEmpty())
+            seeding(device, hash)
+            val originals = files(device, hash).originals
+            expectOutcome("Renamed 2 files. Every piece",
+                LocalFileRenamePlan.message(device.renameFiles(originals.map { it.source to it.name }), originals.size))
+            renameFolder(device, hash, "Show/Season 01", "Staffel 01")
+            holds("Staffel 01", declared[0].name, declared[1].name)
+            seeding(device, hash)
+        } finally {
+            device.close()
+            assertTrue("Remove the folder rename place", place.deleteRecursively())
+            assertTrue("Remove the folder rename state", state.deleteRecursively())
+        }
     }
 
     private fun exerciseRename(context: Context, root: File, paged: Boolean = false) {

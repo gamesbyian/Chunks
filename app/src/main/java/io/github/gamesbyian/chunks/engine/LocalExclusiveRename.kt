@@ -53,6 +53,8 @@ internal object LocalExclusiveRename {
         "This storage cannot rename a file without risk of replacing another one; nothing was renamed"
     const val EXISTS = "A file with the new name already exists; nothing was renamed"
 
+    const val FOLDER_EXISTS = "A file or folder with the new name already exists; nothing was renamed"
+
     fun observe(path: Path): Observed? = try {
         val backing = LocalBackingIdentity.of(path)
         val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -163,6 +165,50 @@ internal object LocalExclusiveRename {
         if (found?.identity != identity || found.links != 1) return false
         val folder = folder(parent) ?: return false
         return rename(parent, folder, other, desired, identity) == Result.Renamed
+    }
+
+    /**
+     * Rename the real folder [from], still [expected], to [to] in [parent]. The new name is first
+     * reserved by creating an empty folder there, which fails on any existing name; the kernel's
+     * `rename()` then replaces only an empty folder, so nothing inside a folder can be replaced.
+     */
+    fun renameFolder(parent: Path, parentIdentity: Folder, from: String, to: String, expected: Folder): Result {
+        require(parent.isAbsolute && from != to && listOf(from, to).all(::plainName))
+        val source = parent.resolve(from)
+        val target = parent.resolve(to)
+        if (folder(parent) != parentIdentity || folder(source) != expected)
+            return Result.Refused("The folder changed since review; nothing was renamed")
+        try { makeFolder(target) } catch (_: FileAlreadyExistsException) {
+            return Result.Refused(FOLDER_EXISTS)
+        } catch (_: Exception) {
+            return if (absent(target)) Result.Refused(UNAVAILABLE, unavailable = true)
+                else Result.Uncertain("The new name could not be confirmed")
+        }
+        val reserved = folder(target)
+        val moved = reserved != null && folder(parent) == parentIdentity && folder(source) == expected &&
+            try { move(source, target); true } catch (_: Exception) { false }
+        if (moved) return if (folder(target) == expected && absent(source)) Result.Renamed
+            else Result.Uncertain("The renamed folder could not be confirmed")
+        // Nothing moved. Removing a folder succeeds only while it is empty.
+        val released = reserved != null && folder(source) == expected && folder(target) == reserved &&
+            try { delete(target); absent(target) } catch (_: Exception) { false }
+        return if (released) Result.Refused(UNAVAILABLE, unavailable = true)
+            else Result.Uncertain("The renamed folder could not be confirmed")
+    }
+
+    /** [settle] for the folder with [identity]: left at [desired], or renamed there from [other]. */
+    fun settleFolder(parent: Path, parentIdentity: Folder, desired: String, other: String, identity: Folder): Boolean {
+        require(parent.isAbsolute && desired != other && listOf(desired, other).all(::plainName))
+        if (folder(parent) != parentIdentity) return false
+        if (folder(parent.resolve(desired)) == identity) return true
+        return folder(parent.resolve(other)) == identity &&
+            renameFolder(parent, parentIdentity, other, desired, identity) == Result.Renamed
+    }
+
+    private fun makeFolder(path: Path) {
+        if (Build.VERSION.SDK_INT != 0) {
+            try { Os.mkdir(path.toString(), 448 /* 0700 */) } catch (failure: ErrnoException) { throw translate(path, failure) }
+        } else Files.createDirectory(path)
     }
 
     /** The empty file this operation created exclusively at a name, and its descriptor. */

@@ -57,7 +57,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
     }
 
     private val language = Regex("[.][a-z]{2,3}([.](forced|sdh))?")
-    private fun pairing(path: String, videos: List<String>): Pair<String, String>? {
+    /** The one video whose name [path] carries, as its stem and the language tag after it. */
+    internal fun pairing(path: String, videos: List<String>): Pair<String, String>? {
         val stem = path.substringBeforeLast('.')
         if (path in videos) return stem to ""
         return videos.mapNotNull { video ->
