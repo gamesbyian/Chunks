@@ -117,7 +117,7 @@ internal fun ReviewedDetailLines(
 internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
     shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)? = null,
-    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
+    magnetAction: (android.content.Context, String, Boolean) -> Boolean = ::offerIdentityMagnet,
     copyOwner: DetailCopyOwner? = null,
     expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null
 ) = MetainfoReviewSection(infoHash, read = { engine()?.readForDetails(infoHash, expected) { metainfo(infoHash) } }, enabled = true,
@@ -134,7 +134,7 @@ internal fun MetainfoReviewSection(
     infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String?,
     explainFailure: ((Exception) -> String)?,
     shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)? = null,
-    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
+    magnetAction: (android.content.Context, String, Boolean) -> Boolean = ::offerIdentityMagnet,
     unavailableMessage: String? = null,
     copyOwner: DetailCopyOwner? = null
 ) {
@@ -245,6 +245,7 @@ internal fun MetainfoReviewSection(
             if (reviewed.infoHashV1.equals(infoHash, ignoreCase = true))
                 TransferMagnetShareSection(reviewed.infoHashV1, reviewed.name, reviewed.isPrivate,
                     enabled = enabled && !sharing, tag = shareTag, magnetAction = magnetAction,
+                    authorized = { copyOwner?.current?.invoke() != false },
                     onDone = { shareLines = listOf(it) })
         }
         if (shareLines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -262,13 +263,22 @@ internal fun MetainfoReviewSection(
 @Composable
 internal fun TransferMagnetShareSection(
     infoHash: String, name: String, isPrivate: Boolean?, enabled: Boolean, tag: String,
-    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
+    magnetAction: (android.content.Context, String, Boolean) -> Boolean = ::offerIdentityMagnet,
+    authorized: () -> Boolean = { true },
     onDone: ((String) -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val magnet = io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.prepare(infoHash, name) ?: return
     var done by remember(infoHash) { mutableStateOf<String?>(null) }
     fun report(text: String) { if (onDone != null) onDone(text) else done = text }
+    val allowed by androidx.compose.runtime.rememberUpdatedState { enabled && authorized() }
+    fun offer(copy: Boolean) = report(when {
+        !allowed() -> "This transfer is no longer current. Nothing was shared."
+        !magnetAction(context, magnet, copy) ->
+            if (copy) "Could not copy the magnet link." else "Android sharing could not be opened. Nothing was shared."
+        copy -> "Copied a magnet link without trackers. Nothing was added, started or changed."
+        else -> "Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed."
+    })
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("A magnet link holds only the info hash and the name. It has no tracker address or passkey, so " +
             "the receiving app finds the files and peers itself." + when (isPrivate) {
@@ -278,16 +288,10 @@ internal fun TransferMagnetShareSection(
             }, style = MaterialTheme.typography.bodyMedium)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = {
-                magnetAction(context, magnet, false)
-                report("Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed.")
-            }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.magnet")) {
+            OutlinedButton(onClick = { offer(copy = false) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.magnet")) {
                 Text("Share magnet link")
             }
-            OutlinedButton(onClick = {
-                magnetAction(context, magnet, true)
-                report("Copied a magnet link without trackers. Nothing was added, started or changed.")
-            }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.copy_magnet")) {
+            OutlinedButton(onClick = { offer(copy = true) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.copy_magnet")) {
                 Text("Copy magnet link")
             }
         }
@@ -295,16 +299,18 @@ internal fun TransferMagnetShareSection(
     }
 }
 
-/** Hands a trackerless identity magnet to Android's share sheet, or copies it. Sends nothing by itself. */
-internal fun offerIdentityMagnet(context: android.content.Context, magnet: String, copy: Boolean) {
-    if (copy) {
-        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-            .setPrimaryClip(android.content.ClipData.newPlainText("Magnet link", magnet))
-    } else {
+/**
+ * Hands a reviewed magnet to Android's share sheet, or copies it through [InformationClipboard] with sensitive
+ * metadata. Sends nothing by itself; false means Android refused and nothing was shared. Callers check authority.
+ */
+internal fun offerIdentityMagnet(context: android.content.Context, magnet: String, copy: Boolean): Boolean {
+    if (copy) return InformationClipboard(context, sensitive = true) { true }.copy(magnet)
+    return try {
         context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
             .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, magnet), "Share magnet link")
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+        true
+    } catch (_: RuntimeException) { false }
 }
 
 /** Publishes a NEW app-owned read-only file (never overwriting one) and opens Android's share sheet for it. */
@@ -328,7 +334,7 @@ private enum class AddressExport { FILE, SHARE, COPY }
 private fun SensitiveDefinitionShare(
     exact: MetainfoReview.Reviewed, tag: String, read: suspend () -> ByteArray?,
     shareCopy: (suspend (android.content.Context, String, ByteArray) -> Unit)?,
-    magnetAction: (android.content.Context, String, Boolean) -> Unit,
+    magnetAction: (android.content.Context, String, Boolean) -> Boolean,
     current: () -> Boolean, busy: () -> Boolean, setBusy: (Boolean) -> Unit, report: (String) -> Unit
 ) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -371,8 +377,9 @@ private fun SensitiveDefinitionShare(
                     else if (action == AddressExport.COPY) {
                         report(if (clipboard.copy(magnet)) "Copied a magnet with the reviewed addresses." else "Could not copy the magnet.")
                     } else {
-                        magnetAction(context, magnet, false)
-                        report("Opened Android sharing for a magnet with the reviewed addresses.")
+                        report(if (magnetAction(context, magnet, false))
+                            "Opened Android sharing for a magnet with the reviewed addresses."
+                            else "Android sharing could not be opened. Nothing was shared.")
                     }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {

@@ -336,9 +336,15 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
     @Test fun reviewedPlexBatchPreservesSeedingAndPairsSubtitle() {
         val marker = "plex" + java.lang.Long.toHexString(System.nanoTime())
         val stem = "$marker.Show.1x05.720p.HDTV"
-        val names = listOf("$stem.mkv", "$stem.srt")
+        val names = listOf("$stem.mkv", "$stem.srt", "$stem.eng.forced.srt")
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, names + "$stem.en.extra.srt"))
+        val withEnglish = names + "$stem.en.srt"
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "$stem.en.mkv"))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "${stem.uppercase()}.EN.MP4"))
         assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
-        withCompletedBatch(marker, names) { engine, status, _, payload ->
+        // The builder makes a hybrid. Register its full identity as the app does: Plex pairing
+        // refuses a roster whose native identity is unresolved.
+        withCompletedBatch(marker, names, verifiedPureV2 = false) { engine, status, _, payload ->
             val before = ownRows(marker, includePending = true)
             val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(
                 engine, status.infoHash, status.nativeReviewToken)).copy(plex = true)
@@ -352,17 +358,20 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 }
             }
             compose.onNodeWithText("Copy multiple files to Downloads").performClick()
-            awaitReview()
+            awaitReview(names.size)
             compose.onNodeWithText("Use Plex names", substring = true).performClick()
             compose.onNodeWithText("Copy as $marker.Show.s01e05.720p.HDTV.srt", substring = true).assertExists()
-            compose.onNodeWithText("Copy selected (2)").performClick()
+            compose.onNodeWithText("Copy selected (3)").performClick()
             compose.waitUntil(90_000) { result.get() != null }
             val response = requireNotNull(result.get())
             try {
                 assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
                 assertEquals(names.toSet(), response.published.map { it.originalName }.toSet())
-                val common = response.published.map { it.publishedName.substringBeforeLast('.') }.distinct().single()
+                val common = response.published.map { it.publishedName.substringBeforeLast('.').removeSuffix(".eng.forced") }.distinct().single()
                 assertTrue(common.startsWith("$marker.Show.s01e05.720p.HDTV-"))
+                assertEquals("$common.eng.forced.srt", response.published.single {
+                    it.originalName.endsWith(".eng.forced.srt")
+                }.publishedName)
                 response.published.forEach { row ->
                     assertEquals(row.originalName.substringAfterLast('.'), row.publishedName.substringAfterLast('.'))
                     payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
@@ -436,9 +445,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         }
     }
 
-    private fun awaitReview() {
+    private fun awaitReview(count: Int = 2) {
         compose.waitUntil(30_000) {
-            compose.onAllNodesWithText("Copy selected (2)").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Copy selected ($count)").fetchSemanticsNodes().isNotEmpty()
         }
     }
 

@@ -376,13 +376,68 @@ class LocalStoppedSwarmInstrumentedTest {
         reconstruct(v2 = true, hybrid = false, targetV2 = true, hybridTarget = true,
             noTargetPieces = true, unstarted = true, group = true)
 
+    @Test fun uploadOnlyActiveMergePreservesDonorAndPersistsCredit() =
+        reconstruct(false, false, active = true, activeMerge = true)
+
+    @Test fun uploadOnlyPureV2ImportsTwoPieces() =
+        reconstruct(false, false, targetV2 = true, active = true, activeMerge = true)
+
+    @Test fun activeProductionDeath() {
+        val args = InstrumentationRegistry.getArguments()
+        val phase = args.getString("chunksActivePhase")
+        org.junit.Assume.assumeTrue(phase == "dispatch" || phase == "recover")
+        val nonce = requireNotNull(args.getString("chunksActiveRun"))
+        require(nonce.matches(Regex("[0-9a-f-]{36}")))
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = File(parent, "production-$nonce").canonicalFile
+        if (phase == "dispatch") {
+            check(root.mkdir())
+            reconstruct(true, false, targetV2 = true, hybridTarget = true, active = true,
+                activeMerge = true, interrupt = true, deathRoot = root)
+            fail("Expected termination between pieces")
+        } else {
+            val (pid, hash) = File(root, "checkpoint").readLines()
+            assertNotEquals(android.os.Process.myPid(), pid.toInt())
+            val storage = File(root, "private")
+            val journal = requireNotNull(File(storage, "active-piece-imports").listFiles()).single()
+            val intent = journal.readLines().single()
+            val bytes = ByteArray(65536).also { java.util.Random(39).nextBytes(it) }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
+                stateDirectory = File(root, "state"))
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val deadline = System.nanoTime() + 30_000_000_000L
+                while (cold.hasVerifiedPiece(hash, 0) != true) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(50)
+                }
+                val row = requireNotNull(cold.status(hash))
+                assertTrue(row.uploadOnlyChosen)
+                val target = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                    io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, row)
+                assertEquals(LocalActiveMerge.Recovery.Partial(16384),
+                    LocalActiveMerge.recover(storage, cold, target) { true })
+                assertEquals(false, cold.hasVerifiedPiece(hash, 1))
+            }
+            assertEquals(intent, journal.readLines().single())
+            assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, File(root, "b/data.bin").readBytes())
+            assertArrayEquals(bytes.copyOf().apply { fill(0, 32768, size) }, File(root, "a/data.bin").readBytes())
+            assertEquals("unchanged", File(root, "b/other.bin").readText())
+            check(root.deleteRecursively())
+        }
+    }
+
+    @Test fun uploadOnlyHybridInterruptsBetweenPieces() =
+        reconstruct(true, false, targetV2 = true, hybridTarget = true, active = true, activeMerge = true, interrupt = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
                             noTargetPieces: Boolean = false, reordered: Boolean = false, active: Boolean = false,
-                            startPartial: Boolean = false, shortDonor: Boolean = false,
-                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false) {
+                            activeMerge: Boolean = false, interrupt: Boolean = false, startPartial: Boolean = false, shortDonor: Boolean = false,
+                            shortTarget: Boolean = false, unstarted: Boolean = false, empty: Boolean = false, group: Boolean = false,
+                            deathRoot: File? = null) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
-        val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
+        val root = deathRoot ?: Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
             val bytes = ByteArray(if (partial) 98_304 else 65_536).also { java.util.Random(39).nextBytes(it) }
             val donor = if (reordered) bytes.copyOfRange(32_768, bytes.size) + bytes.copyOfRange(0, 32_768)
@@ -397,7 +452,8 @@ class LocalStoppedSwarmInstrumentedTest {
             val identity = if (!v2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(left).identity
             original.writeBytes(bytes)
-            val right = if (!targetV2) torrent(32_768) else TorrentBuilder().path(original).pieceSize(32_768)
+            val targetWidth = if (activeMerge && targetV2) 16_384 else 32_768
+            val right = if (!targetV2) torrent(32_768) else TorrentBuilder().path(original).pieceSize(targetWidth)
                 .apply { if (!hybridTarget) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val destinationIdentity = if (!targetV2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
@@ -429,6 +485,25 @@ class LocalStoppedSwarmInstrumentedTest {
                 stateDirectory = File(root, "state"))
             val id = LocalStoppedReconstruction.newId()
             val folder = LocalStoppedReconstruction.destination(storage, id)
+            fun verifyIndependentDownload(seed: LocalTorrentEngine, hash: String) {
+                val receive = File(root, "receive").apply { check(mkdir()) }
+                LocalTorrentEngine(config.copy(stateDirectory = if (destinationIdentity == null) null else File(root, "receiver-state"))).use { receiver ->
+                    receiver.start()
+                    val peer = java.net.InetSocketAddress("127.0.0.1", seed.listenPort())
+                    val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
+                        else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
+                    assertTrue(added is LocalAddResult.AddedStopped)
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
+                    val end = System.nanoTime() + 30_000_000_000L
+                    while (receiver.status(hash)?.progressPpm != 1_000_000 ||
+                        (seed.status(hash)?.payloadUploadedBytes ?: 0) < bytes.size) {
+                        check(System.nanoTime() < end) { "No independent peer transfer" }
+                        Thread.sleep(80)
+                    }
+                    assertTrue(receiver.flushCompletedForLibraryRead(hash))
+                    assertArrayEquals(bytes, File(receive, "data.bin").readBytes())
+                }
+            }
             val hash = LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 fun register(file: File, metadata: ByteArray): LocalStoppedSwarmReview.Job {
@@ -463,7 +538,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(pieces, pieces.indices.map { engine.hasVerifiedPiece(locator, it) })
                 }
                 verifyStopped(source, sourcePieces)
-                verifyStopped(target, List(bytes.size / 32_768) { !noTargetPieces && it == bytes.size / 32_768 - 1 })
+                verifyStopped(target, List(bytes.size / targetWidth) { !noTargetPieces && it * targetWidth >= bytes.size - 32_768 })
                 assertArrayEquals(first, a.readBytes())
                 checkOriginal()
                 readBackPair(engine, source, target)
@@ -474,6 +549,49 @@ class LocalStoppedSwarmInstrumentedTest {
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
                         target.key.environment, requireNotNull(started.status))
                     assertEquals(true, running.started)
+                    if (activeMerge) {
+                        assertEquals(io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED,
+                            engine.setUploadOnly(locator, true))
+                        val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                            verify = listOf(source)) { true }).single()
+                        val review = requireNotNull(LocalActiveMerge.review(engine, running, match) { true })
+                        assertNull(LocalActiveMerge.review(engine, running.copy(localRegistration = "old"), match) { true })
+                        assertTrue(fence.beginMutation())
+                        assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { false })
+                        checkOriginal()
+                        if (interrupt) {
+                            assertEquals(LocalCommandOutcome.UNCERTAIN, LocalActiveMerge.execute(storage, engine, review) {
+                                val waiting = engine.hasVerifiedPiece(locator, 0) == false
+                                if (!waiting && deathRoot != null) {
+                                    val pid = android.os.Process.myPid()
+                                    File(deathRoot, "checkpoint").writeText("$pid\n$locator")
+                                    android.os.Process.killProcess(pid)
+                                    error("Expected process termination")
+                                }
+                                waiting
+                            })
+                            assertEquals(LocalActiveMerge.Recovery.Partial(16384), LocalActiveMerge.recover(storage, engine, running) { true })
+                            assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, b.readBytes())
+                            return@use locator
+                        }
+                        val checkpoints = mutableListOf<Int>()
+                        assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(storage, engine, review,
+                            beforePiece = { index ->
+                                assertFalse(Thread.holdsLock(engine))
+                                checkpoints.add(index)
+                            }) { true })
+                        assertEquals(review.missing.indices.toList(), checkpoints)
+                        assertArrayEquals(bytes, b.readBytes())
+                        assertArrayEquals(first, a.readBytes())
+                        assertFalse(requireNotNull(engine.status(locator)).stopped)
+                        assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(storage, engine, review) { true })
+                        assertEquals(LocalActiveMerge.Recovery.Verified(32768L), LocalActiveMerge.recover(storage, engine, running) { true })
+                        verifyIndependentDownload(engine, locator)
+                        assertEquals(0L, requireNotNull(engine.status(locator)).payloadDownloadedBytes)
+                        assertArrayEquals(first, a.readBytes())
+                        assertEquals("unchanged", canary.readText())
+                        return@use locator
+                    }
                     if (startPartial) {
                         val leftKey = source.key.identity.legacyLocator()
                         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(leftKey).outcome)
@@ -625,6 +743,35 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertTrue(engine.list().all { it.stopped })
                 target.key.identity.legacyLocator()
             }
+            if (activeMerge) {
+                LocalTorrentEngine(config).use { cold ->
+                    cold.start()
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    while (cold.hasVerifiedPiece(hash, 0) != true) {
+                        check(System.nanoTime() < deadline)
+                        Thread.sleep(50)
+                    }
+                    val target = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, requireNotNull(cold.status(hash)))
+                    fun recovery() = LocalActiveMerge.recover(storage, cold, target) { true }
+                    if (interrupt) {
+                        assertEquals(LocalActiveMerge.Recovery.Partial(16384), recovery())
+                        assertArrayEquals(bytes.copyOf().apply { fill(0, 16384, 32768) }, b.readBytes())
+                        assertArrayEquals(first, a.readBytes())
+                        assertEquals("unchanged", canary.readText())
+                        return
+                    }
+                    assertEquals(LocalActiveMerge.Recovery.Verified(32768L), recovery())
+                    val receipt = requireNotNull(File(storage, "active-piece-imports").listFiles()).single()
+                    val intent = receipt.readLines().first() + "\n"
+                    receipt.writeText(intent)
+                    assertEquals(LocalActiveMerge.Recovery.CompleteUnattributed, recovery())
+                    assertEquals(intent, receipt.readText())
+                    assertArrayEquals(bytes, b.readBytes())
+                    assertArrayEquals(first, a.readBytes())
+                }
+                return
+            }
             assertArrayEquals(expectedBytes, File(folder, "data.bin").readBytes())
             LocalTorrentEngine(config).use { seed ->
                 seed.start()
@@ -703,23 +850,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(1_000_000, seed.recheckRegistration(row).status?.progressPpm)
                 assertEquals(0L, seed.status(hash)?.payloadDownloadedBytes)
                 assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(hash).outcome)
-                val receive = File(root, "receive").apply { check(mkdir()) }
-                LocalTorrentEngine(config.copy(stateDirectory = if (destinationIdentity == null) null else File(root, "receiver-state"))).use { receiver ->
-                    receiver.start()
-                    val peer = java.net.InetSocketAddress("127.0.0.1", seed.listenPort())
-                    val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
-                        else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
-                    assertTrue(added is LocalAddResult.AddedStopped)
-                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
-                    val end = System.nanoTime() + 30_000_000_000L
-                    while (receiver.status(hash)?.progressPpm != 1_000_000 ||
-                        (seed.status(hash)?.payloadUploadedBytes ?: 0) < bytes.size) {
-                        check(System.nanoTime() < end) { "No independent peer transfer" }
-                        Thread.sleep(80)
-                    }
-                    assertTrue(receiver.flushCompletedForLibraryRead(hash))
-                    assertArrayEquals(bytes, File(receive, "data.bin").readBytes())
-                }
+                verifyIndependentDownload(seed, hash)
             }
             assertArrayEquals(first, a.readBytes())
             checkOriginal()

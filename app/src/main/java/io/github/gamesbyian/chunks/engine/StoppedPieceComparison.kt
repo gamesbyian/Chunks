@@ -24,6 +24,9 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
+    internal fun importBytes(verified: ByteArray, index: Int): ByteArray =
+        verified.copyOfRange(start(index), end(index))
+
     /** Comparable only for identical grids with no virtual padding in any SHA-1 input. */
     internal fun v1MemberKey(): Pair<Int, String>? {
         if (identity.v1 == null || size > LIMIT || v1TailPad != 0) return null

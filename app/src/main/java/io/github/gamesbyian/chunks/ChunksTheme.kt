@@ -1,11 +1,16 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -14,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.github.gamesbyian.chunks.model.EnvironmentHue
 
 /**
  * Chunks colour tokens. Accents are the printed "brand essence" values in
@@ -22,36 +28,117 @@ import androidx.compose.ui.unit.sp
  * WCAG AA on all of them (contrast-audit.md); plain surfaces carry [Text].
  * Colour never stands alone for state: labels and semantics stay.
  */
+/** One complete set of tokens. Accents double as text and as fills behind [onAccent]. */
+internal class ChunksPalette(
+    val pink: Color,
+    val purple: Color,
+    val purpleLight: Color,
+    val blue: Color,
+    val yellow: Color,
+    val green: Color,
+    val cyan: Color,
+    val orange: Color,
+    val red: Color,
+    val background: Color,
+    val trough: Color,
+    val surface: Color,
+    val surfaceRaised: Color,
+    val muted: Color,
+    val outline: Color,
+    val progressEdge: Color,
+    val text: Color,
+    val textSecondary: Color,
+    val onAccent: Color
+)
+
+internal val ChunksDarkPalette = ChunksPalette(
+    pink = Color(0xFFFF4EC4),
+    purple = Color(0xFFA56BFF),
+    purpleLight = Color(0xFFC4A2FF),
+    blue = Color(0xFF3B82FF),
+    yellow = Color(0xFFFFD93D),
+    green = Color(0xFF22D97A),
+    cyan = Color(0xFF00D4FF),
+    orange = Color(0xFFFF8A3D),
+    red = Color(0xFFFF4E5C),
+    background = Color(0xFF0B0F17),
+    trough = Color(0xFF05070C),
+    surface = Color(0xFF1A1F2B),
+    surfaceRaised = Color(0xFF232A39),
+    muted = Color(0xFF2E3647),
+    outline = Color(0xFF4A5468),
+    progressEdge = Color(0xFF7A8599),
+    text = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFFB8C0CF),
+    onAccent = Color(0xFF0B0F17)
+)
+
+/** The same hues deepened, so each stays readable as text on light surfaces and behind white text. */
+internal val ChunksLightPalette = ChunksPalette(
+    pink = Color(0xFFA00F74),
+    purple = Color(0xFF6A35C2),
+    purpleLight = Color(0xFF5B2AAE),
+    blue = Color(0xFF1650B8),
+    yellow = Color(0xFF6B5000),
+    green = Color(0xFF0A5F35),
+    cyan = Color(0xFF00586E),
+    orange = Color(0xFF85390A),
+    red = Color(0xFFA81E2C),
+    background = Color(0xFFF6F7FB),
+    trough = Color(0xFFE4E8F0),
+    surface = Color(0xFFFFFFFF),
+    surfaceRaised = Color(0xFFECEFF5),
+    muted = Color(0xFFDDE2EC),
+    outline = Color(0xFF6F7A8F),
+    progressEdge = Color(0xFF667085),
+    text = Color(0xFF0F1420),
+    textSecondary = Color(0xFF434C5E),
+    onAccent = Color(0xFFFFFFFF)
+)
+
 internal object ChunksColors {
-    val Pink = Color(0xFFFF4EC4)
-    val Purple = Color(0xFFA56BFF)
+    /** Set by [ChunksTheme] only. Snapshot state: every reader follows the applied theme. */
+    var palette by mutableStateOf(ChunksDarkPalette)
+
+    val Pink: Color get() = palette.pink
+    val Purple: Color get() = palette.purple
     /** Text-safe purple (5.7:1 even on [Muted]); filled controls carry [OnAccent]. */
-    val PurpleLight = Color(0xFFC4A2FF)
-    val Blue = Color(0xFF3B82FF)
-    val Yellow = Color(0xFFFFD93D)
-    val Green = Color(0xFF22D97A)
-    val Cyan = Color(0xFF00D4FF)
-    val Orange = Color(0xFFFF8A3D)
-    val Red = Color(0xFFFF4E5C)
-
-    val Background = Color(0xFF0B0F17)
+    val PurpleLight: Color get() = palette.purpleLight
+    val Blue: Color get() = palette.blue
+    val Yellow: Color get() = palette.yellow
+    val Green: Color get() = palette.green
+    val Cyan: Color get() = palette.cyan
+    val Orange: Color get() = palette.orange
+    val Red: Color get() = palette.red
+    val Background: Color get() = palette.background
     /** Recessed fill behind segmented progress. */
-    val Trough = Color(0xFF05070C)
-    val Surface = Color(0xFF1A1F2B)
-    val SurfaceRaised = Color(0xFF232A39)
-    val Muted = Color(0xFF2E3647)
-    val Outline = Color(0xFF4A5468)
+    val Trough: Color get() = palette.trough
+    val Surface: Color get() = palette.surface
+    val SurfaceRaised: Color get() = palette.surfaceRaised
+    val Muted: Color get() = palette.muted
+    val Outline: Color get() = palette.outline
     /**
-     * Progress track edge: 5.2:1 on [Background], 4.4:1 on [Surface], 3.9:1 on
-     * [SurfaceRaised], 3.3:1 on [Muted], 5.4:1 on [Trough]. The unfilled part of
-     * a bar must stay perceivable (WCAG 1.4.11, 3:1) so the whole length reads.
+     * Progress track edge, at least 3:1 on every surface in both palettes. The unfilled part
+     * of a bar must stay perceivable (WCAG 1.4.11) so the whole length reads.
      */
-    val ProgressEdge = Color(0xFF7A8599)
+    val ProgressEdge: Color get() = palette.progressEdge
+    val Text: Color get() = palette.text
+    /** At least 6.6:1 on every surface in both palettes: AA everywhere. */
+    val TextSecondary: Color get() = palette.textSecondary
+    val OnAccent: Color get() = palette.onAccent
+}
 
-    val Text = Color(0xFFF8FAFC)
-    /** 10.5:1 on [Background], 9.0:1 on [Surface], 6.6:1 on [Muted]: AA everywhere. */
-    val TextSecondary = Color(0xFFB8C0CF)
-    val OnAccent = Color(0xFF0B0F17)
+/** Client colours are saved as hues; the shown shade follows the theme. */
+internal val EnvironmentHue.displayColor: Color get() = when (this) {
+    EnvironmentHue.CYAN -> ChunksColors.Cyan
+    EnvironmentHue.BLUE -> ChunksColors.Blue
+    EnvironmentHue.PINK -> ChunksColors.Pink
+    EnvironmentHue.GREEN -> ChunksColors.Green
+    EnvironmentHue.ORANGE -> ChunksColors.Orange
+    EnvironmentHue.PURPLE -> ChunksColors.Purple
+    EnvironmentHue.LAVENDER -> ChunksColors.PurpleLight
+    EnvironmentHue.YELLOW -> ChunksColors.Yellow
+    EnvironmentHue.RED -> ChunksColors.Red
 }
 
 internal val ChunksDisplayFamily = FontFamily(Font(R.font.chunks_extrabold, weight = FontWeight.ExtraBold))
@@ -86,29 +173,37 @@ private val ChunksShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val ChunksColorScheme = darkColorScheme(
-    primary = ChunksColors.PurpleLight, onPrimary = ChunksColors.OnAccent,
-    primaryContainer = ChunksColors.Purple, onPrimaryContainer = ChunksColors.OnAccent,
-    secondary = ChunksColors.Cyan, onSecondary = ChunksColors.OnAccent,
+private fun chunksColorScheme(c: ChunksPalette) = (if (c === ChunksLightPalette) lightColorScheme() else darkColorScheme()).copy(
+    primary = c.purpleLight, onPrimary = c.onAccent,
+    primaryContainer = c.purple, onPrimaryContainer = c.onAccent,
+    secondary = c.cyan, onSecondary = c.onAccent,
     // Selected chips/tabs and tonal buttons: light purple with near-black text,
     // as in the design sheet's tab bar (9.1:1).
-    secondaryContainer = ChunksColors.PurpleLight, onSecondaryContainer = ChunksColors.OnAccent,
-    tertiary = ChunksColors.Green, onTertiary = ChunksColors.OnAccent,
-    tertiaryContainer = ChunksColors.Green, onTertiaryContainer = ChunksColors.OnAccent,
-    background = ChunksColors.Background, onBackground = ChunksColors.Text,
-    surface = ChunksColors.Background, onSurface = ChunksColors.Text,
-    surfaceVariant = ChunksColors.Muted, onSurfaceVariant = ChunksColors.TextSecondary,
-    surfaceContainerLowest = ChunksColors.Background, surfaceContainerLow = ChunksColors.Surface,
-    surfaceContainer = ChunksColors.Surface, surfaceContainerHigh = ChunksColors.SurfaceRaised,
+    secondaryContainer = c.purpleLight, onSecondaryContainer = c.onAccent,
+    tertiary = c.green, onTertiary = c.onAccent,
+    tertiaryContainer = c.green, onTertiaryContainer = c.onAccent,
+    background = c.background, onBackground = c.text,
+    surface = c.background, onSurface = c.text,
+    surfaceVariant = c.muted, onSurfaceVariant = c.textSecondary,
+    surfaceContainerLowest = c.background, surfaceContainerLow = c.surface,
+    surfaceContainer = c.surface, surfaceContainerHigh = c.surfaceRaised,
     // Material's filled Card uses this: keep cards at the reference card tone.
-    surfaceContainerHighest = ChunksColors.Surface,
-    inverseSurface = ChunksColors.Text, inverseOnSurface = ChunksColors.OnAccent,
-    outline = ChunksColors.Outline, outlineVariant = ChunksColors.Muted,
-    error = ChunksColors.Red, onError = ChunksColors.OnAccent,
-    errorContainer = ChunksColors.Red, onErrorContainer = ChunksColors.OnAccent
+    surfaceContainerHighest = c.surface,
+    inverseSurface = c.text, inverseOnSurface = c.onAccent,
+    outline = c.outline, outlineVariant = c.muted,
+    error = c.red, onError = c.onAccent,
+    errorContainer = c.red, onErrorContainer = c.onAccent
 )
 
+private val DarkScheme = chunksColorScheme(ChunksDarkPalette)
+private val LightScheme = chunksColorScheme(ChunksLightPalette)
+
 @Composable
-internal fun ChunksTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = ChunksColorScheme, typography = ChunksTypography,
+internal fun ChunksTheme(theme: AppTheme = AppTheme.DARK, content: @Composable () -> Unit) {
+    val light = theme.light(isSystemInDarkTheme())
+    val palette = if (light) ChunksLightPalette else ChunksDarkPalette
+    // Applied before any child reads a token, so one frame never mixes two palettes.
+    if (ChunksColors.palette !== palette) ChunksColors.palette = palette
+    MaterialTheme(colorScheme = if (light) LightScheme else DarkScheme, typography = ChunksTypography,
         shapes = ChunksShapes, content = content)
+}

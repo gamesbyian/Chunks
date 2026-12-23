@@ -221,7 +221,7 @@ internal fun EnvironmentBadge(
         }
     }
     val accent = if (!coloursEnabled) ChunksColors.TextSecondary
-        else hue?.let { Color(it.argb) } ?: if (server) ChunksColors.Blue else ChunksColors.Cyan
+        else hue?.let { it.displayColor } ?: if (server) ChunksColors.Blue else ChunksColors.Cyan
     Row(modifier.clip(RoundedCornerShape(12.dp)).background(ChunksColors.SurfaceRaised)
             .border(2.dp, accent, RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),

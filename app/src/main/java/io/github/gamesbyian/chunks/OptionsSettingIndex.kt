@@ -152,6 +152,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "original source torrent file files document keep archive delete opened shared open with after add"),
     COLLECTION_NAMES("Collection names", "Rename or remove collection names · in Options",
         "collection collections group groups name names rename label"),
+    APP_THEME(SettingsRegistry.appTheme.label, "Dark, light or follow system · in Appearance",
+        SettingsRegistry.appTheme.searchAliases.joinToString(" ")),
     TRANSFER_NAMES("Transfer names", "Review list names for transfers on this device · in Appearance",
         "transfer alias aliases name names rename title clean cleanup tidy display list label identified");
 
