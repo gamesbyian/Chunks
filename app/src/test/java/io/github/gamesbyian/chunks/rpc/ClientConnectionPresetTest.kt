@@ -50,6 +50,20 @@ class ClientConnectionPresetTest {
 
     private fun runner(daemon: Daemon) = ClientConnectionPresetRunner(ClientNetworkEditor(daemon, 2, 0))
 
+    @Test fun lighterStopsAtTheClientsOwnMinimumAndLeavesThatMinimumAlone(): Unit = runBlocking {
+        // Stock rTorrent: at least 100 peers and at most 200 for each transfer, with seeds inheriting both.
+        val stock = transmission.copy(peersGlobal = null, peersPerTorrent = NativeNetwork.Limit(true, 200), transferDefaults = true,
+            normalMinimum = NativeNetwork.Limit(true, 100), seedPeerMinimum = 100, seedPeerLimit = -1)
+        val changes = ClientConnectionPreset.LIGHTER.changes(stock)
+        assertEquals(listOf<Pair<NetworkField, NetworkTarget>>(NetworkField.PEERS_PER_TORRENT to NetworkTarget.Count(100)), changes)
+        val daemon = Daemon(stock)
+        assertNull(runner(daemon).run(stock, changes).stoppedAt)
+        assertEquals(stock.copy(peersPerTorrent = NativeNetwork.Limit(true, 100)), daemon.value)
+        assertTrue(ClientConnectionPreset.LIGHTER.changes(daemon.value).isEmpty())
+        val roomy = stock.copy(normalMinimum = NativeNetwork.Limit(true, 5), seedPeerMinimum = 5)
+        assertEquals(NetworkTarget.Count(30), ClientConnectionPreset.LIGHTER.changes(roomy).single().second)
+    }
+
     @Test fun presetChangesOnlyLimitsTheClientHasAndNothingAlreadySet() {
         assertEquals("More never lowers or limits an unlimited value", listOf(NetworkField.PEERS_GLOBAL,
             NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT),
