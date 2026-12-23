@@ -4,6 +4,10 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 # Chunks: canonical decision ledger
 
+## D-CONVERGE-EXISTING-PRODUCT-OWNERS-20261222 | Owner-authorized execution direction
+
+Complete existing Android requirements by converging duplicated orchestration where it enables the assigned functional residual. [Architecture convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) identifies the actual owners, applicable gate IDs, affected exit behavior and legitimate client/native/provider exceptions. Identity, settings, Add, durable Copy/Move, policy/automation, snapshots, publication, file grants and media relations are the existing work families, not additional product scope. Preserve the 224 stable IDs, scoring basis, consent/safety, exact readback and final acceptance. Do not add a modernization campaign, extra CI, universal merge hold or score credit for refactoring alone. Integrate independent usable slices; where shared machinery is unsafe or disproportionate, record the actual limitation with the owning requirement.
+
 ## D-ACCELERATED-FUNCTIONAL-DEVELOPMENT-20261215 | Owner, binding
 
 **Implementation clarification:** the active phase permits safe independently usable adapter/feature slices, minimal existing-owner extensions, source-bound evidence reuse across unrelated main changes, and equivalent focused local/manual/installed build routes instead of duplicate automatic compilation. The closure register alone carries current status; the trace keeps issue/cohort mapping and historical evidence. Incidental exact-copy and stale negative-control anchors do not constitute product regressions; selected controls and actual behavior/safety failures remain strict. See [operational policy](ACCELERATED-DEVELOPMENT.md).
