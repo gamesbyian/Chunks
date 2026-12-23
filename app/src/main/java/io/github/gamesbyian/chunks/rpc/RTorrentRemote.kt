@@ -1189,7 +1189,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // its own URL without posting the form, and never replay it.
             val authorization = preauthorizeWrite(upload, requestTarget)
             while (true) {
-                val connection = upload.toURL().openConnection() as HttpURLConnection
+                val connection = ClientTrusts.secure(upload.toURL().openConnection() as HttpURLConnection, auth.username)
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 30_000
                 connection.instanceFollowRedirects = false
@@ -1482,7 +1482,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private suspend fun readDeleteResource(uri: URI, method: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         var authorization: String? = null
         repeat(2) { attempt ->
-            val connection = uri.toURL().openConnection() as HttpURLConnection
+            val connection = ClientTrusts.secure(uri.toURL().openConnection() as HttpURLConnection, auth.username)
             connection.connectTimeout = 5_000
             connection.readTimeout = 5_000
             connection.instanceFollowRedirects = false
@@ -1674,7 +1674,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 // HEAD challenge at this exact plugin endpoint, not a POST retry.
                 val authorization = preauthorizeWrite(plugin, target)
                 val bytes = "mode=removewithdata&hash=$hash&v=1".toByteArray(Charsets.US_ASCII)
-                val connection = plugin.toURL().openConnection() as HttpURLConnection
+                val connection = ClientTrusts.secure(plugin.toURL().openConnection() as HttpURLConnection, auth.username)
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 20_000
                 connection.instanceFollowRedirects = false
@@ -2829,7 +2829,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (auth.username.isEmpty()) return null
         if (writeEndpoint != endpoint) return challengeWriteEndpoint(writeEndpoint, requestTarget)
         val probeBody = XmlRpcCodec.request("system.client_version").toByteArray(Charsets.UTF_8)
-        val probe = endpoint.toURL().openConnection() as HttpURLConnection
+        val probe = ClientTrusts.secure(endpoint.toURL().openConnection() as HttpURLConnection, auth.username)
         probe.connectTimeout = 8_000
         probe.readTimeout = 15_000
         probe.instanceFollowRedirects = false
@@ -2876,7 +2876,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private fun challengeWriteEndpoint(writeEndpoint: URI, requestTarget: String): String? {
-        val probe = writeEndpoint.toURL().openConnection() as HttpURLConnection
+        val probe = ClientTrusts.secure(writeEndpoint.toURL().openConnection() as HttpURLConnection, auth.username)
         probe.connectTimeout = 8_000
         probe.readTimeout = 15_000
         probe.instanceFollowRedirects = false
@@ -2922,7 +2922,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             var attemptedChallenge = mutation
             var readChallengeHeaders: List<String>? = null
             while (true) {
-                val connection = endpoint.toURL().openConnection() as HttpURLConnection
+                val connection = ClientTrusts.secure(endpoint.toURL().openConnection() as HttpURLConnection, auth.username)
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 15_000
                 connection.instanceFollowRedirects = false

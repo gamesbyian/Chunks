@@ -105,11 +105,11 @@ internal object RuTorrentFileManager {
         return canonicalPath.removePrefix(canonicalRoot).trimStart('/')
     }
 
-    private fun post(uri: URI, json: JSONObject, authorization: String?): Reply {
+    private fun post(uri: URI, account: String, json: JSONObject, authorization: String?): Reply {
         val encoded = "action=" +
             URLEncoder.encode(json.toString(), Charsets.UTF_8.name())
         val bytes = encoded.toByteArray(Charsets.UTF_8)
-        val connection = uri.toURL().openConnection() as HttpURLConnection
+        val connection = ClientTrusts.secure(uri.toURL().openConnection() as HttpURLConnection, account)
         connection.connectTimeout = 7_000
         connection.readTimeout = 7_000
         connection.instanceFollowRedirects = false
@@ -140,13 +140,13 @@ internal object RuTorrentFileManager {
     private fun read(
         endpoint: URI, credentials: RemoteCredentials, json: JSONObject
     ): Triple<Reply, String?, List<String>> {
-        val first = post(endpoint, json, null)
+        val first = post(endpoint, credentials.username, json, null)
         if (first.code != 401 || credentials.username.isBlank())
             return Triple(first, null, emptyList())
         val target = endpoint.rawPath.orEmpty()
         val authorization = HttpRpcAuthorization.fromChallenge(
             first.challenges, credentials, "POST", target)
-        return Triple(post(endpoint, json, authorization), authorization, first.challenges)
+        return Triple(post(endpoint, credentials.username, json, authorization), authorization, first.challenges)
     }
 
     /** Classify capability refusal without exposing hosts, credentials or filesystem paths. */
@@ -409,7 +409,7 @@ internal object RuTorrentFileManager {
                 verified.challenges, credentials, "POST", endpoint.rawPath.orEmpty())
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             sent = true
-            reply = post(endpoint,
+            reply = post(endpoint, credentials.username,
                 JSONObject().put("method", "newDirectory").put("target", target),
                 writeAuthorization)
         } catch (cancel: CancellationException) { throw cancel }

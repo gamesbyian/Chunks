@@ -20,7 +20,7 @@ import org.json.JSONObject
  */
 internal class QBittorrentReadOnlyRpc(
     credentials: RemoteCredentials,
-    private val wire: Wire = HttpWire
+    private val wire: Wire = HttpWire(credentials.username)
 ) {
     private val auth = credentials
     private val webRoot = validateRoot(credentials.endpoint)
@@ -251,9 +251,11 @@ internal class QBittorrentReadOnlyRpc(
     }
 
     /** Only an explicit root is used; redirects never carry an SID or password. */
-    internal object HttpWire : Wire {
+    internal open class HttpWire(private val account: String) : Wire {
+        companion object : HttpWire("")
+
         override suspend fun exchange(request: Request): Response {
-            val connection = request.url.toURL().openConnection() as HttpURLConnection
+            val connection = ClientTrusts.secure(request.url.toURL().openConnection() as HttpURLConnection, account)
             connection.connectTimeout = 8_000
             connection.readTimeout = 15_000
             connection.instanceFollowRedirects = false

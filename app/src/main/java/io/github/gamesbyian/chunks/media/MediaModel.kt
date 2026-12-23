@@ -73,6 +73,9 @@ data class MediaCreatorRef(val id: String, val name: String) {
 
 data class MediaAttribution(val providerName: String, val license: String, val pageUrl: String?)
 
+/** Named references kept, indexed and searched per record; the last ones are repeated cast credits. */
+internal const val MAX_CREATOR_REFS = 48
+
 /** A typed provider record normalized into Chunks terms. [ref] is the provider-scoped identity. */
 data class MediaCandidate(
     val ref: MediaMetadataCacheKey,

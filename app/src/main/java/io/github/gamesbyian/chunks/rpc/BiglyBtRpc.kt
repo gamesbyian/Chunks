@@ -17,7 +17,7 @@ import org.json.JSONObject
 /** Version-qualified XMWebUI inspection and explicitly reviewed stopped-queue operations. */
 internal class BiglyBtRpc(
     private val credentials: RemoteCredentials,
-    private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire
+    private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
 ) {
     private val endpoint = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
     val queueScope: String by lazy {

@@ -66,7 +66,13 @@ private fun relationLabel(first: MediaRelationEvidence, targetEnvironmentName: S
         MediaRelationKind.SAME_WORK -> "Same work"
         MediaRelationKind.ADJACENT_EPISODE -> "Nearby episode"
         MediaRelationKind.ADAPTATION -> "Adaptation of the same work"
+        MediaRelationKind.COMES_AFTER -> "Comes after this"
+        MediaRelationKind.COMES_BEFORE -> "Comes before this"
+        MediaRelationKind.SOURCE_WORK -> "This is based on it"
+        MediaRelationKind.BASED_ON_THIS -> "Based on this"
         MediaRelationKind.SAME_SERIES -> "Same series"
+        MediaRelationKind.SAME_UNIVERSE -> first.name?.let { "Same universe: $it" } ?: "Same universe"
+        MediaRelationKind.SAME_CHARACTER -> first.name?.let { "Same character: $it" } ?: "Same character"
         MediaRelationKind.SHARED_WRITER -> first.name?.let { "Same writer: $it" } ?: "Same writer"
         MediaRelationKind.BIOGRAPHICAL_SUBJECT_AND_ARTIST -> first.name?.let { "About $it" } ?: "About the artist"
         MediaRelationKind.SAME_COMPOSER -> first.name?.let { "Same composer · $it" } ?: "Same composer"
@@ -77,24 +83,41 @@ private fun relationLabel(first: MediaRelationEvidence, targetEnvironmentName: S
         MediaRelationKind.SHARED_TOPIC -> first.name?.let { "Also about $it" } ?: "Related topic"
     }
 
+/** Which catalogs state the facts behind a reason; a torrent match needs none. */
+private fun statedBy(evidence: List<MediaRelationEvidence>): String =
+    evidence.flatMap { it.statedBy }.distinct().sorted().joinToString().let { if (it.isEmpty()) "" else "Stated by $it" }
+
 @Composable
 private fun RelationReasons(candidate: RelatedTransferCandidate, display: SimilarTransferDisplay) {
-    val reasons = remember(candidate, display.environmentName) {
-        candidate.evidence.map { relationLabel(it, display.environmentName) }.distinct().drop(1)
+    // The first reason is already the row's label; here it adds only who states it.
+    val stated = remember(candidate, display.environmentName) {
+        candidate.evidence.groupBy { relationLabel(it, display.environmentName) }.map { (label, same) -> label to statedBy(same) }
     }
-    if (reasons.isEmpty()) return
+    val reasons = stated.drop(1)
+    val source = stated.first().second
+    if (reasons.isEmpty() && source.isEmpty()) return
     var shown by remember(candidate, display) { mutableStateOf(0) }
     val button = Modifier.heightIn(min = 48.dp)
     TextButton(onClick = { shown = if (shown == 0) 5 else 0 }, modifier = button.semantics {
-        contentDescription = (if (shown == 0) "Show" else "Hide") + " other matches for ${display.name} on ${display.environmentName}"
+        contentDescription = (if (shown == 0) "Show" else "Hide") +
+            (if (reasons.isEmpty()) " why ${display.name}" else " other matches for ${display.name}") +
+            (if (reasons.isEmpty()) " is related on ${display.environmentName}" else " on ${display.environmentName}")
     }) {
-        Text(if (shown == 0) "More reasons (${reasons.size})" else "Hide other reasons")
+        Text(when {
+            reasons.isEmpty() -> if (shown == 0) "Why related" else "Hide why"
+            shown == 0 -> "More reasons (${reasons.size})"
+            else -> "Hide other reasons"
+        })
     }
     if (shown == 0) return
+    if (source.isNotEmpty()) Text(source, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
     if (candidate.observedMembers > 1 && candidate.matchedMembers > 0)
         Text("Across all reasons, ${candidate.matchedMembers} of ${candidate.observedMembers} items match.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-    for (reason in reasons.take(shown)) Text(reason, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+    for ((reason, by) in reasons.take(shown)) {
+        Text(reason, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+        if (by.isNotEmpty()) Text(by, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    }
     if (shown < reasons.size) TextButton(onClick = { shown += 5 }, modifier = button) { Text("Show more reasons") }
 }
 

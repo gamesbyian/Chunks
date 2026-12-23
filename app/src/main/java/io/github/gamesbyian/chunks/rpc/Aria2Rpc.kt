@@ -16,6 +16,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Exact aria2 1.37.0 inspection and explicitly reviewed paused-queue ordering. */
+/** The daemon's default download folder, with every other global option kept for comparison. */
+internal data class Aria2FolderOption(val path: String, val owner: Any, val others: Map<String, String>) {
+    override fun toString() = "aria2 default folder (redacted)"
+}
+
 internal class Aria2Rpc(
     endpoint: String,
     private val token: String,
@@ -252,6 +257,38 @@ internal class Aria2Rpc(
             if (sessionId() != session) throw IOException("The aria2 process changed")
             ((result(Method.OPTIONS) as? JSONObject)?.opt("listen-port") as? String)?.toLongOrNull()?.takeIf { it in 1L..65_535L }
         }
+
+        suspend fun defaultFolder(): Aria2FolderOption = withTimeout(40_000) {
+            verifyEndpoint()
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
+            val path = options.exactFilePath("dir").takeIf(::posixPath)
+                ?: throw IOException("Unsupported aria2 default folder")
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            Aria2FolderOption(path, limitsBinding,
+                options.keys().asSequence().filter { it != "dir" }.associateWith { options.get(it).toString() })
+        }
+
+        /** One `dir` write for later downloads; jobs already registered keep their own folder. */
+        fun folderEditor(current: () -> Boolean) = ClientSettingEdit(
+            object : ClientSettingFamily<Aria2FolderOption, Unit, String> {
+                override suspend fun read() = if (current()) defaultFolder() else null
+                override fun representable(reviewed: Aria2FolderOption, field: Unit, target: String) = when {
+                    reviewed.owner !== limitsBinding || !current() -> "Refresh the connected aria2 client"
+                    !ClientDefaultFolderEditor.validDefaultFolder(target) || !posixPath(target) ->
+                        "Enter an absolute folder such as /data/downloads"
+                    else -> null
+                }
+                override fun satisfies(observed: Aria2FolderOption, field: Unit, target: String) =
+                    ClientHashes.sameDirectory(observed.path, target)
+                override fun unchangedExcept(reviewed: Aria2FolderOption, observed: Aria2FolderOption, field: Unit) =
+                    reviewed.others == observed.others
+                override suspend fun write(reviewed: Aria2FolderOption, field: Unit, target: String) {
+                    representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
+                    val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put("dir", target))
+                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
+                }
+            })
 
         fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
             object : ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> {
@@ -866,6 +903,10 @@ internal class Aria2Rpc(
         }
 
         override suspend fun torrent(hash: String): ClientTorrent? = readRegistration(hash).first
+
+        /** This Add's `torrents()` stays unsupported; suggestions need only the reported folders. */
+        override suspend fun transferFolders(): List<String?> =
+            withTimeout(40_000) { current().torrents.map { it.reportedDirectory } }
 
         // Universal Add uses zero-based metainfo indices, independent of Details' native file numbering.
         override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
@@ -1510,7 +1551,7 @@ internal class Aria2Rpc(
 
     internal object HttpWire : Wire {
         override suspend fun exchange(endpoint: URI, body: ByteArray): Reply = withContext(Dispatchers.IO) {
-            val connection = endpoint.toURL().openConnection() as HttpURLConnection
+            val connection = ClientTrusts.secure(endpoint.toURL().openConnection() as HttpURLConnection, "")
             try {
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 5_000
