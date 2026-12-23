@@ -31,7 +31,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The saved client a timed switch belongs to. */
-internal data class TimedSwitchTarget(val profileId: String, val binding: String)
+internal data class TimedSwitchTarget(val profileId: String, val binding: String) {
+    companion object {
+        /** Only a saved, verified typed client can be changed later without Chunks open. */
+        fun of(profile: RememberedRemoteProtocolProfiles.Profile): TimedSwitchTarget? =
+            if (RemoteBackgroundMonitor.automatable(profile) && RemoteBackgroundMonitor.eligible(profile))
+                TimedSwitchTarget(profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(profile)) else null
+
+        fun saved(context: Context, profileId: String): TimedSwitchTarget? =
+            RememberedRemoteProtocolProfiles(context).list().singleOrNull { it.id == profileId }?.let(::of)
+    }
+}
 
 /** O043: how long the alternative limits stay on. Null keeps them on until the person switches back. */
 @Composable

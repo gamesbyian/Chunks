@@ -173,6 +173,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
             --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
             --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
+            --tests io.github.gamesbyian.chunks.TimedPeerBansTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
             "${prowlarr[@]}" \
@@ -262,6 +263,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
                   # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
                   ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 6, "CHUNKS_CREATE_SEED:"),
+                  # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
+                  ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).

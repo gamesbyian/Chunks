@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -63,12 +65,13 @@ internal object RemotePeerBans {
         }
     }
 
-    suspend fun unban(client: TorrentClient, address: String): Result {
+    /** [beforeWrite] runs once, right before the request; it may stop the change by throwing. */
+    suspend fun unban(client: TorrentClient, address: String, beforeWrite: () -> Unit = {}): Result {
         val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact IP address can be unbanned.")
         if (!client.supportsPeerBans) return Result.Refused("This remote client cannot change bans from Chunks.")
         val before = read(client) ?: return Result.Refused("The banned list could not be read, so nothing was changed.")
         if (exact !in before) return Result.Verified
-        val lost = write { client.unbanPeerAddress(exact) } ?: return Result.Refused("The remote client refused the change.")
+        val lost = run { beforeWrite(); write { client.unbanPeerAddress(exact) } } ?: return Result.Refused("The remote client refused the change.")
         val after = read(client) ?: return Result.Uncertain
         val othersLost = (before - exact) - after
         return when {
@@ -133,7 +136,7 @@ internal object RemotePeerBans {
         true
     }
 
-    private suspend fun read(client: TorrentClient): Set<String>? = try {
+    internal suspend fun read(client: TorrentClient): Set<String>? = try {
         client.bannedPeerAddresses()
     } catch (cancel: CancellationException) {
         throw cancel
@@ -155,7 +158,10 @@ internal object RemotePeerBans {
 
 /** Details on a remote client: its connected peers on request, with the exact peer changes that client supports. */
 @Composable
-internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Boolean, client: TorrentClient) {
+internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Boolean, client: TorrentClient,
+                                timed: (Context) -> TimedSwitchTarget? = { null }) {
+    val context = LocalContext.current.applicationContext
+    var ends by remember(hash, client) { mutableStateOf<TimedBanState?>(null) }
     val scope = rememberCoroutineScope()
     var request by remember(hash, client) { mutableIntStateOf(0) }
     var reading by remember(hash, client) { mutableStateOf(false) }
@@ -170,6 +176,7 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
         val read = withContext(Dispatchers.IO) {
             val p = try { client.connectedPeers(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             val b = if (!client.supportsPeerBans) null else try { client.bannedPeerAddresses() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+            ends = if (b == null) null else TimedBanState.read(context, timed)
             p to b
         }
         peers = read.first; bans = read.second
@@ -188,6 +195,8 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
     }
     fun change(address: String, banning: Boolean) = run {
         val result = if (banning) RemotePeerBans.ban(client, address) else RemotePeerBans.unban(client, address)
+        // A new ban without an end, or a confirmed unban, replaces an earlier end. After a failed unban the end still applies.
+        if (banning || result == RemotePeerBans.Result.Verified) ends?.target?.let { keepBanned(context, it, address) }
         RemotePeerBans.describe(result, address, clientLabel, banning)
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -227,8 +236,11 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { change(address, banning = true) }, enabled = current && !busy,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.confirm")) {
-                            Text("Ban on $clientLabel")
+                            Text(if (ends?.target == null) "Ban on $clientLabel" else "Until I unban it")
                         }
+                        ends?.target?.let { target -> TimedBanChoices(current && !busy) { span ->
+                            run { withContext(Dispatchers.IO) { TimedPeerBans.ban(context, client, target, address, span, clientLabel) } }
+                        } }
                         OutlinedButton(onClick = { confirm = null }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Cancel")
                         }
@@ -246,10 +258,18 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
                     modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.unban")) {
                     Text("Unban $address")
                 }
+                ends?.let { TimedBanEnd(it, address, current && !busy) { target ->
+                    run { if (keepBanned(context, target, address)) "$address stays banned on $clientLabel until you unban it."
+                        else "The end of this ban could not be removed." }
+                } }
             }
             if (banned.size > MAX_REMOTE_SHOWN) Text("and ${banned.size - MAX_REMOTE_SHOWN} more, managed on $clientLabel",
                 style = MaterialTheme.typography.bodySmall)
         }
+        if (!reading) ends?.let { state -> TimedBanNotes(state) { run {
+            withContext(Dispatchers.IO) { TimedPeerBans.Store(context).reset(); TemporarySpeedMode.sync(context) }
+            "The saved ends were cleared. No ban was changed."
+        } } }
         if (!reading && shown != null && client.supportsPeerAdd) ExactPeerAdd(clientLabel, ChunksSemantics.PROTOCOL_PEER_BANS, current && !busy) { address, port ->
             run { RemotePeerBans.describe(RemotePeerBans.add(client, hash, address, port), clientLabel,
                 "$clientLabel is connected to $address for this transfer.") }
@@ -258,6 +278,58 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.message")) }
     }
 }
+
+/** What Chunks remembers about timed bans on this client. [target] is null when the client is not saved. */
+private class TimedBanState(val target: TimedSwitchTarget?, val readable: Boolean, val ends: Map<String, TimedPeerBans.Ban>,
+                            val results: List<TimedPeerBans.Result>) {
+    companion object {
+        fun read(context: Context, timed: (Context) -> TimedSwitchTarget?): TimedBanState? {
+            val target = try { timed(context) } catch (_: Exception) { null } ?: return null
+            val store = TimedPeerBans.Store(context)
+            val all = store.bansOrNull()
+            return TimedBanState(target.takeIf { all != null }, all != null,
+                all.orEmpty().filter { it.profileId == target.profileId && it.binding == target.binding }.associateBy { it.address },
+                store.results().filter { it.profileId == target.profileId }.takeLast(5))
+        }
+    }
+}
+
+private suspend fun keepBanned(context: Context, target: TimedSwitchTarget, address: String): Boolean = withContext(Dispatchers.IO) {
+    TimedPeerBans.Store(context).forget(target.profileId, address).also { TemporarySpeedMode.sync(context) }
+}
+
+@Composable
+private fun TimedBanChoices(enabled: Boolean, ban: (Long) -> Unit) {
+    listOf("For 1 day" to LocalPeerBlocks.DAY, "For 7 days" to 7 * LocalPeerBlocks.DAY).forEach { (label, span) ->
+        OutlinedButton(onClick = { ban(span) }, enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.timed")) { Text(label) }
+    }
+    Text("Chunks lifts a timed ban itself, while it is open or in a background check Android may delay.",
+        style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun TimedBanEnd(state: TimedBanState, address: String, enabled: Boolean, keep: (TimedSwitchTarget) -> Unit) {
+    val ban = state.ends[address] ?: return
+    val target = state.target ?: return
+    Text(if (ban.sent) "Ending this ban; waiting to confirm it." else "Until " + banTime(ban.endsAtMillis),
+        style = MaterialTheme.typography.bodySmall)
+    if (!ban.sent) OutlinedButton(onClick = { keep(target) }, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.keep")) { Text("Keep $address banned") }
+}
+
+@Composable
+private fun TimedBanNotes(state: TimedBanState, reset: () -> Unit) {
+    if (!state.readable) {
+        Text("Saved ends of timed bans could not be read, so none will be lifted. Clearing them changes no client.",
+            style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(onClick = reset, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear timed bans") }
+    }
+    state.results.forEach { Text("${it.address}, ${banTime(it.atMillis)}: ${it.text}", style = MaterialTheme.typography.bodySmall) }
+}
+
+private fun banTime(millis: Long): String =
+    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(millis))
 
 @Composable
 private fun RemotePeerDrop(address: String, port: Int, clientLabel: String, enabled: Boolean, drop: () -> Unit) {

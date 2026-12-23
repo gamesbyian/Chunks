@@ -57,6 +57,25 @@ class RemoteDetailsPeersTest {
         assertEquals("a banned peer offers no second ban", 0, rule.onAllNodesWithTag("$tag.ban").fetchSemanticsNodes().size)
     }
 
+    @Test fun aTimedBanShowsItsEndAndCanBeKept() {
+        val client = client()
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TimedPeerBans.Store(context).apply { reset() }
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column {
+            RemoteDetailsPeers(hash, "Studio", true, client) { TimedSwitchTarget("p", "b") } } } }
+        rule.onNodeWithTag(tag).performClick()
+        waitText("2 connected on Studio now")
+        rule.onNodeWithTag("$tag.ban").performClick()
+        rule.onNodeWithText("Until I unban it").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("For 7 days").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Keep 203.0.113.9 banned")
+        assertTrue(store.bansOrNull()!!.single().endsAtMillis > System.currentTimeMillis() + 6 * LocalPeerBlocks.DAY)
+        rule.onNodeWithTag("$tag.keep").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("stays banned on Studio until you unban it")
+        assertTrue(store.bansOrNull()!!.isEmpty())
+        assertEquals("keeping a ban sends nothing", 1, client.writes)
+    }
+
     @Test fun unbanKeepsTheOtherBansAndALostReplyIsNotClaimed() {
         val client = client().apply { bans += "203.0.113.9" }
         rule.setContent { ChunksTheme { RemoteDetailsPeers(hash, "Studio", true, client) } }

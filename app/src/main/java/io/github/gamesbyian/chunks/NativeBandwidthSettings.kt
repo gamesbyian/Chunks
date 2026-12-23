@@ -105,11 +105,7 @@ internal fun RTorrentBandwidthSettingsEntry(
 internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile,
     initiallyOpen: Boolean = false, reconnect: Boolean = false) {
     val bound = remember(profile) { RemoteProtocolCombinedProfiles.saved(listOf(profile)).singleOrNull() } ?: return
-    // Only a saved, verified typed client can be switched back later without Chunks open.
-    val timed = remember(profile) {
-        if (RemoteBackgroundMonitor.automatable(profile) && RemoteBackgroundMonitor.eligible(profile))
-            TimedSwitchTarget(profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(profile)) else null
-    }
+    val timed = remember(profile) { TimedSwitchTarget.of(profile) }
     ProtocolBandwidthSettingsEntry(bound, initiallyOpen, timed, reconnect)
 }
 
