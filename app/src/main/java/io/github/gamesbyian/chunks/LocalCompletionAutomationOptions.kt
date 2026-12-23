@@ -49,6 +49,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             Text("Choose a download for a new rule")
         }
     }
+    StandingDownloadNoticeOptions(context)
     DurableNoticeList(context)
     WeeklyReviewOptions()
     Text("Session rules can each post once during the current app process. History shows recent anonymous results.")

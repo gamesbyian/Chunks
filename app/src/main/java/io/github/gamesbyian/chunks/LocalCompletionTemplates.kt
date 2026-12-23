@@ -13,6 +13,7 @@ import java.util.UUID
 /** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private const val HOURS_FORMAT = 0x43540107
     private const val RANGE_FORMAT = 0x43540106
     private const val SIZE_FORMAT = 0x43540105
@@ -148,6 +149,7 @@ internal object LocalCompletionTemplates {
             finished = true
         } finally {
             if (!finished) file.failWrite(stream)
+            revision.value++
         }
         readFile(file).takeIf { it == next }
     }

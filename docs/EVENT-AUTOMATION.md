@@ -12,6 +12,8 @@ Give the notice a name before enabling it or use **Edit notice** to rename it la
 
 In **Automation**, choose **Edit notice** on a waiting or paused notice. Review conditions and any offer for the same event and file selection, then choose **Apply across restarts**. A paused notice stays paused. The original template stays unchanged.
 
+**Every download.** In Automation, **Notify for every download** turns on one saved rule for this device. It covers downloads still running and any added later, also after a restart, and can use the conditions of a saved template. Chunks saves the claim before it posts, so an uncertain notification never repeats. Unmet conditions consume the event. Checked existing data and downloads that finished earlier are not announced. Downloads with more than 10,000 files cannot be verified and are left out. The rule cannot send anything off the device.
+
 **Time observed in UTC** accepts a daily range such as `22:30-05:15`. The start minute counts and the end minute does not. The range is one condition in All, Any or None. Chunks uses the device clock when it observes completion or a retryable error. It never queues the event for the next window. Saved and exported templates retain these UTC times.
 
 **Minimum selected size in MiB** compares the total wanted bytes with the threshold after Chunks rechecks the selected files. One MiB is 1,048,576 bytes. The threshold participates in All, Any or None. Leave it blank for no size condition. Several saved templates can use the same conditions for different file selections. Exporting a template includes the threshold and omits the device-only selection restriction.
