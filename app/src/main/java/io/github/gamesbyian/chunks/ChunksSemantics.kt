@@ -54,6 +54,8 @@ internal object ChunksSemantics {
     const val PROTOCOL_MOVE_RESUME = "chunks.protocol.move.resume"
     const val PROTOCOL_MOVE_RESUME_CONFIRM = "chunks.protocol.move.resume.confirm"
     const val PROTOCOL_MOVE_RESUME_CHECK = "chunks.protocol.move.resume.check"
+    const val FULL_JOB_REMOVE = "chunks.protocol.fulljob.remove"
+    const val FULL_JOB_REMOVE_CONFIRM = "chunks.protocol.fulljob.remove.confirm"
     const val CLIENT_BATCH_MOVE = "chunks.client.batch.move"
     const val CLIENT_BATCH_MOVE_CONFIRM = "chunks.client.batch.move.confirm"
     const val CLIENT_BATCH_FINISH = "chunks.client.batch.finish"

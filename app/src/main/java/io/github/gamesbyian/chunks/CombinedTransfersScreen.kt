@@ -1356,6 +1356,11 @@ internal fun CombinedTransfersScreen(
                             onChanged = { protocolSources.reload(profile.environment) }) {
                             protocolOwnerCurrent(profile)
                         }
+                        FullIdentityJobRemove(profile.id, profile.label, registration.identity,
+                            { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
+                            current = true, onChanged = { protocolSources.reload(profile.environment) }) {
+                            protocolOwnerCurrent(profile)
+                        }
                     }
                     return@controls
                 }
