@@ -36,4 +36,4 @@ Any properly dispatched agent may handle navigation, Universal Add, native/remot
 
 ## Documentation rule
 
-Record the actual outcome, residual work and evidence in the owning issue/PR and update the authoritative register at meaningful progress points. No duplicate status mirrors, prescribed reporting template or mandatory handoff for completed work.
+Record the affected requirement IDs, actual outcome, residual work and evidence in the ordinary owning issue/PR. The between-session reviewer reconciles the affected authoritative register rows and calculates the score; developers need not edit the numerical ledger with each increment. No duplicate status mirrors, prescribed reporting template or mandatory handoff for completed work.
