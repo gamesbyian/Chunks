@@ -38,6 +38,8 @@ internal object LocalActiveMerge {
         val source = proof.source
         if (target.started != true || target.localIdentityUnresolved || source.job.key == target.key ||
             proof.member != null || match.inProgressPieces != 0 || match.bytes <= 0 ||
+            // Active import holds both files in memory and hands them to the native writer.
+            source.job.readSize > StoppedPieceComparison.LIMIT ||
             !current() || match.source != source.job) return null
         val key = target.key.identity.legacyLocator()
         val roster = engine.readVerifiedFileInventory(key, 1) ?: return null

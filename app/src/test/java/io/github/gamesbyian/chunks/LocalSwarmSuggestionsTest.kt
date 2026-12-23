@@ -46,7 +46,7 @@ class LocalSwarmSuggestionsTest {
         assertNull(LocalStoppedSwarmReview.sourceTopics(safe.dropLast(1)))
     }
 
-    @Test fun largeMetadataSearchDoesNotCreateAFileComparisonOrApproval() {
+    @Test fun aFileTooLargeForMemoryIsSearchedByMetadataAndOfferedForAnIndependentCopy() {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(49).nextBytes(StoppedPieceComparison.LIMIT + 17)
         val source = temp.newFolder("large-source")
@@ -71,14 +71,16 @@ class LocalSwarmSuggestionsTest {
             val seed = register(donor, source)
             val target = register(receiver, destination)
             val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
-            assertNull(LocalStoppedSwarmReview.job(target))
-            assertNull(LocalStoppedSwarmReview.source(engine, seed.infoHash))
+            // The in-memory paths, such as active import, still refuse it.
             assertNull(StoppedPieceComparison.review(receiver, expected.key.identity))
+            assertNotNull(StoppedPieceComparison.recovery(receiver, expected.key.identity))
+            assertNotNull(LocalStoppedSwarmReview.job(target))
+            assertNotNull(LocalStoppedSwarmReview.source(engine, seed.infoHash))
             assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected.copy(started = true)) { true })
             val hints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
             assertEquals(16384, hints.single().additional)
             assertTrue(hints.single().related)
-            assertFalse(hints.single().source.matches(seed))
+            assertTrue(hints.single().source.matches(seed))
             fun find(hash: String) = LocalStoppedSwarmReview.metadataSuggestions(engine, expected, sourceHash = hash) { true }
             assertEquals(16384, requireNotNull(find(seed.infoHash)).single().additional)
             assertNull(find(target.infoHash))
@@ -151,7 +153,7 @@ class LocalSwarmSuggestionsTest {
         }
     }
 
-    @Test fun oversizeDonorMemberRemainsMetadataOnlyEvenForSmallTarget() {
+    @Test fun aLargeDonorMemberCanSupplyASmallTarget() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("seed")
         val folder = File(source, "set").apply { check(mkdir()) }
@@ -179,13 +181,14 @@ class LocalSwarmSuggestionsTest {
             val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observation) { true }).single()
             assertEquals("set/b.bin", hint.source.member?.path)
             assertEquals(16384, hint.additional)
-            assertFalse(hint.source.matches(seed))
+            assertTrue(hint.source.matches(seed))
             val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
             val eligible = requireNotNull(StoppedPieceComparison.donors(donor, hint.source.key.identity, roster))
-            assertEquals(listOf("set/a.bin"), eligible.keys.map { it.path })
-            assertNull(StoppedPieceComparison.donor(donor, hint.source.key.identity, roster, requireNotNull(hint.source.member)))
+            assertEquals(listOf("set/a.bin", "set/b.bin"), eligible.keys.map { it.path })
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))
-            assertTrue(requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).isEmpty())
+            val usable = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).single()
+            assertEquals("set/b.bin", usable.source.member?.path)
+            assertEquals(16384, usable.additional)
             assertTrue(engine.list().all { it.stopped })
             assertArrayEquals(partial, file.readBytes())
         }

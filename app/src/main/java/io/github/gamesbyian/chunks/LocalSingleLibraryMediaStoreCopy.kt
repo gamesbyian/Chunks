@@ -236,6 +236,35 @@ internal object LocalPinnedPayloadRead {
         }
     }
 
+    /**
+     * Random access to the exact reviewed file for as long as [use] runs, without holding it in memory.
+     * The same descriptor is hashed twice first; a changed identity after [use] discards its result.
+     */
+    fun <T> withPinnedBytes(
+        root: File, file: File, expected: LocalPinnedReadIdentity, cancelled: () -> Boolean, progress: (Long) -> Unit,
+        use: (io.github.gamesbyian.chunks.engine.PieceBytes, sha256: String) -> T
+    ): T {
+        require(expected.size in 0L..Int.MAX_VALUE.toLong())
+        return readPinned(root, file, expected.size, 0, cancelled, false, progress, expected) { fd, result ->
+            val bytes = object : io.github.gamesbyian.chunks.engine.PieceBytes(expected.size.toInt()) {
+                override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+                    require(offset >= 0 && length >= 0 && offset <= size - length)
+                    var done = 0
+                    while (done < length) {
+                        val n = android.system.Os.pread(fd, into, at + done, length - done, (offset + done).toLong())
+                        if (n <= 0 || n > length - done) throw IOException("Incomplete piece read")
+                        done += n
+                    }
+                }
+            }
+            val value = use(bytes, result.sha256)
+            if (!expected.matches(android.system.Os.fstat(fd)) ||
+                !expected.matches(android.system.Os.lstat(file.absolutePath)))
+                throw IOException("Source was replaced or changed during read")
+            value
+        }
+    }
+
     /** The unchanged read-only descriptor stays pinned through piece checks and the publisher-verified pass. */
     fun <T> withVerifiedStream(
         sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean,

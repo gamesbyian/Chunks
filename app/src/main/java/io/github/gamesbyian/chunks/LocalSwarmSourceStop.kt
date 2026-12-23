@@ -28,10 +28,9 @@ internal object LocalSwarmSourceStop {
 
     private fun inspect(engine: LocalTorrentEngine, row: LocalTransferStatus, source: Boolean,
                         member: LocalTransferFile? = null): Inventory? {
-        val limit = if (source || member != null) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         if (source && row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck ||
             row.error != null || !row.metadataKnown || row.identityUnresolved || row.state != LocalTransferState.DOWNLOADING ||
-            row.wantedBytes !in 1L..limit.toLong() || row.doneBytes !in 0L until row.wantedBytes ||
+            row.wantedBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() || row.doneBytes !in 0L until row.wantedBytes ||
             source && row.doneBytes == 0L) return null
         val key = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
         val inventory = engine.readVerifiedFileInventory(row.infoHash,
@@ -45,17 +44,18 @@ internal object LocalSwarmSourceStop {
         if (have.all { it } || source && have.none { it }) return null
         val plans = if (member != null) {
             val owner = member.registration ?: return null
-            if (source || !member.belongsTo(row) || member !in files || member.sizeBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() ||
+            if (source || !member.belongsTo(row) || member !in files || member.sizeBytes !in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() ||
                 files.any { it != member && it.doneBytes != it.sizeBytes } ||
                 engine.fileRenamePlaceProblem(owner.place) != null || engine.declaredRelinkRoster(owner, files) != files) return null
             val plan = StoppedPieceComparison.donors(bytes, key.identity, files, metadataOnly = true, destination = true)
-                ?.get(member) ?: return null
+                ?.get(member)?.takeIf { it.reconstructible } ?: return null
             val start = plan.firstNativePiece
             if (start !in 0..(have.size - plan.count) ||
                 have.indices.any { it !in start until start + plan.count && !have[it] }) return null
             mapOf(member.path to plan)
         } else if (files.size == 1) {
-            val plan = StoppedPieceComparison.review(bytes, key.identity) ?: return null
+            val plan = (if (source) StoppedPieceComparison.searchMetadata(bytes, key.identity)
+                else StoppedPieceComparison.recovery(bytes, key.identity)) ?: return null
             val file = files.single()
             if (plan.name != file.path || plan.size.toLong() != file.sizeBytes || plan.count != have.size) return null
             if (!source && (file.doneBytes != row.doneBytes ||
@@ -99,10 +99,8 @@ internal object LocalSwarmSourceStop {
             val bits = destination.suggestedPieces(donor, have, targetHave)
             // With no verified target bytes a single selectable member must cover
             // everything. Never pause a job on a union of unselectable members.
-            if (member != null && (donor.size > StoppedPieceComparison.LIMIT ||
-                    bits.cardinality() != targetHave.count { !it })) continue
-            if (bits.isEmpty || targetHave.none { it } &&
-                (donor.size > StoppedPieceComparison.LIMIT || bits.cardinality() != destination.count)) continue
+            if (member != null && bits.cardinality() != targetHave.count { !it }) continue
+            if (bits.isEmpty || targetHave.none { it } && bits.cardinality() != destination.count) continue
             if (left.multiple) members += path
             matches.or(bits)
         }
