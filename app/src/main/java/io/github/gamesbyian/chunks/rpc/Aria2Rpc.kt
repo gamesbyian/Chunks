@@ -246,6 +246,13 @@ internal class Aria2Rpc(
             Aria2GlobalLimits.from(limitsBinding, options, queue)
         }
 
+        /** aria2 is usually given a range to choose from and does not say which port it took. */
+        suspend fun exactListenPort(): Long? = withTimeout(20_000) {
+            verifyEndpoint()
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            ((result(Method.OPTIONS) as? JSONObject)?.opt("listen-port") as? String)?.toLongOrNull()?.takeIf { it in 1L..65_535L }
+        }
+
         fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
             object : ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> {
                 override suspend fun read() = if (current()) limits() else null

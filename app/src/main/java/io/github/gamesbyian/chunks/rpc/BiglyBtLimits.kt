@@ -61,7 +61,8 @@ internal data class BiglyBtLimits private constructor(
     val suffix: Boolean?,
     val peersGlobal: Long?,
     val peersPerTransfer: Long?,
-    val readOnlyDetails: List<String>
+    val readOnlyDetails: List<String>,
+    val listenPort: Long? = null
 ) {
     private fun value(field: BiglyLimit): Long? = when (field) {
         BiglyLimit.DOWNLOADS -> downloads
@@ -165,7 +166,8 @@ internal data class BiglyBtLimits private constructor(
                 rate(BiglyLimit.RATE.key), rate("speed-limit-up"), editable,
                 values.opt(BiglyLimit.START.key) as? Boolean, values.opt(BiglyLimit.SUFFIX.key) as? Boolean,
                 values.exactFileInteger("peer-limit-global")?.takeIf { it >= 0 },
-                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 }, details(values, ratio.takeIf { editable == null }))
+                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 }, details(values, ratio.takeIf { editable == null }),
+                values.exactFileInteger("peer-port")?.takeIf { it in 1L..65_535L })
         }
     }
 }
