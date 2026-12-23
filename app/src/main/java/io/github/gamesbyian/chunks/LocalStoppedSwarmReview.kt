@@ -120,8 +120,7 @@ internal object LocalStoppedSwarmReview {
         if (inventory.files.size == 1) return emptyList()
         if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != row.wantedBytes) return null
         val bytes = engine.comparisonMetainfo(hash) ?: return null
-        val members = StoppedPieceComparison.donors(bytes, key.identity, inventory.files,
-            metadataOnly = true, destination = true) ?: return null
+        val members = destinationPlans(engine, bytes, key.identity, inventory.files) ?: return null
         return members.keys.toList().takeIf { it.isNotEmpty() && current() && engine.registrationCurrent(row) }
     }
 
@@ -201,8 +200,7 @@ internal object LocalStoppedSwarmReview {
             if (!matches(roster.status) || roster.files.any { !it.wanted } ||
                 roster.files.sumOf { it.sizeBytes } != size) return null
             val fresh = roster.files.singleOrNull { it.copy(doneBytes = member.doneBytes) == member } ?: return null
-            StoppedPieceComparison.donors(targetBytes, key.identity, roster.files,
-                metadataOnly = true, destination = true)?.get(fresh)
+            destinationPlans(engine, targetBytes, key.identity, roster.files)?.get(fresh)
         } ?: return null
         fun targetMap(finalRead: Boolean): LocalTorrentEngine.SearchSample? {
             if (!valid()) return null
@@ -471,6 +469,15 @@ internal object LocalStoppedSwarmReview {
         return engine.declaredRelinkRoster(owner, listOf(file))?.singleOrNull()?.path == plan.name
     }
 
+    /** Incomplete files that can be rebuilt alone. A sibling may already use a verified copy under another name. */
+    private fun destinationPlans(engine: LocalTorrentEngine, definition: ByteArray,
+                                 identity: io.github.gamesbyian.chunks.model.TorrentIdentity,
+                                 files: List<LocalTransferFile>): Map<LocalTransferFile, StoppedPieceComparison>? {
+        val declared = files.firstOrNull()?.registration?.let { engine.declaredRelinkRoster(it, files) } ?: files
+        return StoppedPieceComparison.donors(definition, identity, declared, metadataOnly = true, destination = true)
+            ?.filterKeys { it in files }
+    }
+
     private fun flushSeed(engine: LocalTorrentEngine, source: Job): Boolean {
         val locator = source.key.identity.legacyLocator()
         return engine.status(locator)?.let(source::matches) == true && engine.flushCompletedForLibraryRead(locator)
@@ -501,13 +508,10 @@ internal object LocalStoppedSwarmReview {
             if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != expected.size)
                 return null
             if (destination) {
-                // Only an independently bounded, incomplete member with a fully
-                // verified sibling roster may enter the separate layout commit.
-                if (inventory.files.any { it != member && it.doneBytes != it.sizeBytes } ||
-                    engine.declaredRelinkRoster(member.registration ?: return null, inventory.files) != inventory.files)
-                    return null
-                StoppedPieceComparison.donors(definition, key.identity, inventory.files,
-                    metadataOnly = true, destination = true)?.get(member)?.takeIf { it.reconstructible }
+                // Only an independently bounded, incomplete member under its declared name may enter the
+                // separate layout commit. Its siblings keep whatever they have, checked piece by piece after it.
+                engine.declaredRelinkRoster(member.registration ?: return null, inventory.files) ?: return null
+                destinationPlans(engine, definition, key.identity, inventory.files)?.get(member)?.takeIf { it.reconstructible }
             } else memberPlans(engine, definition, expected, inventory.files)?.get(member)
         } ?: return null
         // Only the donor may use a confirmed mapping. Staged destinations retain their declared path.

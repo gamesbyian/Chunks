@@ -529,7 +529,7 @@ private fun MetadataSourceSearch(
         reading = false
     }
     if (choices.isNotEmpty()) {
-        Text("Choose an incomplete destination file. For recovery, all other files must be complete.")
+        Text("Choose an incomplete destination file. Recover one file at a time.")
         for (file in choices) {
             OutlinedButton({ member = file }, touch, enabled = !reading && target != file) {
                 Text(file.path)
@@ -553,7 +553,7 @@ private fun MetadataSourceSearch(
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
         matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read the selected source file to check."
-        else -> "Possible matches at the time of this check. No pieces have been copied. To recover one file of a stopped group, every sibling must be complete and the selected files must cover every missing piece."
+        else -> "Possible matches at the time of this check. No pieces have been copied. To recover one file of a stopped group, the selected files must cover every piece it is missing."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     matches?.firstOrNull()?.let { Text(sourceCoverage(it.coverage, false)) }
     if (observation.started == true && matches?.any { it.bytes > 0 } == true) {
@@ -653,7 +653,7 @@ private fun SourceByteChecks(
         verified.values.all { it.stopEvidence?.member == target && it.additional > 0 && it.coverage.matched == it.coverage.missing }) {
         val checked = verified.values.toList()
         Text("Stop the whole download · ${observation.key.storedIdentity()}\n${observation.reportedSaveFolder}\n" +
-            "Save every file’s progress to review ${target.path}. All other files must be complete. Refresh and check the files again before copying. Resume manually.")
+            "Save every file’s progress to review ${target.path}. Refresh and check the files again before copying. Resume manually.")
         OutlinedButton({ if (allowed()) stop(checked) }, touch) { Text("Stop destination for file recovery") }
     }
     if (target == null && stop != null && fullGroup && (observation.completedPayloadBytes ?: 0L) == 0L) {
