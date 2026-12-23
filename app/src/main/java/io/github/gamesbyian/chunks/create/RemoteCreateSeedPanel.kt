@@ -30,6 +30,10 @@ import io.github.gamesbyian.chunks.RemoteCredentialLock
 import io.github.gamesbyian.chunks.RemotePathRule
 import io.github.gamesbyian.chunks.RemotePathRuleStore
 import io.github.gamesbyian.chunks.SftpReadRoutes
+import io.github.gamesbyian.chunks.serverRouteLabel
+import io.github.gamesbyian.chunks.isServerRoute
+import io.github.gamesbyian.chunks.WebDavReadSignIn
+import io.github.gamesbyian.chunks.WebDavReadRoutes
 import io.github.gamesbyian.chunks.SftpReadSignIn
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.ServerToLocalCopy
@@ -96,16 +100,19 @@ internal object RemoteCreateSeedRuns {
     @Synchronized fun start(context: Context, request: TorrentMetainfoBuilder.Request, created: TorrentMetainfoBuilder.Created,
                             target: RemoteSeedTarget, rule: RemotePathRule): Boolean {
         if (latest.let { it != null && it.outcome == null }) return false
-        val place = SftpReadRoutes.place(rule.treeUri) ?: return false
+        val account = serverRouteLabel(rule.treeUri) ?: return false
         val store = RemotePathRuleStore(context)
-        val run = Run(created, target, place.label)
+        val run = Run(created, target, account)
         latest = run
         fun current() = !run.stopped && target.current() &&
             rule in (store.read(target.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
         val name = "chunks-seed-" + UUID.randomUUID().toString().take(8)
         scope.launch {
             run.outcome = RemoteCreateSeed.run(request, created, rule.remoteRoot, name,
-                connect = { SftpReadRoutes.upload(rule.treeUri, name) { !run.stopped } }, operations = target.operations(),
+                connect = {
+                    if (SftpReadRoutes.isSftp(rule.treeUri)) SftpReadRoutes.upload(rule.treeUri, name) { !run.stopped }
+                    else WebDavReadRoutes.upload(rule.treeUri, name) { !run.stopped }
+                }, operations = target.operations(),
                 current = ::current) { step, count ->
                 run.step = step
                 run.count = count
@@ -118,7 +125,7 @@ internal object RemoteCreateSeedRuns {
 internal fun describe(run: RemoteCreateSeedRuns.Run): String = when (val outcome = run.outcome) {
     null -> when (run.step) {
         RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. Keep Chunks open. " +
-            "A dropped connection continues where it stopped."
+            "A dropped connection is tried again."
         RemoteCreateSeed.Step.ADDING -> "Adding the torrent to ${run.label}, stopped."
         RemoteCreateSeed.Step.CHECKING -> "${run.label} is checking every piece: ${run.count} of ${run.created.totalBytes} bytes."
         RemoteCreateSeed.Step.STARTING -> "Every piece matched. Starting on ${run.label}."
@@ -163,16 +170,16 @@ private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: 
             val store = RemotePathRuleStore(context)
             targets.filter { it.admitted() && it.current() }.flatMap { target ->
                 (store.read(target.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
-                    .filter { SftpReadRoutes.isSftp(it.treeUri) }.map { target to it }
+                    .filter { isServerRoute(it.treeUri) }.map { target to it }
             }
         }
     }
     val rows = choices
     when {
         refusal != null -> Text(refusal)
-        rows == null -> Text("Reading saved SFTP folders…")
-        rows.isEmpty() -> Text("No connected client has an SFTP folder yet. Open one of its finished transfers, then Files on " +
-            "this device, and choose Use SFTP instead.")
+        rows == null -> Text("Reading saved server folders…")
+        rows.isEmpty() -> Text("No connected client has an SFTP or WebDAV folder yet. Open one of its finished transfers, then " +
+            "Files on this device, and choose Use SFTP or Use WebDAV instead.")
         else -> rows.forEach { (target, rule) ->
             key(target.clientId, rule.remoteRoot) {
                 RemoteSeedChoice(created, target, rule) {
@@ -187,11 +194,12 @@ private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: 
 @Composable
 private fun RemoteSeedChoice(created: TorrentMetainfoBuilder.Created, target: RemoteSeedTarget, rule: RemotePathRule,
                              start: () -> Unit) {
-    val place = SftpReadRoutes.place(rule.treeUri) ?: return
+    val account = serverRouteLabel(rule.treeUri) ?: return
+    val sftp = SftpReadRoutes.place(rule.treeUri)
     Text("${target.label} · ${rule.remoteRoot}", style = MaterialTheme.typography.titleSmall)
-    SftpReadSignIn(rule.treeUri, place, enabled = true)
-    if (!SftpReadRoutes.signedIn(rule.treeUri)) return
-    Text("Chunks uploads ${created.totalBytes} bytes to a new folder there as ${place.label}. It adds the torrent stopped, " +
+    if (sftp != null) SftpReadSignIn(rule.treeUri, sftp, enabled = true) else WebDavReadSignIn(rule.treeUri, enabled = true)
+    if (!(if (sftp != null) SftpReadRoutes.signedIn(rule.treeUri) else WebDavReadRoutes.signedIn(rule.treeUri))) return
+    Text("Chunks uploads ${created.totalBytes} bytes to a new folder there as $account. It adds the torrent stopped, " +
         "${target.label} checks every piece, and only a complete result starts seeding. Nothing already on the server is " +
         "replaced. Trackers and peers will see that server's address.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
