@@ -217,7 +217,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
     }
 
     KeepScreenOnWhile(busy)
-    Text("Choose one completed file. Only eligible direct files are shown. Relay and SFTP copies stop at 8 MiB. Choosing a file does not upload it.")
+    Text("Choose one completed file. Only eligible direct files are shown. SFTP copies stop at 8 MiB. Choosing a file does not upload it.")
     Text(destination.place.collection.toASCIIString() + " · " + destination.place.principal)
     if (sources.size > 5) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
         Text(if (all) "Show five at a time" else "Show all ${sources.size} eligible files")
@@ -302,12 +302,12 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
             val eligible = rows.mapNotNull { it.receipt }
             if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
                 val holdable = eligible.all { it.size <= MAX_DAV_UPLOAD_BYTES }
-                if (!holdable) Text("SFTP and other-server copies of these files stop at 8 MiB.")
+                if (!holdable) Text("SFTP copies of these files stop at 8 MiB.")
                 else if (shown.map { it.file } == shown.first().inventory) DavToSftpFolder(shown, destination, eligible, !busy) {
                     !busy && plan === rows && enabledNow && active()
                 }
                 else Text("SFTP folder copy requires the complete inventory. Show all files or review individual copies.")
-                if (holdable) CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
+                CopyToDav(shown.first(), "${destination.place.collection} · ${destination.place.principal}", eligible.first(),
                     "Sync ${eligible.size} saved copies to another WebDAV folder…", !busy, {
                         !busy && plan === rows && enabledNow && active()
                     }, destination.place, batch = shown.zip(eligible)) { app, target, _, allowed ->
