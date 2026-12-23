@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.interop
 
+import io.github.gamesbyian.chunks.removeSelectedJobs
+import io.github.gamesbyian.chunks.TypedRemoveTarget
 import io.github.gamesbyian.chunks.RoutingHistory
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -196,6 +198,33 @@ class FullIdentityJobInteropTest {
             assertNull(b.fullJob(id))
             assertFalse(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(idB, id.storedIdentity())))
         }
+    }
+
+    @Test fun aReviewedSelectionRemovesOnlyItsJobsFromASavedClientAndKeepsFiles() = runBlocking {
+        val first = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", first.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(first, env("QB5_USER"), env("QB5_PASS")))
+        val id = "c".repeat(64)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ProtocolOperationReceipts.install(context)
+        val ids = listOf(true, false).map { v2Only ->
+            val bytes = definition(v2Only)
+            TorrentMetainfoReader.inspectV2(bytes).identity.also { identity ->
+                val added = withContext(RemoteWriteOwnerFence { true }) { a.addFullStopped(identity, bytes) {} }
+                assertTrue("$added", added is ClientOperationOutcome.Verified)
+            }
+        }
+        val rows = ids.map { identity ->
+            val job = requireNotNull(a.fullJob(identity))
+            UnifiedTransferObservation(UnifiedTransferKey.verified(EnvironmentId(id), identity), job.name, job.name,
+                null, null, false, null, null, null)
+        }
+        val targets = mapOf(EnvironmentId(id) to TypedRemoveTarget("qB", { ClientOperations(a) }) { true })
+        val renamed = removeSelectedJobs(context, listOf(rows[0].copy(originalName = "another")), targets) { true }
+        assertNotNull("$renamed", a.fullJob(ids[0]))
+        val lines = removeSelectedJobs(context, rows, targets) { true }
+        ids.forEach { assertNull("$lines", a.fullJob(it)) }
+        assertTrue("$lines", lines.all { it.endsWith("Removed from qB; files kept.") })
     }
 
     @Test fun aReviewedBatchStartsAndStopsFullIdentityAndV1JobsOnASavedClient() = runBlocking {
