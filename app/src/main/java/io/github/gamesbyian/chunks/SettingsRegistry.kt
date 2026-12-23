@@ -192,8 +192,17 @@ internal object SettingsRegistry {
     val dataBudgetMeteredOnly = SettingDescriptor("downloads.dataBudgetMeteredOnly", "Networks the data limit counts",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("metered", "mobile", "wifi"))
 
+    val requireWifi = SettingDescriptor("conditions.requireWifi", "Require Wi-Fi",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("wifi", "network", "pause"))
+    val requireUnmetered = SettingDescriptor("conditions.requireUnmetered", "Require an unmetered connection",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("metered", "mobile data", "pause"))
+    val requireCharging = SettingDescriptor("conditions.requireCharging", "Require charging",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("power", "battery", "pause"))
+    val minimumBattery = SettingDescriptor("conditions.minimumBattery", "Minimum battery percent",
+        SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("power", "battery", "pause"))
     val storageAndAdd = listOf(originalTorrent, finishInOrderDefault, lowSpaceGuard, lowSpaceFloor, lowSpaceSavedLimits,
-        dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly)
+        dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly,
+        requireWifi, requireUnmetered, requireCharging, minimumBattery)
 
     val descriptors: List<SettingDescriptor> = listOf(
         SettingDescriptor(

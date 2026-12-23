@@ -81,7 +81,8 @@ class DevicePreferencesTest {
         "downloads.lowSpaceGuard" to "on", "downloads.lowSpaceFloor" to "5368709120",
         "downloads.lowSpaceSavedLimits" to "on", "downloads.dataBudget" to "on",
         "downloads.dataBudgetLimit" to "21474836480", "downloads.dataBudgetResetDay" to "15",
-        "downloads.dataBudgetMeteredOnly" to "all")
+        "downloads.dataBudgetMeteredOnly" to "all", "conditions.requireWifi" to "on",
+        "conditions.requireUnmetered" to "on", "conditions.requireCharging" to "on", "conditions.minimumBattery" to "35")
 
     @Test fun everySettingSurvivesExportImportAndResetThroughItsOwnStore() = offMain {
         assertEquals(defaults, DevicePreferences.read(context))
@@ -100,6 +101,17 @@ class DevicePreferencesTest {
         assertTrue(LocalEngineHolder.exchangeReview(context).blocked)
         assertEquals(setOf(Result.SAVED), DevicePreferences.apply(context, changed, defaults).values.toSet())
         assertEquals(defaults, DevicePreferences.read(context))
+    }
+
+    @Test fun importedTransferConditionsKeepTheSavedActivityWindow() = offMain {
+        val store = LocalTransferConditionStore(context)
+        val window = LocalActivityWindow(java.time.ZoneId.of("UTC"), setOf(java.time.DayOfWeek.MONDAY),
+            java.time.LocalTime.of(1, 0), java.time.LocalTime.of(2, 0))
+        assertTrue(store.save(store.read(), LocalTransferConditions(activityWindow = window)))
+        val reviewed = DevicePreferences.read(context)
+        val results = DevicePreferences.apply(context, reviewed, mapOf("conditions.requireCharging" to "on"))
+        assertEquals(mapOf("conditions.requireCharging" to Result.SAVED), results)
+        assertEquals(LocalTransferConditions(requireCharging = true, activityWindow = window), store.read())
     }
 
     @Test fun aValueChangedAfterReviewIsKept() = offMain {
