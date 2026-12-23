@@ -726,6 +726,7 @@ internal fun ProtocolClientOperationsPanel(
                 run("Stop payload", ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
             }) { Text("Stop payload") }
         }
+        if (!moveOnly) ClientOrderWaiting(hash, FinishInOrderScopes.protocol(sourceClientId))
         ProtocolFileReview(if (moveOnly) null else files) { shown ->
             val levels = session?.filePriorities.orEmpty()
             val bandsOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
