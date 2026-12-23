@@ -64,10 +64,17 @@ class InstalledArchiveSourceCleanupTest {
     @Test fun anInterruptedDeletionIsCheckedAgainAndFinishedAfterReopening() =
         journey(hybrid = false, single = false, interrupted = true)
 
-    private fun journey(hybrid: Boolean, single: Boolean, interrupted: Boolean = false) {
+    /** The same volumes and owner in Downloads/Chunks Downloads, through Android's shared-storage layer. */
+    @Test fun aHybridTransferInSharedDownloadsDeletesOnlyItsOwnExtractedVolumes() =
+        journey(hybrid = true, single = false, shared = true)
+
+    private fun journey(hybrid: Boolean, single: Boolean, interrupted: Boolean = false, shared: Boolean = false) {
         val names = if (single) listOf("release.rar") else listOf("release.part1.rar", "release.part2.rar")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val place = Files.createTempDirectory(context.filesDir.toPath(), "archive-cleanup-").toFile()
+        val home = if (!shared) context.filesDir else LocalDownloadPlaces.choices(context)
+            .single { it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS }
+            .also { assertEquals("shared Downloads is writable here", null, it.failure) }.place.root.apply { mkdirs() }
+        val place = Files.createTempDirectory(home.toPath(), "archive-cleanup-").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "archive-cleanup-state-").toFile()
         val source = File(context.cacheDir, "archive-cleanup-source-${System.nanoTime()}/Release")
         source.mkdirs()

@@ -81,7 +81,7 @@ Offer **Delete archive after extraction** in individual transfer details and alo
 ### Implemented: delete a RAR archive after its verified extraction (O054, partial, 2026-12-10)
 
 - **Where.** In Local Details, inside the RAR volume review, a complete numbered group of a **stopped** transfer offers **Delete archive after extraction**. **Check for a verified extraction** only reads and can be stopped. **Delete archive volumes…** then opens a second, error-coloured confirmation, **Delete N archive volumes**, with **Keep the archive** beside it. The deletion runs inside the shared Local mutation fence. ChunksSemantics: `chunks.details.archive_cleanup[.check|.delete|.confirm|.outcome]`.
-- **One volume, v2 and hybrid.** A single-volume RAR qualifies like a numbered set. RAR, ZIP and 7z archives of v2 and hybrid transfers qualify when they sit in app storage and every volume belongs to exactly this registration and full identity. The review shows both hashes and the folder.
+- **One volume, v2 and hybrid.** A single-volume RAR qualifies like a numbered set. RAR, ZIP and 7z archives of v2 and hybrid transfers qualify in app storage and in shared Downloads when every volume belongs to exactly this registration and full identity. The review shows both hashes and the folder.
 - **Eligibility (`LocalArchiveSourceCleanup.check`).** A matching name is never enough.
   - Every volume of the group must be one complete, single-link file. It is hashed in full and must be the same file (device, inode, size, modification time) before and after.
   - From those hashes, the extraction's own publication key (`LocalRarDownloadsExtraction.operationId`: transfer, save folder, each volume's index, path and SHA-256) is derived.

@@ -105,7 +105,7 @@ internal object LocalArchiveSourceCleanup {
         if (!LocalArchiveInventory.canInspectHeaders(candidate) || candidate.form == RarVolumeCandidates.Form.MIXED ||
             candidate.volumes.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES)
             fail("Only a complete, unambiguous RAR volume set can be checked")
-        owned(context, candidate.volumes.map { it.file }, review.full, review.nativeToken, review.savePath)
+        owned(candidate.volumes.map { it.file }, review.full, review.nativeToken, review.savePath)
         stopped(engine, review.infoHash, review.nativeToken, review.savePath, review.full)
         val volumes = candidate.volumes.map { hashVolume(File(review.savePath), it.file, cancelled) }
         val key = LocalRarDownloadsExtraction.operationId(context, review, candidate, volumes.map { it.sha256 })
@@ -127,7 +127,7 @@ internal object LocalArchiveSourceCleanup {
         }
         current()
         if (!LocalZipTransferExtraction.complete(file)) fail("Only a complete ZIP can be checked")
-        owned(context, listOf(file), review.full, review.token, review.place)
+        owned(listOf(file), review.full, review.token, review.place)
         stopped(engine, review.hash, review.token, review.place, review.full)
         val volume = hashVolume(File(review.place), file, cancelled)
         val key = LocalZipTransferExtraction.groupId(context, review, file, volume.sha256)
@@ -148,7 +148,7 @@ internal object LocalArchiveSourceCleanup {
         current()
         if (!group.canExtract || group.files.size > SevenZipVolumeReview.MAX_LARGE_VOLUMES)
             fail("Only a complete 7z volume set can be checked")
-        owned(context, group.files, review.full, review.token, review.place)
+        owned(group.files, review.full, review.token, review.place)
         stopped(engine, review.hash, review.token, review.place, review.full)
         val volumes = group.files.map { hashVolume(File(review.place), it, cancelled) }
         val key = LocalSevenZipDownloadsPublication.groupId(context, review, group, volumes.map { it.sha256 })
@@ -162,12 +162,11 @@ internal object LocalArchiveSourceCleanup {
     fun checkInterrupted(
         context: Context, engine: LocalTorrentEngine, origin: Origin.Interrupted,
         cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
-    ): Check = checkInterrupted(LocalArchiveCleanupIntents.root(context), engine, origin, cancelled,
-        { files -> owned(context, files, origin.full, origin.nativeToken, origin.savePath) }) { outputs(context, it, cancelled) }
+    ): Check = checkInterrupted(LocalArchiveCleanupIntents.root(context), engine, origin, cancelled) { outputs(context, it, cancelled) }
 
     internal fun checkInterrupted(
         intents: Path, engine: LocalTorrentEngine, origin: Origin.Interrupted, cancelled: () -> Boolean,
-        owned: (List<LocalTransferFile>) -> Unit, outputs: (String) -> Pair<String, Long>
+        outputs: (String) -> Pair<String, Long>
     ): Check = try {
         fun current() {
             if (origin !in LocalArchiveCleanupIntents.interrupted(intents, engine, origin.infoHash))
@@ -180,7 +179,8 @@ internal object LocalArchiveSourceCleanup {
             ?: fail("The transfer's files cannot be confirmed")
         val root = File(origin.savePath)
         val left = origin.record.volumes.filter { !LocalExclusiveRename.absent(root.toPath().resolve(it.path)) }
-        owned(left.map { files[it.index] ?: fail("The transfer changed since review") })
+        owned(left.map { files[it.index] ?: fail("The transfer changed since review") },
+            origin.full, origin.nativeToken, origin.savePath)
         val volumes = left.map { recorded ->
             hashVolume(root, files.getValue(recorded.index), cancelled).also {
                 if (it.sha256 != recorded.sha256) fail("\"${recorded.path}\" is not the file that was extracted")
@@ -192,20 +192,13 @@ internal object LocalArchiveSourceCleanup {
         Check.Eligible(origin, volumes, origin.record.operationId, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
 
-    /** A v2 or hybrid job's files must belong to exactly this registration, in app storage. */
-    private fun owned(context: Context, files: List<LocalTransferFile>, full: TorrentIdentity?, token: String, place: String) {
-        if (full != null && (!appStorage(context, place) || files.any {
+    /** A v2 or hybrid job's files must belong to exactly this registration. */
+    private fun owned(files: List<LocalTransferFile>, full: TorrentIdentity?, token: String, place: String) {
+        if (full != null && files.any {
                 val owner = it.registration
                 owner == null || owner.identity != full || owner.token != token || owner.place != place
-            })) fail("This archive needs its original app storage and registration")
+            }) fail("This archive needs its original registration")
     }
-
-    private fun appStorage(context: Context, place: String): Boolean = try {
-        val path = File(place).canonicalFile.toPath()
-        (listOf(context.dataDir) + context.getExternalFilesDirs(null).filterNotNull()).any {
-            path.startsWith(it.canonicalFile.toPath())
-        }
-    } catch (_: Exception) { false }
 
     private fun stopped(engine: LocalTorrentEngine, infoHash: String, token: String, savePath: String,
                         full: TorrentIdentity?) {

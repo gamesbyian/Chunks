@@ -209,7 +209,7 @@ class LocalSkippedFileRemovalEngineTest {
         val origin = LocalArchiveCleanupIntents.interrupted(intents, again, hash).single()
         assertEquals(record, origin.record)
         fun check(outputs: (String) -> Pair<String, Long>) = LocalArchiveSourceCleanup.checkInterrupted(
-            intents, again, origin, { false }, {}, outputs)
+            intents, again, origin, { false }, outputs)
         val eligible = check { assertEquals(operation, it); "video.mkv" to 9L } as LocalArchiveSourceCleanup.Check.Eligible
         assertEquals(listOf("Release/release.part2.rar"), eligible.volumes.map { it.path })
 
