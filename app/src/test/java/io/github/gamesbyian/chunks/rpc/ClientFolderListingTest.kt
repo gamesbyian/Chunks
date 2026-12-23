@@ -44,6 +44,28 @@ class ClientFolderListingTest {
         assertFalse(qbittorrent("2.9.3", mutableListOf()).session().browsesDirectories)
     }
 
+    @Test fun qBittorrentRefusesADefaultFolderChangeThatWouldTouchAutomaticTransfers() = runBlocking {
+        var writes = 0
+        fun client(automatic: Boolean) = QBittorrentClient(RemoteCredentials(endpoint, "alice", "test"),
+            QBittorrentReadOnlyRpc.Wire { call ->
+                fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                when (call.url.path.substringAfter("/api/v2/")) {
+                    "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                        mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                    "torrents/info" -> ok("""[{"auto_tmm":false},{"auto_tmm":$automatic}]""")
+                    "app/setPreferences" -> { writes++; ok("") }
+                    else -> error("unexpected ${call.url.path}")
+                }
+            })
+        val reviewed = NativeDownloads("/srv", null, false, false, false)
+        assertThrows(ClientRefusedException::class.java) {
+            runBlocking { client(automatic = true).setNativeDefaultDirectory(reviewed, "/srv/new") }
+        }
+        assertEquals(0, writes)
+        client(automatic = false).setNativeDefaultDirectory(reviewed, "/srv/new")
+        assertEquals(1, writes)
+    }
+
     private fun deluge(methods: String, sent: MutableList<String>) = DelugeClient(
         RemoteCredentials("https://seedbox.example/account/deluge/json", "", "fixture"), "host-01", DelugeReadOnlyRpc.Wire { request ->
             val call = JSONObject(request.body.decodeToString())

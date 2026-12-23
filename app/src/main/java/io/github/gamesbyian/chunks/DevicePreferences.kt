@@ -161,6 +161,11 @@ internal object DevicePreferences {
         LocalDataBudgetStore(context).let { it.read().settings == reviewed && it.setSettings(target) }
     }
 
+    // The weekly activity window is not carried; a change here keeps the saved one.
+    private val conditions = PreferenceOwner(NOW, { LocalTransferConditionStore(it).read() }) { context, reviewed, target ->
+        LocalTransferConditionStore(context).save(reviewed, target)
+    }
+
     /** A byte count within what its store keeps unchanged. */
     private fun bytes(range: LongRange) = PreferenceCodec<Long>({ it.toString() },
         { text -> text.toLongOrNull()?.takeIf { it in range } })
@@ -290,7 +295,16 @@ internal object DevicePreferences {
         DevicePreference(dataBudget, SettingsRegistry.dataBudgetMeteredOnly, true,
             PreferenceCodec<Boolean>({ if (it) "metered" else "all" }, { text -> when (text) { "metered" -> true; "all" -> false; else -> null } }),
             { it.meteredOnly }, { all, value -> all.copy(meteredOnly = value) },
-            show = { if (it) "Mobile and other metered data" else "All networks" })
+            show = { if (it) "Mobile and other metered data" else "All networks" }),
+        DevicePreference(conditions, SettingsRegistry.requireWifi, false, PreferenceCodec.switch, { it.requireWifi },
+            { all, on -> all.copy(requireWifi = on) }),
+        DevicePreference(conditions, SettingsRegistry.requireUnmetered, false, PreferenceCodec.switch, { it.requireUnmetered },
+            { all, on -> all.copy(requireUnmetered = on) }),
+        DevicePreference(conditions, SettingsRegistry.requireCharging, false, PreferenceCodec.switch, { it.requireCharging },
+            { all, on -> all.copy(requireCharging = on) }),
+        DevicePreference(conditions, SettingsRegistry.minimumBattery, 0, PreferenceCodec.number(0..100),
+            { it.minimumBatteryPercent ?: 0 }, { all, value -> all.copy(minimumBatteryPercent = value.takeIf { it > 0 }) },
+            show = { if (it == 0) "Any battery level" else "$it%" })
     )
     private val byId = all.associateBy { it.id }
     fun of(id: String): DevicePreference<*, *>? = byId[id]

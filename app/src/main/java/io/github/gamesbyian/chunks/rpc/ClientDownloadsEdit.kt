@@ -52,3 +52,37 @@ internal class ClientDownloadsEditor(
         }
     }
 }
+
+/**
+ * The client's default download folder, through the same reviewed [ClientSettingEdit] workflow:
+ * one write, then a fresh read must report that folder with every other download default unchanged.
+ */
+internal class ClientDefaultFolderEditor(
+    private val client: TorrentClient,
+    readbackAttempts: Int = 6,
+    readbackDelayMillis: Long = 500
+) {
+    private val edit = ClientSettingEdit(object : ClientSettingFamily<NativeDownloads, Unit, String> {
+        override suspend fun read() = client.nativeDownloads()
+        override suspend fun write(reviewed: NativeDownloads, field: Unit, target: String) =
+            client.setNativeDefaultDirectory(reviewed, target)
+        override fun representable(reviewed: NativeDownloads, field: Unit, target: String) = when {
+            reviewed.defaultDirectory == null -> "This client does not report its default folder"
+            !validDefaultFolder(target) -> "Enter an absolute folder such as /data/downloads"
+            else -> null
+        }
+        override fun satisfies(observed: NativeDownloads, field: Unit, target: String) =
+            ClientHashes.sameDirectory(observed.defaultDirectory, target)
+        override fun unchangedExcept(reviewed: NativeDownloads, observed: NativeDownloads, field: Unit) =
+            observed.copy(defaultDirectory = reviewed.defaultDirectory) == reviewed
+    }, readbackAttempts, readbackDelayMillis)
+
+    suspend fun apply(reviewed: NativeDownloads, directory: String): SettingEditOutcome<NativeDownloads> =
+        edit.apply(reviewed, Unit, directory)
+
+    companion object {
+        fun validDefaultFolder(path: String): Boolean = path.length > 1 && path == path.trim() &&
+            path.none { Character.getType(it) == Character.FORMAT.toInt() } &&
+            runCatching { ClientHashes.requireDirectory(path) }.isSuccess
+    }
+}

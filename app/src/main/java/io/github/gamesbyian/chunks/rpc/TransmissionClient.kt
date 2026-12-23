@@ -184,6 +184,11 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true, allowNegotiation = false)
     }
 
+    override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) {
+        call("session-set", JSONObject().put("download-dir", ClientHashes.requireDirectory(directory)),
+            mutating = true, allowNegotiation = false)
+    }
+
     /** Transmission's only RPC disk setting: `cache-size-mb` (MiB, 0 = off). */
     override suspend fun nativeDiskCache(): NativeDiskCache? {
         val args = call("session-get", JSONObject().put("fields", JSONArray(listOf("cache-size-mb"))), mutating = false)

@@ -143,6 +143,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val diskEditor = remember(client) { ClientDiskCacheEditor(client) }
         val boundWitness = remember(client) { profile.identityWitness }
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
+        val folderEditor = remember(client) { io.github.gamesbyian.chunks.rpc.ClientDefaultFolderEditor(client) }
         var scheduleRevision by remember(client) { mutableIntStateOf(0) }
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -203,7 +204,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     refreshBandwidth = { if (latestWitness.value == boundWitness) scheduleRevision++ },
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeSchedule() }
                 NativeDownloadsSettings(profile.label, kind, downloadsEditor,
-                    ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDownloads() }
+                    ownerCurrent = { latestWitness.value == boundWitness },
+                    folderEditor = folderEditor) { client.nativeDownloads() }
                 NativeDiskCacheSettings(profile.label, kind, diskEditor, cacheOwner = boundWitness,
                     ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
                 if (client is QBittorrentClient) io.github.gamesbyian.chunks.snapshots.QBittorrentSnapshotExport(profile, client) {

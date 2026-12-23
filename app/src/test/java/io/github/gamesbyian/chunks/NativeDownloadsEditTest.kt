@@ -4,6 +4,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,11 @@ class NativeDownloadsEditTest {
         override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
             writes += field to on
             value = value.copy(preallocate = on)
+        }
+        val folders = mutableListOf<String>()
+        override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) {
+            folders += directory
+            value = value.copy(defaultDirectory = directory)
         }
         override suspend fun session() = error("unused")
         override suspend fun torrents() = error("unused")
@@ -124,7 +130,7 @@ class NativeDownloadsEditTest {
     @Test fun foldersAreReadOnlyAndOneSwitchChangesAfterApply() {
         val daemon = Daemon(initial)
         render(daemon)
-        rule.onNodeWithText("Default folder · /srv/downloads (read-only here)").assertExists()
+        rule.onNodeWithText("Default folder · /srv/downloads").assertExists()
         rule.onNodeWithText("Second folder · /srv/done, not in use (read-only here)").assertExists()
         assertEquals(0, rule.onAllNodes(hasText("Change unfinished-file suffix")).fetchSemanticsNodes().size)
         rule.onNodeWithText("Change disk space reservation").performClick()
@@ -134,6 +140,30 @@ class NativeDownloadsEditTest {
             rule.onAllNodes(hasText("Reserve disk space for whole transfers · on")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(listOf(DownloadsField.PREALLOCATE to true), daemon.writes)
+    }
+
+    @Test fun theDefaultFolderChangesOnlyAfterItsOwnReview() {
+        val daemon = Daemon(initial)
+        rule.setContent {
+            ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                NativeDownloadsSettings("Studio", "Deluge", ClientDownloadsEditor(daemon, 2, 0),
+                    folderEditor = io.github.gamesbyian.chunks.rpc.ClientDefaultFolderEditor(daemon, 2, 0)) {
+                    daemon.nativeDownloads()
+                }
+            } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Change default folder")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Change default folder").performScrollTo().performClick()
+        rule.onNodeWithText("Default folder on Studio").performTextClearance()
+        rule.onNodeWithText("Default folder on Studio").performTextInput("/srv/new")
+        rule.onNodeWithText("Review folder").performScrollTo().performClick()
+        assertTrue(daemon.folders.isEmpty())
+        rule.onNodeWithText("Apply folder").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Default folder · /srv/new")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf("/srv/new"), daemon.folders)
+        assertEquals(initial.copy(defaultDirectory = "/srv/new"), daemon.value)
     }
 
     @Test fun aClientChangedSinceTheReviewIsNotWritten() {

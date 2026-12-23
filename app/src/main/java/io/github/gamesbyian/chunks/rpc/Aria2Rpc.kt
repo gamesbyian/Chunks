@@ -867,6 +867,10 @@ internal class Aria2Rpc(
 
         override suspend fun torrent(hash: String): ClientTorrent? = readRegistration(hash).first
 
+        /** This Add's `torrents()` stays unsupported; suggestions need only the reported folders. */
+        override suspend fun transferFolders(): List<String?> =
+            withTimeout(40_000) { current().torrents.map { it.reportedDirectory } }
+
         // Universal Add uses zero-based metainfo indices, independent of Details' native file numbering.
         override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
             ?: throw IOException("Review the submitted aria2 registration")
