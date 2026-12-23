@@ -117,7 +117,7 @@ class LocalWebDavFolderDeliveryTest {
         assertTrue(LocalFolderDeliveries.confirm(app, rule, password, keepPassword = true))
         observeUntil(rule.owner, LocalFolderDeliveries.Phase.RETRY)
         val unfinished = File(disk, name).listFiles().orEmpty().single()
-        assertTrue(unfinished.name, unfinished.name.endsWith(".part") && unfinished.length() == 100_000L)
+        assertTrue(unfinished.name, unfinished.name.endsWith(".partial") && unfinished.length() == 100_000L)
         // The process ended in between.
         LocalFolderDeliveries.restart()
         LocalFolderDeliveries.load(app)

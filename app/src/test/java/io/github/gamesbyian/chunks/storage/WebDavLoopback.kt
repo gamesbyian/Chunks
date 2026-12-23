@@ -24,6 +24,12 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     @Volatile var cutDownloadAfter: Int? = null
     /** Answers every ranged upload with this status, as a proxy might; 0 drops the connection. */
     var rangeAnswer: Int? = null
+    /** The upload of the piece with this name loses its connection halfway. */
+    @Volatile var cutPiece: String? = null
+    /** The next join of pieces happens, but its answer is lost. */
+    @Volatile var loseJoin = false
+    /** Refuses the folder that would collect pieces, as a server without them does. */
+    var refusePieces = false
     val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
@@ -83,14 +89,27 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     override fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                             method: String, headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
         check(current())
+        if (refusePieces && method == "MKCOL" && "/uploads/" in uri.rawPath)
+            return send(uri, "DELETE", mapOf("Authorization" to authorization), null)
+        if (loseJoin && method == "MOVE" && uri.rawPath.endsWith("/.file")) {
+            loseJoin = false
+            check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
+            throw IOException("Connection lost")
+        }
         return send(uri, method, mapOf("Authorization" to authorization) + headers,
             PROPERTIES.takeIf { method == "PROPFIND" })
     }
 
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
-                                 range: io.github.gamesbyian.chunks.DavRange?, current: () -> Boolean): TorrentLinkHop {
+                                 range: io.github.gamesbyian.chunks.DavRange?, headers: Map<String, String>,
+                                 current: () -> Boolean): TorrentLinkHop {
         check(current())
+        if (cutPiece != null && uri.rawPath.endsWith("/$cutPiece")) {
+            cutPiece = null
+            source.readNBytes((size / 2).toInt())
+            throw IOException("Connection lost")
+        }
         verbs += if (range == null) "PUT" else "PUT-RANGE"
         if (range != null) rangeAnswer?.let { answer ->
             if (answer == 0) throw IOException("Connection reset")
@@ -105,6 +124,9 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
         val connection = local(uri).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "PUT"
         connection.setRequestProperty("Authorization", authorization)
+        headers.forEach { (name, value) ->
+            connection.setRequestProperty(name, if (name == "Destination") local(URI(value)).toASCIIString() else value)
+        }
         if (range == null) connection.setRequestProperty("If-None-Match", "*")
         else connection.setRequestProperty("Content-Range", "bytes ${range.start}-${range.start + size - 1}/${range.total}")
         connection.doOutput = true

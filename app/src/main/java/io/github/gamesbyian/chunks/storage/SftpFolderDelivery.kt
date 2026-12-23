@@ -41,7 +41,8 @@ internal class SftpFolderDelivery(
         /** WebDAV only: this server was seen to continue [part], so an interrupted one is worth keeping. */
         val appends: Boolean = false
     ) {
-        init { require(part == null || part.startsWith(".chunks-") && part.endsWith(".part") && '/' !in part) }
+        init { require(part == null || part.startsWith(".chunks-") && '/' !in part &&
+            (part.endsWith(".part") || part.endsWith(WebDavFolderDelivery.PRIVATE_SUFFIX))) }
     }
 
     /** Something on the server differs from what this delivery recorded. Trying again cannot settle it. */

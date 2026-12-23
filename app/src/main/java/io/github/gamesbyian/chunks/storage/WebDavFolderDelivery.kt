@@ -12,8 +12,8 @@ import java.util.UUID
 /**
  * The WebDAV counterpart of [SftpFolderDelivery], recording the same [State]: it creates one folder itself, gives a
  * file its own name only when complete, never replaces one, and counts it only after reading every byte back. A large
- * file is sent in ranges when the server accepts them, so an interrupted one continues after its bytes there are
- * compared. Elsewhere it is removed and sent again. Only the private name recorded for it is ever deleted.
+ * file is sent in pieces to Nextcloud and ownCloud, or in ranges when the server accepts them, so an interrupted one
+ * continues and its bytes there are compared. Elsewhere it is removed and sent again. Only the private name recorded for it is ever deleted.
  */
 internal class WebDavFolderDelivery(
     private val server: WebDavDelivery, private val place: WebDavPlace, private val name: String,
@@ -21,12 +21,14 @@ internal class WebDavFolderDelivery(
 ) {
     private var state = State()
     private val ranges = WebDavRangedUpload(server, place, current)
+    private val pieces = WebDavPieceUpload(server, place, current)
 
     private fun record(next: State) { save(next); state = next }
 
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
     fun discard(from: State) {
         val path = listOf(name, from.part ?: return)
+        pieces.drop(path)
         when (entry(path)) {
             null -> Unit
             Entry.FILE -> if (!server.delete(place, path, current)) throw IOException("The unfinished file was not removed.")
@@ -77,25 +79,26 @@ internal class WebDavFolderDelivery(
 
     private fun discardPart() {
         val old = state.part ?: return
+        pieces.drop(listOf(name, old))
         if (entry(listOf(name, old)) == Entry.FILE && !server.delete(place, listOf(name, old), current))
             throw IOException("An unfinished upload could not be removed.")
         record(state.copy(part = null, partOf = null, appends = false))
     }
 
     private fun begin(member: Member) {
-        val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + ".part"
+        val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + PRIVATE_SUFFIX
         record(state.copy(part = part, partOf = member.key, appends = false))
     }
 
     private fun upload(member: Member, target: List<String>, progress: (Long) -> Unit) {
-        while (ranges.suits(member.size)) {
+        while (pieces.suits(member.size) || ranges.suits(member.size)) {
             var sent = false
             member.read { input, sha256 ->
-                sent = inRanges(member, input, progress)
+                sent = if (pieces.suits(member.size)) inPieces(member, input, sha256, progress) else inRanges(member, input, progress)
                 if (sent) named(member, target, sha256)
             }
             if (sent) return
-            // Either the kept file could not be continued, or this server takes no ranges.
+            // Either the kept file could not be continued, or this server does not take part of a file this way.
             discardPart()
         }
         discardPart()
@@ -125,6 +128,16 @@ internal class WebDavFolderDelivery(
             { record(state.copy(appends = true)) }, progress)
     }
 
+    /** False when the file has to be sent again from its start. */
+    private fun inPieces(member: Member, input: InputStream, sha256: String, progress: (Long) -> Unit): Boolean {
+        if (state.part == null) begin(member)
+        return when (pieces.send(partPath(), input, member.size, state.appends, { record(state.copy(appends = true)) }, progress)) {
+            WebDavPieceUpload.Sent.WHOLE -> true
+            WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == sha256
+            WebDavPieceUpload.Sent.NO -> false
+        }
+    }
+
     private fun partPath() = listOf(name, requireNotNull(state.part))
 
     private fun parents(target: List<String>, known: MutableSet<List<String>>) {
@@ -146,4 +159,9 @@ internal class WebDavFolderDelivery(
     }
 
     private fun active() { if (!current()) throw IOException("Delivery paused") }
+
+    companion object {
+        /** Nextcloud always refuses names ending in `.part`, which it uses itself. */
+        const val PRIVATE_SUFFIX = ".partial"
+    }
 }

@@ -107,7 +107,7 @@ internal class WebDavSeedUpload(
     }
 
     private fun privateName(path: List<String>) =
-        (path.dropLast(1) + ".chunks-${UUID.randomUUID()}.part").also { partial += it }
+        (path.dropLast(1) + ".chunks-${UUID.randomUUID()}${WebDavFolderDelivery.PRIVATE_SUFFIX}").also { partial += it }
 
     /** The private name of the finished upload, or null when the file has to be sent whole. */
     private fun largeFile(path: List<String>, part: SeedUpload.Part, progress: (Long) -> Unit): List<String>? {
