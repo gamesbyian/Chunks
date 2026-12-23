@@ -1356,6 +1356,11 @@ internal fun CombinedTransfersScreen(
                             onChanged = { protocolSources.reload(profile.environment) }) {
                             protocolOwnerCurrent(profile)
                         }
+                        FullIdentityJobRemove(profile.id, profile.label, registration.identity,
+                            { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
+                            current = true, onChanged = { protocolSources.reload(profile.environment) }) {
+                            protocolOwnerCurrent(profile)
+                        }
                     }
                     return@controls
                 }
@@ -2180,6 +2185,11 @@ internal fun CombinedTransfersScreen(
                     val lifecycle = server?.lifecycle
                     val capturedServer = server
                     val targetServer = serverId
+                    val chosenProfiles = protocolProfiles.filter { profile ->
+                        profile.environment in protocolAllowed && chosen.any { it.environment == profile.environment }
+                    }
+                    ProtocolOperationReceipts.install(context)
+                    val typedReceipts = ProtocolOperationReceipts.owner
                     batchScope.launch {
                         // Dispatch may be queued behind a server/account switch.
                         if (latestBatchIdentity.value != owner) return@launch
@@ -2193,7 +2203,10 @@ internal fun CombinedTransfersScreen(
                                         latestBatchIdentity.value == owner
                                     },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
-                                    onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ })
+                                    onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ },
+                                    typed = combinedTypedLifecycle(chosenProfiles, snapshot, typedReceipts) {
+                                        latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
+                                    })
                             }
                             // A late completion is evidence about the OLD owner only.
                             if (latestBatchIdentity.value == owner) {
@@ -2205,6 +2218,7 @@ internal fun CombinedTransfersScreen(
                             if (latestBatchIdentity.value == owner) {
                                 batchControls.selected = emptySet()
                                 batchControls.batchRunning = false
+                                chosenProfiles.forEach { protocolSources.reload(it.environment) }
                             }
                         }
                     }

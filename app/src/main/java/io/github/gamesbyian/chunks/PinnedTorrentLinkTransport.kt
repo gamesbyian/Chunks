@@ -79,6 +79,11 @@ internal fun interface TorrentLinkTransport {
                         source: InputStream, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
+    /** One MKCOL, MOVE, DELETE or PROPFIND on an exact address, for a folder delivery. Never retried. */
+    fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, method: String,
+                   headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop =
+        throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
     /** A signed read of a large body. Each step still times out; the whole transfer does not. */
     fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                        current: () -> Boolean): TorrentLinkHop = getSigned(uri, addresses, timeoutMs, headers, current)
@@ -184,7 +189,7 @@ internal class PinnedTorrentLinkTransport(
     override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                                  size: Long, source: InputStream, progress: (Long) -> Unit,
                                  current: () -> Boolean): TorrentLinkHop {
-        if (size !in 1..MAX_DAV_STREAM_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        if (size !in 0..MAX_DAV_STREAM_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
         val body = object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength() = size
@@ -205,6 +210,18 @@ internal class PinnedTorrentLinkTransport(
         // A server may take a while to store a large file before it answers.
         return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*"),
             current = current, replyMs = LARGE_REPLY_MS) { put(body) }
+    }
+
+    override fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
+                            method: String, headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
+        val body = when (method) {
+            "PROPFIND" -> """<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"""
+                .toRequestBody("application/xml; charset=utf-8".toMediaType())
+            "MKCOL", "MOVE", "DELETE" -> null
+            else -> throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        }
+        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization) + headers,
+            current = current) { method(method, body) }
     }
 
     override fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,

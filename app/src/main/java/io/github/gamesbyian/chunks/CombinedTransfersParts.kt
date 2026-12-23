@@ -497,7 +497,9 @@ internal suspend fun runCombinedLifecycle(
     localStart: (suspend (io.github.gamesbyian.chunks.engine.LocalTorrentEngine, UnifiedTransferKey, String) ->
         io.github.gamesbyian.chunks.engine.LocalCommandOutcome)? = null,
     /** Local Stop can be verified while its independent recovery save is still uncertain. */
-    onLocalStopCheckpointUnconfirmed: (String) -> Unit = {}
+    onLocalStopCheckpointUnconfirmed: (String) -> Unit = {},
+    /** Saved typed clients that may be changed from here, each already bound to its own account. */
+    typed: Map<EnvironmentId, UnifiedBatchLifecycle.Adapter> = emptyMap()
 ): UnifiedBatchLifecycle.Report {
     // Confirmation can arrive between clock ticks, after the displayed source
     // expired. Re-evaluate it before acquiring any command lane.
@@ -619,7 +621,8 @@ internal suspend fun runCombinedLifecycle(
                             else bound.setStarted(hash, on)).toLifecycleReply(on)
                     }
                 }
-            } else refusals[environment] = "only listed here; sign in to this remote client to change it"
+            } else typed[environment]?.let { adapters[environment] = it }
+                ?: run { refusals[environment] = "only listed here; sign in to this remote client to change it" }
         }
         return UnifiedBatchLifecycle.run(targets, start, currentSources, adapters, refusals,
             // Check at each target, including no-ops, after any previous

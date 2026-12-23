@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.LocalClientPlaces
 import io.github.gamesbyian.chunks.LocalTorrentClient
 import io.github.gamesbyian.chunks.LocalWriteFence
 import io.github.gamesbyian.chunks.ProtocolMoveTarget
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.ProtocolOperationReceipts
 import io.github.gamesbyian.chunks.TransferMoveStore
 import io.github.gamesbyian.chunks.copyClientJobs
@@ -18,10 +19,16 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.ResumeHostOsShadow
 import io.github.gamesbyian.chunks.finishClientMoves
 import io.github.gamesbyian.chunks.finishableClientMoves
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.UnifiedBatchLifecycle
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.performFullJobRemove
 import io.github.gamesbyian.chunks.reviewClientMoves
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
@@ -31,11 +38,13 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.typedLifecycleAdapter
 import java.security.SecureRandom
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -162,6 +171,48 @@ class FullIdentityJobInteropTest {
         assertNull(device.fullJob(ids[1]))
         ids.forEach { assertNotNull(b.fullJob(it)) }
         assertTrue(finishableClientMoves(TransferMoveStore(context), connections).isEmpty())
+        ids.forEach { id ->
+            val removed = performFullJobRemove(receipts, idB, b, requireNotNull(b.fullJob(id))) { true }
+            assertTrue("$removed", removed is ClientOperationOutcome.Verified)
+            assertNull(b.fullJob(id))
+            assertFalse(receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(idB, id.storedIdentity())))
+        }
+    }
+
+    @Test fun aReviewedBatchStartsAndStopsFullIdentityAndV1JobsOnASavedClient() = runBlocking {
+        val first = env("QB5_URL")
+        assumeTrue("A real qBittorrent 5.x daemon is not configured", first.isNotEmpty())
+        val a = QBittorrentClient(RemoteCredentials(first, env("QB5_USER"), env("QB5_PASS")))
+        val id = RemoteBackendIdentity.of(RemoteBackendKind.QBITTORRENT, first, env("QB5_USER")).value
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ProtocolOperationReceipts.install(context)
+        val receipts = ProtocolOperationReceipts.owner
+        val identities = listOf(true, false).map { v2Only ->
+            val bytes = definition(v2Only)
+            TorrentMetainfoReader.inspectV2(bytes).identity.also {
+                val seeded = withContext(RemoteWriteOwnerFence { true }) { a.addFullStopped(it, bytes) {} }
+                assertTrue("$seeded", seeded is ClientOperationOutcome.Verified)
+            }
+        }
+        suspend fun rows() = identities.map { identity ->
+            val job = requireNotNull(a.reportedMagnet(identity))
+            UnifiedTransferObservation(UnifiedTransferKey.verified(EnvironmentId(id), identity), job.name, job.name,
+                null, null, job.runState.started, null, null, null, metadataPending = false,
+                qbittorrentRegistration = job.reportedBep52)
+        }
+        for (start in listOf(true, false)) {
+            val observed = rows()
+            val snapshot = EnvironmentTransferSnapshot(EnvironmentId(id), EnvironmentAvailability.LIVE, true,
+                System.currentTimeMillis(), observed)
+            val adapter = typedLifecycleAdapter(id, observed, receipts, { ClientOperations(a) }) { true }
+            val report = UnifiedBatchLifecycle.run(observed.map { UnifiedBatchLifecycle.Target(it.key, it.started) },
+                start, listOf(snapshot), mapOf(EnvironmentId(id) to adapter))
+            assertTrue("start=$start: ${report.items}", report.fullyVerified)
+            rows().forEach { assertEquals(start, it.started) }
+        }
+        withContext(RemoteWriteOwnerFence { true }) {
+            identities.forEach { assertTrue(a.removeFullJob(requireNotNull(a.fullJob(it))) {} is ClientOperationOutcome.Verified) }
+        }
     }
 
     private suspend fun move(label: String, source: FullIdentityJobPort, target: FullIdentityJobPort,
