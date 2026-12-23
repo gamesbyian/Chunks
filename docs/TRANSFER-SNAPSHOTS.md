@@ -1,5 +1,7 @@
 # Portable transfer snapshots (owner requirement, 2026-10-27)
 
+**Owner-authorized implementation convergence (2026-12-22):** Use existing SnapshotManifestV1/SnapshotRestoreJournalV1 with one affected review/identity/Place/stop/register/priority/alias/receipt lifecycle, extending actual Local, typed remote and BEP52 capture/restore adapters. Preserve valid original bytes, exact account/registration, unsupported inventory-only labels and no Start/replay. Do not create another format or wholly independent restore coordinator just to add a variant (O098/O122/O175/O209). See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 **December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Consult the assigned gate and exact variant in the register, rather than duplicating its dispatch counts here. Dispatch classes do not constitute acceptance or closure. Check current source and the affected row; retain the binding requirements and historical evidence.
 
 ## Current implementation and limits
