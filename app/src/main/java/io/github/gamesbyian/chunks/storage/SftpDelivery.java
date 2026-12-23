@@ -84,7 +84,7 @@ public final class SftpDelivery {
         return "sftp\n" + host + "\n" + port + "\n" + user + "\n" + root + "\n" + pin;
     }
 
-    interface Login { void authenticate(SSHClient client, String user) throws IOException; }
+    public interface Login { void authenticate(SSHClient client, String user) throws IOException; }
     public enum Phase { PREFIX, WRITE, STAGE_CHECK, FINAL_CHECK }
 
     public interface Receipt {
@@ -98,7 +98,7 @@ public final class SftpDelivery {
 
     // SSHClient.authPassword also answers keyboard-interactive prompts. The reviewed
     // password is only for the password method, once per independently pinned connection.
-    private static Login passwordOnly(String password, BooleanSupplier current) {
+    public static Login passwordLogin(String password, BooleanSupplier current) {
         return (ssh, name) -> {
             check(current.getAsBoolean());
             char[] value = password.toCharArray();
@@ -113,7 +113,7 @@ public final class SftpDelivery {
     public boolean deliver(String password, String id, byte[] bytes, boolean resume,
                            BooleanSupplier current, Receipt receipt) throws IOException {
         check(!password.isEmpty() && password.length() <= 512);
-        return transfer(passwordOnly(password, current), id, bytes, resume, current, receipt);
+        return transfer(passwordLogin(password, current), id, bytes, resume, current, receipt);
     }
 
     public interface Receiver {
@@ -126,7 +126,7 @@ public final class SftpDelivery {
         check(expectedOwner > 0 && !password.isEmpty() && password.length() <= 512 &&
                 id.matches("[a-f0-9]{32}") && expected.length > 0 && expected.length <= 8388608 &&
                 offset >= 0 && offset <= expected.length);
-        try (SSHClient ssh = connect(passwordOnly(password, current), current);
+        try (SSHClient ssh = connect(passwordLogin(password, current), current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             String path = root + "/copy-" + id + ".bin";
@@ -152,7 +152,7 @@ public final class SftpDelivery {
     public boolean readBack(String password, String id, byte[] bytes, BooleanSupplier current) throws IOException {
         check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
                 bytes.length > 0 && bytes.length <= 8388608);
-        try (SSHClient ssh = connect(passwordOnly(password, current), current);
+        try (SSHClient ssh = connect(passwordLogin(password, current), current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             check(current.getAsBoolean());
@@ -195,7 +195,7 @@ public final class SftpDelivery {
             throws IOException {
         check(!password.isEmpty() && password.length() <= 512 && id.matches("[a-f0-9]{32}") &&
                 bytes.length > 0 && bytes.length <= 8388608 && attempts.length <= MAX_ATTEMPTS);
-        try (SSHClient ssh = connect(passwordOnly(password, current), current);
+        try (SSHClient ssh = connect(passwordLogin(password, current), current);
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             check(current.getAsBoolean());
@@ -326,6 +326,12 @@ public final class SftpDelivery {
     }
 
     private SSHClient connect(Login login, BooleanSupplier current) throws IOException {
+        return connect(host, port, user, pin, route, login, current, true);
+    }
+
+    /** One pinned sign-in. Reads whose bytes are checked elsewhere may use any SFTP server. */
+    static SSHClient connect(String host, int port, String user, String pin, Route route, Login login,
+                             BooleanSupplier current, boolean requireOpenSsh) throws IOException {
         check(current.getAsBoolean());
         SSHClient ssh = new SSHClient();
         try {
@@ -337,7 +343,8 @@ public final class SftpDelivery {
             check(current.getAsBoolean());
             // SSHJ's InetAddress overload does reverse DNS. Supply numeric text inside the tunnel.
             ssh.connect(tunnel == null ? host : tunnel.address().getHostAddress(), port);
-            check(current.getAsBoolean() && ssh.getTransport().getServerVersion().startsWith("OpenSSH_"));
+            check(current.getAsBoolean() &&
+                    (!requireOpenSsh || ssh.getTransport().getServerVersion().startsWith("OpenSSH_")));
             login.authenticate(ssh, user);
             check(current.getAsBoolean());
             return ssh;

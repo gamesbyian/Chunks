@@ -66,7 +66,7 @@ internal fun DetailsCollections(
         var suggested by remember { mutableStateOf<String?>(null) }
         if (originalName != null && editOwner != null && outcome?.current == true) {
             CollectionSuggestionControls(scope, originalName, registry, revision,
-                DetailCopyOwner(editOwner.generation, canEdit), mediaKey) { name -> suggested = name }
+                DetailCopyOwner(editOwner.generation, current = canEdit), mediaKey) { name -> suggested = name }
         }
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && localRegistration != null && editOwner != null)
             EarlierLocalMemberships(infoHash, localRegistration, store, canEdit)

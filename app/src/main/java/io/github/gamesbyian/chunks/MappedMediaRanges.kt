@@ -51,11 +51,12 @@ internal class VerifiedMediaReader(
     private val total: Long,
     private val blockSize: Int,
     private val current: () -> Boolean,
+    /** A review reads a bounded amount. A receiving app reads as much of its one granted file as it asks for. */
+    private var remaining: Long = RemotePathMapper.MAX_SAMPLE_BYTES,
     private val load: (index: Int, start: Long, count: Int, check: () -> Unit) -> ByteArray
 ) : MediaByteSource {
     private val cache = LinkedHashMap<Int, ByteArray>(4, 0.75f, true)
-    private val capacity = minOf(4, RemotePathMapper.SNAPSHOT_BYTES / blockSize)
-    private var remaining = RemotePathMapper.MAX_SAMPLE_BYTES
+    private val capacity = (RemotePathMapper.SNAPSHOT_BYTES / blockSize).coerceIn(1, 4)
 
     private fun checkAccess() {
         if (!current() || Thread.currentThread().isInterrupted) {
@@ -71,10 +72,11 @@ internal class VerifiedMediaReader(
         val count = minOf(blockSize.toLong(), total - start).toInt()
         if (count > remaining) throw IOException("Media review read limit reached")
         remaining -= count
+        // Make room first, so a large block is never held twice.
+        if (cache.size >= capacity) cache.remove(cache.keys.first())
         val bytes = load(index, start, count, ::checkAccess)
         if (bytes.size != count) throw IOException("Incomplete media block")
         checkAccess()
-        if (cache.size >= capacity) cache.remove(cache.keys.first())
         cache[index] = bytes
         return bytes
     }

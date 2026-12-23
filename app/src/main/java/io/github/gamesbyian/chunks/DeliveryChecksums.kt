@@ -67,7 +67,7 @@ internal fun FolderChecksumTools(plan: List<DeliveryFolderCheck.Plan>, results: 
     }
     ChecksumTools(rows, requireNotNull(manifestText(rows)), "these files", true, current)
     val local = remember(plan, results, paths) { checkedLocalPaths(plan, results, paths) }
-    if (local != null) PayloadChecksumTools(local, DetailCopyOwner(plan to local, current),
+    if (local != null) PayloadChecksumTools(local, DetailCopyOwner(plan to local, current = current),
         "the ${local.size} shown Local paths",
         "Includes the original Local folder and file names. Share only with someone who may see them. " +
             "Compare with a full mapped check using the same relative paths. Only the files shown here are included.")

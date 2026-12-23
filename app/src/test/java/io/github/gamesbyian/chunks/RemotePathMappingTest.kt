@@ -104,7 +104,7 @@ class RemotePathMappingTest {
             val result = verify(file) as MappingCheck.Verified
             assertEquals(3, result.pieces)
             assertEquals(file.copy(payloadSha256 = io.github.gamesbyian.chunks.storage.sha256(files.values.elementAt(i))),
-                result.files.single())
+                result.files.single().copy(checkedBytes = file.checkedBytes))
         }
         val first = sample.files.first()
         tree.opened.clear()

@@ -90,4 +90,15 @@ class LocalSpaceGuardOptionsTest {
         rule.onNodeWithText("Done reviewing storage").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText(report).fetchSemanticsNodes().isEmpty() }
     }
+
+    @Test fun limitEnforcementIsOffByDefaultAndSaysWhenNoLimitExists() {
+        rule.setContent { LocalSpaceGuardOptions() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("chunks.options.storage_limits").assertIsOff().performClick()
+        rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enforceLimits }
+        assertFalse("the free-space floor stays off", LocalSpaceGuardStore(context).read().settings.enabled)
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("No storage limit is saved, so nothing is paused for one.").fetchSemanticsNodes().size == 1
+        }
+    }
 }

@@ -26,7 +26,7 @@ out="${RUNNER_TEMP:?}/chunks-installed-space-hold"
 mkdir -p "$out"
 git rev-parse HEAD > "$out/source-sha"
 git rev-parse HEAD^{tree} > "$out/source-tree"
-for method in realVolumeFloorHoldsOnlyTheIncompleteJobAndKeepsTheExplicitResume unansweredRequestsHoldOneExactNativeRegistration; do
+for method in realVolumeFloorHoldsOnlyTheIncompleteJobAndKeepsTheExplicitResume savedFolderLimitHoldsOnlyTheDownloadThatDoesNotFit unansweredRequestsHoldOneExactNativeRegistration; do
 case_name="$pkg.LocalSpaceHoldServiceInstrumentedTest#$method"
 run_status=0
 timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
@@ -40,4 +40,4 @@ if (( run_status != 0 || receipt_status != 0 )); then
 fi
 timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
 done
-echo 'CHUNKS_SPACE_HOLD: actual volume floor, confirmed hold, active seeding and explicit Resume verified'
+echo 'CHUNKS_SPACE_HOLD: actual volume floor, confirmed hold, saved folder limit, active seeding and explicit Resume verified'

@@ -99,7 +99,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
                 file.textEligible() -> {
                     val text = preview.orEmpty()
                     Text("Verified snapshot · UTF-8 preview. Unsupported characters and hidden controls appear as �.")
-                    val access = DetailCopyOwner(owner.generation to file, ::allowed)
+                    val access = DetailCopyOwner(owner.generation to file, current = ::allowed)
                     SelectableDetailText(access, text) { Text(text) }
                     CopyDetailValue(access, "Copy text preview", text)
                 }
