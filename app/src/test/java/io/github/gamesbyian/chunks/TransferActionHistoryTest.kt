@@ -1,0 +1,127 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import java.util.concurrent.Executor
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** F13.14 and F02.11: the record is bounded, private, clearable and never more certain than the command was. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class TransferActionHistoryTest {
+    @get:Rule val rule = createComposeRule()
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val hash = "ab".repeat(20)
+    private val local = EnvironmentSnapshots.LOCAL.value
+    private val person = TransferActionOrigin.PERSON
+    private var now = 1_800_000_000_000L
+    private val direct = Executor { it.run() }
+
+    private fun store(writer: Executor = direct) = TransferActionStore(context, { now }, writer)
+    private fun packed() = context.getSharedPreferences(TransferActionStore.PREFS, Context.MODE_PRIVATE).getString("rows", null)
+
+    @Before @After fun clean() {
+        TransferActionStore.shared(context).run { clear(); setEnabled(true) }
+    }
+
+    @Test fun aCommandSurvivesRestartWithoutClaimingAResultOrNamingTheTransfer() {
+        val first = store()
+        val id = requireNotNull(first.requested(local, hash, TransferActionKind.REMOVE, person))
+        assertEquals(TransferActionResult.REQUESTED, store().of(local, setOf(hash)).single().result)
+        first.settled(id, TransferActionResult.UNCERTAIN)
+        assertEquals(TransferActionResult.UNCERTAIN, store().of(local, setOf(hash)).single().result)
+        assertTrue("another client's same transfer is separate", store().of("ef".repeat(32), setOf(hash)).isEmpty())
+        val saved = requireNotNull(packed())
+        assertFalse(saved.contains(hash, ignoreCase = true))
+        val report = requireNotNull(actionReport(store().read()))
+        assertFalse(report.contains(hash, ignoreCase = true))
+        assertTrue(report.contains("may have been applied, not confirmed"))
+    }
+
+    @Test fun rowsAndAgeAreBoundedAndAnUnreadableRowIsDroppedAlone() {
+        val store = store()
+        repeat(TransferActionStore.MAX_ROWS + 5) { store.requested(local, hash, TransferActionKind.START, person) }
+        assertEquals(TransferActionStore.MAX_ROWS, store().read().size)
+        now += TransferActionStore.RETENTION_MS + 1
+        assertTrue(store().read().isEmpty())
+        store().requested(local, hash, TransferActionKind.STOP, person)
+        val row = requireNotNull(packed()).removePrefix("[").removeSuffix("]")
+        assertEquals(1, TransferActionStore.decode("[$row,[1,2],\"x\"]").size)
+        assertTrue(TransferActionStore.decode("{").isEmpty())
+    }
+
+    @Test fun clearingBeatsAQueuedWriteAndOffRecordsNothing() {
+        val queued = ArrayDeque<Runnable>()
+        val store = store { queued += it }
+        store.requested(local, hash, TransferActionKind.START, person)
+        assertTrue(store.clear())
+        queued.forEach(Runnable::run)
+        assertTrue(store().read().isEmpty())
+        assertTrue(store.setEnabled(false))
+        assertNull(store.requested(local, hash, TransferActionKind.START, person))
+        assertTrue(store.setEnabled(true))
+        assertNotNull(store.requested(local, hash, TransferActionKind.START, person))
+    }
+
+    @Test fun aRulesHeldRequestIsDroppedWhileAPersonsRefusalIsKept() {
+        val store = store()
+        val rule = requireNotNull(store.requested(local, hash, TransferActionKind.START, TransferActionOrigin.RETRY))
+        val mine = requireNotNull(store.requested(local, hash, TransferActionKind.START, person))
+        store.settled(rule, TransferActionResult.REFUSED)
+        store.settled(mine, TransferActionResult.REFUSED)
+        assertEquals(listOf(person), store.read().map { it.origin })
+    }
+
+    @Test fun detailsShowsOnlyThisTransferAndOptionsClearsAfterConfirmation() {
+        val shared = TransferActionStore.shared(context)
+        val remote = "cd".repeat(32)
+        shared.settled(requireNotNull(shared.requested(remote, hash, TransferActionKind.STOP, TransferActionOrigin.SEEDING)),
+            TransferActionResult.VERIFIED)
+        shared.requested(local, hash, TransferActionKind.RECHECK, person)
+        rule.setContent {
+            Column(androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+                TransferActionSection(UnifiedTransferKey.of(EnvironmentId(remote), hash), null)
+                TransferActionHistoryOptions()
+            }
+        }
+        fun shown(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
+        rule.waitUntil(5_000) { shown("Stop · requested by Smart Seeding · confirmed.") == 1 && shown("(2)") == 1 }
+        assertEquals(0, shown("Recheck · requested by you"))
+        rule.onNodeWithTag("$ACTION_HISTORY_TAG.enabled").performScrollTo().assertIsOn().performClick()
+        rule.waitUntil(5_000) { !shared.enabled }
+        rule.onNodeWithTag("$ACTION_HISTORY_TAG.enabled").assertIsOff()
+        rule.onNodeWithTag("$ACTION_HISTORY_TAG.clear").performScrollTo().performClick()
+        assertEquals(2, shared.read().size)
+        rule.onNodeWithText("Clear history").performScrollTo().performClick()
+        rule.waitUntil(5_000) { shown("No commands recorded.") == 1 && shown("Commands sent") == 0 }
+        assertTrue(shared.read().isEmpty())
+    }
+}

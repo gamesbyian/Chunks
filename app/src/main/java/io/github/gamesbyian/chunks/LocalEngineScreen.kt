@@ -3155,6 +3155,7 @@ internal fun LocalEngineScreen(
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.remoteInventoryRefreshRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.COMMAND_HISTORY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.actionHistoryRequester.bringIntoView() }
                     LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
                     LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
                     LocalOptionsShortcut.COLLECTION_NAMES -> {
@@ -3237,6 +3238,7 @@ internal fun LocalEngineScreen(
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.privacyRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { controls() }
         }
         RemoteInventoryRefreshOptions(Modifier.bringIntoViewRequester(scrollTargets.remoteInventoryRefreshRequester))
+        TransferActionHistoryOptions(Modifier.bringIntoViewRequester(scrollTargets.actionHistoryRequester))
         // Settings first, then occasional tools: the person looking for a
         // speed limit does not have to scroll past snapshot and export panels.
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -4058,6 +4060,7 @@ private class LocalScrollTargets {
     val webSeedRequester = BringIntoViewRequester()
     val trackerRequester = BringIntoViewRequester()
     val remoteInventoryRefreshRequester = BringIntoViewRequester()
+    val actionHistoryRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()

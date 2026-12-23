@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -161,6 +163,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     /** Exact credential scope that created this transport, including numbered route. */
     internal fun addAccountScope(): String =
         io.github.gamesbyian.chunks.RemoteVerifiedUiIdentity.aliasScopeOf(auth)
+
+    /** The exact client and account in the action history; null records nothing. */
+    private val actionEnvironment: String? by lazy {
+        runCatching {
+            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(addAccountScope())?.value
+        }.getOrNull()
+    }
 
     internal fun readAuthenticationEvidence(): RemoteReadAuthEvidence =
         if (acceptedReadChallenge) RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
@@ -1351,6 +1360,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     internal suspend fun eraseFromSession(
         hash: String, expectedName: String, expectedDirectory: String, beforeWrite: () -> Unit
+    ): SessionEraseOutcome =
+        TransferActionLog.remote(actionEnvironment, hash, TransferActionKind.REMOVE, SessionEraseOutcome::recorded) {
+            eraseFromSessionNow(hash, expectedName, expectedDirectory, beforeWrite, it)
+        }
+
+    private suspend fun eraseFromSessionNow(
+        hash: String, expectedName: String, expectedDirectory: String, beforeWrite: () -> Unit,
+        recordWrite: () -> Unit
     ): SessionEraseOutcome {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) {
             "Only exact 40-character torrent hashes can be erased"
@@ -1391,7 +1408,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
         }
         try {
-            call("d.erase", listOf(hash), beforeWrite)
+            call("d.erase", listOf(hash)) {
+                beforeWrite()
+                recordWrite()
+            }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (refused: ClientRefusedException) {
@@ -1492,7 +1512,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun removeWithDataViaRuTorrent(
         hash: String, expectedName: String, expectedDirectory: String,
         onStage: (RemoteRemovalStage) -> Unit
-    ): RemoteDeleteDataOutcome {
+    ): RemoteDeleteDataOutcome =
+        TransferActionLog.remote(actionEnvironment, hash, TransferActionKind.REMOVE_DATA, RemoteDeleteDataOutcome::recorded) {
+            removeWithDataViaRuTorrentNow(hash, expectedName, expectedDirectory, onStage, it)
+        }
+
+    private suspend fun removeWithDataViaRuTorrentNow(hash: String, expectedName: String, expectedDirectory: String,
+        onStage: (RemoteRemovalStage) -> Unit, recordWrite: () -> Unit): RemoteDeleteDataOutcome {
         onStage(RemoteRemovalStage.CAPABILITY)
         val capability = discoverDeleteDataCapability(force = true)
         onStage(RemoteRemovalStage.TARGET)
@@ -1628,6 +1654,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                         call("method.get", listOf("", "event.download.erased")), auth.username))
                     return refused(RemoteDeleteRefusal.CAPABILITY_UNKNOWN)
                 onStage(RemoteRemovalStage.SUBMITTING)
+                recordWrite()
                 val commands = listOf(
                     mapOf("methodName" to "d.custom5.set", "params" to listOf(hash, "1")),
                     mapOf("methodName" to "d.delete_tied", "params" to listOf(hash)),
@@ -1652,6 +1679,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 try {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     onStage(RemoteRemovalStage.SUBMITTING)
+                    recordWrite()
                     connection.outputStream.use { it.write(bytes) }
                     if (connection.responseCode in setOf(401, 403, 407))
                         throw RpcHttpStatusException(connection.responseCode)
@@ -1985,7 +2013,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         expectedPriority: Int,
         desiredPriority: Int,
         layoutValid: (List<RemoteFile>) -> Boolean
-    ): FilePriorityOutcome {
+    ): FilePriorityOutcome =
+        TransferActionLog.remote(actionEnvironment, hash, TransferActionKind.FILE_PRIORITY, FilePriorityOutcome::recorded) {
+            setFilePriorityCheckedNow(hash, fileIndex, expectedPath, expectedSizeBytes, expectedPriority, desiredPriority, layoutValid, it)
+        }
+
+    private suspend fun setFilePriorityCheckedNow(hash: String,
+        fileIndex: Int,
+        expectedPath: String,
+        expectedSizeBytes: Long,
+        expectedPriority: Int,
+        desiredPriority: Int,
+        layoutValid: (List<RemoteFile>) -> Boolean, recordWrite: () -> Unit): FilePriorityOutcome {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
         require(fileIndex in 0..11999) { "Invalid file index" }
         require(expectedPath.isNotBlank() && expectedPath.length <= 4096 &&
@@ -2031,6 +2070,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "Selected rTorrent session changed during file review"
         }
         try {
+            recordWrite()
             call("f.priority.set", listOf(hash + ":f" + fileIndex, desiredPriority))
             call("d.update_priorities", listOf(hash))
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -2136,6 +2176,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     suspend fun requestHashRecheck(
         hash: String, expectedName: String, expectedDirectory: String
+    ): RemoteHashRecheckOutcome =
+        TransferActionLog.remote(actionEnvironment, hash, TransferActionKind.RECHECK, RemoteHashRecheckOutcome::recorded) {
+            requestHashRecheckNow(hash, expectedName, expectedDirectory, it)
+        }
+
+    private suspend fun requestHashRecheckNow(
+        hash: String, expectedName: String, expectedDirectory: String, recordWrite: () -> Unit
     ): RemoteHashRecheckOutcome {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) {
             "Only exact 40-character torrent hashes can be rechecked"
@@ -2178,6 +2225,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         try {
             // Never retry this non-idempotent scheduling command. Even an
             // XML-RPC fault or malformed ACK might arrive after scheduling.
+            recordWrite()
             val acknowledgement = call("d.check_hash", listOf(hash))
             if (acknowledgement != 0L) return RemoteHashRecheckOutcome.Uncertain(hash)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -2201,7 +2249,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * a command may already have applied, so the caller must refresh state.
      * Does not remove torrents, erase data or change any filesystem path.
      */
-    suspend fun setStarted(hash: String, desiredStarted: Boolean): LifecycleOutcome {
+    suspend fun setStarted(hash: String, desiredStarted: Boolean): LifecycleOutcome =
+        TransferActionLog.remote(actionEnvironment, hash, if (desiredStarted) TransferActionKind.START else TransferActionKind.STOP, LifecycleOutcome::recorded) {
+            setStartedNow(hash, desiredStarted, it)
+        }
+
+    private suspend fun setStartedNow(
+        hash: String, desiredStarted: Boolean, recordWrite: () -> Unit
+    ): LifecycleOutcome {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
         suspend fun requireExactSessionHash() {
             // The UI-selected hash is not proof that the connected account
@@ -2232,6 +2287,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // the exact hash; a lost ACK aborts without any retries.
             val commands = if (desiredStarted) listOf("d.open", "d.start", "d.resume")
                 else listOf("d.stop", "d.close")
+            recordWrite()
             for (method in commands) call(method, listOf(hash))
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel

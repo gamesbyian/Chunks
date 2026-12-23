@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
+import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionRule
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
@@ -42,13 +45,13 @@ internal class RemoteFinishInOrderPort(
         for (change in changes) {
             val file = identity[change.index] ?: return LocalFileBatchOutcome.STALE_REVIEW
             val outcome = try {
-                remote.setFilePriorityChecked(infoHash, change.index, file.path, file.sizeBytes,
+                withContext(TransferActionRule(TransferActionOrigin.ORDER)) { remote.setFilePriorityChecked(infoHash, change.index, file.path, file.sizeBytes,
                     toRemote(change.expectedPriority), toRemote(change.requestedPriority)) { rows ->
                     identity.values.all { reviewed ->
                         val current = rows.getOrNull(reviewed.index)
                         current != null && current.path == reviewed.path && current.sizeBytes == reviewed.sizeBytes
                     }
-                }
+                } }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: IllegalArgumentException) {
                 // Refused by the fresh preflight: nothing written for this file.

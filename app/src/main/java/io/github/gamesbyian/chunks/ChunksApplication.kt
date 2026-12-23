@@ -10,6 +10,7 @@ class ChunksApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         WebTraffic.initialize(this)
+        io.github.gamesbyian.chunks.model.TransferActionLog.sink = TransferActionStore.shared(this)
         configureSelectionToolbar(resources.configuration)
     }
 

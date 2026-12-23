@@ -31,6 +31,8 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -146,8 +148,10 @@ internal class LocalStallRecovery {
             records.update { if (it[owner] === watch) it + (owner to next) else it }
             if (!due || records.value[owner] !== next || row == null || engine == null) continue
             val outcome = try {
-                act(engine, owner, action, row) { fresh ->
-                    sample(fresh, owner, action) == current && unanswered(fresh) && permitted()
+                TransferActionLog.by(TransferActionOrigin.STALL) {
+                    act(engine, owner, action, row) { fresh ->
+                        sample(fresh, owner, action) == current && unanswered(fresh) && permitted()
+                    }
                 }
             } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
             val settled = if (outcome == null) next.copy(pending = false, since = now)

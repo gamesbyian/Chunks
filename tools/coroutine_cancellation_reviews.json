@@ -670,5 +670,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Parses Plex's section list already in memory with no suspension point; a malformed answer reads as not Plex and nothing is sent."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/model/TransferActionLog.kt",
+  "kind": "broad-catch",
+  "fingerprint": "46b8b07053294a96d6729a91",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "Every failure, cancellation included, is rethrown unchanged after the command's record is marked unconfirmed."
  }
 ]

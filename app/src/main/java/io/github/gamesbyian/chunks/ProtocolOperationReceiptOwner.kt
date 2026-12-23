@@ -5,8 +5,12 @@ import androidx.compose.runtime.mutableStateOf
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.recorded
 
 /** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
 internal enum class ProtocolOperationKind(val label: String) {
@@ -23,6 +27,31 @@ internal enum class ProtocolOperationKind(val label: String) {
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
     FIRST_LAST_PRIORITY("First and last piece priority")
 }
+
+internal val ProtocolOperationKind.action: TransferActionKind
+    get() = when (this) {
+        ProtocolOperationKind.ARIA_PAYLOAD_START, ProtocolOperationKind.QBITTORRENT_START,
+        ProtocolOperationKind.START -> TransferActionKind.START
+        ProtocolOperationKind.ARIA_PAYLOAD_STOP, ProtocolOperationKind.ARIA_METADATA_STOP,
+        ProtocolOperationKind.QBITTORRENT_METADATA_STOP, ProtocolOperationKind.QBITTORRENT_STOP,
+        ProtocolOperationKind.STOP -> TransferActionKind.STOP
+        ProtocolOperationKind.ARIA_METADATA -> TransferActionKind.METADATA
+        ProtocolOperationKind.ARIA_MAGNET_LIMIT, ProtocolOperationKind.QBITTORRENT_CAP,
+        ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP, ProtocolOperationKind.TRANSFER_LIMIT -> TransferActionKind.LIMIT
+        ProtocolOperationKind.QBITTORRENT_RECOVERY, ProtocolOperationKind.RECHECK -> TransferActionKind.RECHECK
+        ProtocolOperationKind.ARIA_SELECTION, ProtocolOperationKind.QBITTORRENT_PRIORITY,
+        ProtocolOperationKind.FILE_PRIORITIES, ProtocolOperationKind.FIRST_LAST_PRIORITY -> TransferActionKind.FILE_PRIORITY
+        ProtocolOperationKind.SET_LOCATION -> TransferActionKind.LOCATION
+        ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
+        ProtocolOperationKind.REMOVE -> TransferActionKind.REMOVE
+        ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
+        ProtocolOperationKind.COPY_TARGET -> TransferActionKind.COPY_JOB
+        ProtocolOperationKind.RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
+        ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
+        ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL -> TransferActionKind.OPTION
+        ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
+        ProtocolOperationKind.SMART_SEEDING -> TransferActionKind.SMART_SEEDING
+    }
 
 internal val ProtocolOperationKind.ariaMagnet: Boolean
     get() = this == ProtocolOperationKind.ARIA_METADATA_STOP ||
@@ -54,7 +83,10 @@ internal val ProtocolOperationKind.localQueueReadback: Boolean
 internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     data class Key(val profileId: String, val hash: String)
     class Ticket internal constructor(val key: Key, val generation: String?,
-        val kind: ProtocolOperationKind, internal val sequence: Long)
+        val kind: ProtocolOperationKind, internal val sequence: Long) {
+        /** The action history's row for this command. Information only; null for a restored receipt. */
+        internal var action: TransferActionLog.Pending? = null
+    }
 
     enum class Phase { POLICY_RUNNING, PREFLIGHT, POSSIBLE_WRITE, UNKNOWN, ACK_PENDING, REGISTRATION_ABSENT,
         RECONCILED_PRESENT, RECONCILED_ABSENT }
@@ -227,6 +259,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             entries[ticket.key] = current
             return false
         }
+        ticket.action = TransferActionLog.begin(ticket.key.profileId, ticket.key.hash, ticket.kind.action)
         return true
     }
 
@@ -234,6 +267,8 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         val current = entries[ticket.key] ?: return
         if (current.ticket !== ticket || current.phase == Phase.POLICY_RUNNING ||
             current.canReconcile || !current.blocksWrites) return
+        ticket.action?.settled(if (!outcome.hash.equals(ticket.key.hash, ignoreCase = true)) TransferActionResult.UNCERTAIN
+            else outcome.recorded())
         val phase = if (!outcome.hash.equals(ticket.key.hash, ignoreCase = true)) Phase.UNKNOWN
         else when (outcome) {
             is ClientOperationOutcome.Verified, is ClientOperationOutcome.Refused -> null
@@ -264,7 +299,10 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         if (current.ticket !== ticket) return
         when (current.phase) {
             Phase.POLICY_RUNNING, Phase.PREFLIGHT -> entries.remove(ticket.key)
-            Phase.POSSIBLE_WRITE -> entries[ticket.key] = Receipt(ticket, Phase.UNKNOWN)
+            Phase.POSSIBLE_WRITE -> {
+                entries[ticket.key] = Receipt(ticket, Phase.UNKNOWN)
+                ticket.action?.settled(TransferActionResult.UNCERTAIN)
+            }
             else -> Unit
         }
         saveJournal()
@@ -286,6 +324,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         // Do not expose even a transient release to Compose or admit a competing command.
         if (!saveJournal(releasing = ticket)) return ProtocolReceiptCheck.SAVE_FAILED
         entries[ticket.key] = Receipt(ticket, if (present) Phase.RECONCILED_PRESENT else Phase.RECONCILED_ABSENT)
+        ticket.action?.settled(if (present) TransferActionResult.FOUND_PRESENT else TransferActionResult.FOUND_ABSENT)
         return ProtocolReceiptCheck.RELEASED
     }
 }
