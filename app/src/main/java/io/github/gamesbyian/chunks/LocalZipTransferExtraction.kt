@@ -350,7 +350,7 @@ internal object LocalZipTransferExtraction {
                 inside[member.archives + member.path]?.all(::covered) == true
             val keys = kept.map { operationId(context, reviewed, verified, it) }
             val whole = keys.size in 1..LocalRarGroupOutputs.MAX_RECORDED && inside[emptyList()].orEmpty().all(::covered) &&
-                LocalRarGroupOutputs.record(context, groupId(context, reviewed, verified.file, verified.zipSha256), keys)
+                recordWhole(context, groupId(context, reviewed, verified.file, verified.zipSha256), keys)
             outcome.copy(wholeArchive = whole)
         }
     }
@@ -463,6 +463,13 @@ internal object LocalZipTransferExtraction {
             else tally.stop("The ZIP could not be read.")
         }
     }
+
+    /**
+     * Whether cleanup can prove this whole ZIP saved. The record is written once, so saving the ZIP completely again in
+     * another form, such as with an inner ZIP kept as a file, relies on the first record while its files still verify.
+     */
+    private fun recordWhole(context: Context, group: String, keys: List<String>) = LocalRarGroupOutputs.record(context, group, keys) ||
+        LocalRarGroupOutputs.read(context, group)?.all { verifiedPublished(context, it) } == true
 
     private fun journal(context: Context, key: String) =
         OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
