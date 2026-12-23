@@ -26,6 +26,9 @@ internal interface TorrentClient {
     /** Authenticated version/default-folder/capability probe (read-only). */
     suspend fun session(): ClientSessionInfo
 
+    /** The download folders this client's transfers report, for Add suggestions. Read-only. */
+    suspend fun transferFolders(): List<String?> = torrents().map { it.downloadDirectory }
+
     /**
      * ONE write of the client's default download folder for future transfers, called only by
      * [ClientDefaultFolderEditor] after a fresh read equal to [reviewed]. It never moves a transfer.
