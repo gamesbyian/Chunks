@@ -413,12 +413,14 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-/** Shared sort keys. Date added is known on the local device only; server rows sort as unknown (last). */
+/** Shared sort keys. A row whose client does not report the value sorts last in both directions. */
 internal val CombinedSortChoices = listOf(
     UnifiedSortKey.NAME to "Name", UnifiedSortKey.ADDED_AT to "Date added",
     UnifiedSortKey.PROGRESS to "Progress", UnifiedSortKey.SIZE to "Size",
     UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
-    UnifiedSortKey.PEERS to "Peers")
+    UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.RATIO to "Ratio",
+    UnifiedSortKey.REMAINING to "Remaining", UnifiedSortKey.SEEDS to "Seeds",
+    UnifiedSortKey.AVAILABILITY to "Availability")
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
     UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
@@ -427,6 +429,10 @@ internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (th
     UnifiedSortKey.PROGRESS -> TransferSortOrdering.Kind.PROGRESS
     UnifiedSortKey.DOWNLOAD_SPEED, UnifiedSortKey.UPLOAD_SPEED -> TransferSortOrdering.Kind.SPEED
     UnifiedSortKey.PEERS -> TransferSortOrdering.Kind.PEERS
+    UnifiedSortKey.RATIO -> TransferSortOrdering.Kind.RATIO
+    UnifiedSortKey.REMAINING -> TransferSortOrdering.Kind.REMAINING
+    UnifiedSortKey.SEEDS -> TransferSortOrdering.Kind.SEEDS
+    UnifiedSortKey.AVAILABILITY -> TransferSortOrdering.Kind.AVAILABILITY
 }
 
 internal fun availabilityText(source: EnvironmentTransferSnapshot): String = when (source.availability) {
@@ -2043,14 +2049,7 @@ internal fun CombinedTransfersScreen(
                     else if (scope.ids.size == 1) labels[scope.ids.first()] ?: "One client"
                     else "${scope.ids.size} clients"
             }
-            val filterName = when (query.filter) {
-                UnifiedTransferFilter.ALL -> "All transfers"
-                UnifiedTransferFilter.STARTED -> "Started"
-                UnifiedTransferFilter.STOPPED -> "Stopped"
-                UnifiedTransferFilter.COMPLETE -> "Complete"
-                UnifiedTransferFilter.TRANSFERRING -> "Transferring"
-                UnifiedTransferFilter.ATTENTION -> "Needs attention"
-            }
+            val filterName = query.filter.label()
             Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection),
                 style = MaterialTheme.typography.bodySmall)
             if (!addedHidden && result.transfers.isNotEmpty()) {
@@ -2073,17 +2072,10 @@ internal fun CombinedTransfersScreen(
             FlowRow(Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(
-                    UnifiedTransferFilter.ALL to "All transfers",
-                    UnifiedTransferFilter.STARTED to "Started",
-                    UnifiedTransferFilter.STOPPED to "Stopped",
-                    UnifiedTransferFilter.COMPLETE to "Complete",
-                    UnifiedTransferFilter.TRANSFERRING to "Transferring",
-                    UnifiedTransferFilter.ATTENTION to "Attention"
-                ).forEach { (filter, label) ->
+                UnifiedTransferFilter.entries.forEach { filter ->
                     FilterChip(selected = query.filter == filter,
                         onClick = { if (query.filter != filter) update(query.copy(filter = filter)) },
-                        label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+                        label = { Text(filter.label()) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
             CombinedTypeChips(mediaTypes, sessionView.type) { sessionView.type = it }
@@ -2102,6 +2094,7 @@ internal fun CombinedTransfersScreen(
             CombinedRowPresentationControls(query.rowPresentation) { presentation ->
                 update(query.copy(rowPresentation = presentation))
             }
+            UnreportedFactsNote(result.sources, labels, query)
             CombinedNamedViewControls(query, scopeAvailable = ::namedViewAvailable, onUse = ::update)
             PortableTransferDisplayControls(query, labels, ::namedViewAvailable, onApply = ::update)
             TransferShortcutControls(

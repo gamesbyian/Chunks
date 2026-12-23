@@ -33,7 +33,8 @@ internal object RemoteProtocolObservations {
                 peers = snapshot.swarms[row.nativeId]?.connectedPeers, swarm = snapshot.swarms[row.nativeId],
                 addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,
                 hasError = requireNotNull(row.hasError), metadataPending = false,
-                reportedSaveFolder = row.reportedDirectory, completedPayloadBytes = validCompletedBytes(row.totalBytes, done)
+                reportedSaveFolder = row.reportedDirectory, completedPayloadBytes = validCompletedBytes(row.totalBytes, done),
+                remainingWantedBytes = row.selectedCompletedBytes?.let { got -> row.selectedBytes?.minus(got)?.takeIf { it >= 0 } }
             )
         })
 
@@ -83,13 +84,17 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
+            ratioThousandths = transfer.ratioThousandths,
+            addedAtEpochMillis = transfer.addedAtEpochMillis,
             metadataPending = false.takeIf { transfer.totalBytes > 0 },
             // The server's directory is presentation evidence, never Place
             // authorization or proof that any path exists on this device.
             reportedSaveFolder = transfer.reportedDirectory.takeIf { it.isNotBlank() },
             checkingExistingData = true.takeIf { transfer.nativeStatus == 2 },
             waitingToDownload = transfer.nativeStatus == 3,
-            completedPayloadBytes = validCompletedBytes(transfer.totalBytes, transfer.completedBytes)
+            completedPayloadBytes = validCompletedBytes(transfer.totalBytes, transfer.completedBytes),
+            // leftUntilDone covers wanted files only, so this difference is exact.
+            remainingWantedBytes = (transfer.totalBytes - transfer.completedBytes).takeIf { transfer.totalBytes > 0 }
         )
     })
 
@@ -121,6 +126,8 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
+            ratioThousandths = transfer.ratioThousandths,
+            addedAtEpochMillis = transfer.addedAtEpochMillis,
             hasError = transfer.state in setOf("error", "missingFiles"),
             metadataPending = when {
                 transfer.hasMetadata == false || transfer.state in setOf("metaDL", "forcedMetaDL") -> true
@@ -130,7 +137,10 @@ internal object RemoteProtocolObservations {
             reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },
             checkingExistingData = true.takeIf { transfer.state == "checkingDL" || transfer.state == "checkingUP" },
             waitingToDownload = transfer.state == "queuedDL",
-            completedPayloadBytes = validCompletedBytes(transfer.selectedSizeBytes, transfer.completedBytes)
+            completedPayloadBytes = validCompletedBytes(transfer.selectedSizeBytes, transfer.completedBytes),
+            // Both counters cover the selected files.
+            remainingWantedBytes = transfer.completedBytes?.let { transfer.selectedSizeBytes - it }
+                ?.takeIf { transfer.selectedSizeBytes > 0 && it >= 0 }
         )
     })
 
@@ -153,6 +163,8 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
+            ratioThousandths = transfer.ratioThousandths,
+            addedAtEpochMillis = transfer.addedAtEpochMillis,
             hasError = transfer.state == "Error",
             metadataPending = false.takeIf { (transfer.totalSizeBytes ?: 0) > 0 },
             reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },
@@ -161,7 +173,8 @@ internal object RemoteProtocolObservations {
                 validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes)?.let {
                     it < requireNotNull(transfer.totalSizeBytes)
                 } == true,
-            completedPayloadBytes = validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes)
+            completedPayloadBytes = validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes),
+            remainingWantedBytes = transfer.remainingWantedBytes?.takeIf { (transfer.totalSizeBytes ?: 0) > 0 }
         )
     })
 

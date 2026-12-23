@@ -15,7 +15,9 @@ class UnifiedTransferCatalogTest {
         UnifiedTransferObservation(
             UnifiedTransferKey.of(env, hash(h)), name, name, value,
             value?.toInt(), true, value, value, value?.toInt(),
-            addedAtEpochMillis = value
+            addedAtEpochMillis = value, ratioThousandths = value,
+            remainingWantedBytes = value,
+            swarm = SwarmHealthFacts("Test", 100, value?.toInt(), null, null, null, value?.toInt())
         )
     private fun snapshot(env: EnvironmentId, vararg items: UnifiedTransferObservation,
                          availability: EnvironmentAvailability = EnvironmentAvailability.LIVE,
@@ -106,6 +108,29 @@ class UnifiedTransferCatalogTest {
         assertEquals(listOf(unknown, second, first), UnifiedTransferCatalog.query(listOf(source),
             UnifiedTransferQuery(sortKey = UnifiedSortKey.NAME,
                 direction = UnifiedSortDirection.DESCENDING)).transfers)
+    }
+
+    @Test fun newFiltersIgnoreUnreportedFactsAndCheckProgressButKeepMagnetsWithoutFiles() {
+        val whole = item(local, 'a', "Whole", 10L).copy(progressPpm = 1_000_000)
+        val partial = item(local, 'b', "Partial", 10L).copy(trackers = TrackerFacts.of(2, 1, 0, 1))
+        val checking = item(local, 'd', "Checking", 10L).copy(checkingExistingData = true)
+        val magnet = item(local, 'e', "Magnet").copy(metadataPending = true)
+        val quiet = item(server1, 'c', "Quiet")
+        val sources = listOf(snapshot(local, whole, partial, checking, magnet), snapshot(server1, quiet))
+        fun shown(filter: UnifiedTransferFilter) =
+            UnifiedTransferCatalog.query(sources, UnifiedTransferQuery(filter = filter)).transfers
+        assertEquals(listOf(magnet, partial), shown(UnifiedTransferFilter.BELOW_FULL))
+        assertEquals(listOf(partial), shown(UnifiedTransferFilter.TRACKER_ERROR))
+    }
+
+    @Test fun remainingBytesForThisDeviceNeedKnownFilesAndNoRunningCheck() {
+        fun left(state: LocalTransferState, wanted: Long, done: Long) = UnifiedTransferObservations.fromLocal(local,
+            LocalTransferStatus(hash('a'), "Local", state, false, 0, wanted, done, 0, 0, 0, "/local", null)).remainingWantedBytes
+        assertEquals(60L, left(LocalTransferState.DOWNLOADING, 100, 40))
+        assertEquals(0L, left(LocalTransferState.SEEDING, 100, 100))
+        assertNull(left(LocalTransferState.CHECKING, 100, 40))
+        assertNull(UnifiedTransferObservations.fromRTorrent(server1,
+            RemoteTransfer(hash('b'), "Skipped files", 1000, 200, true, "/srv")).remainingWantedBytes)
     }
 
     @Test fun nameKeysPreserveRootLowercaseOrderingAndExactTiesAcrossQueries() {
