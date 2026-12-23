@@ -104,6 +104,29 @@ class OwnedMediaStoreCopyRemovalInstrumentedTest {
         }
     }
 
+    @Test fun aBatchRemovesOnlyItsCheckedCopiesAndKeepsAnUnchosenOne() {
+        val published = (1..3).map { publish("cleanup-$it.chunksnap", 20 + it) }
+        val ids = published.map { it.first.operationId }
+        try {
+            val batch = io.github.gamesbyian.chunks.DownloadsCleanupBatch
+            fun listed() = requireNotNull(batch.list(context)).copies.filter { it.operationId in ids }
+            assertEquals(ids.toSet(), listed().map { it.operationId }.toSet())
+            val chosen = listed().filter { it.operationId != ids[2] }
+            val checked = requireNotNull(batch.check(chosen, { true }, {}) {
+                OwnedMediaStoreCopyRemoval.review(context, it.operationId, emptyList())
+            })
+            assertEquals(2, checked.ready.size)
+            assertNotNull(checked.allocated)
+            val removed = batch.remove(checked.ready, { true }) { OwnedMediaStoreCopyRemoval.remove(context, it, emptyList()) }
+            assertEquals(listOf(Outcome.REMOVED, Outcome.REMOVED), removed.map { it.result?.outcome })
+            assertEquals(listOf(false, false, true), published.map { present(it.first.uri) })
+            assertArrayEquals(published[2].second, bytesOf(published[2].first.uri))
+            assertEquals("a removed copy is no longer offered", listOf(ids[2]), listed().map { it.operationId })
+        } finally {
+            cleanup(*published.map { it.first.uri }.toTypedArray())
+        }
+    }
+
     @Test fun aCopyWhoseBytesChangedAfterReviewIsKept() {
         val (target, bytes) = publish("removal-changed.chunksnap", 3)
         try {
