@@ -148,6 +148,22 @@ internal object DevicePreferences {
         LocalEngineHolder.rateLimitsPreferred(context) == reviewed && LocalEngineHolder.setRateLimitsPreferred(context, target)
     }
 
+    private val networkRates = PreferenceOwner("$NOW_AND_LATER These only lower the normal or calendar limits.",
+        { LocalNetworkSpeedLimitStore(it).read() }, live = true) { context, reviewed, target ->
+        LocalEngineHolder.saveNetworkSpeed(context, reviewed, target)
+    }
+
+    private fun networkRate(setting: SettingDescriptor, kind: LocalNetworkKind, upload: Boolean) =
+        DevicePreference(networkRates, setting, 0, PreferenceCodec<Int>({ it.toString() }, { text ->
+            text.toIntOrNull()?.takeIf { it >= 0 && it % 1024 == 0 }
+        }), { all -> (all.caps[kind] ?: LocalRateLimits()).let {
+            if (upload) it.uploadBytesPerSecond else it.downloadBytesPerSecond
+        } }, { all, value ->
+            val old = all.caps[kind] ?: LocalRateLimits()
+            val next = if (upload) old.copy(uploadBytesPerSecond = value) else old.copy(downloadBytesPerSecond = value)
+            LocalNetworkSpeedLimits(if (next == LocalRateLimits()) all.caps - kind else all.caps + (kind to next))
+        }, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
+
     private val originalHandling = PreferenceOwner(NOW, { OriginalTorrentHandlingStore(it).default }) { context, reviewed, target ->
         OriginalTorrentHandlingStore(context).let { it.default == reviewed && it.setDefault(target) }
     }
@@ -305,7 +321,11 @@ internal object DevicePreferences {
         DevicePreference(conditions, SettingsRegistry.minimumBattery, 0, PreferenceCodec.number(0..100),
             { it.minimumBatteryPercent ?: 0 }, { all, value -> all.copy(minimumBatteryPercent = value.takeIf { it > 0 }) },
             show = { if (it == 0) "Any battery level" else "$it%" })
-    )
+    ) + LocalNetworkKind.entries.flatMapIndexed { index, kind ->
+        listOf(false, true).map { upload ->
+            networkRate(SettingsRegistry.networkSpeed[index * 2 + if (upload) 1 else 0], kind, upload)
+        }
+    }
     private val byId = all.associateBy { it.id }
     fun of(id: String): DevicePreference<*, *>? = byId[id]
 

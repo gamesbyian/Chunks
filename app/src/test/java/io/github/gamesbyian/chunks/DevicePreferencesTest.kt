@@ -82,7 +82,10 @@ class DevicePreferencesTest {
         "downloads.lowSpaceSavedLimits" to "on", "downloads.dataBudget" to "on",
         "downloads.dataBudgetLimit" to "21474836480", "downloads.dataBudgetResetDay" to "15",
         "downloads.dataBudgetMeteredOnly" to "all", "conditions.requireWifi" to "on",
-        "conditions.requireUnmetered" to "on", "conditions.requireCharging" to "on", "conditions.minimumBattery" to "35")
+        "conditions.requireUnmetered" to "on", "conditions.requireCharging" to "on", "conditions.minimumBattery" to "35",
+        "speed.network.metered.download" to "1024", "speed.network.metered.upload" to "2048",
+        "speed.network.unmetered.download" to "3072", "speed.network.unmetered.upload" to "4096",
+        "speed.network.vpn.download" to "5120", "speed.network.vpn.upload" to "6144")
 
     @Test fun everySettingSurvivesExportImportAndResetThroughItsOwnStore() = offMain {
         assertEquals(defaults, DevicePreferences.read(context))
@@ -112,6 +115,17 @@ class DevicePreferencesTest {
         val results = DevicePreferences.apply(context, reviewed, mapOf("conditions.requireCharging" to "on"))
         assertEquals(mapOf("conditions.requireCharging" to Result.SAVED), results)
         assertEquals(LocalTransferConditions(requireCharging = true, activityWindow = window), store.read())
+    }
+
+    @Test fun importedNetworkLimitsAddOneKindAndKeepTheOthers() = offMain {
+        val store = LocalNetworkSpeedLimitStore(context)
+        val vpn = io.github.gamesbyian.chunks.engine.LocalRateLimits(2048, 0)
+        assertTrue(store.save(LocalNetworkSpeedLimits(mapOf(LocalNetworkKind.VPN to vpn))))
+        val reviewed = DevicePreferences.read(context)
+        val id = "speed.network.metered.upload"
+        assertEquals(mapOf(id to Result.SAVED), DevicePreferences.apply(context, reviewed, mapOf(id to "4096")))
+        assertEquals(mapOf(LocalNetworkKind.VPN to vpn,
+            LocalNetworkKind.METERED to io.github.gamesbyian.chunks.engine.LocalRateLimits(0, 4096)), store.read()?.caps)
     }
 
     @Test fun aValueChangedAfterReviewIsKept() = offMain {
