@@ -171,6 +171,30 @@ internal object DevicePreferences {
             LocalNetworkSpeedLimits(if (next == LocalRateLimits()) all.caps - kind else all.caps + (kind to next))
         }, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
 
+    private val calendar = PreferenceOwner("$NOW_AND_LATER A temporary override is cleared.",
+        { LocalSpeedCalendarStore(it).read() }, live = true) { context, reviewed, target ->
+        LocalEngineHolder.saveSpeedCalendar(context, reviewed, target)
+    }
+
+    private const val NO_CALENDAR = "off"
+
+    /** Enabled, day bits, start, end, zone, limits, then the person's name for it. */
+    private fun calendarText(value: LocalSpeedCalendar?): String = if (value == null) NO_CALENDAR else
+        listOf(if (value.enabled) "on" else "off", value.days.sumOf { 1 shl it.ordinal }, value.start, value.end,
+            value.zone.id, value.limits.downloadBytesPerSecond, value.limits.uploadBytesPerSecond, value.name)
+            .joinToString("|")
+
+    /** Null unless [text] is exactly what [calendarText] writes, on one line. */
+    private fun speedCalendar(text: String): LocalSpeedCalendar? = try {
+        val parts = text.split('|', limit = 8)
+        val days = parts[1].toInt()
+        require(parts.size == 8 && parts[0] in setOf("on", "off") && days in 1..127 && text.none { it in "\r\n" })
+        LocalSpeedCalendar(parts[0] == "on", parts[7], java.time.ZoneId.of(parts[4]),
+            java.time.DayOfWeek.entries.filter { days and (1 shl it.ordinal) != 0 }.toSet(),
+            java.time.LocalTime.parse(parts[2]), java.time.LocalTime.parse(parts[3]),
+            LocalRateLimits(parts[5].toInt(), parts[6].toInt())).takeIf { calendarText(it) == text }
+    } catch (_: RuntimeException) { null }
+
     private val originalHandling = PreferenceOwner(NOW, { OriginalTorrentHandlingStore(it).default }) { context, reviewed, target ->
         OriginalTorrentHandlingStore(context).let { it.default == reviewed && it.setDefault(target) }
     }
@@ -297,6 +321,14 @@ internal object DevicePreferences {
         peerSwitch(SettingsRegistry.limitLan, get = { it.limitLan }) { all, on -> all.copy(limitLan = on) },
         DevicePreference(refresh, SettingsRegistry.remoteRefresh, RemoteInventoryRefresh.ADAPTIVE,
             PreferenceCodec.choice(RemoteInventoryRefresh.entries) { it.persisted }, { it }, { _, value -> value }, show = { it.label }),
+        DevicePreference(calendar, SettingsRegistry.speedCalendar, NO_CALENDAR,
+            PreferenceCodec<String>({ it }, { text -> text.takeIf { it == NO_CALENDAR || speedCalendar(it) != null } }),
+            { calendarText(it.calendar) },
+            { all, text -> LocalSpeedCalendarState(
+                if (text == NO_CALENDAR) null else requireNotNull(speedCalendar(text)), null) },
+            show = { if (it == NO_CALENDAR) "None" else requireNotNull(speedCalendar(it)).let { saved ->
+                "${saved.name} · ${if (saved.enabled) "on" else "off"} · ${saved.start}–${saved.end} ${saved.zone.id}"
+            } }),
         DevicePreference(vpn, SettingsRegistry.vpnRequired, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         DevicePreference(dht, SettingsRegistry.localDht, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         DevicePreference(anonymous, SettingsRegistry.localAnonymousMode, false, PreferenceCodec.switch, { it }, { _, value -> value }),

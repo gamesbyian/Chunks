@@ -78,6 +78,7 @@ class DevicePreferencesTest {
         "network.localPeerExchange" to "blocked", "network.localPeerTransports" to "13/REQUIRE",
         "network.localWebSeedLimit" to "7", "network.localListenPort" to "51413",
         "network.localVpnRequired" to "on",
+        "speed.calendar" to "on|3|09:00|17:00|Europe/London|204800|0|Work | hours",
         "downloads.originalTorrent" to "keep", "downloads.finishInOrderDefault" to "on",
         "downloads.lowSpaceGuard" to "on", "downloads.lowSpaceFloor" to "5368709120",
         "downloads.lowSpaceSavedLimits" to "on", "downloads.dataBudget" to "on",
