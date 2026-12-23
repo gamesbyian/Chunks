@@ -133,6 +133,13 @@ class LocalWebDavLargeDeliveryTest {
             assertTrue("$compared", compared is LocalWebDavDelivery.Outcome.Comparison &&
                 "Local bytes match receipt" in compared.report && "Verified against receipt" in compared.report)
 
+            // Folder review takes a large member beside a small one instead of failing the page.
+            val folder = io.github.gamesbyian.chunks.DeliveryFolderCheck(LocalWebDavReceiptJournal(context), place.place.scope)
+            val rows = folder.plan(listOf(io.github.gamesbyian.chunks.DeliveryFolderCheck.Member(source.scope, source.size),
+                io.github.gamesbyian.chunks.DeliveryFolderCheck.Member("0".repeat(64), 10L)))
+            assertEquals(record, rows.first().receipt)
+            assertTrue(rows.last().missing)
+
             // A damaged source is refused before anything is sent.
             file.writeBytes(bytes.copyOf().also { it[it.size - 1] = (it.last() + 1).toByte() })
             transport.verbs.clear()

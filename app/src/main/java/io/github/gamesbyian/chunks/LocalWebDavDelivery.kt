@@ -177,13 +177,26 @@ internal object LocalWebDavDelivery {
             LocalPinnedPayloadRead.withVerifiedStream(source.root, source.file.source, source.size, { !current() },
                 source.pieces) { input, again ->
                 if (again == digest) outcome = publish(journal, source, delivery, place,
-                    { name, sent, allowed -> delivery.create(place, name, input, source.size, sent, allowed) },
+                    { name, sent, allowed -> delivery.create(place, name, input, source.size, sent,
+                        periodically(current, allowed)) },
                     digest, includeName, current, missingOnly, progress)
             }
         } catch (_: Exception) {
             // A failure after publication keeps that publication's own result.
         }
         return outcome ?: refused
+    }
+
+    /** Permission is checked for every block; the full source check rebuilds proof, so at most every two seconds. */
+    private fun periodically(permitted: () -> Boolean, full: () -> Boolean): () -> Boolean {
+        var checked: Long? = null
+        return {
+            val now = System.nanoTime()
+            val last = checked
+            if (!permitted()) false
+            else if (last != null && now - last < 2_000_000_000L) true
+            else full().also { if (it) checked = now }
+        }
     }
 
     /** SHA-256 of the current file, only once its pieces match the torrent. Any size. */

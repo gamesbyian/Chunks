@@ -137,6 +137,8 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         }
     }
 
+    KeepScreenOnWhile(busy)
+
     val grantForeground = TransferPrivacyRuntime.lifecycleRevision
     val grantVisibility = TransferPrivacyRuntime.visibilityRevision
     var requested by remember(review, history, page, grantForeground, grantVisibility) { mutableStateOf<LocalWebDavReceiptJournal.Pending?>(null) }
@@ -410,5 +412,16 @@ private fun DeliveryActions(source: LocalWebDavDelivery.Source, place: String, o
                 Text("Create WebDAV copy")
             }
         }
+    }
+}
+
+/** Delivery stops when this screen leaves the foreground, so a long one must not let it sleep. */
+@Composable
+internal fun KeepScreenOnWhile(busy: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view, busy) {
+        val before = view.keepScreenOn
+        if (busy) view.keepScreenOn = true
+        onDispose { view.keepScreenOn = before }
     }
 }

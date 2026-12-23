@@ -286,6 +286,8 @@ internal class PinnedTorrentLinkTransport(
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout((replyMs ?: timeoutMs).toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(if (replyMs == null) timeoutMs.toLong() * 2 else 0L, TimeUnit.MILLISECONDS)
+            // A large upload also waits out a server that pauses while storing it.
+            .apply { if (replyMs != null) writeTimeout(replyMs.toLong(), TimeUnit.MILLISECONDS) }
             .build()
         val request = Request.Builder().url(url)
             .header("Accept", "application/x-bittorrent, application/octet-stream;q=0.9, */*;q=0.1")
