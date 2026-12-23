@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 
 /** F13.14: what Chunks asked one exact client to do. Fixed words only; never a name, path, address or reply. */
 enum class TransferActionKind(val label: String) {
-    START("Start"), STOP("Stop"), RECHECK("Recheck"), REMOVE("Remove, keep files"),
+    ADD("Add"), START("Start"), STOP("Stop"), RECHECK("Recheck"), REMOVE("Remove, keep files"),
     REMOVE_DATA("Remove and delete files"), DELETE_FILES("Delete files"), FILE_PRIORITY("File priorities"),
     LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILE("Rename a file"),
     TRACKERS("Edit trackers"), WEB_SEEDS("Edit web seeds"), ANNOUNCE("Ask trackers for peers"),
@@ -28,7 +28,7 @@ enum class TransferActionResult(val label: String) {
 enum class TransferActionOrigin(val label: String) {
     PERSON("you"), RETRY("retry after an error"), STALL("stall watch"), CONDITIONS("transfer conditions"),
     STORAGE("storage hold"), DATA_LIMIT("data limit"), SEEDING("Smart Seeding"), ORDER("Finish in Order"),
-    SERVICE("engine service")
+    SERVICE("engine service"), FEED("automatic intake")
 }
 
 /** Names the rule behind the commands a coroutine sends. */

@@ -75,6 +75,53 @@ class UniversalAddLifecycleTest {
         }
     }
 
+    @Test fun eachAddIsOneRecordThatClaimsNoMoreThanItsReadback() = runBlocking {
+        val rows = mutableListOf<Triple<String, TransferActionKind, MutableList<TransferActionResult>>>()
+        val previous = TransferActionLog.sink
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: TransferActionKind, origin: TransferActionOrigin): Long {
+                assertEquals(hash, identity)
+                rows += Triple(environment, kind, mutableListOf())
+                return rows.lastIndex.toLong()
+            }
+            override fun settled(id: Long, result: TransferActionResult) { rows[id.toInt()].third += result }
+        }
+        try {
+            for (target in targets) {
+                suspend fun add(executor: UniversalAddExecutor<String>) = ticketFor(target).also { (coordinator, ticket) ->
+                    runCatching { UniversalAddLifecycle.run(coordinator, ticket, executor) }
+                }
+                rows.clear()
+                add(Scripted(enter = false))
+                assertTrue("nothing was sent", rows.isEmpty())
+                // Steps inside the Add, such as its file choices, belong to it.
+                add(object : UniversalAddExecutor<String> {
+                    override suspend fun execute(ticket: UniversalAddCoordinator.Ticket, boundary: UniversalAddWriteBoundary): String {
+                        boundary.enter()
+                        boundary.enter()
+                        return TransferActionLog.remote(ticket.intent.target.environment.value, hash,
+                            TransferActionKind.FILE_PRIORITY, { _: String -> TransferActionResult.VERIFIED }) { it(); "done" }
+                    }
+                    override suspend fun settle(ticket: UniversalAddCoordinator.Ticket, result: String) =
+                        UniversalAddSettlement.Observed(observation(ticket, new = true))
+                })
+                assertEquals(Triple(target.environment.value, TransferActionKind.ADD, mutableListOf(TransferActionResult.VERIFIED)), rows.single())
+                add(Scripted(enter = true, settlement = { UniversalAddSettlement.KnownNoWrite }))
+                assertEquals(listOf(TransferActionResult.REFUSED), rows.last().third)
+                add(Scripted(enter = true, failure = CancellationException("stopped")))
+                assertEquals(listOf(TransferActionResult.UNCERTAIN), rows.last().third)
+                val (coordinator, _) = add(Scripted(enter = true, failure = IllegalStateException("lost reply")))
+                UniversalAddLifecycle.recheck(coordinator) { observation(it, new = false) }
+                assertEquals(listOf(TransferActionResult.UNCERTAIN, TransferActionResult.FOUND_PRESENT), rows.last().third)
+                assertEquals(4, rows.size)
+                // The record is closed, so a later command on this transfer is its own.
+                TransferActionLog.remote(target.environment.value, hash, TransferActionKind.STOP,
+                    { _: Unit -> TransferActionResult.VERIFIED }) { it() }
+                assertEquals(TransferActionKind.STOP, rows.last().second)
+            }
+        } finally { TransferActionLog.sink = previous }
+    }
+
     @Test fun aResultThatNeverCrossedTheBoundaryIsAKnownNoWriteWithoutSettlement() = runBlocking {
         for (target in targets) {
             val (coordinator, ticket) = ticketFor(target)

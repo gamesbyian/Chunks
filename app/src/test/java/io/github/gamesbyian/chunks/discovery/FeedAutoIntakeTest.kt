@@ -369,6 +369,29 @@ class FeedAutoIntakeTest {
         assertEquals(1, client.adds.size)
     }
 
+    @Test fun anAutomaticAddIsRecordedOnceUnderItsOwnNameForThisClient() {
+        val rows = mutableListOf<String>()
+        val previous = io.github.gamesbyian.chunks.model.TransferActionLog.sink
+        io.github.gamesbyian.chunks.model.TransferActionLog.sink = object : io.github.gamesbyian.chunks.model.TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: io.github.gamesbyian.chunks.model.TransferActionKind,
+                                   origin: io.github.gamesbyian.chunks.model.TransferActionOrigin): Long {
+                rows += "$environment $identity $kind $origin"
+                return 1
+            }
+            override fun settled(id: Long, result: io.github.gamesbyian.chunks.model.TransferActionResult) { rows += result.name }
+        }
+        try {
+            val client = Client()
+            entries = listOf(entry(1))
+            tick(client)
+            assertTrue(rows.isEmpty())
+            later()
+            entries = listOf(entry(2), entry(1))
+            assertEquals(1, tick(client))
+            assertEquals(listOf("client-1 ${hash(2)} ADD FEED", "VERIFIED"), rows)
+        } finally { io.github.gamesbyian.chunks.model.TransferActionLog.sink = previous }
+    }
+
     private fun torrent(name: String): Pair<ByteArray, String> {
         val bytes = name.toByteArray()
         val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
