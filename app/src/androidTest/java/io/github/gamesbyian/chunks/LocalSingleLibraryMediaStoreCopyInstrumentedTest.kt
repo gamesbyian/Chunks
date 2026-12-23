@@ -308,7 +308,10 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         var engine: LocalTorrentEngine? = null
         try {
             val source = File(root, "Source").apply { assertTrue(mkdir()) }
-            val payload = paths.associateWith { name -> MediaStoreFixturePayload(payloadSize(name), name.hashCode().toLong()) }
+            // Android 10 indexes a video it cannot parse with size 0, which stays an uncertain copy by design.
+            val video by lazy { InstrumentationRegistry.getInstrumentation().context.assets.open("tracks.mkv").use { it.readBytes() } }
+            val payload = paths.associateWith { name -> MediaStoreFixturePayload(payloadSize(name), name.hashCode().toLong(),
+                if (name.endsWith(".mkv")) video else null) }
             payload.forEach { (name, bytes) ->
                 val file = File(source, name)
                 file.parentFile?.mkdirs()
@@ -622,8 +625,15 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
     }
 }
 
-internal class MediaStoreFixturePayload(private val size: Int, private val seed: Long) {
+internal class MediaStoreFixturePayload(private val size: Int, private val seed: Long, private val exact: ByteArray? = null) {
     private fun forEachChunk(consume: (ByteArray, Int) -> Unit) {
+        if (exact != null) {
+            for (from in exact.indices step DEFAULT_BUFFER_SIZE) {
+                val part = exact.copyOfRange(from, minOf(from + DEFAULT_BUFFER_SIZE, exact.size))
+                consume(part.copyOf(DEFAULT_BUFFER_SIZE), part.size)
+            }
+            return
+        }
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         val random = Random(seed)
         var remaining = size
