@@ -96,6 +96,16 @@ private fun ReportedDefinitionControls(
             LocalV2Share.fromTrackerlessCopy(copy, registration.identity)
         }
     }
+    VerifiedV2AddressedShare(registration, ownerCurrent) {
+        val operations = profile.operations?.invoke() ?: return@VerifiedV2AddressedShare null
+        val client = operations.client as? QBittorrentClient ?: return@VerifiedV2AddressedShare null
+        val version = operations.session().version
+        if (!ownerCurrent()) return@VerifiedV2AddressedShare null
+        val copy = client.addressedShareCopy(registration, version) ?: return@VerifiedV2AddressedShare null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            V2AddressedShare.of(copy, registration.identity)
+        }
+    }
     RemotePieceMapReport(PieceSource.QBITTORRENT, ownerCurrent) {
         val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
         val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null

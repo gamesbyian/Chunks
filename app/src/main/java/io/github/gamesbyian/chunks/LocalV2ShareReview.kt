@@ -31,7 +31,50 @@ internal fun LocalV2ShareReview(reviewed: LocalVerifiedInfohashes, engine: () ->
     VerifiedV2ShareReview(reviewed, current) {
         withContext(Dispatchers.IO) { LocalV2Share.prepare(provider(), reviewed) }
     }
+    VerifiedV2AddressedShare(reviewed, current) {
+        withContext(Dispatchers.IO) { V2AddressedShare.read(provider(), reviewed) }
+    }
 }
+
+/** A separate choice after tracker-free sharing: the same definition with its addresses, confirmed again. */
+@Composable
+internal fun VerifiedV2AddressedShare(reviewed: Any, current: () -> Boolean, read: suspend () -> V2AddressedShare?) =
+    key(reviewed) {
+        val scope = rememberCoroutineScope()
+        val allowed by rememberUpdatedState(current)
+        val latest by rememberUpdatedState(read)
+        var shown by remember { mutableStateOf<V2AddressedShare?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        var message by remember { mutableStateOf("") }
+        OutlinedButton(onClick = {
+            if (!busy && allowed()) {
+                busy = true
+                scope.launch {
+                    try {
+                        val fresh = latest()
+                        shown = fresh.takeIf { allowed() }
+                        message = if (shown == null)
+                            "There are no tracker or web seed addresses that can be reviewed and shared." else ""
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        shown = null
+                        message = "The definition could not be read. Nothing was shared."
+                    } finally { busy = false }
+                }
+            }
+        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review sharing with addresses") }
+        shown?.let { share ->
+            androidx.compose.runtime.key(share) {
+                SensitiveDefinitionShare(share, ADDRESSED_V2_SHARE_TAG, { latest()?.document }, null, ::offerIdentityMagnet,
+                    current = { shown === share && allowed() }, busy = { busy }, setBusy = { busy = it },
+                    report = { message = it })
+            }
+        }
+        if (message.isNotEmpty()) Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+
+internal const val ADDRESSED_V2_SHARE_TAG = "chunks.details.share_addressed_v2"
 
 @Composable
 internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepare: suspend () -> LocalV2Share?) = key(reviewed) {
