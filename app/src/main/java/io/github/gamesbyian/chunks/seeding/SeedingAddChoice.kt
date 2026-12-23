@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
 import android.content.Context
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /**
  * The one owner of a person's "Seeding rule" choice at Add, for this device and every client
@@ -20,15 +21,28 @@ internal object SeedingAddChoice {
 
     /**
      * Automatic first, then every rule that applies to [environment]; empty when none does.
-     * Automatic names only this client's saved default, because matching rules need tracker facts.
+     * With the chosen [torrent] file, Automatic names what its trackers and private flag resolve to;
+     * without one it can name only this client's saved default.
      */
-    fun options(context: Context, environment: String): List<Option> {
+    fun options(context: Context, environment: String, torrent: ByteArray? = null): List<Option> {
         val rules = rulesFor(context, environment)
         if (rules.isEmpty()) return emptyList()
         val fallback = SeedingRuleStore(context).load().defaults[environment] ?: SeedingPolicy()
-        return listOf(Option(null, "Automatic (saved rules and default)",
-            "A rule matching the trackers wins; otherwise ${fallback.describe()}")) +
+        val resolved = torrent?.let { automatic(it, environment, rules, fallback) }
+        val automatic = if (resolved == null) Option(null, "Automatic (saved rules and default)",
+            "A rule matching the trackers wins; otherwise ${fallback.describe()}")
+        else Option(null, "Automatic · " + (rules.firstOrNull { it.id == resolved.ruleId }?.name ?: "this client’s default"),
+            resolved.policy.describe())
+        return listOf(automatic) +
             rules.map { Option(it.id, it.name, it.policy.describe()) }
+    }
+
+    /** Null when the file's trackers cannot be read exactly; Automatic then stays general. */
+    private fun automatic(torrent: ByteArray, environment: String, rules: List<SeedingRule>,
+        fallback: SeedingPolicy): SeedingResolution? {
+        val addresses = TorrentMetainfoReader.shareAddresses(torrent) ?: return null
+        val private = runCatching { TorrentMetainfoReader.preview(torrent).isPrivate }.getOrNull() ?: return null
+        return SeedingRuleEngine.resolve(TransferFacts(environment, addresses.trackers, private), rules, fallback)
     }
 
     /**
