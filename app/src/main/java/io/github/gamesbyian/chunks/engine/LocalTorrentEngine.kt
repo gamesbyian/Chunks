@@ -655,6 +655,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // native handle therefore revokes "complete on disk" for its lifetime.
     private val storageFileErrors = ConcurrentHashMap<String, Pair<TorrentHandle, String>>()
     @Volatile private var started = false
+    /** What peers and trackers last reported as this device's own address. */
+    @Volatile private var externalV4: String? = null
+    @Volatile private var externalV6: String? = null
 
     /** Resume files that could not be restored on start; they are left untouched. */
     @Volatile var restoreProblems: List<String> = emptyList()
@@ -779,7 +782,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             AlertType.METADATA_FAILED.swig(), AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
             AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig(), AlertType.URL_SEED.swig(),
-            AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig(), AlertType.TORRENT_NEED_CERT.swig())
+            AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig(), AlertType.TORRENT_NEED_CERT.swig(),
+            AlertType.EXTERNAL_IP.swig())
         override fun alert(alert: Alert<*>) {
             // Removed handles disappear from handles[] before the async alert.
             // Consume exactly the matching v1 infohash without acquiring the
@@ -787,6 +791,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             when (alert) {
                 is org.libtorrent4j.alerts.SessionStatsAlert -> {
                     sessionStatistics?.deliver(alert.timestamp(), alert::value)
+                    return
+                }
+                is org.libtorrent4j.alerts.ExternalIpAlert -> {
+                    val seen = alert.externalAddress()
+                    if (seen.isV4) externalV4 = seen.toString() else if (seen.isV6) externalV6 = seen.toString()
                     return
                 }
                 is TorrentDeletedAlert -> {
@@ -2159,6 +2168,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()),
             connectedPeers = traffic.sumOf { it.incoming + it.outgoing },
             traffic = traffic,
+            externalAddresses = listOfNotNull(externalV4, externalV6),
             incomingFromPublic = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PUBLIC },
             incomingFromPrivate = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PRIVATE },
             incomingUnclassified = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.UNKNOWN },

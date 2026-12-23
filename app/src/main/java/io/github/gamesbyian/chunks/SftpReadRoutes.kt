@@ -87,6 +87,18 @@ internal object SftpReadRoutes {
         return synchronized(signIns) { value in signIns }
     }
 
+    /** Every route with a sign-in held now. */
+    fun signedIn(): List<String> {
+        changes.intValue
+        return synchronized(signIns) { signIns.keys.sorted() }
+    }
+
+    /** A separate connection as this sign-in. It ends with the sign-in. */
+    fun connect(value: String, current: () -> Boolean): SSHClient {
+        val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
+        return entry.session.connect(current)
+    }
+
     fun signIn(value: String, password: String): Boolean {
         val place = place(value) ?: return false
         if (password.length !in 1..512) return false

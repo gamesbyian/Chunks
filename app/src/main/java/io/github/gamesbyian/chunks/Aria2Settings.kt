@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.Aria2GlobalLimits
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
@@ -100,6 +101,9 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                     }
                 }
             }
+        }
+        if (bound != null && !busy && current()) ClientPortFromHere(profile.label, bound, { current() && bound === registration }) {
+            profile.host?.let { host -> bound.exactListenPort()?.let { RemotePeerSource.listener(host, it, profile.label) } }
         }
         if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(onClick = {

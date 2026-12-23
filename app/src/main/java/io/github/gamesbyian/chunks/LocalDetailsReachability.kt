@@ -87,6 +87,7 @@ internal fun LocalDetailsReachability(
         ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, "Copy connection check") {
             request == requested && observedRequest == requested && !reading && facts != null
         }
+        if (reviewed) facts?.let { LocalPortFromServers(it) { copyOwner?.current?.invoke() != false && request == requested } }
     }
 }
 

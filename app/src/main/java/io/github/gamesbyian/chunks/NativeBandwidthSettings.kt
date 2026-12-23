@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.ProtocolTransferPrivacyGate
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyGate
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
 import io.github.gamesbyian.chunks.rpc.BandwidthField
 import io.github.gamesbyian.chunks.rpc.BandwidthTarget
@@ -92,6 +93,7 @@ internal fun RTorrentBandwidthSettingsEntry(
                     presetJournalKey = "rtorrent:" + boundIdentity.value) {
                     remote.nativeNetwork()
                 }
+                ClientPortFromHere(label, adapter, { latestIdentity.value == boundIdentity }) { remote.peerListener() }
                 NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
                     ownerCurrent = { latestIdentity.value == boundIdentity }) {
                     remote.nativeDiskCache()
@@ -193,6 +195,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     presetJournalKey = boundWitness) { client.nativeNetwork() }
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
                 ClientPortTestPanel(client, kind) { latestWitness.value == boundWitness }
+                ClientPortFromHere(profile.label, boundWitness, { latestWitness.value == boundWitness }) {
+                    profile.host?.let { host -> client.nativeNetwork()?.listenPort?.let { RemotePeerSource.listener(host, it, profile.label) } }
+                }
                 ForegroundTrafficPanel(client, kind, { latestWitness.value == boundWitness }, client::trafficTotals)
                 NativeScheduleSettings(profile.label, kind, scheduleEditor,
                     refreshBandwidth = { if (latestWitness.value == boundWitness) scheduleRevision++ },

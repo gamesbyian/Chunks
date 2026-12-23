@@ -74,7 +74,7 @@ class LocalDetailsReachabilityTest {
         assertEquals(1, port.reads.get())
         assertNotEquals("the read runs off the main thread", main, port.readThread)
         rule.onNodeWithText("Tested: 1 of them connected from a private or local address", substring = true).assertExists()
-        rule.onNodeWithText("Chunks runs no external port test.", substring = true).assertExists()
+        rule.onNodeWithText("This check sends nothing.", substring = true).assertExists()
         rule.onNodeWithText("Check incoming connections again").assertExists()
     }
 
@@ -99,7 +99,7 @@ class LocalDetailsReachabilityTest {
         rule.onNodeWithText("If the VPN requires port forwarding", substring = true).assertExists()
         rule.onNodeWithText("cannot verify their route or Android's traffic blocking for Chunks",
             substring = true).assertExists()
-        rule.onNodeWithText("Chunks runs no external port test.", substring = true).assertExists()
+        rule.onNodeWithText("This check sends nothing.", substring = true).assertExists()
     }
 
     @Test fun anUnreadableEngineNeverReadsTheNetwork() {

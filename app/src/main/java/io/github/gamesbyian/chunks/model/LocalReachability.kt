@@ -9,7 +9,7 @@ import java.net.InetAddress
  * once on the user's request. Peers that connected IN to this device are TESTED evidence that this device accepted a
  * connection on its listen port, and their address says from where: a public address shows reachability from the
  * internet; a private, loopback, link-local or carrier-shared address shows reachability from that network only.
- * No incoming connection is UNKNOWN, never "blocked": no peer may have tried. Chunks runs no external port test.
+ * No incoming connection is UNKNOWN, never "blocked": no peer may have tried. This read runs no external port test.
  */
 data class LocalReachability(
     /** The bound TCP listen port, or null when the engine is not listening. */
@@ -23,7 +23,9 @@ data class LocalReachability(
     /** libtorrent's has_incoming: this transfer has accepted at least one incoming connection while running. */
     val acceptedIncomingBefore: Boolean,
     val incomingAllowed: Boolean = true,
-    val traffic: List<Traffic> = emptyList()
+    val traffic: List<Traffic> = emptyList(),
+    /** Where peers and trackers last said they see this device, at most one IPv4 and one IPv6 address. */
+    val externalAddresses: List<String> = emptyList()
 ) {
     init {
         require(listenPort == null || listenPort in 1..65535)
@@ -115,5 +117,5 @@ fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
             "firewall), or no peer has tried yet. Outgoing connections depend on your peer and network settings.")
     }
     if (facts.incomingUnclassified > 0) add("${facts.incomingUnclassified} incoming peers had an address that could not be read.")
-    add("Chunks runs no external port test. Reachability from inside the same network does not prove reachability from the internet.")
+    add("This check sends nothing. Reachability from inside the same network does not prove reachability from the internet.")
 }
