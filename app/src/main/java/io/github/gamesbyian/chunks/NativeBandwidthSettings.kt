@@ -196,6 +196,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     ownerCurrent = { latestWitness.value == boundWitness },
                     presetJournalKey = boundWitness) { client.nativeNetwork() }
                 if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
+                ClientPortTestPanel(client, kind) { latestWitness.value == boundWitness }
                 ForegroundTrafficPanel(client, kind, { latestWitness.value == boundWitness }, client::trafficTotals)
                 NativeScheduleSettings(profile.label, kind, scheduleEditor,
                     refreshBandwidth = { if (latestWitness.value == boundWitness) scheduleRevision++ },

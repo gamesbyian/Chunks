@@ -64,6 +64,8 @@ internal class DelugeClient(
         routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
     override suspend fun trafficTotals() = routed { core.trafficTotals() }
+    override val portTestService get() = core.portTestService
+    override suspend fun testIncomingPort() = routed { core.testIncomingPort() }
     suspend fun queueLimitActivity(): DelugeQueueActivity? = routed {
         val first = core.queueLimitActivity()
         first.takeIf { it == core.queueLimitActivity() }
@@ -684,6 +686,19 @@ internal class DelugeClientCore(
         val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
             searchBounded = true) as? JSONObject ?: throw IOException("Deluge activity unavailable")
         return DelugeQueueActivity.read(rows)
+    }
+
+    override val portTestService = "deluge-torrent.org"
+
+    /** Deluge answers null when its own request to the service failed. */
+    override suspend fun testIncomingPort(): ClientPortTest? {
+        connect()
+        if (!daemonMethods.orEmpty().containsAll(setOf("core.get_listen_port", "core.test_listen_port"))) return null
+        suspend fun port() = exactWireInteger(call("core.get_listen_port", JSONArray()))
+            ?.takeIf { it in 1..65535 }?.toInt()
+        val before = port() ?: return null
+        val open = call("core.test_listen_port", JSONArray()) as? Boolean ?: return null
+        return if (port() == before) ClientPortTest(open, before) else null
     }
 
     /** The daemon's session payload counters; they restart with the daemon. */

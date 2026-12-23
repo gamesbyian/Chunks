@@ -32,6 +32,16 @@ internal interface TorrentClient {
     /** O080: the client's own cumulative payload counters, or null when it reports none. Read-only. */
     suspend fun trafficTotals(): ClientTrafficTotals? = null
 
+    /** O078: the web service this client itself asks for a port test, or null when it offers none. */
+    val portTestService: String? get() = null
+
+    /**
+     * O078: one test of the client's own incoming port, made from outside by [portTestService].
+     * The service sees the client's address. Null when the test gave no usable answer, which is
+     * never the same as closed. Changes no setting; call only for an explicit request.
+     */
+    suspend fun testIncomingPort(): ClientPortTest? = null
+
     /** Fresh effective limits when the client cannot expose configured values separately. */
     suspend fun effectiveBandwidth(): EffectiveBandwidth? = null
 
@@ -612,3 +622,6 @@ data class ClientTrafficTotals(val downloadedBytes: Long, val uploadedBytes: Lon
     enum class Scope { SESSION, ALL_TIME }
     init { require(downloadedBytes >= 0 && uploadedBytes >= 0) }
 }
+
+/** [port] only when the client names the exact port it had tested. */
+internal data class ClientPortTest(val open: Boolean, val port: Int?)

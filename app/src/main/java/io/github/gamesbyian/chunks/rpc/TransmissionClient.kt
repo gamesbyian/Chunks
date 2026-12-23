@@ -51,6 +51,13 @@ internal class TransmissionClient(
         return ClientTrafficTotals(down, up, ClientTrafficTotals.Scope.ALL_TIME)
     }
 
+    override val portTestService = "portcheck.transmissionbt.com"
+
+    // Transmission may test a mapped port other than its configured one, so no number is claimed.
+    override suspend fun testIncomingPort(): ClientPortTest? =
+        (call("port-test", JSONObject(), mutating = false, exactResponse = true).opt("port-is-open") as? Boolean)
+            ?.let { ClientPortTest(it, null) }
+
     suspend fun authenticatedNativeBandwidth(): NativeBandwidth? = readNativeBandwidth(requireChallenge = true)
 
     private suspend fun readNativeBandwidth(requireChallenge: Boolean): NativeBandwidth? {
