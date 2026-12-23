@@ -27,6 +27,14 @@ internal interface TorrentClient {
     suspend fun session(): ClientSessionInfo
 
     /**
+     * ONE write of the client's default download folder for future transfers, called only by
+     * [ClientDefaultFolderEditor] after a fresh read equal to [reviewed]. It never moves a transfer.
+     */
+    suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) {
+        throw ClientRefusedException("This client cannot change its default folder")
+    }
+
+    /**
      * The folders directly inside [path] as this client's own server lists them. Read-only; a
      * listing proves nothing about write access. Empty when it has none or reports none.
      */

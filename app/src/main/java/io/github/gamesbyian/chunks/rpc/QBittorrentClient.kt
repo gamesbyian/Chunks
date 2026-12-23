@@ -408,6 +408,23 @@ internal class QBittorrentClient(
     }
 
     /**
+     * `save_path` for future transfers only. qBittorrent also moves, or switches to manual, the
+     * transfers in automatic management when that default changes, so any such transfer refuses
+     * the change before anything is sent.
+     */
+    override suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) {
+        val folder = ClientHashes.requireDirectory(directory)
+        val automatic = optionalRead {
+            val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
+            (0 until rows.length()).count { rows.getJSONObject(it).opt("auto_tmm") != false }
+        } ?: throw ClientRefusedException("Could not check which transfers qBittorrent manages automatically")
+        if (automatic > 0) throw ClientRefusedException(
+            "qBittorrent would move or change $automatic transfer(s) in automatic management. " +
+                "Turn that off for them in qBittorrent first")
+        form("app/setPreferences", "json" to JSONObject().put("save_path", folder).toString(), reauthenticate = false)
+    }
+
+    /**
      * Disk and cache keys this daemon's own preferences report; which exist depends on its libtorrent
      * build (`disk_cache`/`disk_cache_ttl` on 1.2, `memory_working_set_limit`/`hashing_threads` on 2.x).
      * `disk_cache` is MiB with -1 = automatic and 0 = off.
