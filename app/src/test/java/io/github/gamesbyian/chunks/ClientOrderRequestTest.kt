@@ -128,4 +128,26 @@ class ClientOrderRequestTest {
             file(2, "Set/part 1.bin", 7)), null)
         assertEquals(listOf(2, 0), found.policy?.order?.map { it.index })
     }
+
+    @Test fun reAddingAJobWhoseOrderHadFinishedSetsUpANewOne(): Unit = runBlocking {
+        val store = FinishInOrderStore(context, FinishInOrderScopes.protocol("again"))
+        val client = Magnet().apply { listed = listOf(episode(0), episode(1)) }
+        suspend fun ask() {
+            assertTrue(store.requestClientOrder(hash))
+            planClientOrderRequests(store, { true }) { protocolOrderJob(ClientOperations(client), listOf(row), it) }
+            assertEquals(emptySet<String>(), store.clientOrderRequests())
+        }
+        ask()
+        val first = requireNotNull(store.get(hash))
+        val finished = first.copy(lastApplied = mapOf(0 to 7), finished = true)
+        assertTrue(store.save(hash, finished))
+        ask()
+        assertEquals("a finished order belonged to the earlier copy", first, store.get(hash))
+        // An order that still has something to settle is never replaced.
+        for (kept in listOf(first.copy(lastApplied = mapOf(0 to 7)), finished.copy(suspendedReason = "Paused"))) {
+            assertTrue(store.save(hash, kept))
+            ask()
+            assertEquals(kept, store.get(hash))
+        }
+    }
 }
