@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
@@ -859,9 +859,12 @@ internal class QBittorrentClient(
                         contentPath != folder.trimEnd('/') + "/" + checked.declaredBackingPath(only)) return null
                 }
             } else {
-                // The reviewed builds omit virtual padding from files and size, but include it in
-                // total_size, even after the final member. Do not infer offsets by summing lengths.
-                if (checked.files.size !in 2..256 || size != pieces * checked.pieceLength ||
+                // The reviewed builds omit virtual padding from files and size, but include the
+                // definition's padding in total_size. A final member may carry padding to the
+                // piece boundary or none. Do not infer offsets by summing lengths.
+                val last = checked.files.lastOrNull() ?: return null
+                if (checked.files.size !in 2..256 ||
+                    size != pieces * checked.pieceLength && size != last.offset + last.length ||
                     properties.opt("save_path") != place || contentPath != place.trimEnd('/') + "/" + checked.name) return null
             }
             if (only == null || includeSingleFile || padded) {
@@ -1247,6 +1250,75 @@ internal class QBittorrentClient(
             throw cancel
         } catch (_: Exception) {
             if (sent) ClientOperationOutcome.Uncertain(hash, "Check the full registration without retrying") else refused()
+        }
+    }
+
+    override suspend fun fullJob(identity: TorrentIdentity): FullJob? {
+        requireFullJobVersion()
+        return reportedMagnet(identity)?.let { row ->
+            FullJob(identity, row.name, row.runState, row.downloadDirectory, requireNotNull(row.reportedBep52))
+        }
+    }
+
+    private suspend fun requireFullJobVersion() {
+        if (request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1"))
+            throw IOException("Full-identity jobs need qBittorrent 5.1.0 or 5.3.1")
+    }
+
+    override suspend fun fullDefinition(job: FullJob): ByteArray? {
+        requireFullJobVersion()
+        val generation = loginGeneration
+        val bytes = exportDefinition(requireNotNull(job.identity.v2).take(40), generation) ?: return null
+        // A definition that cannot be registered faithfully throws, and the Copy is refused.
+        val checked = withContext(Dispatchers.Default) { TorrentMetainfoReader.checkedRemoteV2Document(bytes, job.identity) }
+        return checked.takeIf { fullJob(job.identity)?.registration == job.registration && generation === loginGeneration }
+    }
+
+    override suspend fun addFullStopped(
+        identity: TorrentIdentity, definition: ByteArray, beforeWrite: () -> Unit
+    ): ClientOperationOutcome {
+        val key = identity.storedIdentity()
+        val folder = try { session().defaultDownloadDirectory }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+            ?: return ClientOperationOutcome.Refused(key, "The destination's default folder could not be read")
+        return when (val outcome = registerStoppedDefinition(null, definition, identity, folder,
+                prepare = { true }, beforeWrite = beforeWrite)) {
+            is ClientOperationOutcome.Verified -> outcome.copy(hash = key)
+            is ClientOperationOutcome.Pending -> outcome.copy(hash = key)
+            is ClientOperationOutcome.Refused -> outcome.copy(hash = key)
+            is ClientOperationOutcome.Uncertain -> outcome.copy(hash = key)
+        }
+    }
+
+    override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome {
+        val key = job.identity.storedIdentity()
+        var sent = false
+        return try {
+            if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null ||
+                fullJob(job.identity)?.registration != job.registration)
+                return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
+            val generation = loginGeneration
+            RemoteWriteOwnerFence.check()
+            form("torrents/delete", "hashes" to requireNotNull(job.identity.v2).take(40), "deleteFiles" to "false",
+                reauthenticate = false, beforeWrite = {
+                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    beforeWrite()
+                    sent = true
+                })
+            repeat(4) { attempt ->
+                if (attempt > 0) kotlinx.coroutines.delay(500)
+                if (reportedMagnet(job.identity) == null && generation === loginGeneration)
+                    return ClientOperationOutcome.Verified(key, null)
+            }
+            ClientOperationOutcome.Pending(key, null, "Still registered")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (refused: ClientRefusedException) {
+            ClientOperationOutcome.Refused(key, refused.message ?: "qBittorrent declined the removal")
+        } catch (_: Exception) {
+            if (sent) ClientOperationOutcome.Uncertain(key, "Check the original job without retrying")
+            else ClientOperationOutcome.Refused(key, "Could not verify the source before removing its job")
         }
     }
 

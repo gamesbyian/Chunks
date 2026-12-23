@@ -271,11 +271,13 @@ internal fun settleAbsentClientMoves(store: TransferMoveStore, sources: List<Env
                                      localInventory: () -> List<String>?) {
     val local = EnvironmentSnapshots.LOCAL
     val listed = sources.filter { it.canClaimCompleteLiveInventory }.associate { source ->
-        source.environment.value to source.transfers.mapTo(mutableSetOf()) { it.key.infoHash.lowercase(java.util.Locale.ROOT) }
+        source.environment.value to source.transfers.flatMapTo(mutableSetOf()) {
+            listOf(it.key.infoHash.lowercase(java.util.Locale.ROOT), it.key.storedIdentity())
+        }
     }.toMutableMap()
     val missingLocal = listed[local.value]?.let { rows ->
         val scope = TransferMoveStore.scopeDigest(local.value)
-        store.all(TransferMove.Direction.CLIENT_TO_CLIENT).any { it.serverScopeDigest == scope && it.infoHash !in rows }
+        store.all(TransferMove.Direction.CLIENT_TO_CLIENT).any { it.serverScopeDigest == scope && !it.listedIn(rows) }
     } == true
     if (missingLocal) {
         val complete = localInventory()
