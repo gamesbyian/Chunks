@@ -1494,7 +1494,7 @@ internal fun LocalEngineScreen(
                                     RemoteAddSession.FrozenOriginalHandling(original, frozenHandling,
                                         frozenDeletable, verifiedBytes),
                                     io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value,
-                                    added.status.infoHash, verifiedLocalIdentity = add.preview.identity)
+                                    added.status.infoHash, verifiedIdentity = add.preview.identity)
                                 originalAddDocument.deletion = retired.deletion
                                 originalAddDocument.note = retired.note
                             }

@@ -340,7 +340,7 @@ internal fun ProtocolAddScreen(
     }
     // Keep/Archive/Delete applies only to the person's own document behind the reviewed bytes.
     val pausedAria = operations.client is Aria2Rpc.AddClient
-    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() && !pausedAria && !pausedBigly && fullDocument == null }
+    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() }
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
@@ -619,7 +619,7 @@ internal fun ProtocolAddScreen(
             if (pausedBigly) {
                 Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
                     "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
-                    "Check for existing files there first. Chunks keeps the original. Start separately from Details.",
+                    "Check for existing files there first. Start separately from Details.",
                     style = MaterialTheme.typography.bodySmall)
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
             }
@@ -627,7 +627,7 @@ internal fun ProtocolAddScreen(
                 Text("SHA-256 ${fullDocument.preview.v2InfoHash}")
                 Text("Trackers in the reviewed document · ${fullDocument.preview.trackerCount}")
                 fullDocument.preview.infoHashV1?.let { Text("SHA-1 $it") }
-                Text("Register stopped with all files selected at Normal priority. Chunks keeps your original. " +
+                Text("Register stopped with all files selected at Normal priority. " +
                     "qBittorrent receives the complete document including private tracker addresses and may check files in the displayed folder. " +
                     "Automatic management is off. Chunks reads the private definition and file list back to verify registration. " +
                     "Check the folder for existing files before adding.")
@@ -645,7 +645,7 @@ internal fun ProtocolAddScreen(
                 style = MaterialTheme.typography.bodySmall)
             else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
                 "from Details. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
-                "in aria2 first. Chunks can verify the reported path only. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
+                "in aria2 first. Chunks can verify the reported path only. It asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
             if (session != null && sourceRefusal != null) Text(sourceRefusal,
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
@@ -713,10 +713,11 @@ internal fun ProtocolAddScreen(
                         attempt.admissionRefusal = null
                         attempt.checkNote = null
                         // Frozen with this ticket: a later draft edit cannot redirect it.
-                        attempt.frozenOriginal = (frozen as? ClientAddSource.TorrentFile)?.let { file ->
+                        attempt.frozenOriginal = ((frozen as? ClientAddSource.TorrentFile)?.bytes
+                            ?: intent.source.metainfoForSubmission())?.let { bytes ->
                             originalDocument?.let { document ->
                                 RemoteAddSession.FrozenOriginalHandling(document,
-                                    originalHandling ?: OriginalTorrentHandling.KEEP, originalDeletable, file.bytes.copyOf())
+                                    originalHandling ?: OriginalTorrentHandling.KEEP, originalDeletable, bytes.copyOf())
                             }
                         }
                         attempt.originalDeletion = null
@@ -783,7 +784,11 @@ internal fun ProtocolAddScreen(
                                 ?.takeIf { it.equals(hash, ignoreCase = true) &&
                                     coordinator.phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED }
                             val retirement = OriginalSourceRetirement.afterAdd(appContext, original,
-                                intent.target.environment.value, verifiedNew?.lowercase(java.util.Locale.ROOT))
+                                intent.target.environment.value, verifiedNew?.lowercase(java.util.Locale.ROOT),
+                                // A full-topic Add has authority only from the digests in its private readback.
+                                verifiedIdentity = topics?.let {
+                                    (settled as? ClientOperationOutcome.Verified)?.observed?.reportedBep52?.identity
+                                })
                             attempt.originalDeletion = retirement.deletion
                             attempt.originalNote = retirement.note
                         }
