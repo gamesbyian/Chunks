@@ -117,6 +117,16 @@ internal object LocalFolderDeliveries {
         save(context, rule.copy(phase = Phase.WAITING, note = null, attempts = 0))
     }
 
+    /**
+     * Brings an already delivered folder up to date: every wanted file is read back again, newly wanted or missing
+     * ones are sent, and nothing there is replaced. A new confirmation, because the password was erased.
+     */
+    @Synchronized fun update(context: Context, owner: String, password: String, keepPassword: Boolean): Boolean {
+        val rule = rules[owner]?.takeIf { it.phase == Phase.DONE } ?: return false
+        return confirm(context, rule.copy(phase = Phase.WAITING, state = rule.state.copy(verified = emptySet()),
+            note = null, attempts = 0, id = java.util.UUID.randomUUID().toString()), password, keepPassword)
+    }
+
     /** Ends the rule and its password. Files already on the server stay there. */
     @Synchronized fun forget(context: Context, owner: String) {
         // The record goes first, so an interruption here can never bring an ended delivery back.
@@ -146,7 +156,10 @@ internal object LocalFolderDeliveries {
         return SftpReadRoutes.place(rule.route)?.let { open(it, password) }?.also { sessions[rule.owner] = it }
     }
 
-    @Synchronized internal fun finished(context: Context, owner: String) {
+    /** Only for the rule that just ended: a newer confirmation keeps its own sign-in. */
+    @Synchronized internal fun finished(context: Context, rule: Rule) {
+        val owner = rule.owner
+        if (rules[owner]?.id != rule.id) return
         sessions.remove(owner)?.close()
         SavedPassword(context).forget(owner)
         sent.remove(owner)
@@ -175,6 +188,7 @@ internal object LocalFolderDeliveries {
         .put("folder", rule.folder).put("unmetered", rule.unmetered).put("charging", rule.charging)
         .put("phase", rule.phase.name).put("note", rule.note ?: JSONObject.NULL).put("attempts", rule.attempts)
         .put("remote", rule.state.folder.name).put("part", rule.state.part ?: JSONObject.NULL)
+        .put("partOf", rule.state.partOf ?: JSONObject.NULL)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
 
     internal fun decode(json: JSONObject): Rule {
@@ -186,7 +200,7 @@ internal object LocalFolderDeliveries {
             if (json.isNull("added")) null else json.getLong("added"), json.getString("route"), json.getString("folder"),
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
-                sent.keys().asSequence().associateWith(sent::getString),
+                if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
                 (0 until verified.length()).map(verified::getString).toSet()),
             text("note"), json.getInt("attempts"), json.getString("id"))
     }
@@ -280,7 +294,7 @@ internal object LocalFolderDeliveryRunner {
 
     private fun stop(app: Context, rule: LocalFolderDeliveries.Rule, reason: String) {
         if (LocalFolderDeliveries.update(app, rule.copy(phase = LocalFolderDeliveries.Phase.REVIEW, note = reason)))
-            LocalFolderDeliveries.finished(app, rule.owner)
+            LocalFolderDeliveries.finished(app, rule)
     }
 
     private fun deliver(app: Context, engine: LocalTorrentEngine, row: LocalTransferStatus, reviewed: LocalFolderDeliveries.Rule,
@@ -314,12 +328,12 @@ internal object LocalFolderDeliveryRunner {
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value, row.localRecordIdentity(), TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
-            LocalFolderDeliveries.finished(app, rule.owner)
+            LocalFolderDeliveries.finished(app, rule)
         } catch (conflict: SftpFolderDelivery.Conflict) {
             stop(app, rule, conflict.message ?: "The server's files differ.")
         } catch (_: UserAuthException) {
             settle(LocalFolderDeliveries.Phase.SIGN_IN, "The server refused the sign-in.")
-            LocalFolderDeliveries.finished(app, rule.owner)
+            LocalFolderDeliveries.finished(app, rule)
         } catch (failure: Exception) {
             val attempts = rule.attempts + 1
             when {

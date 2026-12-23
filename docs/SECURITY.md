@@ -155,7 +155,7 @@ Security review must include RPC method allowlists, XXE/deep XML fuzz cases on A
 
 Normal remote endpoints still require authenticated certificate-validated HTTPS. Android Network Security Configuration permits cleartext **only** for literal localhost/127.0.0.1/::1 so the actual installed app can be tested against a local synthetic XML-RPC server. The Kotlin adapter independently rejects other HTTP hosts, unauthenticated arbitrary SCGI and redirects. The fixture must issue only version/list/files methods and no mutation calls. This acceptance surface is distinct from a live Seedhost or physical Android handset. The Android DOM parser may reject optional XInclude setters; parser fallback retains the mandatory pre-parse DOCTYPE/ENTITY rejection and external entity safeguards.
 
-Two owner-approved exceptions to the general rule (2026-12-23) each have one owner. `ClientTrusts` lets a person bind one certificate authority or fingerprint to one exact client address and account; host names are still checked, a changed certificate is refused, and there is no trust-all. `PlainTorrentLink` lets a person's own Add source be one `http://` link that shows no sign of a secret; nothing else in the app sends cleartext beyond this device.
+Two owner-approved exceptions to the general rule (2026-12-23) each have one owner. `ClientTrusts` lets a person bind one certificate authority or fingerprint to one exact client address and account; host names are still checked, a changed certificate is refused, and there is no trust-all. `CleartextTorrentSource` lets a person's own Add source be one `http://` link that shows no sign of a secret; nothing else in the app sends cleartext beyond this device.
 
 ## XML-RPC structure rejection and platform proof (merged #105)
 

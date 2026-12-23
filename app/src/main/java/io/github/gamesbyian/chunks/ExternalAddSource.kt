@@ -95,7 +95,7 @@ internal sealed interface ExternalAddSource {
             }
 
             ExternalMagnetInput.fromIntent(intent)?.let { return Magnet(it) }
-            // Android ACTION_SEND with a pure HTTPS download link enters the
+            // Android ACTION_SEND with a pure download link enters the
             // same editable Add source as a pasted link. Generic HTTPS VIEW
             // intents remain the browser's, not an app-wide Chunks handler.
             if (intent?.action == Intent.ACTION_SEND) {
@@ -111,9 +111,8 @@ internal sealed interface ExternalAddSource {
         private fun sharedTextSource(text: String): ExternalAddSource? {
             val candidate = text.trim()
             schemeNormalizedMagnet(candidate)?.let { return Magnet(it) }
-            val link = TorrentLinkCheck.inspectSource(candidate) as? TorrentLinkCheck.Fetchable ?: return null
-            val scheme = if (PlainTorrentLink.isPlain(link.uri)) "http://" else "https://"
-            return TorrentLink(scheme + candidate.substring(scheme.length))
+            val link = TorrentLinkCheck.inspect(candidate, allowHttp = true) as? TorrentLinkCheck.Fetchable ?: return null
+            return TorrentLink(link.uri.scheme.lowercase(java.util.Locale.ROOT) + candidate.substring(link.uri.scheme.length))
         }
 
         /** Only the URI scheme is normalized; the complete private query is untouched. */

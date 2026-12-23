@@ -104,6 +104,34 @@ class ProtocolUniversalAddAdapterTest {
         assertEquals(UniversalAddCoordinator.Phase.VERIFIED, run("ok", startNow = true).first.phase)
     }
 
+    @Test fun aPreStartSetupRunsOnTheVerifiedStoppedJobAndThenStartsOnce() = runBlocking {
+        for (startNow in listOf(true, false)) {
+            val fake = Fake()
+            val request = ClientAddRequest(ClientAddSource.Magnet(magnet), null, startNow)
+            var seen = 0
+            val result = ClientOperations(fake, 3, 1).add(request, beforeStart = { added ->
+                seen++
+                assertEquals(hash, added)
+                assertEquals("registered stopped", false, fake.added?.startNow)
+                assertEquals(0, fake.starts)
+            })
+            assertTrue(result is ClientOperationOutcome.Verified)
+            assertEquals(1, seen)
+            assertEquals(1, fake.writes)
+            assertEquals(if (startNow) 1 else 0, fake.starts)
+        }
+    }
+
+    @Test fun aPreStartSetupNeverRunsAfterAnUnconfirmedAdd() = runBlocking {
+        val fake = Fake("lost")
+        var seen = 0
+        val result = ClientOperations(fake, 3, 1).add(
+            ClientAddRequest(ClientAddSource.Magnet(magnet), null, true), beforeStart = { seen++ })
+        assertTrue(result !is ClientOperationOutcome.Verified)
+        assertEquals(0, seen)
+        assertEquals(0, fake.starts)
+    }
+
     @Test fun aLostReplyKeepsTheAttemptedWriteFence() {
         val (coordinator, fake) = run("lost")
         assertEquals(1, fake.writes)

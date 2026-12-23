@@ -413,7 +413,7 @@ internal fun VerifiedAddScreen(
     }
 
     val magnetCheck = remember(sourceText) { MagnetDraftCheck.inspect(sourceText) }
-    val linkCheck = remember(sourceText) { TorrentLinkCheck.inspectSource(sourceText) }
+    val linkCheck = remember(sourceText) { TorrentLinkCheck.inspect(sourceText, allowHttp = true) }
     var linkFetching by remember { mutableStateOf(false) }
     // Foreground clipboard prefill, once when this Add screen opens.
     var clipboardPrefillOn by remember { mutableStateOf<Boolean?>(null) }
@@ -453,7 +453,7 @@ internal fun VerifiedAddScreen(
         else -> configuredDefault.orEmpty()
     }
     val linkNeedsFetch = !useFile && sourceText.isNotBlank() &&
-        TorrentLinkCheck.inspectSource(sourceText) !is TorrentLinkCheck.NotALink
+        TorrentLinkCheck.inspect(sourceText) !is TorrentLinkCheck.NotALink
     var addGuidance = when {
         sourceText.isBlank() && !useFile -> "Add a magnet or torrent link, or open a .torrent, to continue."
         linkNeedsFetch -> "Get the .torrent from this link first (Get torrent from link above)."

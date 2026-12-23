@@ -70,7 +70,9 @@ internal class ProtocolAddExecutor(
     private val request: ClientAddRequest,
     private val clock: () -> Long = System::currentTimeMillis,
     /** Local privacy preference preflight. Failure is a proven no-write refusal. */
-    private val prepareBeforeWrite: (suspend () -> Boolean)? = null
+    private val prepareBeforeWrite: (suspend () -> Boolean)? = null,
+    /** Set up on the verified stopped job before the requested Start. */
+    private val beforeStart: (suspend (hash: String) -> Unit)? = null
 ) : UniversalAddExecutor<ClientOperationOutcome> {
     private var writeStartedAt = -1L
 
@@ -104,7 +106,7 @@ internal class ProtocolAddExecutor(
             return ClientOperationOutcome.Refused(request.source.infoHash,
                 "The default folder could not be confirmed; choose an explicit folder")
         }
-        val result = operations.add(request, reviewedDefaultDirectory = reviewedDefault) {
+        val result = operations.add(request, reviewedDefaultDirectory = reviewedDefault, beforeStart = beforeStart) {
             if (reviewedDefault != null) {
                 val currentDefault = try {
                     operations.session(refresh = true).defaultDownloadDirectory

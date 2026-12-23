@@ -67,11 +67,37 @@ internal class ClientOperations(
     suspend fun add(
         request: ClientAddRequest,
         reviewedDefaultDirectory: String? = null,
+        /** A policy set up on the verified stopped job before the requested Start. Not combined with file choices. */
+        beforeStart: (suspend (hash: String) -> Unit)? = null,
         beforeAdd: suspend () -> String? = { null }
     ): ClientOperationOutcome {
         val expectedDirectory = request.directory ?: reviewedDefaultDirectory
-        return if (request.hasFileChoices) addWithFileChoices(request, expectedDirectory, beforeAdd)
-        else addOnce(request, expectedDirectory, beforeAdd)
+        return when {
+            beforeStart != null && request.hasFileChoices -> ClientOperationOutcome.Refused(request.source.infoHash,
+                "File choices and a pre-Start setup cannot be combined; nothing was added")
+            beforeStart != null -> addThenPrepare(request, expectedDirectory, beforeAdd, beforeStart)
+            request.hasFileChoices -> addWithFileChoices(request, expectedDirectory, beforeAdd)
+            else -> addOnce(request, expectedDirectory, beforeAdd)
+        }
+    }
+
+    /** Stopped Add (verified) → the setup → the requested Start. The setup never replays the Add. */
+    private suspend fun addThenPrepare(
+        request: ClientAddRequest,
+        expectedDirectory: String?,
+        beforeAdd: suspend () -> String?,
+        beforeStart: suspend (hash: String) -> Unit
+    ): ClientOperationOutcome {
+        val hash = request.source.infoHash
+        val added = addOnce(request.copy(startNow = false), expectedDirectory, beforeAdd)
+        if (added !is ClientOperationOutcome.Verified) return added
+        beforeStart(added.hash)
+        if (!request.startNow) return added
+        return when (val started = setStarted(hash, true, expectedDirectory)) {
+            is ClientOperationOutcome.Refused ->
+                ClientOperationOutcome.Pending(hash, added.observed, "Added stopped; Start was refused")
+            else -> started
+        }
     }
 
     /**
