@@ -97,6 +97,16 @@ internal fun combinedTypedLifecycle(
     }.toMap()
 }
 
+/** The connected, unlocked saved clients among [environments] that can be started and stopped from the list. */
+internal fun typedLifecycleProfiles(
+    profiles: List<CombinedReadOnlyProtocolProfile>,
+    allowed: Set<io.github.gamesbyian.chunks.model.EnvironmentId>,
+    environments: Set<io.github.gamesbyian.chunks.model.EnvironmentId>
+) = profiles.filter {
+    it.environment in allowed && it.environment in environments && it.operations != null &&
+        it.backend in typedLifecycleBackends
+}
+
 private val typedLifecycleBackends = setOf(
     io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT,
     io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION,
