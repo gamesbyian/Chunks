@@ -30,11 +30,16 @@ import org.json.JSONObject
  * [MediaManagerImport] asks the manager for one copy-only scan with exact command readback. A lost reply stays
  * uncertain and is never resent. Items outside the mapped folder are recorded and never sent. Nothing deletes or
  * moves the seeding files.
+ *
+ * A webhook rule can also cover this device's own downloads ([Rule.device]). Those come from the running engine
+ * through [Runner.tickDevice], each after a fresh check that its selected files are verified.
  */
 internal object CompletionHandoff {
     const val MAX_PER_CHECK = 2
     const val MAX_JOURNAL = 200
     const val MAX_KNOWN = 50_000
+    /** In place of a saved client's ID and binding: this device's own engine. */
+    const val DEVICE = "this-device"
     private const val RETRY_MS = 10L * 60_000
     private const val MAX_RETRY_MS = 6L * 60 * 60_000
 
@@ -63,6 +68,8 @@ internal object CompletionHandoff {
         val omitTime: Boolean = false
     ) {
         val webhook get() = kind == null && plexSection == null
+        /** Webhook only, for every download on this device. It has no client folder. */
+        val device get() = profileId == DEVICE
         override fun toString() = "Completion handoff rule (redacted)"
     }
 
@@ -82,8 +89,8 @@ internal object CompletionHandoff {
 
     data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
                       val commandId: Long? = null, val scanBinding: String? = null,
-                      val webhookAt: Long? = null, val omitTime: Boolean = false) {
-        fun reservedBody() = webhookAt?.let { webhookBody(ruleId, hash, it, omitTime) }
+                      val webhookAt: Long? = null, val omitTime: Boolean = false, val device: Boolean = false) {
+        fun reservedBody() = webhookAt?.let { webhookBody(ruleId, hash, it, omitTime, device) }
     }
 
     fun clientBinding(p: io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile) = sha256("handoff-client-v1" +
@@ -93,8 +100,8 @@ internal object CompletionHandoff {
     fun eventId(ruleId: String, hash: String) = sha256("chunks.webhook.remote.v1:$ruleId:$hash")
 
     /** Use the reservation time, even when a much later response changes the receipt time. */
-    fun webhookBody(ruleId: String, hash: String, at: Long, omitTime: Boolean = false) =
-        "{\"event\":\"remote_transfer_complete\"," +
+    fun webhookBody(ruleId: String, hash: String, at: Long, omitTime: Boolean = false, device: Boolean = false) =
+        "{\"event\":\"${if (device) "selected_files_verified_complete" else "remote_transfer_complete"}\"," +
             (if (omitTime) "" else "\"time\":\"${java.time.Instant.ofEpochMilli(at)}\",") +
             "\"id\":\"${eventId(ruleId, hash)}\"}"
 
@@ -202,6 +209,7 @@ internal object CompletionHandoff {
         fun add(rule: Rule, apiKey: String): Boolean = synchronized(LOCK) {
             if (!readable()) return@synchronized false
             val all = rules()
+            if (rule.device && !rule.webhook) return@synchronized false
             if (rule.id in rejected || all.size >= MAX_RULES || all.any { it.id == rule.id }) return@synchronized false
             val sealed = try {
                 Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), apiKey.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
@@ -280,12 +288,12 @@ internal object CompletionHandoff {
         }
 
         /** Remove finished records, or with [includeUnconfirmed] all. Sent hashes stay, so nothing is resent. */
-        fun clear(includeUnconfirmed: Boolean): Boolean = synchronized(LOCK) {
+        fun clear(includeUnconfirmed: Boolean, device: Boolean = false): Boolean = synchronized(LOCK) {
             if (inFlight.isNotEmpty()) return@synchronized false
             val current = journalOrNull() ?: return@synchronized false
             val sent = retained(current) ?: return@synchronized false
             write {
-                putString(K_JOURNAL, encodeJournal(current.filter { it.state.open && !includeUnconfirmed }))
+                putString(K_JOURNAL, encodeJournal(current.filter { it.device != device || it.state.open && !includeUnconfirmed }))
                     .putString(K_SENT, encodeSent(sent))
             }
         }
@@ -332,6 +340,7 @@ internal object CompletionHandoff {
                 put(JSONObject().put("key", r.key).put("rule", r.ruleId).put("hash", r.hash).put("state", r.state.wire)
                     .put("at", r.atMillis).apply { r.commandId?.let { put("command", it) }
                         r.webhookAt?.let { put("webhookAt", it).put("omitTime", r.omitTime) }
+                        if (r.device) put("device", true)
                         r.scanBinding?.let { put("scanBinding", it) } })
             }
         }.toString()
@@ -341,7 +350,8 @@ internal object CompletionHandoff {
             o.getLong("at"), if (o.has("command")) o.getLong("command") else null,
             (o.opt("scanBinding") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
             if (o.has("webhookAt")) o.getLong("webhookAt") else null,
-            if (o.has("webhookAt")) o.get("omitTime") as Boolean else false)
+            if (o.has("webhookAt")) o.get("omitTime") as Boolean else false,
+            if (o.has("device")) o.get("device") as Boolean else false)
 
         private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
             retainDispatches(sent, records.map { it.ruleId to it.hash })
@@ -441,7 +451,7 @@ internal object CompletionHandoff {
                             rule.kind != null -> dispatch(rule, rule.kind, t, record, apiKey, path, ::current)
                             rule.plexSection != null -> scan(rule, rule.plexSection, record, apiKey,
                                 plexFolder(torrentClient, rule, t, path), path, ::current)
-                            else -> deliver(rule, t, record, apiKey) {
+                            else -> deliver(rule, record, apiKey) {
                                 current() && record in store.journal() && current()
                             }
                         }
@@ -459,6 +469,59 @@ internal object CompletionHandoff {
                 val delay = if (issue != null) minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0
                 store.advance(rule, rule.copy(known = nextKnown, failures = failures, lastIssue = issue,
                     nextDueMillis = if (issue != null) clock() + delay else 0))
+            }
+            return attempted
+        }
+
+        /** One of this device's transfers. [running] is positive evidence that it is downloading, not just unfinished. */
+        class DeviceTransfer(val hash: String, val finished: Boolean, val running: Boolean)
+
+        /**
+         * One pass over the rules for this device. [verified] freshly proves one transfer's selected files. A transfer
+         * missing from [rows] stays known, because the engine may still be loading: only running again makes it new.
+         */
+        fun tickDevice(rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean, verified: (DeviceTransfer) -> Boolean): Int {
+            if (!ownerCurrent() || !store.readable()) return 0
+            val due = store.rules().filter { it.device && it.webhook && clock() >= it.nextDueMillis }
+            if (due.isEmpty()) return 0
+            store.settleStale()
+            val full = store.fullHistories()
+            val finished = rows.filter { it.finished && it.hash.matches(HASH) }
+            val running = rows.filter { it.running }.map { it.hash }.toSet()
+            var attempted = 0
+            for (rule in due.filter { it.id !in full }) {
+                fun current() = ownerCurrent() && store.rules().any { it == rule }
+                if (!current()) return attempted
+                if (rule.known == null) {
+                    store.advance(rule, rule.copy(known = finished.map { it.hash }.distinct().take(MAX_KNOWN)))
+                    continue
+                }
+                val known = LinkedHashSet(rule.known)
+                known.removeAll(running)
+                var issue: String? = null
+                for (row in finished) {
+                    if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
+                    if (row.hash in known || store.sent(rule.id, row.hash) || !verified(row)) continue
+                    val secret = store.apiKey(rule.id)
+                    if (secret == null) { issue = "The saved signing secret cannot be opened. Remove and add this webhook again."; break }
+                    val at = clock()
+                    val record = Record(recordKey(rule.id, row.hash), rule.id, row.hash, State.SENDING, at,
+                        webhookAt = at, omitTime = rule.omitTime, device = true)
+                    if (!inFlight.add(record.key)) continue
+                    try {
+                        if (!store.begin(record)) { issue = OPEN_LIMIT; break }
+                        attempted++
+                        issue = deliver(rule, record, secret) { current() && record in store.journal() && current() }
+                        if (issue == null) known += row.hash
+                        if (issue == STOPPED) { issue = null; break }
+                    } finally {
+                        inFlight -= record.key
+                    }
+                }
+                val failures = if (issue != null) rule.failures + 1 else 0
+                val next = rule.copy(known = known.toList().takeLast(MAX_KNOWN), failures = failures, lastIssue = issue,
+                    nextDueMillis = if (issue != null) clock() + minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0)
+                if (next != rule) store.advance(rule, next)
             }
             return attempted
         }
@@ -591,7 +654,7 @@ internal object CompletionHandoff {
         }
 
         /** One webhook POST: only an event name, optional time and ID leave the device. */
-        private fun deliver(rule: Rule, t: ClientTorrent, record: Record, secret: String, current: () -> Boolean): String? {
+        private fun deliver(rule: Rule, record: Record, secret: String, current: () -> Boolean): String? {
             val review = try {
                 io.github.gamesbyian.chunks.CompletionWebhook.Review(rule.label, URI(rule.address),
                     rule.pins.map { pin ->
@@ -607,7 +670,7 @@ internal object CompletionHandoff {
                 true -> Unit
             }
             val body = requireNotNull(record.reservedBody()).toByteArray(Charsets.UTF_8)
-            val outcome = webhook.post(review, eventId(rule.id, t.hash), body, secret, current)
+            val outcome = webhook.post(review, eventId(rule.id, record.hash), body, secret, current)
             val state = when (outcome) {
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> State.DELIVERED
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNACKNOWLEDGED -> State.UNACKNOWLEDGED

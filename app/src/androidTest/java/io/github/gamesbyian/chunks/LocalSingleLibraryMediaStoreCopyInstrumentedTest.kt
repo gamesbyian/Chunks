@@ -286,6 +286,16 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         }
     }
 
+    /** What Android keeps for this fixture's own rows: extension, type, pending state and size. No names. */
+    private fun rowStates(marker: String): List<String> = ownRows(marker, includePending = true).map { uri ->
+        val columns = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.SIZE)
+        requireNotNull(resolver.query(uri, columns, null, null, null)).use { row ->
+            if (!row.moveToFirst()) "gone" else row.getString(0).substringAfterLast('.') +
+                " type=${row.getString(1)} pending=${row.getInt(2)} size=${row.getLong(3)}"
+        }
+    }
+
     private fun withCompletedBatch(
         marker: String,
         paths: List<String>,
@@ -298,7 +308,10 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         var engine: LocalTorrentEngine? = null
         try {
             val source = File(root, "Source").apply { assertTrue(mkdir()) }
-            val payload = paths.associateWith { name -> MediaStoreFixturePayload(payloadSize(name), name.hashCode().toLong()) }
+            // Android 10 indexes a video it cannot parse with size 0, which stays an uncertain copy by design.
+            val video by lazy { InstrumentationRegistry.getInstrumentation().context.assets.open("tracks.mkv").use { it.readBytes() } }
+            val payload = paths.associateWith { name -> MediaStoreFixturePayload(payloadSize(name), name.hashCode().toLong(),
+                if (name.endsWith(".mkv")) video else null) }
             payload.forEach { (name, bytes) ->
                 val file = File(source, name)
                 file.parentFile?.mkdirs()
@@ -365,7 +378,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             compose.waitUntil(90_000) { result.get() != null }
             val response = requireNotNull(result.get())
             try {
-                assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
+                assertEquals("${response.message} ${rowStates(marker)}", LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
                 assertEquals(names.toSet(), response.published.map { it.originalName }.toSet())
                 val common = response.published.map { it.publishedName.substringBeforeLast('.').removeSuffix(".eng.forced") }.distinct().single()
                 assertTrue(common.startsWith("$marker.Show.s01e05.720p.HDTV-"))
@@ -612,8 +625,15 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
     }
 }
 
-internal class MediaStoreFixturePayload(private val size: Int, private val seed: Long) {
+internal class MediaStoreFixturePayload(private val size: Int, private val seed: Long, private val exact: ByteArray? = null) {
     private fun forEachChunk(consume: (ByteArray, Int) -> Unit) {
+        if (exact != null) {
+            for (from in exact.indices step DEFAULT_BUFFER_SIZE) {
+                val part = exact.copyOfRange(from, minOf(from + DEFAULT_BUFFER_SIZE, exact.size))
+                consume(part.copyOf(DEFAULT_BUFFER_SIZE), part.size)
+            }
+            return
+        }
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         val random = Random(seed)
         var remaining = size

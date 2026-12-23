@@ -77,13 +77,18 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
             KIND_HTTP -> LocalPeerProxy.Kind.HTTP
             else -> return SavedPeerProxy.Unreadable(host, port)
         }
+        // O072: saved without a choice, the proxy carries everything. An unknown choice fails closed too.
+        val carries = when (val name = prefs.getString(K_CARRIES, null)) {
+            null -> LocalPeerProxy.Carries.ALL
+            else -> LocalPeerProxy.Carries.entries.firstOrNull { it.name == name } ?: return SavedPeerProxy.Unreadable(host, port)
+        }
         if (!LocalPeerProxy.valid(host, port) || (user == null) != (sealed == null)) return SavedPeerProxy.Unreadable(host, port)
-        if (user == null) return SavedPeerProxy.Usable(LocalPeerProxy(host, port, kind = kind))
+        if (user == null) return SavedPeerProxy.Usable(LocalPeerProxy(host, port, kind = kind, carries = carries))
         val password = runCatching {
             val key = checkNotNull(keys.decryptionKey())
             String(SealedBlob.open(key, Base64.decode(sealed, Base64.NO_WRAP)), Charsets.UTF_8)
         }.getOrNull() ?: return SavedPeerProxy.Unreadable(host, port)
-        return runCatching { SavedPeerProxy.Usable(LocalPeerProxy(host, port, user, password, kind)) }
+        return runCatching { SavedPeerProxy.Usable(LocalPeerProxy(host, port, user, password, kind, carries)) }
             .getOrElse { SavedPeerProxy.Unreadable(host, port) }
     }
 
@@ -92,6 +97,7 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
         if (proxy != null) {
             edit.putString(K_HOST, proxy.host).putInt(K_PORT, proxy.port)
                 .putString(K_KIND, if (proxy.kind == LocalPeerProxy.Kind.HTTP) KIND_HTTP else KIND_SOCKS5)
+            if (proxy.carries != LocalPeerProxy.Carries.ALL) edit.putString(K_CARRIES, proxy.carries.name)
             if (proxy.username != null) {
                 val sealed = runCatching { SealedBlob.seal(keys.encryptionKey(), proxy.password!!.toByteArray(Charsets.UTF_8)) }
                     .getOrNull() ?: return false
@@ -104,7 +110,7 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
     private companion object {
         const val ALIAS = "chunks_local_peer_proxy_key_v1"
         const val K_HOST = "host"; const val K_PORT = "port"; const val K_USER = "user"; const val K_PASSWORD = "password"
-        const val K_KIND = "kind"; const val KIND_SOCKS5 = "socks5"; const val KIND_HTTP = "http"
+        const val K_CARRIES = "carries"; const val K_KIND = "kind"; const val KIND_SOCKS5 = "socks5"; const val KIND_HTTP = "http"
     }
 }
 
@@ -138,7 +144,7 @@ internal object LocalPeerProxySettings {
     fun use(engine: LocalPeerProxyAccess?, journal: LocalPeerProxyJournal, proxy: LocalPeerProxy, dhtOn: Boolean): Result {
         if (dhtOn) return Result.Refused("Turn off DHT first: DHT cannot go through a proxy, so it stays off while one is set.")
         if (engine == null) {
-            return if (journal.write(proxy)) Result.Applied("Saved. Every transfer here will use ${address(proxy)} from the start.")
+            return if (journal.write(proxy)) Result.Applied("Saved. From the start: ${route(proxy)}")
             else Result.Refused("The proxy could not be saved, so nothing was changed.")
         }
         if (engine.observed().any { !it.stopped })
@@ -152,8 +158,7 @@ internal object LocalPeerProxySettings {
             restore(engine, journal)
             return Result.Refused("The proxy could not be saved, so the engine was set back.")
         }
-        return Result.Applied("Peers and trackers now go only through ${address(proxy)}, as the engine reports." +
-            if (proxy.kind == LocalPeerProxy.Kind.HTTP) " UDP trackers are skipped." else "")
+        return Result.Applied("The engine confirms this route. ${route(proxy)}")
     }
 
     /** Stopping is saved first, so a failed engine change leaves this device proxied (the safer side) until restart. */
@@ -169,6 +174,24 @@ internal object LocalPeerProxySettings {
         runCatching { engine.set(saved) }
     }
 
+    /** Which connections use the proxy, and which the person left direct. */
+    fun route(proxy: LocalPeerProxy): String = when (proxy.carries) {
+        LocalPeerProxy.Carries.ALL -> "Peers, web seeds and trackers go only through ${address(proxy)}." + udpSkipped(proxy)
+        LocalPeerProxy.Carries.PEERS -> "Peers and web seeds go only through ${address(proxy)}. Trackers are reached " +
+            "directly and see this device's own address."
+        LocalPeerProxy.Carries.TRACKERS -> "Trackers are reached only through ${address(proxy)}. Peers and web seeds connect " +
+            "directly and see this device's own address." + udpSkipped(proxy)
+    }
+
+    private fun udpSkipped(proxy: LocalPeerProxy) =
+        if (proxy.kind == LocalPeerProxy.Kind.HTTP) " UDP trackers are skipped." else ""
+
+    fun carriesName(carries: LocalPeerProxy.Carries) = when (carries) {
+        LocalPeerProxy.Carries.ALL -> "Peers and trackers"
+        LocalPeerProxy.Carries.PEERS -> "Peers only; trackers directly"
+        LocalPeerProxy.Carries.TRACKERS -> "Trackers only; peers directly"
+    }
+
     fun address(proxy: LocalPeerProxy): String =
         (if (':' in proxy.host) "[${proxy.host}]" else proxy.host) + ":${proxy.port}"
 
@@ -180,8 +203,7 @@ internal object LocalPeerProxySettings {
     fun describe(saved: SavedPeerProxy?) = when (saved) {
         null -> "Not set: peers and trackers are reached directly."
         is SavedPeerProxy.Usable -> "Set: ${kindName(saved.proxy.kind)} proxy ${address(saved.proxy)}" +
-            (if (saved.proxy.username != null) " with sign-in." else ".") +
-            (if (saved.proxy.kind == LocalPeerProxy.Kind.HTTP) " UDP trackers are skipped." else "")
+            (if (saved.proxy.username != null) " with sign-in. " else ". ") + route(saved.proxy)
         is SavedPeerProxy.Unreadable -> "Set to ${saved.host}:${saved.port}, but its sign-in cannot be read on this device. " +
             "Nothing connects until you enter it again or stop using the proxy."
     }
@@ -278,6 +300,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
     var copyOwner by remember { mutableStateOf<Any?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf(LocalPeerProxy.Kind.SOCKS5) }
+    var carries by remember { mutableStateOf(LocalPeerProxy.Carries.ALL) }
     var host by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
@@ -299,7 +322,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         readSaved(allowCopy = true)
         when (val s = saved) {
             is SavedPeerProxy.Usable -> {
-                kind = s.proxy.kind; host = s.proxy.host; portText = s.proxy.port.toString(); user = s.proxy.username.orEmpty()
+                kind = s.proxy.kind; carries = s.proxy.carries; host = s.proxy.host; portText = s.proxy.port.toString(); user = s.proxy.username.orEmpty()
             }
             is SavedPeerProxy.Unreadable -> { host = s.host; portText = s.port.toString() }
             null -> {}
@@ -311,7 +334,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         val u = user.trim().takeIf { it.isNotEmpty() }
         if (!LocalPeerProxy.valid(h, p)) { message = "Enter the proxy's address and a port from 1 to 65535."; return null }
         if ((u == null) != password.isEmpty()) { message = "Enter both a username and a password, or neither."; return null }
-        return runCatching { LocalPeerProxy(h, p, u, password.takeIf { u != null }, kind) }
+        return runCatching { LocalPeerProxy(h, p, u, password.takeIf { u != null }, kind, carries) }
             .getOrElse { message = "That username or password is too long."; null }
     }
     fun run(changesSaved: Boolean = true, work: () -> LocalPeerProxySettings.Result) {
@@ -328,8 +351,8 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
     }
     Column(Modifier.fillMaxWidth().testTag(PEER_PROXY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Peer proxy", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Optional. Covers this device's peer connections and tracker announces only. While it is set nothing goes " +
-            "direct: if the proxy stops, transfers wait. Incoming peers, DHT, local discovery and port mapping stay off. " +
+        Text("Optional. Covers this device's peer connections and tracker announces only. What it carries never goes " +
+            "direct: if the proxy stops, those connections wait. While it is set, incoming peers, DHT, local discovery and port mapping stay off. " +
             "Not covered: downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups, " +
             "remote clients and media managers. A proxy is not anonymity on its own." +
             " Chunks disables the local network tracker while a peer proxy is on. The separate HTTPS connection carries completion webhooks.",
@@ -350,6 +373,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
                 }
             }
         }
+        LocalPeerProxyCarriesChoice(carries, !busy) { carries = it }
         if (loaded) {
             val state = if (savedReadable) LocalPeerProxySettings.describe(saved) else "Saved proxy settings are unavailable."
             val owner = copyOwner
@@ -386,6 +410,26 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PEER_PROXY_TAG.message")) }
     }
+}
+
+@Composable
+private fun LocalPeerProxyCarriesChoice(chosen: LocalPeerProxy.Carries, enabled: Boolean, choose: (LocalPeerProxy.Carries) -> Unit) {
+    Text("What the proxy carries", style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.selectableGroup()) {
+        LocalPeerProxy.Carries.entries.forEach { option ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .selectable(selected = chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) }
+                .testTag("$PEER_PROXY_TAG.carries.${option.name.lowercase()}"),
+                verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = chosen == option, onClick = null, enabled = enabled)
+                Text(LocalPeerProxySettings.carriesName(option), style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 12.dp))
+            }
+        }
+    }
+    if (chosen != LocalPeerProxy.Carries.ALL) Text("The other kind connects directly, so whoever it reaches sees this " +
+        "device's own address.",
+        style = MaterialTheme.typography.bodySmall)
 }
 
 private fun LocalPeerProxySettings.Result.text() = when (this) {

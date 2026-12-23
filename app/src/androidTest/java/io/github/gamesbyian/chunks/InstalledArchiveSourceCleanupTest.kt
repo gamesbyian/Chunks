@@ -60,10 +60,21 @@ class InstalledArchiveSourceCleanupTest {
 
     @Test fun oneVolumeOfAHybridTransferIsCheckedAndDeletedUnderItsFullIdentity() = journey(hybrid = true, single = true)
 
-    private fun journey(hybrid: Boolean, single: Boolean) {
+    /** The app stops after the skip, with one volume already gone; the rest is finished after reopening. */
+    @Test fun anInterruptedDeletionIsCheckedAgainAndFinishedAfterReopening() =
+        journey(hybrid = false, single = false, interrupted = true)
+
+    /** The same volumes and owner in Downloads/Chunks Downloads, through Android's shared-storage layer. */
+    @Test fun aHybridTransferInSharedDownloadsDeletesOnlyItsOwnExtractedVolumes() =
+        journey(hybrid = true, single = false, shared = true)
+
+    private fun journey(hybrid: Boolean, single: Boolean, interrupted: Boolean = false, shared: Boolean = false) {
         val names = if (single) listOf("release.rar") else listOf("release.part1.rar", "release.part2.rar")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val place = Files.createTempDirectory(context.filesDir.toPath(), "archive-cleanup-").toFile()
+        val home = if (!shared) context.filesDir else LocalDownloadPlaces.choices(context)
+            .single { it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS }
+            .also { assertEquals("shared Downloads is writable here", null, it.failure) }.place.root.apply { mkdirs() }
+        val place = Files.createTempDirectory(home.toPath(), "archive-cleanup-").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "archive-cleanup-state-").toFile()
         val source = File(context.cacheDir, "archive-cleanup-source-${System.nanoTime()}/Release")
         source.mkdirs()
@@ -140,8 +151,39 @@ class InstalledArchiveSourceCleanupTest {
             assertEquals(names.map { "Release/$it" }, eligible.volumes.map { it.path })
             assertEquals(parts.map(::sha256), eligible.volumes.map { it.sha256 })
 
+            if (interrupted) {
+                val stopped = requireNotNull(device.readStoppedFilePriorities(hash, identity))
+                val intent = LocalArchiveCleanupIntents.Record(LocalArchiveCleanupIntents.newId(),
+                    io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null), stopped.place, eligible.operationId,
+                    eligible.volumes.map {
+                        LocalArchiveCleanupIntents.Volume(it.index, it.path, it.identity.backing.size, it.sha256)
+                    })
+                assertTrue(LocalArchiveCleanupIntents.write(LocalArchiveCleanupIntents.root(context), intent))
+                val archive = eligible.volumes.map { it.index }.toSet()
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.VERIFIED,
+                    device.applyStoppedFilePriorities(stopped, stopped.files.associate {
+                        it.index to if (it.index in archive) 0 else it.priority
+                    }))
+                assertTrue(File(place, "Release/${names.first()}").delete())
+                device.close()
+                opened = null
+                val resumed = engine().also { reopened = it }
+                val origin = LocalArchiveCleanupIntents.interrupted(LocalArchiveCleanupIntents.root(context), resumed, hash).single()
+                assertEquals(intent, origin.record)
+                val rest = expectEligible(LocalArchiveSourceCleanup.checkInterrupted(context, resumed, origin))
+                assertEquals(listOf("Release/${names.last()}"), rest.volumes.map { it.path })
+                assertEquals(LocalArchiveSourceCleanup.Removal.Removed(1, parts.last().size.toLong()),
+                    LocalArchiveSourceCleanup.remove(context, resumed, rest))
+                names.forEach { assertFalse(File(place, "Release/$it").exists()) }
+                assertArrayEquals(sample, File(place, "Release/release.sample.bin").readBytes())
+                assertTrue(LocalArchiveCleanupIntents.interrupted(LocalArchiveCleanupIntents.root(context), resumed, hash).isEmpty())
+                return
+            }
+
             val removed = LocalArchiveSourceCleanup.remove(context, device, eligible)
             assertEquals(LocalArchiveSourceCleanup.Removal.Removed(names.size, parts.sumOf { it.size.toLong() }), removed)
+            assertTrue("a finished deletion leaves nothing to finish",
+                LocalArchiveCleanupIntents.interrupted(LocalArchiveCleanupIntents.root(context), device, hash).isEmpty())
             names.forEach { assertFalse(File(place, "Release/$it").exists()) }
             assertArrayEquals("the transfer's other file is kept", sample, File(place, "Release/release.sample.bin").readBytes())
             assertArrayEquals("the extracted file is kept", extracted,

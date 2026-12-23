@@ -50,6 +50,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         }
     }
     StandingDownloadNoticeOptions(context)
+    MediaCompletionHandoffSection(deviceOnly = true)
     DurableNoticeList(context)
     WeeklyReviewOptions()
     Text("Session rules can each post once during the current app process. History shows recent anonymous results.")
