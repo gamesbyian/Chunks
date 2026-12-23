@@ -131,13 +131,14 @@ class CombinedReadOnlyProtocolSourcesTest {
         val fresh = CombinedReadOnlyProtocolListing(
             snapshot = accepted().snapshot, witness = witness)
         val loading = fresh.copy(loading = true)
-        val failed = fresh.copy(failed = true)
+        val failed = fresh.copy(failed = true, failures = 3)
         assertTrue(CombinedProtocolRefreshPolicy.due(null, null, 1_000L))
         assertFalse(CombinedProtocolRefreshPolicy.due(loading, 0L, 100_000L))
         assertFalse(CombinedProtocolRefreshPolicy.due(fresh, 10L, 59_999L))
         assertTrue(CombinedProtocolRefreshPolicy.due(fresh, 10L, 60_010L))
-        assertFalse(CombinedProtocolRefreshPolicy.due(failed, 10L, 299_999L))
-        assertTrue(CombinedProtocolRefreshPolicy.due(failed, 10L, 300_010L))
+        assertFalse(CombinedProtocolRefreshPolicy.due(failed, 10L, 240_009L))
+        assertTrue(CombinedProtocolRefreshPolicy.due(failed, 10L, 240_010L))
+        assertFalse(CombinedProtocolRefreshPolicy.due(failed.copy(signInRefused = true), 10L, 9_000_000L))
         assertTrue(CombinedProtocolRefreshPolicy.due(fresh, 500L, 10L))
     }
 

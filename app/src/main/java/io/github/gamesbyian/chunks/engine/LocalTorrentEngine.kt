@@ -7847,6 +7847,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun swarmSearchPieces(identity: TorrentIdentity, registration: String, place: String): List<Boolean>? =
         swarmSearchSample(identity, registration, place, false)?.have
 
+    @Synchronized
+    internal fun requestingPayload(owner: LocalFolderOwner): Boolean {
+        val key = owner.identity.legacyLocator()
+        val handle = handles[key] ?: return false
+        if (!started || session.isPaused || fileRegistration(key, handle) != owner ||
+            checkedPayloadReservations.isRebinding(key)) return false
+        val status = handle.status(TorrentHandle.QUERY_NAME)
+        val blocks = LocalNativePieceEvidence.blocks(handle, status) ?: return false
+        return blocks.any { it.requested > 0 } && blocks.none { it.writing != 0 }
+    }
+
+    /** O044: hand this download's slot to a waiting one. Only this job moves; libtorrent decides who runs next. */
+    @Synchronized
+    internal fun requeueStalled(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome =
+        synchronized(handles) {
+            val key = reviewed.infoHash
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return@synchronized LocalCommandOutcome.NOT_FOUND
+            val row = snapshot(key, handle) ?: return@synchronized LocalCommandOutcome.REFUSED
+            val before = handle.queuePosition()
+            if (reviewed.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
+                row.savePath != reviewed.savePath || !row.automaticallyManaged || row.stopped || before < 0 ||
+                handles.any { (other, it) -> other != key && !it.isValid } || !authorize())
+                return@synchronized LocalCommandOutcome.REFUSED
+            val last = handles.values.maxOf { it.queuePosition() }
+            if (before == last) return@synchronized LocalCommandOutcome.REFUSED
+            handle.queuePositionBottom()
+            // The synchronous getter follows the move on libtorrent's session thread.
+            if (handle.queuePosition() == last) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+        }
+
+    /** O044: the ordinary spaced announce, bound to the exact watched registration. */
+    @Synchronized
+    internal fun reannounceStalled(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalTrackerRequestOutcome {
+        val row = exactStatus(reviewed.infoHash) ?: return LocalTrackerRequestOutcome.NOT_FOUND
+        if (reviewed.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
+            row.savePath != reviewed.savePath || row.stopped || session.isPaused || effectiveStartHold() != null ||
+            !authorize()) return LocalTrackerRequestOutcome.STOPPED
+        return requestReannounce(row.infoHash)
+    }
+
     /** One native bitfield per job. Optional block evidence is advisory and can change immediately. */
     @Synchronized
     internal fun swarmSearchSample(identity: TorrentIdentity, registration: String, place: String,

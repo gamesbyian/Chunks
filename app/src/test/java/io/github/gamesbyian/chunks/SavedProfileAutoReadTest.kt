@@ -18,11 +18,31 @@ class SavedProfileAutoReadTest {
 
     @Test fun boundedModeRespectsActualCadenceSingleFlightAndFailureBackoff() {
         val mode = RemoteInventoryRefresh.THIRTY_SECONDS
-        assertFalse(mode.due(false, false, true, 1_000L, 30_999L))
-        assertTrue(mode.due(false, false, true, 1_000L, 31_000L))
-        assertFalse(mode.due(true, false, true, 1_000L, 90_001L))
-        assertFalse(mode.due(false, true, true, 1_000L, 300_999L))
-        assertTrue(mode.due(false, true, true, 1_000L, 301_000L))
+        assertFalse(mode.due(false, 0, true, 1_000L, 30_999L))
+        assertTrue(mode.due(false, 0, true, 1_000L, 31_000L))
+        assertFalse(mode.due(true, 0, true, 1_000L, 90_001L))
+        assertEquals(listOf(60L, 120L, 240L, 480L, 960L, 1_800L, 1_800L),
+            (1..7).map { requireNotNull(mode.delayAfter(it)) / 1_000 })
+        assertEquals(90_000L, RemoteInventoryRefresh.NINETY_SECONDS.delayAfter(1))
+        assertFalse(mode.due(false, 3, true, 1_000L, 240_999L))
+        assertTrue(mode.due(false, 3, true, 1_000L, 241_000L))
+        assertFalse("a refused sign-in waits for the person", mode.due(false, 1, true, 1_000L, 9_000_000L, true))
+        assertEquals("3 failed reads in a row. Next retry in 4 minutes.", mode.retryText(3, 1_000L, 1_000L))
+    }
+
+    @Test fun activeClientReadsCountFailuresFromEveryCaller() {
+        val reads = ActiveRemoteReads()
+        reads.observe(loading = false, failed = false, now = 1)
+        assertEquals(null, reads.lastAttempt)
+        repeat(2) {
+            reads.observe(loading = true, failed = false, now = 10L + it)
+            reads.observe(loading = false, failed = true, now = 20L + it)
+        }
+        assertEquals(2, reads.failures)
+        assertEquals(11L, reads.lastAttempt)
+        reads.observe(loading = true, failed = false, now = 30)
+        reads.observe(loading = false, failed = false, now = 31)
+        assertEquals(0, reads.failures)
     }
     private val scope = "https://a.example/RPC2\u0000ann"
     private val ok = SavedServerListing(listOf(RemoteTransfer("a".repeat(40), "ISO", 1, 1, true, "/d")),
@@ -51,11 +71,11 @@ class SavedProfileAutoReadTest {
     }
 
     @Test fun failedListingBacksOffInsteadOfHammeringTheServer() {
-        val failed = ok.copy(error = "connection refused")
+        val failed = ok.failedAgain(java.net.ConnectException(), 1_000L).failedAgain(java.net.ConnectException(), 1_000L)
         val t = 1_000L
         assertFalse(SavedProfileAutoRead.due(failed, t, t + SavedProfileAutoRead.HEALTHY_REFRESH_MS))
-        assertFalse(SavedProfileAutoRead.due(failed, t, t + SavedProfileAutoRead.FAILED_RETRY_MS - 1))
-        assertTrue(SavedProfileAutoRead.due(failed, t, t + SavedProfileAutoRead.FAILED_RETRY_MS))
+        assertFalse(SavedProfileAutoRead.due(failed, t, t + 120_000L - 1))
+        assertTrue(SavedProfileAutoRead.due(failed, t, t + 120_000L))
     }
 
     @Test fun backwardsClockDoesNotSuppressReadsForever() {

@@ -29,9 +29,22 @@ class LocalWatchdogTest {
             unmeteredOnly = true, notifyWhenEnded = true)
         assertEquals("Waiting for opportunity\nRetries used · 1 of 3\nNetwork requirement · Unmetered connection\n" +
             "End notice preference · On\nLast retry · 2026-12-08T12:12:34.567Z\n" +
-            "Earliest retry assessment · 2026-12-08T12:22:34.567Z", watchdogReceipt(watch, "Waiting for opportunity"))
+            "Earliest retry assessment · 2026-12-08T12:32:34.567Z", watchdogReceipt(watch, "Waiting for opportunity"))
         assertFalse(watchdogReceipt(watch.copy(ended = Ended.UNCERTAIN), "Unconfirmed").contains("Earliest"))
         assertFalse(watchdogReceipt(watch.copy(pending = true), "Pending").contains("Earliest"))
+    }
+
+    @Test fun retryHistoryKeepsItsCauseAndSurvivesTheJournalFormat() {
+        val journal = Journal(mapOf(hash to Watch(nativeRegistration = registration, armed = true)))
+        LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(failed), 0, true)
+        val waiting = journal.saved.getValue(hash)
+        assertEquals(failed.error, waiting.cause)
+        assertEquals(10 * min, waiting.nextAttemptAt)
+        LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.UNCERTAIN }, listOf(failed), 10 * min, true)
+        val ended = journal.saved.getValue(hash)
+        assertEquals(listOf(LocalWatchdogPolicy.Attempt(10 * min, LocalCommandOutcome.UNCERTAIN)), ended.history)
+        assertEquals(null, ended.nextAttemptAt)
+        assertTrue(watchdogReceipt(ended, "Ended").endsWith("Retry 1970-01-01T00:10:00Z · not confirmed"))
     }
 
     private fun status(stopped: Boolean, error: String? = null, retryable: Boolean = error != null, uploadOnly: Boolean = false) =
@@ -213,7 +226,8 @@ class LocalWatchdogTest {
             LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(running), now, true)
             now += min
             LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(failed), now, true)
-            now += 11 * min
+            assertEquals(now + (10L shl it) * min, journal.saved.getValue(hash).nextAttemptAt)
+            now += 41 * min
             LocalWatchdog.tick(journal, { _, _ -> sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now, true)
         }
         assertEquals(3, sent)

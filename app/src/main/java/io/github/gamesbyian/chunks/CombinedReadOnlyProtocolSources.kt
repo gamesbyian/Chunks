@@ -118,9 +118,16 @@ internal data class CombinedReadOnlyProtocolListing(
     val failed: Boolean = false,
     val witness: String,
     val pendingAuthorization: Pair<Int, Int>? = null,
+    /** Failed reads in a row, for backoff. */
+    val failures: Int = if (failed) 1 else 0,
+    val signInRefused: Boolean = false,
+    val lastAttemptAt: Long? = null,
     val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
     val biglyReports: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null
 )
+
+private fun CombinedReadOnlyProtocolListing.failedAgain(at: Long?, signInRefused: Boolean = false) =
+    copy(loading = false, failed = true, failures = failures + 1, signInRefused = signInRefused, lastAttemptAt = at)
 
 internal data class CombinedProtocolSources(
     val sources: List<EnvironmentTransferSnapshot>,
@@ -134,8 +141,8 @@ internal object CombinedProtocolRefreshPolicy {
         lastAttemptAt: Long?,
         nowMillis: Long,
         mode: RemoteInventoryRefresh = RemoteInventoryRefresh.ADAPTIVE
-    ): Boolean = mode.due(listing?.loading == true, listing?.failed == true,
-        listing != null, lastAttemptAt, nowMillis)
+    ): Boolean = mode.due(listing?.loading == true, listing?.failures ?: 0,
+        listing != null, lastAttemptAt, nowMillis, listing?.signInRefused == true)
 
     fun project(
         profile: CombinedReadOnlyProtocolProfile,
@@ -219,7 +226,8 @@ internal fun rememberCombinedProtocolSources(
         attempts[SavedProfileAutoRead.Key(id, witness)] = SystemClock.elapsedRealtime()
         val old = listings[id]?.takeIf { it.witness == witness }
             ?: CombinedReadOnlyProtocolListing(witness = witness)
-        listings = listings + (id to old.copy(loading = true, failed = false, pendingAuthorization = authorization))
+        listings = listings + (id to old.copy(loading = true, failed = false, pendingAuthorization = authorization,
+            lastAttemptAt = attempts[SavedProfileAutoRead.Key(id, witness)]))
         scope.launch {
             val result = try {
                 withTimeout(45_000) {
@@ -230,9 +238,9 @@ internal fun rememberCombinedProtocolSources(
                 }
             } catch (cancel: CancellationException) {
                 if (cancel !is kotlinx.coroutines.TimeoutCancellationException) throw cancel
-                old.copy(loading = false, failed = true)
-            } catch (_: Exception) {
-                old.copy(loading = false, failed = true)
+                old.failedAgain(attempts[SavedProfileAutoRead.Key(id, witness)])
+            } catch (failure: Exception) {
+                old.failedAgain(attempts[SavedProfileAutoRead.Key(id, witness)], isLoginRefused(failure))
             }
             if (authorizationCurrent() && fence.accepts(ticket, currentActive.value)) {
                 listings = listings + (id to result)

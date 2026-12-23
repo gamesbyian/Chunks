@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +60,22 @@ private fun LocalTransferStatus.watchdogKey(): String? =
 /**
  * F12.11: an opt-in, per-transfer watchdog for This device. When a watched transfer that Chunks saw running stops
  * with an engine or disk error, the engine service sends an ordinary Start (the same command as the Start button,
- * with all its path and collision checks) at most [MAX_ATTEMPTS] times, at least [COOLDOWN_MS] apart, and only while
- * the device is online. It never retries a safety refusal, a transfer the person or a rule paused, or a Start whose
+ * with all its path and collision checks) at most [MAX_ATTEMPTS] times, each wait double the last ([backoffMs]), and
+ * only while the device is online. It never retries a safety refusal, a transfer the person or a rule paused, or a Start whose
  * outcome it could not confirm: an unconfirmed or refused Start ends the watch.
  */
 internal object LocalWatchdogPolicy {
     const val MAX_ATTEMPTS = 3
     const val COOLDOWN_MS = 10 * 60_000L
+    const val MAX_BACKOFF_MS = 60 * 60_000L
+    const val MAX_HISTORY = 6
+
+    /** 10, 20, then 40 minutes. */
+    fun backoffMs(attempts: Int): Long = minOf(MAX_BACKOFF_MS, COOLDOWN_MS shl attempts.coerceIn(0, 10))
+
+    /** One dispatched retry and what was confirmed about it. */
+    data class Attempt(val at: Long, val outcome: LocalCommandOutcome)
+
     /** Running this long after a retry counts as recovered, and the attempts start again. */
     const val STABLE_MS = 60 * 60_000L
 
@@ -85,9 +95,19 @@ internal object LocalWatchdogPolicy {
         val unmeteredOnly: Boolean = false,
         val notifyWhenEnded: Boolean = false,
         /** The live native registration the person chose. A hash can be added again. */
-        val nativeRegistration: String? = null
+        val nativeRegistration: String? = null,
+        /** The engine's own words for the failure being retried, or the last one. */
+        val cause: String? = null,
+        val history: List<Attempt> = emptyList()
     ) {
         val waiting get() = ended == null && !pending && failingSince != null
+
+        /** Earliest retry; the engine still has to be online and permitted then. */
+        val nextAttemptAt: Long? get() = failingSince?.takeIf { waiting }
+            ?.let { maxOf(it, lastAttemptAt ?: 0L) + backoffMs(attempts) }
+
+        fun attempted(outcome: LocalCommandOutcome) = copy(pending = false,
+            history = (history + Attempt(lastAttemptAt ?: 0L, outcome)).takeLast(MAX_HISTORY))
 
         fun forRegistration(observed: String?): Watch =
             if (!observed.isNullOrBlank() && observed == nativeRegistration) this
@@ -118,8 +138,9 @@ internal object LocalWatchdogPolicy {
             next[hash] = when {
                 w.ended != null -> w
                 // A Start whose result was never recorded (the process ended): confirmed only by what is seen now.
-                w.pending -> if (running(t)) w.copy(pending = false, failingSince = null, armed = true)
-                    else w.copy(pending = false, ended = Ended.UNCERTAIN)
+                w.pending -> if (running(t)) w.attempted(LocalCommandOutcome.VERIFIED)
+                    .copy(failingSince = null, armed = true)
+                    else w.attempted(LocalCommandOutcome.UNCERTAIN).copy(ended = Ended.UNCERTAIN)
                 running(t) -> {
                     val recovered = w.lastAttemptAt != null && now - w.lastAttemptAt >= STABLE_MS
                     w.copy(armed = true, failingSince = null,
@@ -129,9 +150,9 @@ internal object LocalWatchdogPolicy {
                     // Stopped after the failure: a Pause by the person or a rule, which the watchdog respects.
                     w.failingSince != null && t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)
                     w.attempts >= MAX_ATTEMPTS -> w.copy(ended = Ended.GAVE_UP)
-                    w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped)
+                    w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped, cause = causeOf(t.error))
                     !online -> w
-                    now - maxOf(w.failingSince, w.lastAttemptAt ?: 0L) >= COOLDOWN_MS -> { start += hash; w }
+                    now >= (w.nextAttemptAt ?: Long.MAX_VALUE) -> { start += hash; w }
                     else -> w
                 }
                 // Stopped without an engine error, or a safety refusal: not the watchdog's to undo.
@@ -140,6 +161,9 @@ internal object LocalWatchdogPolicy {
         }
         return Plan(next, start)
     }
+
+    private fun causeOf(error: String?): String? =
+        error?.filterNot { it.isISOControl() }?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
 }
 
 internal interface LocalWatchdogJournal {
@@ -164,7 +188,17 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
                     .getOrDefault(LocalWatchdogPolicy.Ended.UNCERTAIN) },
                 unmeteredOnly = o.has("unmetered_only") && o.opt("unmetered_only") != false,
                 notifyWhenEnded = o.opt("notify_when_ended") == true,
-                nativeRegistration = (o.opt("native_registration") as? String)?.takeIf { it.length in 1..128 })
+                nativeRegistration = (o.opt("native_registration") as? String)?.takeIf { it.length in 1..128 },
+                cause = (o.opt("cause") as? String)?.take(160)?.takeIf { it.isNotBlank() },
+                history = o.optJSONArray("history")?.let { rows ->
+                    (0 until rows.length()).mapNotNull { index ->
+                        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                        val outcome = runCatching { LocalCommandOutcome.valueOf(row.optString("outcome")) }.getOrNull()
+                        row.optLong("at", -1).takeIf { it >= 0 && outcome != null }?.let {
+                            LocalWatchdogPolicy.Attempt(it, requireNotNull(outcome))
+                        }
+                    }.takeLast(LocalWatchdogPolicy.MAX_HISTORY)
+                }.orEmpty())
         }.toMap()
     } catch (_: Exception) {
         // An unreadable journal must never cause a Start: nothing is watched.
@@ -177,7 +211,10 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
             json.put(hash, JSONObject().put("armed", w.armed).put("attempts", w.attempts).put("failing", w.failingSince ?: -1)
                 .put("failed_stopped", w.failedStopped).put("last", w.lastAttemptAt ?: -1).put("pending", w.pending)
                 .put("ended", w.ended?.name ?: "").put("unmetered_only", w.unmeteredOnly)
-                .put("notify_when_ended", w.notifyWhenEnded).put("native_registration", w.nativeRegistration))
+                .put("notify_when_ended", w.notifyWhenEnded).put("native_registration", w.nativeRegistration).put("cause", w.cause)
+                .put("history", org.json.JSONArray(w.history.map {
+                    JSONObject().put("at", it.at).put("outcome", it.outcome.name)
+                })))
         }
         return prefs.edit().putString(K_WATCHES, json.toString()).commit()
     }
@@ -204,6 +241,11 @@ internal object LocalWatchdog {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         cm?.getNetworkCapabilities(cm.activeNetwork)
     } catch (_: Exception) { null }
+
+    fun validated(context: Context): Boolean = activeNetwork(context)?.let {
+        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } == true
 
     fun online(context: Context): Boolean =
         activeNetwork(context)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
@@ -270,10 +312,10 @@ internal object LocalWatchdog {
         }
         if (latest[hash] == pending) {
             val completed = when (outcome) {
-                LocalCommandOutcome.VERIFIED -> pending.copy(pending = false, failingSince = null)
-                LocalCommandOutcome.REFUSED -> pending.copy(pending = false, ended = LocalWatchdogPolicy.Ended.REFUSED)
+                LocalCommandOutcome.VERIFIED -> pending.attempted(outcome).copy(failingSince = null)
+                LocalCommandOutcome.REFUSED -> pending.attempted(outcome).copy(ended = LocalWatchdogPolicy.Ended.REFUSED)
                 LocalCommandOutcome.NOT_FOUND -> null
-                LocalCommandOutcome.UNCERTAIN -> pending.copy(pending = false, ended = LocalWatchdogPolicy.Ended.UNCERTAIN)
+                LocalCommandOutcome.UNCERTAIN -> pending.attempted(outcome).copy(ended = LocalWatchdogPolicy.Ended.UNCERTAIN)
             }
             val saved = store.write(if (completed == null) latest - hash else latest + (hash to completed))
             if (saved && completed?.ended != null && completed.notifyWhenEnded) return DispatchResult.ENDED_WITH_NOTICE
@@ -314,7 +356,9 @@ internal object LocalWatchdog {
     }
 
     fun describe(w: LocalWatchdogPolicy.Watch): String {
-        val last = w.lastAttemptAt?.let { " Last retry " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) + "." } ?: ""
+        fun time(at: Long) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at))
+        val last = (w.lastAttemptAt?.let { " Last retry " + time(it) + "." } ?: "") +
+            (w.cause?.let { " Error reported: $it." } ?: "")
         return when (w.ended) {
             LocalWatchdogPolicy.Ended.GAVE_UP -> "Stopped watching after ${LocalWatchdogPolicy.MAX_ATTEMPTS} retries did not keep it running.$last"
             LocalWatchdogPolicy.Ended.UNCERTAIN -> "Stopped watching: Chunks could not confirm its last retry, so it will not send another.$last"
@@ -325,7 +369,7 @@ internal object LocalWatchdog {
             null -> when {
                 w.pending -> "A retry was sent and is being confirmed."
                 w.failingSince != null -> "It stopped with an error. Retry ${w.attempts + 1} of ${LocalWatchdogPolicy.MAX_ATTEMPTS} " +
-                    "is due ${LocalWatchdogPolicy.COOLDOWN_MS / 60_000} minutes after the error or the last retry, while online.$last"
+                    "is due " + (w.nextAttemptAt?.let { "after ${time(it)}" } ?: "later") + ", while online.$last"
                 w.armed -> "Watching. Retries used: ${w.attempts} of ${LocalWatchdogPolicy.MAX_ATTEMPTS}.$last"
                 else -> "Watching starts the next time this transfer is running."
             }
@@ -380,6 +424,7 @@ internal fun ReviewedLocalWatchdog(row: UnifiedTransferObservation, access: Deta
     val owner = LocalFolderOwner(row.key.identity, token, place)
     androidx.compose.runtime.key(owner) {
         val latest by androidx.compose.runtime.rememberUpdatedState(access)
+        StallRecoveryControl(owner, row.started == true, access)
         LocalDetailsWatchdog(row.key.storedIdentity(), portFactory = { context ->
             StoreLocalWatchdogPort(context, owner) { latest.current() && !LocalMutationFence.revision.blocksMutations() }
         }, copyOwner = access)
@@ -435,7 +480,8 @@ internal fun LocalDetailsWatchdog(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Retry after errors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text("Optional. After an engine or disk error, Chunks starts it again up to ${LocalWatchdogPolicy.MAX_ATTEMPTS} " +
-            "times, ${LocalWatchdogPolicy.COOLDOWN_MS / 60_000}+ minutes apart, while online and while its engine " +
+            "times, waiting ${(0 until LocalWatchdogPolicy.MAX_ATTEMPTS).joinToString(", ") {
+                (LocalWatchdogPolicy.backoffMs(it) / 60_000).toString() }} minutes, while online and while its engine " +
             "service runs. Never used after you or a rule paused it, a safety check refused it, or a retry was not " +
             "confirmed.", style = MaterialTheme.typography.bodySmall)
         val w = watch
@@ -520,12 +566,16 @@ internal fun watchdogReceipt(watch: LocalWatchdogPolicy.Watch, displayedState: S
     add("Network requirement · " + if (watch.unmeteredOnly) "Unmetered connection" else "Online connection")
     add("End notice preference · " + if (watch.notifyWhenEnded) "On" else "Off")
     watch.lastAttemptAt?.let { add("Last retry · ${Instant.ofEpochMilli(it)}") }
-    if (watch.waiting) {
-        val start = maxOf(requireNotNull(watch.failingSince), watch.lastAttemptAt ?: 0L)
-        runCatching { Math.addExact(start, LocalWatchdogPolicy.COOLDOWN_MS) }.getOrNull()?.let {
-            add("Earliest retry assessment · ${Instant.ofEpochMilli(it)}")
-        }
-    }
+    watch.cause?.let { add("Reported error · $it") }
+    watch.nextAttemptAt?.let { add("Earliest retry assessment · ${Instant.ofEpochMilli(it)}") }
+    watch.history.forEach { add("Retry ${Instant.ofEpochMilli(it.at)} · ${attemptLabel(it.outcome)}") }
 }.joinToString("\n")
+
+private fun attemptLabel(outcome: LocalCommandOutcome) = when (outcome) {
+    LocalCommandOutcome.VERIFIED -> "start confirmed"
+    LocalCommandOutcome.REFUSED -> "refused"
+    LocalCommandOutcome.UNCERTAIN -> "not confirmed"
+    LocalCommandOutcome.NOT_FOUND -> "transfer not found"
+}
 
 internal const val WATCHDOG_TAG = "chunks.details.local.watchdog"
