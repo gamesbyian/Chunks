@@ -1,5 +1,7 @@
 # Remote client settings
 
+**Owner-authorized implementation convergence (2026-12-22):** Deliver missing native setting families using typed registry/domain bindings and the shared guarded/portable edit lifecycle, not another bespoke load/review/compare/settle screen. Keep exact version-specific unit, zero/unlimited, capability and readback semantics in native client adapters (O121/O150 and applicable native gates). See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 **Binding owner direction, 2026-11-30.** Comprehensive capability-qualified native configuration of every adopted supported remote client is required; rTorrent, Transmission, qBittorrent and Deluge are established adapters, and additional candidates acquire settings support only after native capability proof. [#2264](https://github.com/gamesbyian/Chunks/issues/2264) tracks closure; [WORK-QUEUE](WORK-QUEUE.md) alone orders work. Specification, not implementation evidence.
 
 ## Authority and scope
