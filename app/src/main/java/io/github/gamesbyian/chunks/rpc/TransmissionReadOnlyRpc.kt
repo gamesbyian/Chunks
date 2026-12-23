@@ -63,7 +63,10 @@ internal class TransmissionReadOnlyRpc(
         val downloadBytesPerSecond: Long,
         val uploadBytesPerSecond: Long,
         /** F08.11, optional: an odd or missing value is unknown, never an inventory failure. */
-        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
+        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null,
+        /** Optional display facts. Unknown when absent or odd, never an inventory failure. */
+        val ratioThousandths: Long? = null,
+        val addedAtEpochMillis: Long? = null
     )
 
     internal data class Snapshot(
@@ -89,10 +92,12 @@ internal class TransmissionReadOnlyRpc(
         suspend fun inventoryFor(requested: Dialect): JSONObject {
             val fields = if (requested == Dialect.JSON_RPC_2) listOf(
                 "id", "hash_string", "name", "total_size", "left_until_done",
-                "download_dir", "status", "rate_download", "rate_upload", "peers_connected"
+                "download_dir", "status", "rate_download", "rate_upload", "peers_connected",
+                "upload_ratio", "added_date"
             ) else listOf(
                 "id", "hashString", "name", "totalSize", "leftUntilDone",
-                "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected"
+                "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected",
+                "uploadRatio", "addedDate"
             )
             val params = JSONObject().put("fields", JSONArray(fields))
             return read("torrent-get", "torrent_get", params, requested, 2)
@@ -137,7 +142,11 @@ internal class TransmissionReadOnlyRpc(
                 // its rows carry announce URLs that can embed private passkeys.
                 swarm = io.github.gamesbyian.chunks.model.SwarmHealthFacts.remote("Transmission",
                     io.github.gamesbyian.chunks.model.SwarmHealthFacts.count(item.opt(
-                        if (dialect == Dialect.JSON_RPC_2) "peers_connected" else "peersConnected")), null, null, null, null)
+                        if (dialect == Dialect.JSON_RPC_2) "peers_connected" else "peersConnected")), null, null, null, null),
+                ratioThousandths = io.github.gamesbyian.chunks.model.ReportedTransferFacts.ratioThousandths(
+                    item.opt(if (dialect == Dialect.JSON_RPC_2) "upload_ratio" else "uploadRatio")),
+                addedAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.addedAtMillis(
+                    item.opt(if (dialect == Dialect.JSON_RPC_2) "added_date" else "addedDate"))
             )
         }
         Snapshot(version, rpcVersion, dialect, torrents, challengedRead)

@@ -267,6 +267,8 @@ private fun reviewLabel(filter: UnifiedTransferFilter) = when (filter) {
     UnifiedTransferFilter.STARTED -> "Started"
     UnifiedTransferFilter.COMPLETE -> "100% reported progress"
     UnifiedTransferFilter.TRANSFERRING -> "Uploading or downloading"
+    UnifiedTransferFilter.BELOW_FULL -> "Below 100% reported progress"
+    UnifiedTransferFilter.TRACKER_ERROR -> "Tracker error"
     UnifiedTransferFilter.ALL -> error("Choose a condition")
 }
 
