@@ -2189,6 +2189,30 @@ internal fun CombinedTransfersScreen(
                 labels = labels,
                 running = batchControls.batchRunning || batchControls.quickRunning != null,
                 result = batchControls.batchResult,
+                rows = { sources.flatMap { it.transfers } },
+                onRemove = { reviewed ->
+                    batchControls.batchRunning = true
+                    batchControls.batchResult = emptyList()
+                    val owner = batchIdentity
+                    val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
+                        reviewed.mapTo(mutableSetOf()) { it.key.environment })
+                    val targets = typedRemoveTargets(chosenProfiles, labels) { protocolOwnerCurrent(it) }
+                    batchScope.launch {
+                        if (latestBatchIdentity.value != owner) return@launch
+                        try {
+                            val lines = removeSelectedJobs(context, reviewed, targets) {
+                                latestBatchIdentity.value == owner
+                            }
+                            if (latestBatchIdentity.value == owner) batchControls.batchResult = lines
+                        } finally {
+                            if (latestBatchIdentity.value == owner) {
+                                batchControls.selected = emptySet()
+                                batchControls.batchRunning = false
+                                chosenProfiles.forEach { protocolSources.reload(it.environment) }
+                            }
+                        }
+                    }
+                },
                 onClear = { batchControls.selected = emptySet() },
                 onRun = { start ->
                     batchControls.batchRunning = true
