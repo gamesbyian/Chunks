@@ -1,5 +1,7 @@
 # Transfer sharing and metadata export
 
+**December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Its 224 IDs are classified F (57 concrete functional residuals), V (76 exact variant/capability questions), E (73 implemented-path/evidence-first), D (9 owner/external decisions), Q (9 final assurance). These are dispatch classes, not acceptance/closure counts. Check current source and the affected row; retain the binding requirements and historical evidence.
+
 ## Deferred Chunks-to-Chunks artwork and metadata accompaniment (owner direction, 2026-11-04)
 
 **Dependent feature; no implementation authorization until all relevant artwork/metadata decisions are resolved and recorded.** A future Chunks-specific portable sharing bundle may accompany an ordinary magnet or validated .torrent with the sender's deliberately selected artwork, locally supplied poster/thumbnail bytes, selected alternates, custom display metadata and stable identity/provenance. The ordinary magnet and .torrent must remain independently usable in non-Chunks clients; no modifications to torrent infohash or payload. A receiver may import presentation choices without replacing an existing explicit local override or starting/restarting the torrent. Metadata-only artwork transfer between users who already hold the torrent is a desired optional outcome.
@@ -8,7 +10,7 @@
 
 **Owner intent:** Tiny poster/cover/thumbnail images selected for viewing inside Chunks should be capable of travelling as actual image bytes in the bundle. Do not introduce a bespoke image-license checking workflow, mandatory attribution prompts, or blanket refusal of third-party artwork as product behavior. Existing provider API/auth/usage constraints still govern Chunks' own fetching; no additional in-app licensing bureaucracy is desired for person-to-person artwork transfer. Avoid sharing local paths, seedbox/profile identifiers, user accounts, tracker secrets or unrelated private metadata. Bound bundle/image sizes; validate imported content; limit URI permissions; make import explicit. Final UI, default inclusion and conflict policy remain **undecided pending upstream choices**, not an invitation to silently settle them.
 
-**Priority:** downstream of [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md), [SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS](SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS.md), and ordinary magnet/.torrent export above. Planned only, not a present P0 or independent release gate.
+**Priority:** downstream of [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md), [SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS](SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS.md), and ordinary magnet/.torrent export above. Historical priority label only; adopted sharing requirements belong to the single Android release gate. See current O109/O162 and related rows.
 
 
 Status: partially implemented. Owner requirement 2026-11-01.
