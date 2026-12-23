@@ -5,16 +5,11 @@ import io.github.gamesbyian.chunks.LocalWebDavDelivery
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.MAX_DAV_STREAM_BYTES
 import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
-import io.github.gamesbyian.chunks.TorrentLinkHop
-import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
-import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.InetAddress
-import java.net.URI
 import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -43,52 +38,6 @@ class LocalWebDavLargeDeliveryTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { runCatching { it.close() } } }
 
-    private class Loopback : TorrentLinkTransport {
-        val verbs = mutableListOf<String>()
-        private fun open(uri: URI, verb: String, headers: Map<String, String>) =
-            (URI("http://127.0.0.1:20896" + uri.rawPath).toURL().openConnection() as HttpURLConnection).apply {
-                requestMethod = verb
-                headers.forEach(::setRequestProperty)
-                verbs += verb
-            }
-        private fun hop(connection: HttpURLConnection) = object : TorrentLinkHop {
-            override val status = connection.responseCode
-            override val contentLength = connection.contentLengthLong
-            override fun header(name: String): String? = connection.getHeaderField(name)
-            override fun body(): InputStream = if (status >= 400) connection.errorStream else connection.inputStream
-            override fun close() = connection.disconnect()
-        }
-        override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Missing authorization")
-        override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>) =
-            hop(open(uri, "GET", headers))
-        override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
-                                          authorization: String, current: () -> Boolean): TorrentLinkHop {
-            val http = java.net.http.HttpClient.newHttpClient()
-            val response = http.send(java.net.http.HttpRequest.newBuilder(URI("http://127.0.0.1:20896" + uri.rawPath))
-                .header("Authorization", authorization).header("Depth", "0")
-                .method("PROPFIND", java.net.http.HttpRequest.BodyPublishers.ofString(
-                    """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>""")).build(),
-                java.net.http.HttpResponse.BodyHandlers.ofByteArray())
-            return object : TorrentLinkHop {
-                override val status = response.statusCode()
-                override val contentLength = response.body().size.toLong()
-                override fun header(name: String): String? = response.headers().firstValue(name).orElse(null)
-                override fun body() = response.body().inputStream()
-                override fun close() = Unit
-            }
-        }
-        override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                                     size: Long, source: InputStream, progress: (Long) -> Unit,
-                                     current: () -> Boolean): TorrentLinkHop {
-            check(current())
-            val connection = open(uri, "PUT", mapOf("Authorization" to authorization, "If-None-Match" to "*"))
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(size)
-            connection.outputStream.use { source.copyTo(it) }
-            return hop(connection)
-        }
-    }
-
     @Test fun aLargeFileIsStreamedReadBackAndCompared() {
         val root = System.getenv("CHUNKS_WEBDAV_LOCAL_ROOT").orEmpty()
         val key = System.getenv("CHUNKS_WEBDAV_KEY").orEmpty()
@@ -115,7 +64,7 @@ class LocalWebDavLargeDeliveryTest {
             assertNull(runCatching { LocalWebDavDelivery.read(source) { true } }.getOrNull())
             assertEquals(sha256(bytes), LocalWebDavDelivery.localDigest(source) { true })
 
-            val transport = Loopback()
+            val transport = io.github.gamesbyian.chunks.storage.WebDavLoopback()
             val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
             val delivery = WebDavDelivery({ listOf(pin) }, transport)
             val place = delivery.inspect(requireNotNull(
@@ -127,7 +76,7 @@ class LocalWebDavLargeDeliveryTest {
             val record = LocalWebDavReceiptJournal(context).verified(source.scope, place.place.scope).single()
             assertEquals(bytes.size.toLong(), record.size)
             assertEquals(sha256(bytes), record.digest)
-            assertEquals(listOf("PUT", "GET"), transport.verbs)
+            assertEquals(listOf("PROPFIND", "PUT", "GET"), transport.verbs)
 
             val compared = LocalWebDavDelivery.recheck(context, source, delivery, place, listOf(record), true, { true })
             assertTrue("$compared", compared is LocalWebDavDelivery.Outcome.Comparison &&
