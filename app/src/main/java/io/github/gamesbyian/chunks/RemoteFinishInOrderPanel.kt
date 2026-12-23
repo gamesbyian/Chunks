@@ -92,6 +92,40 @@ internal suspend fun enableRemoteFinishInOrderAfterAdd(
         step = { stepRemoteFinishInOrder(remote, store, hash) })
 }
 
+/**
+ * Turns a saved magnet choice into an ordinary Balanced policy once the client reports files.
+ * [listed] is this client's complete v1 inventory; a transfer no longer in it drops its request.
+ * Saves a policy only: the caller's ordinary step writes priorities.
+ */
+internal suspend fun planClientOrderRequests(
+    operations: io.github.gamesbyian.chunks.rpc.ClientOperations, store: FinishInOrderStore,
+    listed: Set<String>, ownerCurrent: () -> Boolean
+) {
+    for (hash in store.clientOrderRequests()) {
+        if (!ownerCurrent()) return
+        if (hash !in listed || !store.absent(hash)) {
+            store.clearClientOrder(hash)
+            continue
+        }
+        val files = try {
+            operations.files(hash).map(io.github.gamesbyian.chunks.rpc.ClientFinishInOrderPort::asPlannerFile)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            continue
+        }
+        if (files.isEmpty() || !ownerCurrent()) continue
+        val suggestion = FinishInOrderPlanner.suggest(files)
+        if (suggestion != null) {
+            val policy = FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, files, suggestion.order)
+            if (!FinishInOrderController.exclusive {
+                    withContext(Dispatchers.IO) { store.saveNew(hash, FinishInOrderRecord(policy)) }
+                }) continue
+        }
+        store.clearClientOrder(hash)
+    }
+}
+
 /** The same option for a saved Transmission, qBittorrent or Deluge client, over the shared operations. */
 internal suspend fun enableClientFinishInOrderAfterAdd(
     context: android.content.Context, operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
@@ -395,4 +429,27 @@ internal fun pausedRemoteOrder(record: FinishInOrderRecord, files: List<LocalTra
         item
     }
     return record.reordered(record.policy.copy(order = order, mode = mode))
+}
+
+/** A magnet's choice still waiting for the client to report files, with its only cancel control. */
+@Composable
+internal fun ClientOrderWaiting(hash: String, scope: String) {
+    val context = LocalContext.current.applicationContext
+    val coroutines = rememberCoroutineScope()
+    val store = remember(scope) { FinishInOrderStore(context, scope) }
+    var waiting by remember(hash, scope) { mutableStateOf(false) }
+    var failed by remember(hash, scope) { mutableStateOf(false) }
+    LaunchedEffect(hash, scope) {
+        waiting = withContext(Dispatchers.IO) { hash.lowercase(java.util.Locale.ROOT) in store.clientOrderRequests() }
+    }
+    if (!waiting) return
+    Text("Finish in Order will be set up when this client reports the file list.")
+    if (failed) Text("The request could not be cancelled.")
+    OutlinedButton(onClick = {
+        coroutines.launch {
+            val cleared = withContext(Dispatchers.IO) { store.clearClientOrder(hash) }
+            waiting = !cleared
+            failed = !cleared
+        }
+    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Don’t set up Finish in Order") }
 }
