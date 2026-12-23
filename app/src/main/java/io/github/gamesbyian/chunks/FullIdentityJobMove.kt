@@ -135,6 +135,97 @@ internal suspend fun carryFullJobNames(
         ?.first != TransferAliasStore.MoveAliasCarry.FAILED
 } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
 
+/** Removes only the reviewed job, keeping its files, once, under the complete identity. */
+internal suspend fun performFullJobRemove(
+    receipts: ProtocolOperationReceiptOwner, clientId: String, port: FullIdentityJobPort, reviewed: FullJob,
+    ownerCurrent: () -> Boolean
+): ClientOperationOutcome {
+    val stored = reviewed.identity.storedIdentity()
+    val ticket = receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, stored),
+        RemoteCredentialLock.capture().toString(), ProtocolOperationKind.FULL_REMOVE_JOB)
+        ?: return ClientOperationOutcome.Refused(stored, "Check the previous operation first")
+    return try {
+        val outcome = withContext(RemoteWriteOwnerFence(ownerCurrent)) {
+            port.removeFullJob(reviewed) {
+                if (!ownerCurrent() || !receipts.possibleWrite(ticket))
+                    throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("The connection changed; job kept")
+            }
+        }
+        receipts.complete(ticket, outcome)
+        outcome
+    } finally { receipts.cancel(ticket) }
+}
+
+/** Plain removal of one v2 or hybrid job from a remote client. Its downloaded files are never deleted here. */
+@Composable
+internal fun FullIdentityJobRemove(
+    clientId: String, clientLabel: String, identity: TorrentIdentity, createPort: () -> FullIdentityJobPort?,
+    current: Boolean, onChanged: () -> Unit, ownerCurrent: () -> Boolean
+) {
+    val context = LocalContext.current.applicationContext
+    val receipts = remember(context) {
+        ProtocolOperationReceipts.install(context)
+        ProtocolOperationReceipts.owner
+    }
+    val stored = identity.storedIdentity()
+    val latest by rememberUpdatedState(ownerCurrent)
+    val scope = rememberCoroutineScope()
+    var reviewed by remember(clientId, stored) { mutableStateOf<FullJob?>(null) }
+    var busy by remember(clientId, stored) { mutableStateOf(false) }
+    var notice by remember(clientId, stored) { mutableStateOf("") }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    fun work(block: suspend () -> String) {
+        if (busy) return
+        busy = true
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try { notice = block() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notice = "That could not be confirmed. Nothing will be retried automatically." }
+            finally { busy = false }
+        }
+    }
+    val receipt = receipts.receipt(ProtocolOperationReceiptOwner.Key(clientId, stored))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val job = reviewed
+        if (job == null) OutlinedButton(onClick = { work {
+            reviewed = createPort()?.fullJob(identity)?.takeIf { latest() }
+            if (reviewed == null) "Could not read this job on $clientLabel. Nothing was changed." else ""
+        } }, enabled = current && !busy && receipt?.blocksWrites != true,
+            modifier = button.testTag(ChunksSemantics.FULL_JOB_REMOVE)) { Text("Remove job (keep files)…") }
+        else {
+            Text("Removes ${job.name} from $clientLabel." + (job.directory?.let { " Its files stay in $it." } ?: "") +
+                " Nothing is deleted from storage.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                reviewed = null
+                work {
+                    val port = createPort() ?: return@work "$clientLabel is not available."
+                    val outcome = performFullJobRemove(receipts, clientId, port, job) { latest() }
+                    onChanged()
+                    ProtocolOperationText.describe("Remove job", outcome, clientLabel)
+                }
+            }, enabled = current && !busy, modifier = button.testTag(ChunksSemantics.FULL_JOB_REMOVE_CONFIRM)) {
+                Text("Remove from $clientLabel (keep files)")
+            }
+            OutlinedButton(onClick = { reviewed = null }, enabled = !busy, modifier = button) { Text("Keep job") }
+        }
+        if (receipt != null && receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_JOB) {
+            Text(receipt.description(), style = MaterialTheme.typography.bodySmall)
+            if (receipt.canReconcile) OutlinedButton(onClick = { work {
+                val port = createPort() as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
+                    ?: return@work "$clientLabel is not available."
+                when (checkRetainedProtocolReceipt(receipts, receipt,
+                        io.github.gamesbyian.chunks.rpc.ClientOperations(port)) { latest() }) {
+                    ProtocolReceiptCheck.RELEASED -> { onChanged(); "" }
+                    ProtocolReceiptCheck.SAVE_FAILED -> RECEIPT_SAVE_FAILURE
+                    else -> "Could not confirm this job. No request was retried."
+                }
+            } }, enabled = current && !busy, modifier = button) { Text("Check job without changing it") }
+        }
+        if (notice.isNotEmpty()) Text(notice, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
 private class FullDestination(val target: ProtocolMoveTarget, val port: FullIdentityJobPort)
 
 /** Constructing a client reads and starts nothing. */
