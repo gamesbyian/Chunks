@@ -847,7 +847,7 @@ internal fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalT
                 try {
                     review = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        LocalActiveMerge.review(engine, row, match, { job.isActive && allowed() }) { read = it }
+                        LocalActiveMerge.review(engine, row, match, { read = it }) { job.isActive && allowed() }
                     }
                     notice = if (review == null) "Cannot verify this import. Check upload-only and refresh." else ""
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }

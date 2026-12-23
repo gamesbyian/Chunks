@@ -76,7 +76,7 @@ internal object LocalActiveMerge {
     }
 
     fun review(engine: LocalTorrentEngine, target: UnifiedTransferObservation,
-               match: LocalStoppedSwarmReview.Suggestion, current: () -> Boolean, progress: (Long) -> Unit = {}): Review? =
+               match: LocalStoppedSwarmReview.Suggestion, progress: (Long) -> Unit = {}, current: () -> Boolean): Review? =
         staged(engine, target, match, current, progress) { review, _, _ -> review }
 
     private fun backingScope(target: UnifiedTransferObservation, file: File, pin: LocalPinnedReadIdentity) =
@@ -85,7 +85,8 @@ internal object LocalActiveMerge {
     private fun directory(root: File) = File(root, "active-piece-imports").toPath()
 
     fun execute(root: File, engine: LocalTorrentEngine, review: Review,
-                beforePiece: (Int) -> Boolean = { true }, current: () -> Boolean): LocalCommandOutcome {
+                beforePiece: (Int) -> Boolean = { true }, space: (File) -> Long = File::getUsableSpace,
+                current: () -> Boolean): LocalCommandOutcome {
         val refused = LocalCommandOutcome.REFUSED
         val target = review.target
         val proof = review.match.stopEvidence ?: return refused
@@ -107,13 +108,21 @@ internal object LocalActiveMerge {
                 val intent = listOf(scope, id(proof.source.job.key.storedIdentity()),
                     StoppedPieceComparison.encodeMap(List(plan.count) { it in gaps }).let { "m$it" },
                     review.match.bytes, review.before, review.expected, row.payloadDownloadedBytes).joinToString(" ")
+                // Pieces already written into a sparse file have used their space.
+                val left = LongArray(review.missing.size + 1)
+                for (i in review.missing.indices.reversed()) left[i] = left[i + 1] + plan.pieceBytes(review.missing[i])
+                val stride = maxOf(1, review.missing.size / 128)
                 dispatching = true
                 val outcome = engine.importActivePieces(row, plan, review.missing, donor, { submitted ->
                     val observed = pin(review.file)
                     val sameBacking = observed.dev == review.physical.dev && observed.inode == review.physical.inode &&
                         observed.size == review.physical.size && (submitted > 0 || observed == review.physical)
-                    current() && target.matchesLocalLifecycle(row) && proof.current(engine, row, review.match.source) &&
-                        review.file.usableSpace >= review.match.bytes + LocalPayloadCopy.SPACE_MARGIN_BYTES &&
+                    current() && target.matchesLocalLifecycle(row) &&
+                        // The engine checks the destination and every donor piece itself. Sampling the whole donor
+                        // again holds up other commands, so between checkpoints only its owner and file are checked.
+                        (if (submitted % stride == 0) proof.current(engine, row, review.match.source)
+                            else proof.source.sameFile(engine)) &&
+                        space(review.file) >= left[submitted] + LocalPayloadCopy.SPACE_MARGIN_BYTES &&
                         sameBacking && current()
                 }, beforePiece) {
                     log = ExclusiveFsyncJournal.create(folder, scope.take(32))

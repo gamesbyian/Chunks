@@ -432,6 +432,11 @@ internal object LocalStoppedSwarmReview {
         fun unchanged(other: Sample?) = other != null && job == other.job && file == other.file &&
             have == other.have && absent == other.absent && physical == other.physical
 
+        /** The same registration and untouched file, without reading its piece map or definition again. */
+        fun sameFile(engine: LocalTorrentEngine): Boolean = !absent &&
+            engine.status(job.key.identity.legacyLocator())?.let(job::matches) == true &&
+            try { physical.matches(Os.lstat(backing.absolutePath)) } catch (_: android.system.ErrnoException) { false }
+
         /** For a never-started destination the pin belongs to its immediate parent.
          * No file is opened or created there, even if one appears after review. */
         fun absentCurrent(): Boolean {
@@ -529,7 +534,11 @@ internal object LocalStoppedSwarmReview {
                 pin.size !in 0L..expected.readSize || pin.size < file.doneBytes || !destination && pin.size == 0L) return null
             pin
         }
-        val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
+        // One native query where the whole map is small enough to list.
+        val have = engine.swarmSearchPieces(key.identity, expected.token, expected.place)?.let { all ->
+            if (plan.firstNativePiece + plan.count > all.size) return null
+            all.subList(plan.firstNativePiece, plan.firstNativePiece + plan.count)
+        } ?: List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
         if (plan.missingBytes(have)?.toLong() != file.sizeBytes - file.doneBytes) return null
         // A stopped complete donor must have every native piece. Conversely, a
         // complete member must not be reported as partial by the file inventory.

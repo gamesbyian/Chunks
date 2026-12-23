@@ -136,8 +136,17 @@ internal class WebDavFolderDelivery(
             // A small range first: a server that ignores ranges would replace the file with whatever it is sent.
             val length = minOf(member.size - at, if (state.appends) RANGE else PROBE)
             val start = at
-            if (!server.append(place, partPath(), input, at, length, member.size, { progress(start + it) }, current) ||
-                server.size(place, partPath(), current) != at + length) {
+            val accepted = try {
+                server.append(place, partPath(), input, at, length, member.size, { progress(start + it) }, current)
+            } catch (error: IOException) {
+                // Some servers fail or hang up on a range. Before one has worked, send the whole file instead.
+                if (state.appends || error is WebDavDelivery.SignInRefused) throw error
+                active()
+                false
+            }
+            // After one has worked, an error is not a reason to give up the bytes already there.
+            if (!accepted && state.appends) throw IOException("The server did not accept the upload.")
+            if (!accepted || server.size(place, partPath(), current) != at + length) {
                 ranges = false
                 return false
             }

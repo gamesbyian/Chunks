@@ -22,6 +22,8 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     @Volatile var cutRangeAfter: Int? = null
     /** The next download body fails after this many bytes, as after a dropped connection. */
     @Volatile var cutDownloadAfter: Int? = null
+    /** Answers every ranged upload with this status, as a proxy might; 0 drops the connection. */
+    var rangeAnswer: Int? = null
     val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
@@ -90,6 +92,16 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
                                  range: io.github.gamesbyian.chunks.DavRange?, current: () -> Boolean): TorrentLinkHop {
         check(current())
         verbs += if (range == null) "PUT" else "PUT-RANGE"
+        if (range != null) rangeAnswer?.let { answer ->
+            if (answer == 0) throw IOException("Connection reset")
+            return object : TorrentLinkHop {
+                override val status = answer
+                override val contentLength = 0L
+                override fun header(name: String): String? = null
+                override fun body() = InputStream.nullInputStream()
+                override fun close() = Unit
+            }
+        }
         val connection = local(uri).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "PUT"
         connection.setRequestProperty("Authorization", authorization)

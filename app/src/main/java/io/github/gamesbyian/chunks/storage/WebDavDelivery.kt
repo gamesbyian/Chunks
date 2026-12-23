@@ -316,7 +316,8 @@ internal class WebDavDelivery(
         val uri = below(place, path, false)
         return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, length, source,
             progress, io.github.gamesbyian.chunks.DavRange(start, total), current).use {
-            refuse(it.status)
+            // 403 can be a proxy refusing only the range. A whole upload shows whether the account may write.
+            if (it.status == 401) throw SignInRefused()
             when (it.status) {
                 200, 201, 204 -> true
                 in 400..499, 501 -> false

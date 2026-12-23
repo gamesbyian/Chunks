@@ -8561,36 +8561,39 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A flush and a resume save after every piece would take hours for a large file.
         val checkpoint = plan.size / 128
         var unsaved = 0
-        for ((index, piece) in gaps.withIndex()) {
-            // Pause only between native writes, outside the engine monitor. Revalidate on return.
-            if (!beforePiece(index)) {
-                // Keep what was already verified, so a later start does not need it again.
-                if (unsaved > 0 && flush()) saveResumeDataFor(key, 5_000L, handle)
-                return if (index == 0) refused else uncertain
-            }
-            val payload = donor(piece)
-            if (!plan.verifiesPiece(payload, piece)) return if (index == 0) refused else uncertain
-            synchronized(this) {
-                if (index == 0) {
-                    if (!eligible() || !authorize(0)) return refused
-                    recordIntent()
+        try {
+            for ((index, piece) in gaps.withIndex()) {
+                // Pause only between native writes, outside the engine monitor. Revalidate on return.
+                if (!beforePiece(index)) return if (index == 0) refused else uncertain
+                val payload = donor(piece)
+                if (!plan.verifiesPiece(payload, piece)) return if (index == 0) refused else uncertain
+                synchronized(this) {
+                    if (index == 0) {
+                        if (!eligible() || !authorize(0)) return refused
+                        recordIntent()
+                    }
+                    if (!eligible() || !authorize(index) || handle.havePiece(piece))
+                        return if (index == 0) refused else uncertain
+                    // No overwrite_existing. Never repeat a request after JNI entry.
+                    handle.addPiece(piece, payload)
                 }
-                if (!eligible() || !authorize(index) || handle.havePiece(piece))
-                    return if (index == 0) refused else uncertain
-                // No overwrite_existing. Never repeat a request after JNI entry.
-                handle.addPiece(piece, payload)
+                val deadline = System.nanoTime() + 20_000_000_000L
+                while (!synchronized(this) { current() != null && handle.havePiece(piece) }) {
+                    if (System.nanoTime() >= deadline || synchronized(this) { current() == null }) return uncertain
+                    Thread.sleep(30)
+                }
+                expected[piece] = true
+                unsaved += payload.size
+                if (unsaved < checkpoint && index < gaps.lastIndex) continue
+                // The next piece cannot inherit an earlier asynchronous cache acknowledgment.
+                if (!flush() || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
+                unsaved = 0
             }
-            val deadline = System.nanoTime() + 20_000_000_000L
-            while (!synchronized(this) { current() != null && handle.havePiece(piece) }) {
-                if (System.nanoTime() >= deadline || synchronized(this) { current() == null }) return uncertain
-                Thread.sleep(30)
-            }
-            expected[piece] = true
-            unsaved += payload.size
-            if (unsaved < checkpoint && index < gaps.lastIndex) continue
-            // The next piece cannot inherit an earlier asynchronous cache acknowledgment.
-            if (!flush() || !saveResumeDataFor(key, 5_000L, handle)) return uncertain
-            unsaved = 0
+        } finally {
+            // However this ends, keep what was already verified, so a later start does not need it again.
+            if (unsaved > 0 && pendingFlushes.flush(key, 20_000L, currentHandle = ::current,
+                    isComplete = { current() != null && registrationCurrent(reviewed) }, requireFresh = true,
+                    invokeNative = { it.flushCache() })) saveResumeDataFor(key, 5_000L, handle)
         }
         return synchronized(this) {
             if (eligible()) LocalCommandOutcome.VERIFIED else uncertain

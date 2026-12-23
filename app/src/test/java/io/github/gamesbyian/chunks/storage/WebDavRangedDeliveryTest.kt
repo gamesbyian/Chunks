@@ -70,6 +70,19 @@ class WebDavRangedDeliveryTest {
         assertEquals("only the missing bytes were sent", payload.size - held + small.size, transport.uploaded)
         assertFalse("DELETE" in transport.verbs)
 
+        // Once ranges have worked, a passing error keeps the bytes already there.
+        val busy = "busy-" + System.nanoTime()
+        interrupted(transport, "unused", busy)
+        val kept = File(disk, "$busy/${saved.part}")
+        val before = kept.length()
+        transport.rangeAnswer = 429
+        assertThrows(IOException::class.java) { delivery(transport, "unused", busy).run(members, saved) {} }
+        assertEquals(before, kept.length())
+        transport.rangeAnswer = null
+        delivery(transport, "unused", busy).run(members, saved) {}
+        assertDelivered(File(disk, busy))
+        assertFalse("DELETE" in transport.verbs)
+
         // Changed bytes there are never continued: that private file is removed and sent again.
         val damaged = "damaged-" + System.nanoTime()
         interrupted(transport, "unused", damaged)
@@ -99,5 +112,13 @@ class WebDavRangedDeliveryTest {
         delivery(transport, password, name).run(members, State()) {}
         assertDelivered(File(root, name))
         assertEquals("one refused probe", 1, transport.verbs.count { it == "PUT-RANGE" })
+        for (answer in listOf(403, 502, 0)) {
+            val behindProxy = WebDavLoopback().apply { rangeAnswer = answer }
+            val folder = "whole-$answer-" + System.nanoTime()
+            saved = State()
+            delivery(behindProxy, password, folder).run(members, State()) {}
+            assertDelivered(File(root, folder))
+            assertEquals("answer $answer", 1, behindProxy.verbs.count { it == "PUT-RANGE" })
+        }
     }
 }

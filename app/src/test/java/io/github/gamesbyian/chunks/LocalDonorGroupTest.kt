@@ -138,7 +138,10 @@ class LocalDonorGroupTest {
         val donorDefinition = definition(source, 32768)
         val donorId = TorrentMetainfoReader.inspectV2(donorDefinition).identity
         val partial = bytes.copyOf().apply { for (i in 0..size / 16384 step 3) fill(0, i * 16384, minOf(size, (i + 1) * 16384)) }
-        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val state = temp.newFolder("state")
+        val savedState = File(temp.root, "saved-state")
+        var resumed: Pair<String, Pair<Int, Int>>? = null
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
         LocalTorrentEngine(config).use { engine ->
             engine.start()
             fun add(definition: ByteArray, place: File) = requireNotNull(engine.recheckRegistration((engine.addStoppedChecked(
@@ -162,11 +165,15 @@ class LocalDonorGroupTest {
 
             val (row, file, match) = running("complete")
             val target = observed(row)
-            val review = requireNotNull(LocalActiveMerge.review(engine, target, match, { true }))
+            val review = requireNotNull(LocalActiveMerge.review(engine, target, match) { true })
             assertEquals((0..bytes.size / 16384 step 3).toList(), review.missing)
             assertEquals(LocalCommandOutcome.REFUSED, LocalActiveMerge.execute(root, engine, review) { false })
             assertArrayEquals(partial, file.readBytes())
-            assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(root, engine, review) { true })
+            // Just enough space: every written piece uses some of it.
+            var written = 0
+            val free = { _: File -> match.bytes + LocalPayloadCopy.SPACE_MARGIN_BYTES - written * 16384L }
+            assertEquals(LocalCommandOutcome.VERIFIED, LocalActiveMerge.execute(root, engine, review,
+                beforePiece = { written = it; true }, space = free) { true })
             assertArrayEquals(bytes, file.readBytes())
             assertArrayEquals(bytes, source.readBytes())
             assertEquals(1_000_000, engine.status(row.infoHash)!!.progressPpm)
@@ -177,7 +184,7 @@ class LocalDonorGroupTest {
 
             // The donor changes after its review: the damaged piece is caught before it is written.
             val (second, damaged, secondMatch) = running("damaged")
-            val approved = requireNotNull(LocalActiveMerge.review(engine, observed(second), secondMatch, { true }))
+            val approved = requireNotNull(LocalActiveMerge.review(engine, observed(second), secondMatch) { true })
             val victim = approved.missing[100]
             assertEquals(LocalCommandOutcome.UNCERTAIN, LocalActiveMerge.execute(root, engine, approved, { index ->
                 if (index == 100) java.io.RandomAccessFile(source, "rw").use {
@@ -185,6 +192,9 @@ class LocalDonorGroupTest {
                 }
                 true
             }) { true })
+            // Pieces imported since the last checkpoint are saved even when the import ends early.
+            state.copyRecursively(savedState)
+            resumed = second.infoHash to (approved.missing[99] to victim)
             assertEquals(false, engine.hasVerifiedPiece(second.infoHash, victim))
             assertEquals(true, engine.hasVerifiedPiece(second.infoHash, approved.missing[99]))
             val after = damaged.readBytes()
@@ -192,6 +202,14 @@ class LocalDonorGroupTest {
             val left = approved.missing.drop(100).sumOf { minOf(bytes.size - it * 16384, 16384) }
             assertEquals(LocalActiveMerge.Recovery.Unread(left), LocalActiveMerge.recover(root, engine, observed(second)) { true })
             assertTrue(engine.status(donor.infoHash)!!.stopped)
+        }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = savedState)).use { engine ->
+            engine.start()
+            val (hash, pieces) = requireNotNull(resumed)
+            val deadline = System.nanoTime() + 15_000_000_000L
+            while (engine.hasVerifiedPiece(hash, pieces.first) != true && System.nanoTime() < deadline) Thread.sleep(50)
+            assertEquals(true, engine.hasVerifiedPiece(hash, pieces.first))
+            assertEquals(false, engine.hasVerifiedPiece(hash, pieces.second))
         }
     }
 

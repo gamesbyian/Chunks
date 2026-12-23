@@ -46,6 +46,8 @@ internal class StoppedPieceComparison private constructor(
         return width to hashes.toString()
     }
 
+    fun pieceBytes(index: Int): Int = end(index) - start(index)
+
     fun missingBytes(have: List<Boolean>): Int? {
         if (have.size != count) return null
         return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }
