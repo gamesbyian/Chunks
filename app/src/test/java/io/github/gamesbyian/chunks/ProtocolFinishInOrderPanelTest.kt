@@ -65,6 +65,20 @@ class ProtocolFinishInOrderPanelTest {
         override suspend fun recheck(hash: String) = Unit
     }
 
+    @Test fun aWaitingMagnetRequestIsShownAndCanBeCancelled() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scope = FinishInOrderScopes.protocol("waiting-" + System.nanoTime())
+        val store = FinishInOrderStore(context, scope)
+        org.junit.Assert.assertTrue(store.requestClientOrder(hash))
+        rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { ClientOrderWaiting(hash, scope) } } }
+        val cancel = "Don’t set up Finish in Order"
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasText(cancel)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(cancel).performClick()
+        rule.waitUntil(10_000) { store.clientOrderRequests().isEmpty() }
+    }
+
     @Test fun categoryChoiceChangesOnlyFutureReviewsForThisAccount() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val scope = "rtorrent-review-" + System.nanoTime()
