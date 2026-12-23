@@ -5,6 +5,8 @@ import io.github.gamesbyian.chunks.LocalSpaceGuardJournal
 import io.github.gamesbyian.chunks.LocalSpaceGuardPolicy
 import io.github.gamesbyian.chunks.LocalSpaceGuardPolicy.Mark
 import io.github.gamesbyian.chunks.LocalSpaceGuardStore
+import io.github.gamesbyian.chunks.LocalStorageLimits
+import io.github.gamesbyian.chunks.pauseJournalKey
 import java.io.File
 import java.net.InetSocketAddress
 import kotlin.random.Random
@@ -189,5 +191,59 @@ class LocalSpaceGuardEngineTest {
         assertEquals(Mark.ATTEMPT, uncertain.marks[hash])
         repeat(3) { LocalSpaceGuard.tick(uncertain, flaky, device.list()) { 0L } }
         assertEquals(1, pauses.size)
+    }
+
+    @Test fun aSavedLimitHoldsOnlyTheDownloadThatWouldPassItUntilThePersonResumes() {
+        val seedDir = temp.newFolder("limit-seed")
+        val completeTorrent = torrentOf(seedDir, "limit-complete", 256 * 1024, 31)
+        val large = torrentOf(temp.newFolder("limit-large"), "limit-large", 1024 * 1024, 32)
+        val small = torrentOf(temp.newFolder("limit-small"), "limit-small", 128 * 1024, 33)
+        val device = engine()
+        fun start(torrent: ByteArray, folder: File, state: LocalTransferState): String {
+            val hash = (device.addStopped(torrent, folder) as LocalAddResult.AddedStopped).status.infoHash
+            device.resume(hash)
+            wait(30_000) { device.status(hash)?.state == state }
+            return hash
+        }
+        val target = temp.newFolder("limit-downloads")
+        val complete = start(completeTorrent, seedDir, LocalTransferState.SEEDING)
+        val largeHash = start(large, target, LocalTransferState.DOWNLOADING)
+        val smallHash = start(small, target, LocalTransferState.DOWNLOADING)
+        val journal = MemoryJournal(LocalSpaceGuardPolicy.Settings(enabled = false, enforceLimits = true))
+        var cap = 512L * 1024
+        fun verdicts() = LocalStorageLimits.project(listOf(LocalStorageLimits.Limit(listOf(target), cap, 0L)),
+            device.list().filter { !it.stopped && LocalSpaceGuardPolicy.incomplete(it) }.map {
+                LocalStorageLimits.Demand(it.pauseJournalKey(), it.savePath, it.wantedBytes - it.doneBytes,
+                    journal.marks[it.pauseJournalKey()] == Mark.OVERRIDE)
+            }, emptySet())
+        var stillOver = false
+        val port = LocalSpaceGuard.Port { reviewed ->
+            device.pauseIfMatching(reviewed) { latest -> LocalSpaceGuard.mayPause(journal, latest, overLimit = { stillOver }) { null } }.outcome
+        }
+        fun tick() = LocalSpaceGuard.tick(journal, port, device.list(), verdicts()) { null }
+
+        assertEquals("a limit cleared before dispatch declines the pause", 0, tick().newlyHeld)
+        assertFalse(device.status(largeHash)!!.stopped)
+        assertTrue(journal.marks.isEmpty())
+        stillOver = true
+        val held = tick()
+        assertEquals(1, held.newlyHeld)
+        assertEquals(1, held.limitHeld)
+        assertTrue(device.status(largeHash)!!.stopped)
+        assertFalse("the smaller download still fits", device.status(smallHash)!!.stopped)
+        assertFalse("seeding is unaffected", device.status(complete)!!.stopped)
+
+        cap = 8L * 1024 * 1024
+        assertEquals("room never resumes a download by itself", 0, tick().newlyHeld)
+        assertTrue(device.status(largeHash)!!.stopped)
+        cap = 512L * 1024
+        device.resume(largeHash)
+        wait(30_000) { device.status(largeHash)?.state == LocalTransferState.DOWNLOADING }
+        repeat(3) { tick() }
+        assertEquals(Mark.OVERRIDE, journal.marks[largeHash])
+        assertFalse(device.status(largeHash)!!.stopped)
+        cap = 8L * 1024 * 1024
+        tick()
+        assertFalse("the override ends once it fits", largeHash in journal.marks)
     }
 }

@@ -46,6 +46,15 @@ internal data class LocalVolumeFolders(val id: UUID, val roots: List<File>) {
 
 private data class VolumeReading(val folders: LocalVolumeFolders, val cap: Long?, val percent: Int?, val report: String)
 
+/** Derived files Chunks writes beside downloads: verified copies and extraction output, then temporary copies. */
+private fun separateStorage(context: Context): List<Pair<String, File>> = listOfNotNull(
+    @Suppress("DEPRECATION")
+    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        ?.let { "Downloads/Chunks Exports visible to Chunks" to File(it, io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication.EXPORT_FOLDER) },
+    "Temporary app files" to context.cacheDir,
+    context.externalCacheDir?.let { "Temporary shared-volume files" to it }
+)
+
 private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
     val folders = LocalVolumeFolders.read(context, selected) ?: return null
     val measured = LocalAllocatedFolderProbe.measureRoots(folders.roots)
@@ -78,6 +87,12 @@ private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
             else -> Unit
         }
         if (notice != null) add("New warning level reached")
+        add("Outside this limit")
+        separateStorage(context).forEach { (label, root) ->
+            val reading = LocalAllocatedFolderProbe.measureRoots(listOf(root))
+            add("$label · " + (reading.allocatedBytes?.takeIf { reading.complete }?.let { "$it bytes" }
+                ?: if (root.isDirectory) "unknown" else "none found"))
+        }
     }.joinToString("\n")
     return VolumeReading(folders, cap, percent, report)
 }
@@ -94,7 +109,7 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
         Text(if (request == 0) "Review combined volume limit" else "Refresh combined volume usage")
     }
     if (request == 0) return
-    Text("Counts allocated blocks in the listed download folders only. Shared files count once by device and inode. Other storage, including caches and separate exports, is outside this estimate. Warnings appear on review. Nothing is paused or deleted.")
+    Text("Counts allocated blocks in the listed download folders only. Shared files count once by device and inode. Other storage, including caches and separate exports, is listed separately and stays outside the limit. Nothing is deleted. Downloads are paused for a limit only when that is on in Low storage.")
     var result by remember(request) { mutableStateOf<VolumeReading?>(null) }
     var loading by remember(request) { mutableStateOf(true) }
     LaunchedEffect(request) {
