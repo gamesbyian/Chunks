@@ -42,17 +42,22 @@ internal class AddHandoffState {
     private var preparationStamp: RemoteSessionStamp? = null
 
     /** [origin] is the server session that produced the magnet; null for an Android share. */
-    class LocalHandoff internal constructor(val magnet: String, val origin: RemoteSessionStamp?) {
+    class LocalHandoff internal constructor(
+        val magnet: String, val origin: RemoteSessionStamp?,
+        /** The privacy scope it came from when that client has no server session here. */
+        val privacyScope: String? = origin?.aliasScope
+    ) {
         /** The Local review has been visible with this handoff; leaving it later retires it. */
         var arrived = false
             internal set
     }
 
     /** Stage an already-available magnet. Replaces only an earlier unconsumed handoff. */
-    fun stage(magnet: String, origin: RemoteSessionStamp? = null): LocalHandoff {
+    fun stage(magnet: String, origin: RemoteSessionStamp? = null,
+              privacyScope: String? = origin?.aliasScope): LocalHandoff {
         cancelPreparation()
         epoch++
-        return LocalHandoff(magnet, origin).also { staged = it }
+        return LocalHandoff(magnet, origin, privacyScope).also { staged = it }
     }
 
     /**
@@ -123,9 +128,8 @@ internal class AddHandoffState {
      */
     fun revokeIfLocked(mayAct: (String) -> Boolean) {
         val preparing = preparationStamp
-        val waiting = staged?.origin
-        if ((preparing != null && !mayAct(preparing.aliasScope)) ||
-            (waiting != null && !mayAct(waiting.aliasScope))) drop()
+        val waiting = staged?.privacyScope
+        if ((preparing != null && !mayAct(preparing.aliasScope)) || (waiting != null && !mayAct(waiting))) drop()
     }
 
     /**

@@ -58,7 +58,9 @@ data class RemotePeerSource(
     val isPrivate: Boolean,
     val isActive: Boolean,
     /** network.bind_address when it names one specific address, else null. */
-    val boundAddress: String? = null
+    val boundAddress: String? = null,
+    /** Shown where the client itself decides what may be sent. */
+    val client: String = "rTorrent"
 )
 
 /**
