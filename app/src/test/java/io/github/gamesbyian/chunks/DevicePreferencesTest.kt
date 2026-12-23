@@ -1,0 +1,168 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.os.Looper
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.DevicePreferences.Result
+import io.github.gamesbyian.chunks.media.ChunksMedia
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h5000dp")
+class DevicePreferencesTest {
+    @get:Rule val rule = createComposeRule()
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val defaults = DevicePreferences.all.associate { it.id to it.default }
+
+    @Before fun fresh() {
+        io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
+        AppThemePreference.load(context)
+        ChunksMedia.get(context).updateSettings(io.github.gamesbyian.chunks.media.MediaPrivacySettings())
+    }
+
+    /** The theme is applied on the main thread, so the test must keep that thread free, as the app does. */
+    private fun offMain(block: suspend () -> Unit) {
+        val done = CoroutineScope(Dispatchers.Default).async { block() }
+        val deadline = System.nanoTime() + 60_000_000_000
+        while (!done.isCompleted) {
+            check(System.nanoTime() < deadline) { "timed out" }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(2)
+        }
+        runBlocking { done.await() }
+    }
+
+    /** One valid value per setting that is not its default. Together they fit one device. */
+    private val changed = linkedMapOf(
+        "display.appTheme" to "light", "artwork.automaticLookup" to "off", "artwork.showArtwork" to "off",
+        "artwork.downloadArtwork" to "off", "speed.localDownload" to "500000", "speed.localUpload" to "100000",
+        "queue.localCountSlow" to "on", "queue.preferSeeds" to "on", "queue.downloadThreshold" to "4096",
+        "queue.uploadThreshold" to "1024", "queue.startupDelay" to "90", "queue.queueInterval" to "45",
+        "queue.checkingTarget" to "512", "peer.outgoingAttempts" to "20", "peer.connectTimeout" to "20",
+        "peer.idleTimeout" to "300", "peer.trafficBalance" to "off", "peer.partialPieces" to "on",
+        "peer.uploadSlots" to "on", "peer.seedRotation" to "anti_leech", "peer.strictEndGame" to "off",
+        "peer.groupPieces" to "on", "peer.requestWindow" to "5", "peer.wholePiece" to "30",
+        "peer.runningPeers" to "900", "peer.pausedPeers" to "800", "peer.incomingRequests" to "1000",
+        "peer.outgoingRequests" to "400", "peer.pieceSeconds" to "30", "peer.requestSeconds" to "70",
+        "peer.handshakeSeconds" to "12", "peer.inactiveSeconds" to "700", "peer.unchokeSeconds" to "20",
+        "peer.optimisticSeconds" to "40", "peer.minimumKiB" to "20", "peer.maximumKiB" to "600",
+        "peer.bufferFactor" to "60", "peer.reconnectSeconds" to "90", "peer.failureLimit" to "4",
+        "peer.portFirst" to "50000-50100", "peer.dscp" to "8", "peer.dhtBytes" to "9000",
+        "peer.countOverhead" to "off", "peer.limitLan" to "on", "network.remoteRefresh" to RemoteInventoryRefresh.MANUAL.persisted,
+        "network.localDht" to "on", "network.localAnonymousMode" to "on", "network.localTrackerPolicy" to "35",
+        "network.localPeerExchange" to "blocked", "network.localPeerTransports" to "13/REQUIRE",
+        "network.localWebSeedLimit" to "7", "network.localListenPort" to "51413")
+
+    @Test fun everySettingSurvivesExportImportAndResetThroughItsOwnStore() = offMain {
+        assertEquals(defaults, DevicePreferences.read(context))
+        assertEquals(defaults.keys, changed.keys)
+        assertTrue(changed.none { (id, value) -> defaults[id] == value })
+        val moved = PortableDevicePreferences.parse(PortableDevicePreferences.export(changed)) as PortableDevicePreferences.Parsed.Ok
+        assertEquals(changed, moved.values)
+        val results = DevicePreferences.apply(context, defaults, moved.values)
+        assertEquals(emptyMap<String, Result>(), results.filterValues { it != Result.SAVED })
+        assertEquals(changed, DevicePreferences.read(context))
+        // The existing editors see the same values: there is no second copy.
+        assertEquals(AppTheme.LIGHT, AppThemePreference.current)
+        assertFalse(ChunksMedia.get(context).loadSettings().showArtwork)
+        assertEquals(50100, LocalEngineHolder.peerTuningReview(context).saved.portLast)
+        assertEquals(51413, LocalPeerListenPortStore(context).read())
+        assertTrue(LocalEngineHolder.exchangeReview(context).blocked)
+        assertEquals(setOf(Result.SAVED), DevicePreferences.apply(context, changed, defaults).values.toSet())
+        assertEquals(defaults, DevicePreferences.read(context))
+    }
+
+    @Test fun aValueChangedAfterReviewIsKept() = offMain {
+        assertTrue(LocalPeerListenPortStore(context).save(0, 6000))
+        assertEquals(mapOf("network.localListenPort" to Result.CHANGED),
+            DevicePreferences.apply(context, defaults, mapOf("network.localListenPort" to "7000")))
+        assertEquals(6000, LocalPeerListenPortStore(context).read())
+        // One stale field does not carry the rest of its family along, or hold it back.
+        DevicePreferences.apply(context, defaults, mapOf("peer.idleTimeout" to "200"))
+        assertEquals(mapOf("peer.idleTimeout" to Result.CHANGED, "peer.dscp" to Result.SAVED),
+            DevicePreferences.apply(context, defaults, mapOf("peer.idleTimeout" to "400", "peer.dscp" to "10")))
+        assertEquals(200, LocalEngineHolder.peerTuningReview(context).saved.idleSeconds)
+    }
+
+    @Test fun valuesThatCannotStandTogetherAreRefusedWithoutLosingTheOthers() = offMain {
+        val results = DevicePreferences.apply(context, defaults, mapOf("peer.pausedPeers" to "2000", "peer.runningPeers" to "1500", "peer.dscp" to "9"))
+        assertEquals(1, results.values.count { it == Result.CONFLICT })
+        assertEquals(2, results.values.count { it == Result.SAVED })
+        val saved = LocalEngineHolder.peerTuningReview(context).saved
+        assertEquals(9, saved.dscp)
+        assertTrue(saved.pausedPeers <= saved.knownPeers)
+    }
+
+    @Test fun trackerChoicesKeepThisDevicesBootstrapAddressesAndNeverExportThem() = offMain {
+        val review = LocalEngineHolder.trackerPolicy(context)
+        assertTrue(LocalEngineHolder.changeTrackerPolicy(context, review, review.saved.copy(bootstrap = "8.8.8.8:6881")))
+        val now = DevicePreferences.read(context)
+        assertFalse(PortableDevicePreferences.export(now).contains("8.8.8.8"))
+        assertEquals(mapOf("network.localTrackerPolicy" to Result.SAVED),
+            DevicePreferences.apply(context, now, mapOf("network.localTrackerPolicy" to "1")))
+        assertEquals("8.8.8.8:6881", LocalEngineHolder.trackerPolicy(context).saved.bootstrap)
+    }
+
+    @Test fun damagedForeignAndOutOfRangeTextIsNamedAndNeverUsed() {
+        fun refused(text: String) = PortableDevicePreferences.parse(text) is PortableDevicePreferences.Parsed.Refused
+        val header = PortableDevicePreferences.HEADER
+        assertTrue(refused(""))
+        assertTrue(refused("Chunks settings\npeer.dscp=1"))
+        assertTrue(refused("Chunks device preferences v2\npeer.dscp=1"))
+        assertTrue(refused("$header\npeer.dscp=1\npeer.dscp=2"))
+        assertTrue(refused("$header\nnot a setting"))
+        assertTrue(refused("$header\n" + "x".repeat(PortableDevicePreferences.MAX_CHARS)))
+        val mixed = PortableDevicePreferences.parse(listOf(header, "peer.dscp=64", "peer.idleTimeout=0200", "peer.portFirst=5000-5001",
+            "network.localPeerTransports=0/ALLOW", "network.localTrackerPolicy=64", "future.setting=1", "network.localDht=on")
+            .joinToString("\r\n")) as PortableDevicePreferences.Parsed.Ok
+        assertEquals(mapOf("network.localDht" to "on"), mixed.values)
+        assertEquals(1, mixed.unknown)
+        assertEquals(5, mixed.unusable.size)
+    }
+
+    @Test fun onlyChosenDifferencesChangeAndOnlyAfterConfirmation() {
+        rule.setContent { Column(Modifier.verticalScroll(rememberScrollState())) { DevicePreferencesPanel() } }
+        fun shown(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule.onNodeWithText("Import device preferences").performScrollTo().performClick()
+        rule.onNodeWithText("Or paste device preferences").performTextInput(
+            PortableDevicePreferences.export(mapOf("network.localDht" to "on", "network.localWebSeedLimit" to "9", "peer.dscp" to "1")))
+        rule.onNodeWithText("Compare preferences").performScrollTo().performClick()
+        rule.waitUntil(5_000) { shown("2 settings differ, 1 are the same.") }
+        assertFalse(shown("Review "))
+        rule.onNodeWithTag("$DEVICE_PREFERENCES_TAG.network.localWebSeedLimit").performScrollTo().performClick()
+        rule.onNodeWithText("Review 1 selected").performScrollTo().performClick()
+        assertEquals(3, LocalEngineHolder.webSeedReview(context).saved)
+        rule.onNodeWithText("Change selected settings").performScrollTo().performClick()
+        rule.waitUntil(5_000) { shown("Web seed connections · Saved.") && shown("1 setting differs") }
+        assertEquals(9, LocalEngineHolder.webSeedReview(context).saved)
+        assertFalse(LocalEngineHolder.dhtPreferred(context))
+        rule.onNodeWithText("Compare with defaults").performScrollTo().performClick()
+        rule.waitUntil(5_000) { shown("Default: 3") }
+        rule.onNodeWithText("Now: 9").assertIsDisplayed()
+    }
+}
