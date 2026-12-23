@@ -17,12 +17,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.model.TransferDetailReadState
+import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.ClientPeerCopy
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.net.InetAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,25 +47,65 @@ internal fun ServerToLocalCopyControl(
     onReviewLocalAdd: (String) -> Unit
 ) {
     if (transfer.sizeBytes <= 0 || transfer.completedBytes != transfer.sizeBytes) return
+    PeerCopyPanel(listOf(remote, transfer.hash, transfer.name, transfer.sizeBytes, transfer.directory), stale, onReviewLocalAdd) { entered ->
+        val source = remote.peerSource(transfer.hash)
+        withContext(Dispatchers.IO) {
+            ServerToLocalCopy.plan(transfer, source, { InetAddress.getAllByName(it).toList() }, entered)
+        }
+    }
+}
+
+/**
+ * Opens the reviewed Local Add for a magnet, under the privacy scope of the client it came from. Provided once by
+ * the app; the Transfers screen, already at the compiler's register limit, does not carry it as a parameter.
+ */
+internal val LocalCopyToDevice = staticCompositionLocalOf<((magnet: String, privacyScope: String) -> Unit)?> { null }
+
+@Composable
+internal fun ClientToLocalCopyControl(
+    hash: String, profile: CombinedReadOnlyProtocolProfile, details: UnifiedTransferDetail,
+    createClient: () -> TorrentClient, isOwnerCurrent: () -> Boolean
+) {
+    val open = LocalCopyToDevice.current ?: return
+    val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
+    ClientToLocalCopyControl(hash, profile.label, profile.host, profile.identityWitness,
+        current = details.readState == TransferDetailReadState.CURRENT,
+        complete = details.observation?.progressPpm == 1_000_000, createClient, isOwnerCurrent) { open(it, scope) }
+}
+
+/** The same copy for a finished job of Transmission, qBittorrent or Deluge, read again when asked. */
+@Composable
+internal fun ClientToLocalCopyControl(
+    hash: String, clientLabel: String, host: String?, generation: String, current: Boolean, complete: Boolean,
+    createClient: () -> TorrentClient, isOwnerCurrent: () -> Boolean, onReviewLocalAdd: (String) -> Unit
+) {
+    if (!complete || host == null) return
+    PeerCopyPanel(listOf(generation, hash), !current, { if (isOwnerCurrent()) onReviewLocalAdd(it) }) { entered ->
+        withContext(Dispatchers.IO) {
+            ClientPeerCopy.plan(createClient(), hash, clientLabel, host, entered) { InetAddress.getAllByName(it).toList() }
+        }
+    }
+}
+
+@Composable
+private fun PeerCopyPanel(
+    /** A shared infohash can exist on different authenticated profiles. A saved peer-copy draft is authority for this
+     * exact remote session and source, never for whichever client happens to display the same torrent next. */
+    owner: List<Any>, stale: Boolean, onReviewLocalAdd: (String) -> Unit,
+    read: suspend (String?) -> ServerToLocalCopy.Plan
+) {
     val scope = rememberCoroutineScope()
-    // A shared infohash can exist on different authenticated profiles. A saved
-    // peer-copy draft is authority for this exact remote session and source,
-    // never for whichever server happens to display the same torrent next.
-    var checking by remember(remote, transfer.hash, transfer.name, transfer.sizeBytes, transfer.directory) { mutableStateOf(false) }
-    var plan by remember(remote, transfer.hash, transfer.name, transfer.sizeBytes, transfer.directory) { mutableStateOf<ServerToLocalCopy.Plan?>(null) }
-    var addressDraft by remember(remote, transfer.hash, transfer.name, transfer.sizeBytes, transfer.directory) { mutableStateOf("") }
-    var editingAddress by remember(remote, transfer.hash, transfer.name, transfer.sizeBytes, transfer.directory) { mutableStateOf(false) }
+    var checking by remember(owner) { mutableStateOf(false) }
+    var plan by remember(owner) { mutableStateOf<ServerToLocalCopy.Plan?>(null) }
+    var addressDraft by remember(owner) { mutableStateOf("") }
+    var editingAddress by remember(owner) { mutableStateOf(false) }
 
     fun check(addressOverride: String?) {
         checking = true
         plan = null
         scope.launch {
-            plan = try {
-                val source = remote.peerSource(transfer.hash)
-                withContext(Dispatchers.IO) {
-                    ServerToLocalCopy.plan(transfer, source, { InetAddress.getAllByName(it).toList() },
-                        addressOverride)
-                }
+            plan = try { read(addressOverride) } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
             } catch (_: Exception) {
                 ServerToLocalCopy.Refused("Chunks could not read the remote client's peer details. Nothing changed.")
             } finally {

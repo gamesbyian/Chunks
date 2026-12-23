@@ -242,4 +242,68 @@ class LocalClientInteropTest {
             dstOps.remove(hash, deleteData = false)
         }
     }
+
+    @Test fun aFinishedTransmissionJobIsCopiedToThisDevice() =
+        copiedThroughItsReviewedPeer(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION)
+    @Test fun aFinishedQbittorrentJobIsCopiedToThisDevice() =
+        copiedThroughItsReviewedPeer(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT)
+    @Test fun aFinishedDelugeJobIsCopiedToThisDevice() =
+        copiedThroughItsReviewedPeer(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE)
+
+    /** O204: no tracker and no dialled peer. The planned magnet alone must bring the metadata and every byte. */
+    private fun copiedThroughItsReviewedPeer(kind: io.github.gamesbyian.chunks.model.RemoteBackendKind) = runBlocking {
+        fun env(name: String) = System.getenv("CHUNKS_INTEROP_" + kind.name + "_" + name).orEmpty()
+        assumeTrue("Needs the local ${kind.name} daemon", env("URL").isNotBlank() && env("PAYLOAD_DIR").isNotBlank())
+        val credentials = RemoteCredentials(env("URL"), env("USER"), env("PASS"))
+        val remote: TorrentClient = when (kind) {
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION -> TransmissionClient(credentials)
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT -> QBittorrentClient(credentials)
+            else -> DelugeClient(credentials, env("DAEMON_ID").ifBlank {
+                DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds().single() })
+        }
+        val ops = ClientOperations(remote, 60, 500)
+        val (fx, files) = fixture(null)
+        val hash = fx.infoHashV1
+        val name = TorrentMetainfoReader.preview(fx.torrent).name
+        val source = File(env("PAYLOAD_DIR"), "copy-" + hash.take(8)).apply { File(this, name).mkdirs() }
+        files.forEach { (f, b) -> File(source, "$name/$f").writeBytes(b) }
+        suspend fun plan() = ClientPeerCopy.plan(remote, hash, kind.name, "127.0.0.1") {
+            listOf(java.net.InetAddress.getByName(it)) }
+
+        verified("$kind add", ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.torrent), source.absolutePath, false)))
+        try {
+            ops.recheck(hash)
+            for (i in 0 until 60) {
+                val row = remote.torrent(hash)
+                if (row?.runState == ClientRunState.STOPPED && row.completedBytes == fx.totalBytes) break
+                delay(500)
+            }
+            assertTrue("a stopped job cannot send", plan() is io.github.gamesbyian.chunks.model.ServerToLocalCopy.Refused)
+            verified("$kind start", ops.setStarted(hash, true))
+            var planned: io.github.gamesbyian.chunks.model.ServerToLocalCopy.Plan = plan()
+            for (i in 0 until 60) {
+                if (planned is io.github.gamesbyian.chunks.model.ServerToLocalCopy.Ready) break
+                delay(500)
+                planned = plan()
+            }
+            assertTrue("$kind $planned", planned is io.github.gamesbyian.chunks.model.ServerToLocalCopy.Ready)
+            val ready = planned as io.github.gamesbyian.chunks.model.ServerToLocalCopy.Ready
+            assertEquals("127.0.0.1:" + env("PEER_PORT"), ready.peer)
+            assertEquals(fx.totalBytes, ready.bytes)
+
+            val engine = engine()
+            val place = temp.newFolder("copy-" + kind.name.lowercase())
+            assertTrue(engine.addMagnet(ready.magnet, place, autoStartAfterMetadata = true)
+                !is io.github.gamesbyian.chunks.engine.LocalAddResult.Refused)
+            // Transmission sometimes hangs up before its first block; libtorrent dials it again after a minute.
+            for (i in 0 until 480) {
+                if (engine.status(hash)?.let { it.metadataKnown && it.progressPpm == 1_000_000 } == true) break
+                delay(250)
+            }
+            engine.flushCompletedForLibraryRead(hash)
+            files.forEach { (f, b) -> assertTrue("$kind $f bytes", File(place, "$name/$f").readBytes().contentEquals(b)) }
+            assertEquals("the remote job is unchanged", ClientRunState.SEEDING, remote.torrent(hash)?.runState)
+            println("CHUNKS_INTEROP: COPY $kind->LOCAL by_reviewed_peer=true bytes_identical=true source_kept=true")
+        } finally { ops.remove(hash, deleteData = false) }
+    }
 }

@@ -17,7 +17,8 @@ class LocalMetadataShutdownTest {
         val root = Files.createTempDirectory("chunks-metadata-close-").toFile()
         val classpath = listOf(LocalMetadataShutdownWitness::class.java,
             LocalTorrentEngine::class.java, LocalResumeSaveRequests::class.java,
-            DesktopLibtorrent::class.java, TorrentHandle::class.java, Unit::class.java).map {
+            DesktopLibtorrent::class.java, TorrentHandle::class.java, Unit::class.java,
+            android.system.ErrnoException::class.java).map {
             File(it.protectionDomain.codeSource.location.toURI()).absolutePath
         }.toMutableList()
         val native = DesktopLibtorrent::class.java.classLoader

@@ -1039,8 +1039,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
                 handle.resume()
             }
+            keepMetadataPeers()
             requestMetadataResumeSave(key, handle)
         }
+    }
+
+    /**
+     * A magnet waits for its metadata in upload-only mode. libtorrent would close its connection to a complete
+     * peer as "upload to upload" the moment the metadata lands, before that hold is released, and not dial it
+     * again for a minute. Its only source may never dial back, so such connections stay open just that long.
+     */
+    private fun keepMetadataPeers(adding: Boolean = false) = synchronized(awaitingMetadata) {
+        session.applySettings(SettingsPack().apply {
+            setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), !adding && awaitingMetadata.isEmpty())
+        })
     }
 
     /** Alert thread, under handles only. Never call a synchronized engine method here.
@@ -2498,8 +2510,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingMagnets.witness(request)?.contentEquals(witness) != true))
             throw java.io.IOException("The saved magnet or its folder changed. Check after reopening.")
         val error = error_code()
+        keepMetadataPeers(adding = true)
         val raw = session.swig().add_torrent(params.swig(), error)
         if (error.value() != 0 || !raw.is_valid) {
+            keepMetadataPeers()
             if (error.value() == 0 || raw.is_valid ||
                 !restoring && !pendingMagnets.clearRejected(hash, magnet, saveDirectory, orderId))
                 throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
@@ -2510,6 +2524,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (autoStartAfterMetadata && !restoring) startWhenMetadataArrives += hash
         if (selection.isEmpty) magnetSelectOnly.remove(hash) else magnetSelectOnly[hash] = selection
         awaitingMetadata += hash
+        keepMetadataPeers()
         val handle = TorrentHandle(raw)
         nativeReviewTokens[hash] = mintReviewToken()
         handles[hash] = handle
@@ -2605,7 +2620,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingFlushes.cancel(key, old)
                 handles.remove(key)
                 nativeReviewTokens.remove(key)
-                awaitingMetadata.remove(key)
+                if (awaitingMetadata.remove(key)) keepMetadataPeers()
                 magnetSelectOnly.remove(key)
                 rejectedMetadata.remove(key)
                 pendingRequestWitnesses.remove(key)
@@ -2820,6 +2835,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 startWhenMetadataArrives.remove(key)
                 // O216: Start ends the engine's path hold, never the person's upload-only choice.
                 if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                keepMetadataPeers()
                 requestMetadataResumeSave(key, handle)
             }
             if (awaitingMetadata.contains(key)) startWhenMetadataArrives.add(key)
@@ -7603,7 +7619,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(handles) { handles.remove(key) }
         forgetSsl(key)
         nativeReviewTokens.remove(key)
-        awaitingMetadata.remove(key)
+        if (awaitingMetadata.remove(key)) keepMetadataPeers()
         rejectedMetadata.remove(key)
         startWhenMetadataArrives.remove(key)
         stopAfterMagnetCheck.remove(key)

@@ -220,7 +220,11 @@ class MainActivity : ComponentActivity() {
                     io.github.gamesbyian.chunks.media.ChunksMedia.get(applicationContext).controller
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
-                    io.github.gamesbyian.chunks.media.LocalTransferMediaController provides mediaController
+                    io.github.gamesbyian.chunks.media.LocalTransferMediaController provides mediaController,
+                    // Staging alone is enough: the app opens the Local review for an unconsumed handoff.
+                    LocalCopyToDevice provides { magnet, scope ->
+                        localAddAttemptOwner.handoff.stage(magnet, privacyScope = scope)
+                    }
                 ) {
                 // The full-inventory media witness lives for the whole activity content, so
                 // Details, Options, Add and Connections no longer cancel offscreen lookups
@@ -876,7 +880,7 @@ internal fun ChunksApp(
         // Follow the privacy gate itself, not foreground/background counts: a rotation inside
         // an unlocked window keeps the handoff and the focus; a lock or expiry revokes them.
         val mayAct = { scope: String ->
-            RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(scope)
+            CombinedReadOnlyProtocolAdmission.handoffPrivacyScope(scope)
                 ?.let { TransferPrivacyRuntime.session.mayAct(it) } == true
         }
         retainedAddOwner.handoff.revokeIfLocked(mayAct)

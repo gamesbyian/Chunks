@@ -8,7 +8,7 @@ import java.net.InetAddress
 
 /**
  * Copy a completed server transfer's actual bytes onto the local device, with the
- * rTorrent server as a direct BitTorrent peer (magnet `x.pe`, BEP 9).
+ * remote client as a direct BitTorrent peer (magnet `x.pe`, BEP 9).
  *
  * This is a real payload copy, unlike [TorrentIdentityHandoff] alone: the
  * local engine fetches the metadata and every piece from the server and
@@ -31,8 +31,8 @@ internal object ServerToLocalCopy {
     data class Refused(val reason: String, val addressProblem: Boolean = false) : Plan
 
     enum class AddressSource(val label: String) {
-        ANNOUNCED("the address rTorrent announces"),
-        BOUND("the address rTorrent is bound to"),
+        ANNOUNCED("the address the client announces"),
+        BOUND("the address the client is bound to"),
         WEB_HOST("the web server's address"),
         ENTERED("the address you entered")
     }
@@ -65,7 +65,7 @@ internal object ServerToLocalCopy {
             return Refused("The remote client has ${(transfer.fractionComplete * 100).toInt()}% of this transfer. " +
                 "It can only send what it holds, so finish the download on the remote client first.")
         if (source.isPrivate)
-            return Refused("This is a private torrent. rTorrent does not share private torrents' metadata " +
+            return Refused("This is a private torrent. ${source.client} does not share private torrents' metadata " +
                 "this way, and their trackers' rules may forbid it.")
         if (!source.isActive)
             return Refused("The remote client is not running this torrent right now, so it cannot send it. " +
