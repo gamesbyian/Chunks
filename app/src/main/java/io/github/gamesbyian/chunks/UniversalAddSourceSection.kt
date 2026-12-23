@@ -68,7 +68,7 @@ internal fun UniversalAddSourceSection(
 ) {
     val magnetCheck = remember(text) { MagnetDraftCheck.inspect(text) }
     // A web link is a different source: fetched only on request, then reviewed as a .torrent.
-    val linkCheck = sourceLink ?: remember(text) { TorrentLinkCheck.inspect(text) }
+    val linkCheck = sourceLink ?: remember(text) { TorrentLinkCheck.inspectSource(text) }
     val isLink = linkCheck !is TorrentLinkCheck.NotALink
     val browserInput = localDraft && onBrowserDefinition != null && isBrowserPeerInput(text)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

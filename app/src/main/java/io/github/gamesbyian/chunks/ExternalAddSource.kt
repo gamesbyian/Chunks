@@ -111,8 +111,9 @@ internal sealed interface ExternalAddSource {
         private fun sharedTextSource(text: String): ExternalAddSource? {
             val candidate = text.trim()
             schemeNormalizedMagnet(candidate)?.let { return Magnet(it) }
-            if (TorrentLinkCheck.inspect(candidate) !is TorrentLinkCheck.Fetchable) return null
-            return TorrentLink("https://" + candidate.substring("https://".length))
+            val link = TorrentLinkCheck.inspectSource(candidate) as? TorrentLinkCheck.Fetchable ?: return null
+            val scheme = if (PlainTorrentLink.isPlain(link.uri)) "http://" else "https://"
+            return TorrentLink(scheme + candidate.substring(scheme.length))
         }
 
         /** Only the URI scheme is normalized; the complete private query is untouched. */

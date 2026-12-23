@@ -205,15 +205,25 @@ internal class PinnedTorrentLinkTransport(
         // changes, but their numeric socket address is independently pinned.
         val host = ascii.host?.removePrefix("[")?.removeSuffix("]")
             ?: throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
-        if (!url.isHttps || ascii.rawUserInfo != null ||
+        val plain = PlainTorrentLink.isPlain(ascii)
+        // Nothing signed, posted or written ever leaves without encryption.
+        if (plain && (headers.isNotEmpty() || postBody != null || dav != null || PlainTorrentLink.mayCarrySecret(ascii)))
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        if (url.isHttps == plain || ascii.rawUserInfo != null ||
             (!host.contains(':') && !url.host.equals(host, ignoreCase = true)) ||
-            url.port != (if (ascii.port == -1) 443 else ascii.port) ||
+            url.port != (if (ascii.port == -1) (if (plain) 80 else 443) else ascii.port) ||
             url.encodedPath != ascii.rawPath.orEmpty().ifEmpty { "/" } ||
             url.encodedQuery != ascii.rawQuery)
             throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
         if (proxyRoute != null && proxyRoute.resolve(host).toSet() != pins)
             throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+        val sockets = PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host)) { address ->
+            requireCurrent()
+            beforeConnect(address)
+            requireCurrent()
+        }
+        if (plain) return PlainTorrentLink.get(ascii, pins.first(), sockets, timeoutMs, ::requireCurrent)
         val pool = ConnectionPool(0, 1, TimeUnit.SECONDS)
         val client = base.newBuilder()
             .connectionPool(pool)
@@ -222,11 +232,7 @@ internal class PinnedTorrentLinkTransport(
                     throw UnknownHostException("Unexpected source host")
                 pins.toList()
             })
-            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host)) { address ->
-                requireCurrent()
-                beforeConnect(address)
-                requireCurrent()
-            })
+            .socketFactory(sockets)
             .apply {
                 if (current != null || routeLease != null) addNetworkInterceptor { chain ->
                     requireCurrent()

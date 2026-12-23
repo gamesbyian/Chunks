@@ -12,7 +12,7 @@ internal object LocalTorrentLink {
     fun forDraft(text: String): TorrentLinkCheck = inspect(text, allowSelection = true)
 
     private fun inspect(text: String, allowSelection: Boolean): TorrentLinkCheck {
-        val ordinary = TorrentLinkCheck.inspect(text)
+        val ordinary = TorrentLinkCheck.inspectSource(text)
         if (!text.startsWith("magnet:?", ignoreCase = true)) return ordinary
         val topics = try { TorrentMagnetTopics.parse(text) } catch (_: IllegalArgumentException) { return ordinary }
         if (topics.btih != null) {

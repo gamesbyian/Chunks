@@ -215,7 +215,7 @@ internal class PendingLocalAdd(
  * strict metainfo verification, Place and the ordinary Add confirmation. */
 internal fun reviewableLocalExternalText(value: String?): Boolean =
     value != null && (value.startsWith("magnet:?", ignoreCase = true) ||
-        TorrentLinkCheck.inspect(value) is TorrentLinkCheck.Fetchable)
+        TorrentLinkCheck.inspectSource(value) is TorrentLinkCheck.Fetchable)
 
 internal enum class LocalPane { TRANSFERS, ADD, OPTIONS }
 

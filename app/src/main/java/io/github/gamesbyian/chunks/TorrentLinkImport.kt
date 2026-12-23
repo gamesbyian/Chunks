@@ -26,7 +26,8 @@ import java.util.Locale
  * and refused if it names this device or a private network. The production
  * transport pins those answers before connecting, independently guards the
  * socket endpoint, and retains normal TLS hostname and certificate checks. A plain-HTTP
- * link is refused with a way forward instead of fetched unverified.
+ * link is refused with a way forward, except one the person entered or shared as an Add source
+ * and that shows no sign of a private key ([inspectSource]).
  */
 internal sealed class TorrentLinkCheck {
     object NotALink : TorrentLinkCheck()
@@ -59,6 +60,17 @@ internal sealed class TorrentLinkCheck {
             val host = uri.host?.takeIf { it.isNotBlank() } ?: return Problem(UNSUPPORTED)
             if (uri.port != -1 && uri.port !in 1..65535) return Problem(UNSUPPORTED)
             return Fetchable(uri, displayOf(uri, host))
+        }
+
+        /** Only for a source the person typed, pasted or shared into Add. Redirects and automatic sources use [inspect]. */
+        fun inspectSource(raw: String): TorrentLinkCheck {
+            val strict = inspect(raw)
+            if (strict != Problem(PLAIN_HTTP)) return strict
+            val uri = URI(raw.trim())
+            if (uri.rawUserInfo != null) return Problem(CREDENTIALS)
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: return Problem(UNSUPPORTED)
+            if (uri.port != -1 && uri.port !in 1..65535) return Problem(UNSUPPORTED)
+            return if (PlainTorrentLink.mayCarrySecret(uri)) Problem(PlainTorrentLink.PRIVATE) else Fetchable(uri, displayOf(uri, host))
         }
 
         /** Host plus the last path segment, decoded and bounded; never the query. */
@@ -185,6 +197,9 @@ internal class TorrentLinkFetcher(
               qBittorrentDocument: Boolean = false, sameSiteOnly: Boolean = false, proceed: () -> Boolean = { true }): TorrentLinkResult {
         if ((!local && start.expectedV2 != null) || start.expectedV1 != null && (!local || start.expectedV2 == null)) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
+        val plain = PlainTorrentLink.isPlain(uri)
+        // Only a person's own Add source may be http. A feed, a hash-bound magnet source or a login never is.
+        if (plain && (sameSiteOnly || start.expectedV2 != null || start.expectedV1 != null)) return TorrentLinkResult.Refused(TorrentLinkCheck.PLAIN_HTTP)
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
         // request: never a silent fetch without it.
         val origin = DownloadSignIn.origin(start.uri)
@@ -195,15 +210,17 @@ internal class TorrentLinkFetcher(
             is DownloadSignInLookup.Expired -> return TorrentLinkResult.Refused(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))
             is DownloadSignInLookup.Unreadable -> return TorrentLinkResult.Refused(TorrentLinkResult.signInUnreadable(start.uri.host.orEmpty()))
         }
-        repeat(maxRedirects + 1) {
+        repeat(maxRedirects + 1) { step ->
             // An unattended caller can withdraw before any further request.
             if (!proceed()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
-            if (!uri.scheme.equals("https", ignoreCase = true))
+            // The first request may be http; it can only be sent on to https.
+            val unprotected = plain && step == 0
+            if (!unprotected && !uri.scheme.equals("https", ignoreCase = true))
                 return TorrentLinkResult.Refused(TorrentLinkResult.DOWNGRADE)
             // A redirect is a new source chosen by a remote site, not a user
             // waiver of the original HTTPS-only/credential/length/port policy.
             // Reuse the exact admission check on EVERY hop before DNS or I/O.
-            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
+            val hop = when (val check = if (unprotected) TorrentLinkCheck.inspectSource(uri.toString()) else TorrentLinkCheck.inspect(uri.toString())) {
                 is TorrentLinkCheck.Fetchable -> check
                 is TorrentLinkCheck.Problem -> return TorrentLinkResult.Refused(check.message)
                 TorrentLinkCheck.NotALink -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
@@ -335,6 +352,11 @@ internal fun TorrentLinkPanel(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
             androidx.compose.material3.Text("Torrent link: " + check.display,
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+            if (PlainTorrentLink.isPlain(check.uri)) androidx.compose.material3.Text(
+                "This is an http:// link. Anyone on the way can read the whole address and could change the file. Continue only " +
+                    "if the link has no private key in it. Prefer the site's https:// link when there is one.",
+                style = small, color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                modifier = androidx.compose.ui.Modifier.testTag("chunks.add.link.plain"))
             androidx.compose.material3.Text(
                 "Chunks downloads only the .torrent file from this site when you tap below, then shows it for review. " +
                     "Nothing is added until you confirm.", style = small)
