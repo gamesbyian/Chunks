@@ -242,6 +242,9 @@ internal fun RemoteFilesOnThisDevice(
     hash: String, clientLabel: String, clientId: String, current: Boolean, client: TorrentClient,
     /** The client's own original torrent for [hash]; rTorrent's comes through its read-only ruTorrent source export. */
     metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) },
+    /** The full identity of a job listed with a v2 hash; [hash] is then only the client's own name for it. */
+    registered: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
+    transfer: suspend (String) -> ClientTorrent? = { client.torrent(it) },
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree = { c, uri ->
         if (SftpReadRoutes.isSftp(uri)) SftpReadRoutes.tree(uri) else SafMappedTree(c, Uri.parse(uri)) },
@@ -267,7 +270,7 @@ internal fun RemoteFilesOnThisDevice(
 
     /** One exact read of this transfer and its torrent from the client; the check itself runs on IO too. */
     suspend fun readTransfer(): Pair<ClientTorrent?, ByteArray?> = withContext(Dispatchers.IO) {
-        val row = client.torrent(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) }
+        val row = transfer(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) }
         row to if (row != null) metainfo(hash) else null
     }
 
@@ -299,17 +302,17 @@ internal fun RemoteFilesOnThisDevice(
                             val changed = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
                             if (!admitted() || !stillMapped() || (member != null && binding != (rule to dir))) changed else {
                                 val result = RemotePathMapper.check(rule.remoteRoot, treeFactory(context, rule.treeUri),
-                                    torrent, metainfo, allPieces = allPieces, selected = member, current = ::admitted)
+                                    torrent, metainfo, allPieces = allPieces, selected = member, registered = registered, current = ::admitted)
                                 if (admitted() && stillMapped()) result else changed
                             }
                         }) {
                             is MappingCheck.Verified -> if (admitted()) {
                                 if (dir != null) checkedRoot = rule to dir
                                 found = check.files
-                                status = if (member != null) "Checked every v1 piece touching this file (${check.pieces}). Find again to see other files."
+                                status = if (member != null) "Checked every piece touching this file (${check.pieces}). Find again to see other files."
                                 else "Found ${check.files.size} " +
                                 (if (check.files.size == 1) "file" else "files") +
-                                if (allPieces) " here. All ${check.pieces} v1 pieces match the torrent."
+                                if (allPieces) " here. All ${check.pieces} pieces match the torrent."
                                 else " here; ${check.pieces} pieces match the torrent." }
                             is MappingCheck.Refused -> status = RemotePathMapper.explain(check)
                         }
@@ -327,7 +330,7 @@ internal fun RemoteFilesOnThisDevice(
             Text("A full check reads up to 128 MiB from the mapped folder. The provider may download these files.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { find(true) }, enabled = current && !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check every v1 piece") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check every piece") }
         }
         status?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"),
@@ -436,7 +439,7 @@ internal fun RemoteFilesOnThisDevice(
                     val (torrent, metainfo) = readTransfer()
                     status = if (torrent == null) "$clientLabel no longer lists this transfer." else {
                         suspend fun test(): Pair<MappingCheck, RemotePathRule?> {
-                            val result = RemotePathMapper.check(root, treeFactory(context, tree), torrent, metainfo)
+                            val result = RemotePathMapper.check(root, treeFactory(context, tree), torrent, metainfo, registered = registered)
                             return result to if (result is MappingCheck.Verified) RemotePathRule(root, tree,
                                 RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock()))
                                 .takeIf { store.add(clientId, it) } else null

@@ -514,10 +514,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
   "kind": "broad-catch",
-  "fingerprint": "f491ca8d95170d615647a9ed",
+  "fingerprint": "7270f4bbade4fe91abb4d405",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "TorrentMetainfoReader.preview is a plain fun parsing bytes already in memory; the IllegalStateException catch wraps no suspension point, so no CancellationException can arise inside it."
+  "reason": "MappedPieces.v1/v2 and TorrentMetainfoReader.inspectV2 are plain funs parsing bytes already in memory; the IllegalStateException catch wraps no suspension point, so no CancellationException can arise inside it."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",

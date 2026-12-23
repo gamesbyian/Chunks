@@ -81,21 +81,43 @@ internal class TorrentV2Piece(
 
     /** Fill each requested block completely or throw. Both digests see the same private block. */
     internal fun matchesBlocks(read: (Int, ByteArray, Int) -> Unit): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val v1Digest = hybrid?.let { MessageDigest.getInstance("SHA-1") }
+        val sum = sum()
         val block = ByteArray(TorrentV2Merkle.BLOCK_BYTES)
-        val hashes = Array(leaves) { index ->
-            val offset = index * block.size
-            if (offset >= length) ByteArray(TorrentV2Merkle.HASH_BYTES) else {
-                val count = minOf(block.size, length - offset)
-                read(offset, block, count)
-                digest.update(block, 0, count)
-                v1Digest?.update(block, 0, count)
-                digest.digest()
+        var offset = 0
+        while (offset < length) {
+            val count = minOf(block.size, length - offset)
+            read(offset, block, count)
+            sum.update(block, 0, count)
+            offset += count
+        }
+        return sum.matches()
+    }
+
+    internal fun sum() = Sum()
+
+    /** The piece's bytes in order, in any sizes. Bytes past its own length are a neighbour's padding and are ignored. */
+    internal inner class Sum {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        private val v1Digest = hybrid?.let { MessageDigest.getInstance("SHA-1") }
+        private val hashes = Array(leaves) { ByteArray(TorrentV2Merkle.HASH_BYTES) }
+        private var seen = 0
+
+        fun update(bytes: ByteArray, offset: Int, count: Int) {
+            var at = offset
+            val end = offset + minOf(count, length - seen)
+            while (at < end) {
+                val take = minOf(end - at, TorrentV2Merkle.BLOCK_BYTES - seen % TorrentV2Merkle.BLOCK_BYTES)
+                digest.update(bytes, at, take)
+                v1Digest?.update(bytes, at, take)
+                at += take
+                seen += take
+                if (seen % TorrentV2Merkle.BLOCK_BYTES == 0 || seen == length)
+                    hashes[(seen - 1) / TorrentV2Merkle.BLOCK_BYTES] = digest.digest()
             }
         }
-        if (hybrid != null && !hybrid.matches(checkNotNull(v1Digest))) return false
-        return MessageDigest.isEqual(expectedRoot, TorrentV2Merkle.root(hashes, digest))
+
+        fun matches(): Boolean = seen == length && (hybrid == null || hybrid.matches(checkNotNull(v1Digest))) &&
+            MessageDigest.isEqual(expectedRoot, TorrentV2Merkle.root(hashes, digest))
     }
 }
 

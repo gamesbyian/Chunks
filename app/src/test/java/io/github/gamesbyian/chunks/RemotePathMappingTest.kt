@@ -167,6 +167,86 @@ class RemotePathMappingTest {
         assertTrue(runCatching { source.read(0, 2) }.exceptionOrNull() is java.io.IOException)
     }
 
+    private fun typed(files: Map<String, ByteArray>, v2Only: Boolean, piece: Int = 16 * 1024): Pair<ByteArray, io.github.gamesbyian.chunks.model.TorrentIdentity> {
+        val made = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("Album",
+            files.map { (path, b) -> TorrentMetainfoBuilder.Entry(path.split('/'), b.size.toLong()) { b.inputStream() } },
+            pieceLength = piece, hybrid = !v2Only), v2Only)
+        return made.torrent to io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(made.torrent).identity
+    }
+
+    @Test fun v2AndHybridJobsAreProvenFileByFileAndReadBackExactly() = runBlocking {
+        for (v2Only in listOf(true, false)) {
+            val files = linkedMapOf("disc 1/one.flac" to bytes(40_000), "empty.txt" to ByteArray(0),
+                "three.flac" to bytes(16 * 1024), "two.flac" to bytes(2_100_001))
+            val (metainfo, id) = typed(files, v2Only)
+            val device = temp.newFolder("typed-$v2Only")
+            write(device, "Album", files)
+            val tree = FileMappedTree(device)
+            val row = torrent(requireNotNull(id.v2).take(40), files.values.sumOf { it.size.toLong() }, "/downloads")
+            suspend fun check(all: Boolean = false, selected: MappingCheck.Found? = null, identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = id) =
+                RemotePathMapper.check("/downloads", tree, row, metainfo, allPieces = all, selected = selected, registered = identity)
+            val sample = check() as MappingCheck.Verified
+            assertEquals(files.keys.map { "Album/$it" }.toSet(), sample.files.map { it.path }.toSet())
+            // The client's shortened name for the job is never enough.
+            assertEquals(MappingCheck.Reason.METAINFO_MISMATCH, (check(identity = null) as MappingCheck.Refused).reason)
+            assertEquals(MappingCheck.Reason.METAINFO_MISMATCH,
+                (check(identity = id.copy(v2 = id.v2!!.take(40) + "0".repeat(24))) as MappingCheck.Refused).reason)
+            val full = check(all = true) as MappingCheck.Verified
+            assertEquals(3 + 1 + 129, full.pieces)
+            for (file in full.files) {
+                val expected = files.getValue(file.path.removePrefix("Album/"))
+                assertEquals(MessageDigest.getInstance("SHA-256").digest(expected).joinToString("") { "%02x".format(it) }, file.payloadSha256)
+                val source = requireNotNull(file.checkedBytes)(tree) { true }
+                val read = java.io.ByteArrayOutputStream()
+                while (read.size() < expected.size) read.write(source.read(read.size().toLong(), 700_001))
+                assertTrue(file.path, read.toByteArray().contentEquals(expected))
+            }
+            val two = sample.files.single { it.path == "Album/two.flac" }
+            assertEquals(129, (check(selected = two) as MappingCheck.Verified).pieces)
+            // One changed byte outside every sampled piece fails its own file, and only its own file.
+            java.io.RandomAccessFile(File(device, "Album/two.flac"), "rw").use { it.seek(500_000); val b = it.read(); it.seek(500_000); it.write(b xor 1) }
+            assertEquals(MappingCheck.Reason.HASH_DIFFERS, (check(all = true) as MappingCheck.Refused).reason)
+            assertEquals(MappingCheck.Reason.HASH_DIFFERS, (check(selected = two) as MappingCheck.Refused).reason)
+            val one = sample.files.single { it.path == "Album/disc 1/one.flac" }
+            assertTrue(check(selected = one) is MappingCheck.Verified)
+            assertTrue(runCatching { two.checkedBytes!!(tree) { true }.read(499_990, 100) }.exceptionOrNull() is java.io.IOException)
+        }
+    }
+
+    @Test fun aPieceTooLargeToHoldIsProvenOnceThenEveryBlockIsCheckedAgain() = runBlocking {
+        val width = 32 * 1024 * 1024
+        val lead = bytes(5)
+        val big = ByteArray(width + 1_500_000).also(random::nextBytes)
+        val sha = MessageDigest.getInstance("SHA-1")
+        val whole = lead + big
+        val hashes = sha.digest(whole.copyOf(width)) + sha.digest(whole.copyOfRange(width, whole.size))
+        val metainfo = "d4:infod5:filesld6:lengthi5e4:pathl5:a.txteed6:lengthi${big.size}e4:pathl5:b.mp4eee4:name5:Album12:piece lengthi${width}e6:pieces40:".toByteArray() + hashes + "ee".toByteArray()
+        val device = temp.newFolder("huge-pieces")
+        write(device, "Album", mapOf("a.txt" to lead, "b.mp4" to big))
+        val hash = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(metainfo).infoHashV1
+        val base = FileMappedTree(device)
+        var requested = 0L
+        val tree = object : MappedTree by base {
+            override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+                requested += length
+                return base.open(file, offset, length)
+            }
+        }
+        val check = RemotePathMapper.check("/downloads", tree, torrent(hash, whole.size.toLong(), "/downloads"), metainfo) as MappingCheck.Verified
+        val source = requireNotNull(check.files.single { it.path == "Album/b.mp4" }.checkedBytes)(tree) { true }
+        requested = 0
+        assertTrue(source.read(0, 900_000).contentEquals(big.copyOf(900_000)))
+        assertEquals("the whole piece once, then one block", width + 1024L * 1024, requested)
+        assertTrue(source.read(10_000_000, 1_500_000).contentEquals(big.copyOfRange(10_000_000, 11_500_000)))
+        assertTrue("the piece is not read again", requested < width + 4L * 1024 * 1024)
+        assertTrue(source.read(width - 100L, 200).contentEquals(big.copyOfRange(width - 100, width + 100)))
+        assertTrue(source.read(source.size - 10, 50).contentEquals(big.copyOfRange(big.size - 10, big.size)))
+        java.io.RandomAccessFile(File(device, "Album/b.mp4"), "rw").use { it.seek(20_000_000); val b = it.read(); it.seek(20_000_000); it.write(b xor 1) }
+        assertTrue("changed after the pass", runCatching { source.read(20_000_000, 10) }.exceptionOrNull() is java.io.IOException)
+        val again = requireNotNull(check.files.single { it.path == "Album/b.mp4" }.checkedBytes)(tree) { true }
+        assertTrue("a bad piece supplies nothing", runCatching { again.read(0, 10) }.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test fun smallMemberOfLargeTorrentReadsOnlyItsCoveringPiece() = runBlocking {
         val device = temp.newFolder("large")
         val folder = File(device, "Set").also { check(it.mkdir()) }
