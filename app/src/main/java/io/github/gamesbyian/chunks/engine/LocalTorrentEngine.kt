@@ -4946,15 +4946,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
         val params = AddTorrentParams()
         params.setTorrentInfo(info)
-        val trackers = handle.trackers().filter { nativeTrackerUrlAdmitted(it.url()) }
-        params.setTrackers(trackers.map { it.url() })
-        params.setTrackerTiers(trackers.map { it.tier() })
+        val roster = handle.trackerRoster().filter { nativeTrackerUrlAdmitted(it.first) }
+        params.setTrackers(roster.map { it.first })
+        params.setTrackerTiers(roster.map { it.second })
         val seeds = handle.urlSeeds()
         if (seeds.isNotEmpty()) params.setUrlSeeds(seeds)
         val expected = try { LocalResumeIdentity.read(info) } catch (_: Exception) { return null }
         if (expected.legacyLocator() != normal(infoHash)) return null
         if (expected.v2 != null) {
-            val roster = trackers.map { it.url() to it.tier() }
             return try {
                 fun complete() = LocalResumeIdentity.exportNativeMetainfo(params)?.takeIf {
                     LocalResumeIdentity.verifyV2Definition(it, info)?.identity == expected
@@ -4970,7 +4969,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val (urls, tiers) = trackerTiers(bytes)
                 bytes.takeIf {
                     sameTrackerGroups(roster, urls.zip(tiers)) && webSeeds(it).toSet() == seeds.toSet() &&
-                        handle.trackers().map { t -> t.url() to t.tier() } == roster &&
+                        handle.trackerRoster() == roster &&
                         handle.urlSeeds().toSet() == seeds.toSet()
                 }
             } catch (_: Exception) { null }
@@ -5044,7 +5043,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!before.matchesTrackerRepair(review) || owner.native.identity != verified.identity ||
             config.stateDirectory == null)
             return LocalTrackerRepairOutcome.REFUSED
-        val current = try { handle.trackers() } catch (_: Exception) {
+        val current = try { handle.trackerRoster() } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
         }
         if (current.isNotEmpty()) return LocalTrackerRepairOutcome.REFUSED
@@ -5058,22 +5057,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         if (!authorized() || sourceRegistration(key, handle) != owner ||
             snapshot(key, handle)?.matchesTrackerRepair(review) != true ||
-            handle.trackers().isNotEmpty()) return LocalTrackerRepairOutcome.REFUSED
+            handle.trackerRoster().isNotEmpty()) return LocalTrackerRepairOutcome.REFUSED
         try { handle.replaceTrackers(proposed) } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
         }
-        val readback = try { handle.trackers() } catch (_: Exception) {
+        val readback = try { handle.trackerRoster() } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
         }
         val expected = urls.zip(tiers)
-        if (readback.map { it.url() to it.tier() } != expected)
+        if (readback != expected)
             return LocalTrackerRepairOutcome.UNCERTAIN
 
         val confirmed = saveAndVerifySources(handle, owner) { record ->
             val saved = record.trackers
             val savedTiers = record.trackerTiers
             saved.size == savedTiers.size && sameTrackerGroups(expected, saved.zip(savedTiers)) &&
-                handle.trackers().map { it.url() to it.tier() } == expected &&
+                handle.trackerRoster() == expected &&
                 snapshot(key, handle)?.stopped == true
         }
         return if (confirmed) LocalTrackerRepairOutcome.VERIFIED
@@ -5351,7 +5350,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun trackerEntries(infoHash: String, limit: Int = 50): List<LocalTrackerEntry>? = try {
         synchronized(this) {
             val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
-            val all = handle.trackers()
+            handle.withTrackers { all ->
             val visible = all.take(limit.coerceIn(0, 200))
             val now = System.currentTimeMillis()
             val paused = session.isPaused || handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
@@ -5379,6 +5378,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     announceRequested = infos.any { it.triggered_manually },
                     token = trackerToken(index, entry.tier(), entry.url()), tierReview = witness, schedule = schedule)
             }.sortedBy { it.tier }
+            }
         }
     } catch (_: Exception) { null }
 
@@ -5437,12 +5437,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalBrowserShareOutcome.NOT_RUNNING
                 if (info.isPrivate) return LocalBrowserShareOutcome.PRIVATE
                 if (LocalResumeIdentity.read(info).v1 != key) return LocalBrowserShareOutcome.NO_V1
-                val current = handle.trackers()
-                if (current.any { it.url() == address }) {
+                val current = handle.trackerRoster()
+                if (current.any { it.first == address }) {
                     browserShares[key] = address
                     return LocalBrowserShareOutcome.STARTED
                 }
-                if (current.any { !nativeTrackerUrlAdmitted(it.url()) } || current.size >= 50)
+                if (current.any { !nativeTrackerUrlAdmitted(it.first) } || current.size >= 50)
                     return LocalBrowserShareOutcome.CHANGED
                 // libtorrent skips later tiers once an earlier tracker works, unless every tier is announced.
                 // Required even with no trackers yet, so a tracker added later is never starved either.
@@ -5450,7 +5450,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalBrowserShareOutcome.NEEDS_ALL_TIERS
                 browserPeers.remove(key)
                 browserConnections.remove(key)
-                val tier = (current.maxOfOrNull { it.tier() } ?: -1) + 1
+                val tier = (current.maxOfOrNull { it.second } ?: -1) + 1
                 handle.addTracker(AnnounceEntry(address).also { it.tier(tier.toShort()) })
             }
         } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
@@ -5458,7 +5458,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         while (true) {
             val index = try {
                 synchronized(this) {
-                    handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.indexOfFirst { it.url() == address }
+                    handle.takeIf { handles[key] == it && it.isValid }?.trackerRoster()?.indexOfFirst { it.first == address }
                 }
             } catch (_: Exception) { null }
             if (index != null && index >= 0) {
@@ -5485,20 +5485,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     browserShares.remove(key)
                     return LocalBrowserShareOutcome.STOPPED
                 }
-                val current = handle.trackers()
-                if (current.all { nativeTrackerUrlAdmitted(it.url()) }) {
+                val current = handle.trackerRoster()
+                if (current.all { nativeTrackerUrlAdmitted(it.first) }) {
                     browserShares.remove(key)
                     return LocalBrowserShareOutcome.STOPPED
                 }
-                handle.replaceTrackers(current.filter { nativeTrackerUrlAdmitted(it.url()) }
-                    .map { entry -> AnnounceEntry(entry.url()).also { it.tier(entry.tier().toShort()) } })
+                handle.replaceTrackers(current.filter { nativeTrackerUrlAdmitted(it.first) }
+                    .map { (url, tier) -> AnnounceEntry(url).also { it.tier(tier.toShort()) } })
             }
         } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
             val clear = try {
                 synchronized(this) {
-                    handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.all { nativeTrackerUrlAdmitted(it.url()) }
+                    handle.takeIf { handles[key] == it && it.isValid }?.trackerRoster()?.all { nativeTrackerUrlAdmitted(it.first) }
                 }
             } catch (_: Exception) { null }
             if (clear == true) {
@@ -5521,13 +5521,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-            val entry = handle.trackers().firstOrNull { !nativeTrackerUrlAdmitted(it.url()) } ?: return null
+            handle.withTrackers { trackers ->
+            val entry = trackers.firstOrNull { !nativeTrackerUrlAdmitted(it.url()) } ?: return null
             val infos = entry.endpoints().filter { it.enabled() }.map { it.infohashV1().swig() }
             val message = entry.endpoints().map { it.infohashV1().swig() }
                 .firstNotNullOfOrNull { it.message?.filterNot(Char::isISOControl)?.takeIf(String::isNotBlank) }
             val host = try { java.net.URI(entry.url()).host.orEmpty() } catch (_: Exception) { "" }
             LocalBrowserShareStatus(host, trackerState(infos), infos.maxOfOrNull { it.fails.toInt() } ?: 0,
                 browserPeers[key] ?: 0, browserConnections[key] ?: 0, message?.take(200), browserShares[key] == entry.url())
+            }
         }
     } catch (_: Exception) { null }
 
@@ -5637,7 +5639,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!started) return LocalTrackerEditOutcome.NOT_FOUND
                 handle = handles[key]?.takeIf { it.isValid } ?: return LocalTrackerEditOutcome.NOT_FOUND
                 if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalTrackerEditOutcome.PRIVATE
-                val current = handle.trackers().map { it.url() to it.tier() }
+                val current = handle.trackerRoster()
                 owner = sourceRegistration(key, handle) ?: return LocalTrackerEditOutcome.CHANGED
                 @Suppress("UNCHECKED_CAST")
                 proposed = when (val next = plan(current)) {
@@ -5671,7 +5673,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
             val readback = try {
-                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.map { it.url() to it.tier() } }
+                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.trackerRoster() }
             } catch (_: Exception) { null }
             if (readback == proposed) break
             if (System.nanoTime() >= deadline) return LocalTrackerEditOutcome.UNCONFIRMED
@@ -5682,7 +5684,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val urls = record.trackers
             val tiers = record.trackerTiers
             urls.size == tiers.size && sameTrackerGroups(proposed, urls.zip(tiers)) &&
-                handle.trackers().map { it.url() to it.tier() } == proposed
+                handle.trackerRoster() == proposed
         }
         return if (confirmed) LocalTrackerEditOutcome.APPLIED
         else LocalTrackerEditOutcome.APPLIED_NOT_SAVED
@@ -5737,9 +5739,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (row.nativeReviewToken != reviewed.nativeReviewToken || row.savePath != reviewed.savePath ||
             row.identityUnresolved || row.verifiedV2Identity != reviewed.verifiedV2Identity) return null
         // Compare in native order, including tier and index, before applying the request cap.
-        val targets = handle.trackers().take(50)
-        if (targets.mapIndexed { i, entry -> trackerToken(i, entry.tier(), entry.url()) }.sorted() != tokens.sorted() ||
-            targets.any { !nativeTrackerUrlAdmitted(it.url()) } ||
+        val targets = handle.trackerRoster().take(50)
+        if (targets.mapIndexed { i, (url, tier) -> trackerToken(i, tier, url) }.sorted() != tokens.sorted() ||
+            targets.any { !nativeTrackerUrlAdmitted(it.first) } ||
             session.isPaused || effectiveStartHold() != null || !current()) return null
         return if (announce) requestReannounce(row.infoHash) else requestScrape(row.infoHash)
     }
@@ -5750,8 +5752,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalTrackerRequestOutcome.NOT_FOUND
-            val trackers = try { handle.trackers().take(if (needsRunning) 50 else 8) } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
-            if (trackers.isEmpty()) return LocalTrackerRequestOutcome.NO_TRACKERS
+            val asked = if (needsRunning) 50 else 8
+            val count = try { handle.trackerRoster().size.coerceAtMost(asked) } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+            if (count == 0) return LocalTrackerRequestOutcome.NO_TRACKERS
             if (needsRunning) {
                 val paused = try { session.isPaused || handle.status(true).flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
                     catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
@@ -5761,14 +5764,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // a failure retry. Never shorten an observed backoff or silently send a subset.
             val backingOff = try {
                 val now = System.currentTimeMillis()
-                trackers.any { tracker ->
+                handle.withTrackers { all -> all.take(asked).any { tracker ->
                     tracker.endpoints().any { endpoint ->
                         endpoint.enabled() && listOf(endpoint.infohashV1(), endpoint.infohashV2()).any {
                             val slot = it.swig()
                             slot.fails > 0 && (slot.updating || slot.get_next_announce() > now)
                         }
                     }
-                }
+                } }
             } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
             if (backingOff) return LocalTrackerRequestOutcome.BACKOFF
             val slot = "$key/$kind"
@@ -5776,7 +5779,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (last != null && nowMs - last in 0 until MANUAL_TRACKER_REQUEST_SPACING_MS) return LocalTrackerRequestOutcome.TOO_SOON
             // Recorded before dispatch: a failed or uncertain send still spends the request.
             manualTrackerRequests[slot] = nowMs
-            return try { send(handle, trackers.size); LocalTrackerRequestOutcome.REQUESTED }
+            return try { send(handle, count); LocalTrackerRequestOutcome.REQUESTED }
             catch (_: Exception) { LocalTrackerRequestOutcome.UNCONFIRMED }
         }
     }
@@ -6885,7 +6888,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     val info = if (owner == null) null else handle.torrentFile()?.takeIf { it.isValid && status.hasMetadata() }
                     io.github.gamesbyian.chunks.seeding.SeedingController.Facts(
                         owner ?: "pending:" + row.nativeReviewToken, status.addedTime(),
-                        info?.let { handle.trackers().map { t -> t.url() }.filter(::nativeTrackerUrlAdmitted) }, info?.isPrivate)
+                        info?.let { handle.trackerRoster().map { it.first }.filter(::nativeTrackerUrlAdmitted) }, info?.isPrivate)
                 }
             }
         }
@@ -8015,21 +8018,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // that endpoint enters the scratch session. The UI receives no announce paths.
     private fun bindingTrackers(row: LocalTransferStatus, only: Int? = null): List<Pair<BindingTracker, LocalPeerDefinition>> {
         val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return emptyList()
-        val entries = handles[row.infoHash]?.trackers()?.takeIf { it.size in 1..16 } ?: return emptyList()
-        val roster = entries.mapIndexed { index, entry -> trackerToken(index, entry.tier(), entry.url()) }
+        val entries = handles[row.infoHash]?.trackerRoster()?.takeIf { it.size in 1..16 } ?: return emptyList()
+        val roster = entries.mapIndexed { index, (url, tier) -> trackerToken(index, tier, url) }
         val witness = trackerToken(-5, -1, row.nativeReviewToken + "\u0000" + identity.encode() +
             "\u0000" + row.savePath + "\u0000" + roster.joinToString())
-        return entries.mapIndexedNotNull { index, entry ->
+        return entries.mapIndexedNotNull { index, (url, tier) ->
             if (only != null && index != only) return@mapIndexedNotNull null
-            val url = entry.url()
             if (!nativeTrackerUrlAdmitted(url)) return@mapIndexedNotNull null
             val (scheme, host) = redactedTracker(url)
             if (scheme.isBlank()) return@mapIndexedNotNull null
             val address = "magnet:?xt=urn:btmh:1220${identity.v2}" + (identity.v1?.let { "&xt=urn:btih:$it" } ?: "") +
                 "&tr=" + java.net.URLEncoder.encode(url, "UTF-8")
             val request = LocalPeerDefinition.forLocalReview(address) ?: return@mapIndexedNotNull null
-            val token = trackerToken(index, entry.tier(), witness)
-            BindingTracker(scheme, host, token, index, entry.tier()) to request
+            val token = trackerToken(index, tier, witness)
+            BindingTracker(scheme, host, token, index, tier) to request
         }
     }
 
@@ -9358,7 +9360,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {
-        val entries = handle.trackers()
+        handle.withTrackers { entries ->
         var working = 0
         var updating = 0
         var failing = 0
@@ -9373,6 +9375,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         LocalTrackerSummary(entries.size, working, updating, failing)
+        }
     } catch (_: RuntimeException) { null }
 
     /**

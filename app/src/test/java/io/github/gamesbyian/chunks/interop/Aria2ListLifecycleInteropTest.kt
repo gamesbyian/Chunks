@@ -2,10 +2,14 @@ package io.github.gamesbyian.chunks.interop
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.AriaBatchQueue
+import io.github.gamesbyian.chunks.BatchQueueEdge
 import io.github.gamesbyian.chunks.ProtocolOperationReceipts
 import io.github.gamesbyian.chunks.model.LifecycleReply
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.planBatchQueue
+import io.github.gamesbyian.chunks.runBatchQueues
 import io.github.gamesbyian.chunks.typedLifecycleAdapter
 import java.net.URL
 import java.util.Base64
@@ -49,7 +53,7 @@ class Aria2ListLifecycleInteropTest {
                     io.github.gamesbyian.chunks.model.EnvironmentId("a".repeat(64)), job.infoHash),
                 name, name, null, null, !start, null, null, null)
             return typedLifecycleAdapter("a".repeat(64), listOf(row), ProtocolOperationReceipts.owner,
-                { read.operations(job.infoHash) }) { true }.setStarted(job.infoHash, start)
+                { read.operations(it) }) { true }.setStarted(job.infoHash, start)
         }
         assertEquals(LifecycleReply.VERIFIED, step(true))
         assertEquals(LifecycleReply.VERIFIED, step(false))
@@ -65,5 +69,53 @@ class Aria2ListLifecycleInteropTest {
         assertEquals("$lines", listOf("$name: Removed from aria2; files kept."), lines)
         assertEquals(emptyList<String>(), rpc.inspectForLifecycle().snapshot.torrents.map { it.name }.filter { it == name })
         Unit
+    }
+
+    @Test fun aSelectionMovesThroughTheRealPausedQueueInItsOwnOrder() = runBlocking {
+        val url = env("ARIA2_URL")
+        val secret = env("ARIA2_SECRET")
+        assumeTrue("A real aria2 is not configured", url.isNotEmpty())
+        fun call(method: String, vararg params: Any): Any {
+            val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method)
+                .put("params", JSONArray().put("token:$secret").also { list -> params.forEach(list::put) })
+            val connection = URL(url).openConnection() as java.net.HttpURLConnection
+            connection.doOutput = true
+            connection.outputStream.use { it.write(body.toString().encodeToByteArray()) }
+            return JSONObject(connection.inputStream.readBytes().decodeToString()).get("result")
+        }
+        val stem = "chunks-order-" + System.nanoTime()
+        val names = (1..4).map { "$stem-$it" }
+        val gids = names.map { name ->
+            val torrent = ("d8:announce20:http://127.0.0.1:1/a4:infod6:lengthi1048576e4:name" + name.length + ":" + name +
+                "12:piece lengthi1048576e6:pieces20:" + "a".repeat(20) + "ee").encodeToByteArray()
+            call("aria2.addTorrent", Base64.getEncoder().encodeToString(torrent), JSONArray(),
+                JSONObject().put("pause", "true").put("bt-remove-unselected-file", "false")) as String
+        }
+        ProtocolOperationReceipts.install(ApplicationProvider.getApplicationContext<Context>())
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentId("b".repeat(64))
+        val read = Aria2Rpc(url, secret).inspectForLifecycle()
+        val rows = names.map { name ->
+            val job = read.snapshot.torrents.single { it.name == name }
+            UnifiedTransferObservation(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(environment, job.infoHash),
+                name, name, null, null, false, null, null, null)
+        }
+        suspend fun order() = read.reviewQueue().roster.rows.mapNotNull { it.torrent?.name }.filter { it in names }
+        assertEquals(names, order())
+        suspend fun move(edge: BatchQueueEdge, vararg picked: Int): List<String> {
+            val plan = planBatchQueue(environment, "aria2", AriaBatchQueue(read, read.reviewQueue()),
+                picked.map(rows::get), edge) { true }
+            return runBatchQueues(listOf(plan), ProtocolOperationReceipts.owner) { true }
+        }
+        assertEquals(listOf("aria2: moved to the front, confirmed."), move(BatchQueueEdge.FRONT, 3, 1))
+        assertEquals(listOf(1, 3, 0, 2).map(names::get), order())
+        assertEquals(listOf("aria2: moved to the back, confirmed."), move(BatchQueueEdge.BACK, 1, 0))
+        assertEquals(listOf(3, 2, 1, 0).map(names::get), order())
+        // A queue that changed after its review is refused, and nothing is moved.
+        val old = planBatchQueue(environment, "aria2", AriaBatchQueue(read, read.reviewQueue()), listOf(rows[0]), BatchQueueEdge.FRONT) { true }
+        call("aria2.changePosition", gids[1], 0, "POS_SET")
+        val changed = order()
+        val refused = runBatchQueues(listOf(old), ProtocolOperationReceipts.owner) { true }
+        assertEquals("$refused", changed, order())
+        gids.forEach { call("aria2.remove", it) }
     }
 }

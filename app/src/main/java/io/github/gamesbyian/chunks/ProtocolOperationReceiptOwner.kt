@@ -76,6 +76,10 @@ internal val ProtocolOperationKind.localQueueReadback: Boolean
         this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.REMOVE_DATA ||
         this == ProtocolOperationKind.FILE_PRIORITIES
 
+/** A listed device job's own Details can check these against its exact registration. */
+internal val ProtocolOperationKind.checkedInLocalDetails: Boolean
+    get() = localQueueReadback || this == ProtocolOperationKind.FULL_REMOVE_JOB
+
 /**
  * Process-owned receipts for typed remote commands and leases for per-transfer policies.
  * A key identifies the canonical principal and hash; the ticket also freezes its
