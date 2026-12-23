@@ -77,8 +77,28 @@ internal class ClientDefaultFolderEditor(
             observed.copy(defaultDirectory = reviewed.defaultDirectory) == reviewed
     }, readbackAttempts, readbackDelayMillis)
 
+    private val second = ClientSettingEdit(object : ClientSettingFamily<NativeDownloads, Unit, NativeDownloads.Directory> {
+        override suspend fun read() = client.nativeDownloads()
+        override suspend fun write(reviewed: NativeDownloads, field: Unit, target: NativeDownloads.Directory) =
+            client.setNativeSecondDirectory(reviewed, target)
+        override fun representable(reviewed: NativeDownloads, field: Unit, target: NativeDownloads.Directory) = when {
+            reviewed.incompleteDirectory == null -> "This client does not report that folder"
+            !validDefaultFolder(target.path) -> "Enter an absolute folder such as /data/unfinished"
+            else -> null
+        }
+        override fun satisfies(observed: NativeDownloads, field: Unit, target: NativeDownloads.Directory) =
+            observed.incompleteDirectory?.let {
+                it.enabled == target.enabled && ClientHashes.sameDirectory(it.path, target.path)
+            } == true
+        override fun unchangedExcept(reviewed: NativeDownloads, observed: NativeDownloads, field: Unit) =
+            observed.copy(incompleteDirectory = reviewed.incompleteDirectory) == reviewed
+    }, readbackAttempts, readbackDelayMillis)
+
     suspend fun apply(reviewed: NativeDownloads, directory: String): SettingEditOutcome<NativeDownloads> =
         edit.apply(reviewed, Unit, directory)
+
+    suspend fun applySecond(reviewed: NativeDownloads, target: NativeDownloads.Directory): SettingEditOutcome<NativeDownloads> =
+        second.apply(reviewed, Unit, target)
 
     companion object {
         fun validDefaultFolder(path: String): Boolean = path.length > 1 && path == path.trim() &&

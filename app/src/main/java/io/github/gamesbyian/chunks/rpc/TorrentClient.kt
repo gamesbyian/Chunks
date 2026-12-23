@@ -38,6 +38,15 @@ internal interface TorrentClient {
     }
 
     /**
+     * ONE write of the client's second download folder and its switch (unfinished files on
+     * Transmission and qBittorrent, completed files on Deluge). Refused while the change could
+     * move, or lose track of, an unfinished transfer's files.
+     */
+    suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) {
+        throw ClientRefusedException("This client cannot change that folder")
+    }
+
+    /**
      * The folders directly inside [path] as this client's own server lists them. Read-only; a
      * listing proves nothing about write access. Empty when it has none or reports none.
      */
