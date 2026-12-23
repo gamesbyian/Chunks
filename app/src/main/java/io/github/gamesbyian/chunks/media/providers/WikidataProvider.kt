@@ -65,7 +65,9 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
 
     /**
      * A matched item gains what its own statements say: IMDb (P345) and TMDB (P4947 film, P4983
-     * TV) ids, so the same work relates across providers; its series (P179) for films and games;
+     * TV) ids, so the same work relates across providers; its series (P179) for films and games; the works it
+     * follows, is followed by (P155/P156, on the item or on its series statement) or is based on (P144); its
+     * fictional universe (P1434) and characters (P674);
      * and cast (P161), screenwriters (P58) or authors (P50) as `wikidata:writer:`/`wikidata:cast:` credits, named
      * from one bounded labels request. Deprecated statements are ignored; any failure keeps [candidate].
      */
@@ -83,6 +85,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         fun items(property: String) = values(property).mapNotNull { it["id"]?.string?.takeIf { id -> id.matches(QID) } }.distinct()
 
         val film = candidate.kind == MediaKind.MOVIE
+        val story = film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC
         val xrefs = buildList {
             strings("P345").firstOrNull { it.matches(Regex("tt\\d{5,10}")) }?.let { add(MediaMetadataCacheKey("imdb", "title", it)) }
             if (film) strings("P4947").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "movie", it)) }
@@ -93,6 +96,16 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             // The work a film or show is based on (P144), when Wikidata states its Open Library work ID (P648).
             if (film || candidate.kind.isTv) items("P144").firstOrNull()?.let { basis -> singleClaim(basis, "P648", OL_WORK, http) }
                 ?.let { add(MediaMetadataCacheKey("openlibrary", "based-on", it)) }
+            if (story) {
+                fun order(property: String) = (items(property) + claims["P179"]?.array.orEmpty()
+                    .filter { it["rank"]?.string != "deprecated" }.flatMap { it["qualifiers"]?.get(property)?.array.orEmpty() }
+                    .mapNotNull { it["datavalue"]?.get("value")?.get("id")?.string?.takeIf { id -> id.matches(QID) } }).toSet() - qid
+                val before = order("P155"); val after = order("P156")
+                // The same work stated on both sides has no usable order.
+                (before - after).take(2).forEach { add(MediaMetadataCacheKey(ID, "follows", it)) }
+                (after - before).take(2).forEach { add(MediaMetadataCacheKey(ID, "followed-by", it)) }
+                (items("P144") - qid).take(2).forEach { add(MediaMetadataCacheKey(ID, "based-on-item", it)) }
+            }
         }
         val cast = if (film || candidate.kind.isTv) items("P161").take(6) else emptyList()
         val writers = when {
@@ -105,14 +118,16 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         // MusicBrainz artist (P434) makes a film a biopic "about" that performer.
         val subjects = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC)
             items("P921").take(2) else emptyList()
+        val universes = if (story) items("P1434").take(2) else emptyList()
+        val characters = if (story) items("P674").take(4) else emptyList()
         val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
         // P175 explicitly credits a performer. Cast membership alone implies no music credit.
         val directors = if (film) items("P57").take(3) else emptyList()
         val performers = if (film || candidate.kind.isTv) items("P175").take(4) else emptyList()
         val composers = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME)
             items("P86").take(3) else emptyList()
-        // Subjects first: the labels request (12 ids) and the stored credits are both bounded; cast comes last.
-        val ids = (subjects + writers + listOfNotNull(series) + directors + performers + composers + cast).distinct()
+        // Subjects first: the labels request (24 ids) and the stored credits are both bounded; cast comes last.
+        val ids = (subjects + universes + characters + writers + listOfNotNull(series) + directors + performers + composers + cast).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
@@ -152,6 +167,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
             writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
+            universes.mapNotNull { ref("universe", it) } + characters.mapNotNull { ref("character", it) } +
             directors.mapNotNull { ref("director", it) } + directorBridges + performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges +
             // An ambiguous or absent cross-provider identifier does not erase the actual P86/P175 credit.
             namedComposers.mapNotNull { ref("score-credit", it) } +
@@ -249,11 +265,11 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             .distinct().singleOrNull()
     }
 
-    /** English labels for at most 12 items in one request; missing labels are simply absent. */
+    /** English labels for at most 24 items in one request; missing labels are simply absent. */
     private fun labels(ids: List<String>, http: MediaHttp): Map<String, String> {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
             "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels&languages=en&ids=" +
-                ids.take(12).joinToString("%7C"))
+                ids.take(24).joinToString("%7C"))
         if (failure != null || json == null) return emptyMap()
         return json["entities"]?.obj.orEmpty().mapNotNull { (q, e) ->
             e["labels"]?.get("en")?.get("value")?.string?.trim()?.takeIf { it.isNotEmpty() && q.matches(QID) }?.let { q to it.take(200) }

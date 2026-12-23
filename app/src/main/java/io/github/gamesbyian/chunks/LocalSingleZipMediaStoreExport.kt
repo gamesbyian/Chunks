@@ -48,7 +48,11 @@ internal object LocalSingleZipMediaStoreExport {
      */
     fun checkedStream(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): InputStream {
         if (entry.isDirectory || entry.size !in 0L..limit || entry.crc < 0) throw IOException("Unexpected ZIP member")
-        val input = zip.getInputStream(entry)
+        return checkedStream(zip.getInputStream(entry), entry.size, entry.crc, cancelled)
+    }
+
+    /** The same check on an opened member; without a [expectedCrc], [input] itself authenticates the bytes it ends on. */
+    fun checkedStream(input: InputStream, size: Long, expectedCrc: Long?, cancelled: () -> Boolean): InputStream {
         return object : InputStream() {
             private val crc = CRC32()
             private var total = 0L
@@ -61,12 +65,12 @@ internal object LocalSingleZipMediaStoreExport {
                 if (ended) return -1
                 val count = input.read(buffer, offset, length)
                 if (count < 0) {
-                    if (total != entry.size || crc.value != entry.crc)
+                    if (total != size || expectedCrc != null && crc.value != expectedCrc)
                         throw IOException("ZIP bytes changed after verification")
                     ended = true
                     return -1
                 }
-                if (count == 0 || count.toLong() > entry.size - total)
+                if (count == 0 || count.toLong() > size - total)
                     throw IOException("ZIP expanded beyond its verified size")
                 crc.update(buffer, offset, count)
                 total += count
@@ -77,10 +81,13 @@ internal object LocalSingleZipMediaStoreExport {
     }
 
     /** SHA-256 of a member's verified bytes, streamed. */
-    fun sha256Checked(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): String {
+    fun sha256Checked(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): String =
+        sha256Checked(checkedStream(zip, entry, limit, cancelled))
+
+    fun sha256Checked(checked: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(32 * 1024)
-        checkedStream(zip, entry, limit, cancelled).use { input ->
+        checked.use { input ->
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break

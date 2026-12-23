@@ -179,7 +179,7 @@ class TransferMediaController(
         }
         a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + coordinates + m.aliases.take(4) +
             m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
-            m.creatorRefs.take(32).map { it.name } +
+            m.creatorRefs.take(MAX_CREATOR_REFS).map { it.name } +
             m.genres.take(5)) // provider-stated genres classify: "documentary", "jazz", "horror"
             .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()

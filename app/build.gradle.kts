@@ -267,6 +267,8 @@ dependencies {
     implementation("commons-io:commons-io:2.20.0")
     implementation("org.apache.commons:commons-lang3:3.18.0")
     implementation("org.tukaani:xz:1.10")
+    // Password-protected ZIP members (ZipCrypto and WinZip AES); Apache-2.0, no dependencies.
+    implementation("net.lingala.zip4j:zip4j:2.11.6")
     // Local engine: Arvid Norberg libtorrent via libtorrent4j (not rTorrent's libTorrent).
     // Java API from Maven; the native libraries are the pinned Chunks rebuild (OpenSSL 3.5.10),
     // fetched and digest-verified by fetchPinnedLibtorrent4jNative, never the upstream

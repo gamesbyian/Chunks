@@ -15,6 +15,9 @@ data class MediaPersonCredit(val personId: String, val role: MediaCreditRole, va
     }
 }
 
+/** A directed statement a provider makes about this member's work and another exact work. */
+enum class MediaWorkLink { FOLLOWS, FOLLOWED_BY, BASED_ON }
+
 /** One identified episode, issue, recording or file within a torrent, with verified source IDs. */
 data class MediaContentMember(
     val memberId: String,
@@ -34,7 +37,14 @@ data class MediaContentMember(
      * The story this member tells, as a provider states it: a book work is its own story; a film or show
      * states the work it is based on. Two members sharing one are adaptations of the same work.
      */
-    val storyIds: Set<String> = emptySet()
+    val storyIds: Set<String> = emptySet(),
+    /** Stated links to other exact works, by their provider-qualified ID. They never make two works the same. */
+    val links: Map<String, MediaWorkLink> = emptyMap(),
+    /** Fictional universes and characters the provider states for this work, by ID, with their display names. */
+    val universes: Map<String, String> = emptyMap(),
+    val characters: Map<String, String> = emptyMap(),
+    /** The provider whose record states all of the above, by its display name. */
+    val source: String? = null
 ) {
     init {
         require(memberId.isNotBlank())
@@ -45,6 +55,9 @@ data class MediaContentMember(
         require(specificTopics.size <= 4 && specificTopics.keys.all(::validMediaFacetId) && specificTopics.values.all { it.isNotBlank() })
         require(equivalentIds.size <= 4 && equivalentIds.all(::validMediaFacetId))
         require(storyIds.size <= 2 && storyIds.all(::validMediaFacetId))
+        require(links.size <= 8 && links.keys.all(::validMediaFacetId))
+        require(universes.size <= 2 && characters.size <= 4 && (universes + characters).all { (id, name) ->
+            validMediaFacetId(id) && name.isNotBlank() })
     }
 }
 
@@ -54,7 +67,8 @@ data class MediaTransferMembers(val key: UnifiedTransferKey, val members: List<M
 
 enum class MediaRelationKind(val rank: Int) {
     SAME_TORRENT(120),
-    SAME_WORK(100), ADJACENT_EPISODE(90), ADAPTATION(85), SAME_SERIES(80), SHARED_WRITER(70), SHARED_DIRECTOR(68),
+    SAME_WORK(100), ADJACENT_EPISODE(90), COMES_AFTER(88), COMES_BEFORE(87), SOURCE_WORK(86), BASED_ON_THIS(86),
+    ADAPTATION(85), SAME_SERIES(80), SAME_UNIVERSE(76), SAME_CHARACTER(74), SHARED_WRITER(70), SHARED_DIRECTOR(68),
     BIOGRAPHICAL_SUBJECT_AND_ARTIST(65), SAME_ARTIST(55), SAME_COMPOSER(54), COMPOSER_AND_ARTIST(53), SHARED_ACTOR(45), SHARED_TOPIC(30)
 }
 
@@ -63,7 +77,9 @@ data class MediaRelationEvidence(
     val identifier: String,
     val name: String?,
     val sourceMemberId: String,
-    val matchedMemberId: String
+    val matchedMemberId: String,
+    /** Every provider whose record states a fact behind this relation; empty when it needs none. */
+    val statedBy: Set<String> = emptySet()
 )
 
 data class RelatedTransferCandidate(
@@ -126,12 +142,46 @@ class MediaRelationIndex private constructor(
             }
             for (topic in member.specificTopics.keys) add("topic:" + topic)
             for (story in member.storyIds) add("story:" + story)
+            for (universe in member.universes.keys) add("universe:" + universe)
+            for (character in member.characters.keys) add("character:" + character)
+            for (id in member.links.keys) add("link:" + id)
         }
+
+        /** The IDs that name this member's own work or show; a film's series is not the film. */
+        private fun ownIds(member: MediaContentMember): Set<String> =
+            setOfNotNull(member.workId ?: member.seriesId).let { if (it.isEmpty()) it else it + member.equivalentIds }
     }
 
     private class Matches {
         val evidence = mutableListOf<MediaRelationEvidence>()
         val memberIds = mutableSetOf<String>()
+    }
+
+    /**
+     * Works the viewed member names, and works that name it. [found] receives each candidate with its place relative to
+     * the viewed work. Only a stated link to that exact work counts, never two works naming the same third one.
+     */
+    private fun linked(origin: MediaContentMember,
+                       found: (UnifiedTransferKey, MediaContentMember, MediaRelationKind, String, Set<String>) -> Unit) {
+        val own = ownIds(origin)
+        for ((id, link) in origin.links) if (id !in own) {
+            val kind = when (link) {
+                MediaWorkLink.FOLLOWS -> MediaRelationKind.COMES_BEFORE
+                MediaWorkLink.FOLLOWED_BY -> MediaRelationKind.COMES_AFTER
+                MediaWorkLink.BASED_ON -> MediaRelationKind.SOURCE_WORK
+            }
+            for (term in listOf("work:$id", "series:$id")) for ((key, members) in postings[term].orEmpty())
+                for (member in members) if (id in ownIds(member)) found(key, member, kind, id, setOfNotNull(origin.source))
+        }
+        for (id in own) for ((key, members) in postings["link:$id"].orEmpty()) for (member in members) {
+            if (ownIds(member).any(own::contains)) continue
+            val kind = when (member.links.getValue(id)) {
+                MediaWorkLink.FOLLOWS -> MediaRelationKind.COMES_AFTER
+                MediaWorkLink.FOLLOWED_BY -> MediaRelationKind.COMES_BEFORE
+                MediaWorkLink.BASED_ON -> MediaRelationKind.BASED_ON_THIS
+            }
+            found(key, member, kind, id, setOfNotNull(member.source))
+        }
     }
 
     /** The caller supplies privacy/lock-authorized exact keys; no network or engine mutation. */
@@ -155,7 +205,13 @@ class MediaRelationIndex private constructor(
         val sourceTerms = mutableMapOf<String, MutableList<MediaContentMember>>()
         for (member in sourceRecord.members) for (term in terms(member))
             sourceTerms.getOrPut(term) { mutableListOf() }.add(member)
-        for ((term, sources) in sourceTerms) for ((target, members) in postings[term].orEmpty()) {
+        for (origin in sourceRecord.members) linked(origin) { target, member, kind, id, statedBy ->
+            if (allowed(target)) hits.getOrPut(target) { Matches() }.let { match ->
+                match.evidence.add(MediaRelationEvidence(kind, id, null, origin.memberId, member.memberId, statedBy))
+                match.memberIds.add(member.memberId)
+            }
+        }
+        for ((term, sources) in sourceTerms) if (!term.startsWith("link:")) for ((target, members) in postings[term].orEmpty()) {
             if (!allowed(target)) continue
             val kind = term.substringBefore(':')
             val match = hits.getOrPut(target) { Matches() }
@@ -197,8 +253,13 @@ class MediaRelationIndex private constructor(
             }
         }
         return hits.mapNotNull { (key, match) ->
+            // Records that disagree about which comes first say nothing about the order.
+            val kinds = match.evidence.map { it.kind }.toSet()
+            if (MediaRelationKind.COMES_AFTER in kinds && MediaRelationKind.COMES_BEFORE in kinds)
+                match.evidence.removeAll { it.kind == MediaRelationKind.COMES_AFTER || it.kind == MediaRelationKind.COMES_BEFORE }
             if (match.evidence.isEmpty()) return@mapNotNull null
-            val evidence = match.evidence.distinctBy { it.kind to it.identifier }
+            val evidence = match.evidence.groupBy { it.kind to it.identifier }.values
+                .map { same -> same.first().copy(statedBy = same.flatMap { it.statedBy }.toSortedSet()) }
                 .sortedWith(compareByDescending<MediaRelationEvidence> { it.kind.rank }
                     .thenBy { it.identifier }.thenBy { it.matchedMemberId })
             // An explanation is deliberately collapsed per relation, but the exact
@@ -227,6 +288,8 @@ class MediaRelationIndex private constructor(
             "actor" -> MediaRelationKind.SHARED_ACTOR
             "topic" -> MediaRelationKind.SHARED_TOPIC
             "story" -> MediaRelationKind.ADAPTATION
+            "universe" -> MediaRelationKind.SAME_UNIVERSE
+            "character" -> MediaRelationKind.SAME_CHARACTER
             "subject-artist" -> {
                 val sourceRoles = source.credits.filter { it.personId == identifier }.map { it.role }.toSet()
                 val targetRoles = candidate.credits.filter { it.personId == identifier }.map { it.role }.toSet()
@@ -249,8 +312,11 @@ class MediaRelationIndex private constructor(
         val humanName = when (type) {
             "writer", "actor", "director", "subject-artist" -> source.credits.firstOrNull { it.personId == identifier }?.displayName
             "topic" -> source.specificTopics[identifier]
+            "universe" -> source.universes[identifier]
+            "character" -> source.characters[identifier]
             else -> null
         }
-        return MediaRelationEvidence(relation, identifier, humanName, source.memberId, candidate.memberId)
+        return MediaRelationEvidence(relation, identifier, humanName, source.memberId, candidate.memberId,
+            setOfNotNull(source.source, candidate.source))
     }
 }

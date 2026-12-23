@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.model.MediaContentMember
 import io.github.gamesbyian.chunks.model.MediaCreditRole
 import io.github.gamesbyian.chunks.model.MediaPersonCredit
 import io.github.gamesbyian.chunks.model.MediaTransferMembers
+import io.github.gamesbyian.chunks.model.MediaWorkLink
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 
 /**
@@ -24,11 +25,17 @@ object MediaRelationBridge {
         val member = when {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
-                    equivalentIds = equivalents(m), storyIds = stories(m, id), specificTopics = topics(m))
+                    equivalentIds = equivalents(m), storyIds = stories(m, id), specificTopics = topics(m),
+                links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
+                source = m.attribution.providerName.takeIf(String::isNotBlank))
             m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m),
-                storyIds = stories(m, id), specificTopics = topics(m))
+                storyIds = stories(m, id), specificTopics = topics(m),
+                links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
+                source = m.attribution.providerName.takeIf(String::isNotBlank))
             else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
                 storyIds = stories(m, id), specificTopics = topics(m),
+                links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
+                source = m.attribution.providerName.takeIf(String::isNotBlank),
                 // A provider-identified film series joins its films ("Same series"); a name alone never does.
                 seriesId = m.franchise?.id?.takeIf { (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) &&
                     it.startsWith("${m.ref.provider}:collection:") })
@@ -87,7 +94,7 @@ object MediaRelationBridge {
      * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show,
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
-    internal fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(32).mapNotNull { c ->
+    internal fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(MAX_CREATOR_REFS).mapNotNull { c ->
         if (m.ref.provider == "wikidata" && m.kind == MediaKind.MOVIE &&
             (c.id.startsWith("wikidata:tmdb-director:") || c.id.startsWith("wikidata:tvmaze-director:"))) {
             val linked = c.id.removePrefix("wikidata:").replace("-director:", ":director:")
@@ -163,8 +170,24 @@ object MediaRelationBridge {
     }.toSet()
 
     /** A Wikidata work's stated main subjects (P921), by item, with their English names. */
-    private fun topics(m: MediaCandidate): Map<String, String> = if (m.ref.provider != "wikidata") emptyMap() else
-        m.creatorRefs.filter { it.id.startsWith("wikidata:topic:") }.take(2).associate { it.id to it.name }
+    private fun topics(m: MediaCandidate) = named(m, "wikidata:topic:", 2)
+
+    private fun named(m: MediaCandidate, prefix: String, most: Int): Map<String, String> =
+        if (m.ref.provider != "wikidata") emptyMap()
+        else m.creatorRefs.filter { it.id.startsWith(prefix) }.take(most).associate { it.id to it.name }
+
+    /** Another Wikidata item this one states it follows, is followed by or is based on, named by that item's facet ID. */
+    private fun links(m: MediaCandidate, own: String): Map<String, MediaWorkLink> =
+        if (m.ref.provider != "wikidata") emptyMap() else m.crossReferences.mapNotNull { x ->
+            val link = when (x.entityType.takeIf { x.provider == "wikidata" && x.externalId.matches(QID) }) {
+                "follows" -> MediaWorkLink.FOLLOWS
+                "followed-by" -> MediaWorkLink.FOLLOWED_BY
+                "based-on-item" -> MediaWorkLink.BASED_ON
+                else -> return@mapNotNull null
+            }
+            ("wikidata:item:${x.externalId}" to link).takeIf { it.first != own }
+        }.take(8).toMap()
+    private val QID = Regex("Q[1-9][0-9]{0,18}")
 
     /** Builds index input for the caller's already-authorized, visible inventory. */
     fun members(entries: Collection<Pair<UnifiedTransferKey, TransferMediaAssignment?>>): List<MediaTransferMembers> =

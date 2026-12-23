@@ -40,13 +40,13 @@ internal object RuTorrentSourceMetainfo {
         val url = endpoint(rpc) ?: return@withContext null
         val hash = expectedInfoHash.lowercase(Locale.ROOT)
         try {
-            val first = request(url, hash, authorization = null)
+            val first = request(url, credentials.username, hash, authorization = null)
             if (first.status != 401) return@withContext null
             val requestPath = url.rawPath.orEmpty()
             val authorization = HttpRpcAuthorization.fromChallenge(
                 first.challenges, credentials, "POST", requestPath)
             currentCoroutineContext().ensureActive()
-            val response = request(url, hash, authorization)
+            val response = request(url, credentials.username, hash, authorization)
             currentCoroutineContext().ensureActive()
             if (response.status != 200) return@withContext null
             val bytes = response.body ?: return@withContext null
@@ -91,13 +91,13 @@ internal object RuTorrentSourceMetainfo {
         return output.toByteArray()
     }
 
-    private fun request(url: URI, hash: String, authorization: String?): Reply {
+    private fun request(url: URI, account: String, hash: String, authorization: String?): Reply {
         // ruTorrent uses the posted hash verbatim as the session filename.
         // rTorrent persists that filename in uppercase even though its RPC
         // accepts either case. Use the wire spelling the Source plugin expects.
         val form = ("hash=" + URLEncoder.encode(hash.uppercase(Locale.ROOT), Charsets.US_ASCII.name()))
             .toByteArray(Charsets.US_ASCII)
-        val connection = url.toURL().openConnection() as HttpURLConnection
+        val connection = ClientTrusts.secure(url.toURL().openConnection() as HttpURLConnection, account)
         connection.connectTimeout = 7_000
         connection.readTimeout = 7_000
         connection.instanceFollowRedirects = false

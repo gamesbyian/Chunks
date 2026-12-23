@@ -64,6 +64,32 @@ class LocalV2DiskCheckTest {
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
+    @Test fun aHeldHybridDefinitionKeepsEveryAddressAndNothingElse() {
+        val key = "0123456789abcdef"
+        val payload = ByteArray(40_000) { 7 }
+        val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.buildForShare(
+            io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("film.bin", listOf(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("film.bin"), payload.size.toLong()) { payload.inputStream() }),
+                trackerTiers = listOf(listOf("https://one.example/$key/announce"), listOf("udp://two.example:6969/announce")),
+                webSeeds = listOf("https://seed.example/$key/film.bin"), comment = "written by me", pieceLength = 16384, hybrid = true), false).torrent
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(built).identity
+        val engine = engine(temp.newFolder())
+        val added = engine.addStoppedChecked(built, temp.newFolder(), identity) as LocalAddResult.AddedStopped
+        val port = io.github.gamesbyian.chunks.EngineLocalDetailsPort(engine)
+        val reviewed = requireNotNull(port.verifiedInfohashes(added.status.infoHash))
+        assertEquals(identity, reviewed.identity)
+        val share = requireNotNull(io.github.gamesbyian.chunks.V2AddressedShare.read(port, reviewed))
+        val copy = share.document
+        val kept = requireNotNull(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.shareAddresses(copy))
+        assertEquals(listOf("https://one.example/$key/announce", "udp://two.example:6969/announce"), kept.trackers)
+        assertEquals(listOf("https://seed.example/$key/film.bin"), kept.seeds)
+        assertEquals(identity, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(copy).identity)
+        assertFalse(copy.toString(Charsets.ISO_8859_1).contains("written by me"))
+        assertFalse(share.disclosure.orEmpty(), share.disclosure.orEmpty().contains(key))
+        assertTrue(share.sensitiveMagnet(copy).orEmpty().contains("&tr=https%3A%2F%2Fone.example%2F$key%2Fannounce"))
+        assertTrue(io.github.gamesbyian.chunks.V2AddressedShare.read(port, reviewed.copy(nativeRegistration = "expired")) == null)
+    }
+
     @Test fun storageAndDataHoldsRequireTheCompleteBoundOwner() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val storage = LocalSpaceGuardStore(app)

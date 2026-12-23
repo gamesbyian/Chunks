@@ -1514,7 +1514,7 @@ internal class Aria2Rpc(
 
     internal object HttpWire : Wire {
         override suspend fun exchange(endpoint: URI, body: ByteArray): Reply = withContext(Dispatchers.IO) {
-            val connection = endpoint.toURL().openConnection() as HttpURLConnection
+            val connection = ClientTrusts.secure(endpoint.toURL().openConnection() as HttpURLConnection, "")
             try {
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 5_000

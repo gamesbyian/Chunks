@@ -1,0 +1,173 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.Base64
+import java.util.Locale
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+
+/** One saved account at one exact server address. A certificate choice never applies to any other. */
+internal data class ClientAccount(val origin: String, val name: String) {
+    override fun toString() = "ClientAccount(<redacted>)"
+
+    companion object {
+        /** [address] as typed; an address without a scheme is https. Null when it is not one https server. */
+        fun of(address: String, name: String): ClientAccount? {
+            val text = address.trim().let { if ("://" in it) it else "https://$it" }
+            val uri = try { URI(text) } catch (_: Exception) { return null }
+            val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null || uri.port != -1 && uri.port !in 1..65535) return null
+            return ClientAccount("https://$host:${if (uri.port == -1) 443 else uri.port}", name)
+        }
+    }
+}
+
+/** The server showed a certificate other than the one the person chose. Its own type, so it is never "not trusted yet". */
+internal class SavedCertificateMismatch : CertificateException("The server's certificate is not the one saved for this client")
+
+/**
+ * What the person accepts for one [ClientAccount], instead of the device's authorities: either one imported certificate
+ * authority, or up to two exact certificate or public-key fingerprints (two only while a renewal is under way).
+ * Host names are still checked by the platform in both cases.
+ */
+internal class ClientTrust private constructor(val pins: List<String>, val authority: X509Certificate?) {
+    override fun toString() = "ClientTrust(<redacted>)"
+    override fun equals(other: Any?) = other is ClientTrust && pins == other.pins && authority == other.authority
+    override fun hashCode() = 31 * pins.hashCode() + authority.hashCode()
+
+    /** Kept for the life of this choice: a pooled connection made under another choice has another factory. */
+    private val factory: SSLSocketFactory by lazy {
+        val managers: Array<TrustManager> = if (authority == null) arrayOf(Pinned()) else {
+            val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null); setCertificateEntry("authority", authority) }
+            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }.trustManagers
+        }
+        SSLContext.getInstance("TLS").apply { init(null, managers, null) }.socketFactory
+    }
+
+    fun apply(connection: HttpsURLConnection) {
+        try { authority?.checkValidity() } catch (expired: CertificateException) {
+            throw SSLException("The saved certificate authority is not valid now", expired)
+        }
+        connection.sslSocketFactory = factory
+    }
+
+    /** The saved fingerprint [certificate] matches, by certificate or by key. */
+    fun matched(certificate: X509Certificate): String? = pins.firstOrNull { it == certificateDigest(certificate) || it == keyDigest(certificate) }
+
+    private inner class Pinned : X509TrustManager {
+        override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
+            val shown = chain?.firstOrNull() ?: throw CertificateException("No certificate")
+            if (matched(shown) == null) throw SavedCertificateMismatch()
+            shown.checkValidity()
+        }
+        override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?): Unit = throw CertificateException("Not a server")
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    companion object {
+        const val MAX_FILE = 64 * 1024
+        private val HEX = Regex("[0-9a-f]{64}")
+
+        fun pinned(pins: List<String>): ClientTrust {
+            require(pins.size in 1..2 && pins.distinct() == pins && pins.all(HEX::matches))
+            return ClientTrust(pins.toList(), null)
+        }
+
+        /** Refuses anything that is not one current certificate authority. */
+        fun authority(certificate: X509Certificate): ClientTrust {
+            require(certificate.basicConstraints >= 0) { NOT_AUTHORITY }
+            try { certificate.checkValidity() } catch (_: CertificateException) { throw IllegalArgumentException("This certificate authority is not valid now.") }
+            return ClientTrust(emptyList(), certificate)
+        }
+
+        fun authorityFile(bytes: ByteArray): ClientTrust {
+            require(bytes.size in 1..MAX_FILE) { NOT_CERTIFICATE }
+            require("PRIVATE KEY" !in String(bytes, Charsets.ISO_8859_1)) { "This file contains a private key. Choose the certificate alone; the key belongs only on the server." }
+            val found = try { CertificateFactory.getInstance("X.509").generateCertificates(ByteArrayInputStream(bytes)) }
+                catch (_: CertificateException) { throw IllegalArgumentException(NOT_CERTIFICATE) }
+            return authority(found.singleOrNull() as? X509Certificate ?: throw IllegalArgumentException(NOT_CERTIFICATE))
+        }
+
+        /** A choice already accepted. Its dates are judged when it is used, so an expired one still reads and can be removed. */
+        fun savedAuthority(encoded: ByteArray): ClientTrust {
+            val found = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(encoded)) as X509Certificate
+            require(found.basicConstraints >= 0)
+            return ClientTrust(emptyList(), found)
+        }
+
+        /** Hex with or without colons, an openssl "…Fingerprint=" line, or curl's sha256/BASE64. Null when it is none of these. */
+        fun fingerprint(text: String): String? {
+            val value = text.trim()
+            if (value.startsWith("sha256/"))
+                return try { Base64.getDecoder().decode(value.substringAfter('/').removePrefix("/")).takeIf { it.size == 32 }?.let(::hex) }
+                    catch (_: IllegalArgumentException) { null }
+            val digits = value.replace(Regex("(?i)^sha-?256(?: fingerprint)?\\s*[=:]\\s*"), "").replace(Regex("[: ]"), "").lowercase(Locale.ROOT)
+            return digits.takeIf(HEX::matches)
+        }
+
+        fun certificateDigest(certificate: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(certificate.encoded))
+        fun keyDigest(certificate: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
+        private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+        private const val NOT_CERTIFICATE = "This is not one X.509 certificate file."
+        private const val NOT_AUTHORITY = "This certificate is for a single server, not a certificate authority. Use its fingerprint instead."
+    }
+}
+
+internal sealed interface ClientTrustLookup {
+    object None : ClientTrustLookup
+    data class Saved(val trust: ClientTrust) : ClientTrustLookup
+    /** A choice was saved but cannot be read. The connection stops: ordinary checks could accept what the person ruled out. */
+    object Unreadable : ClientTrustLookup
+}
+
+internal fun interface ClientTrustSource {
+    fun lookup(account: ClientAccount): ClientTrustLookup
+}
+
+/** The one place a client connection takes its certificate rules from, read again for every request. */
+internal object ClientTrusts {
+    @Volatile var source: ClientTrustSource = ClientTrustSource { ClientTrustLookup.None }
+
+    /** Leaves plain loopback connections and accounts without a saved choice exactly as they were. */
+    fun <T : HttpURLConnection> secure(connection: T, name: String): T {
+        if (connection !is HttpsURLConnection) return connection
+        val url = connection.url
+        val account = ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", name)
+            ?: throw SSLException("This client's address is not one server")
+        when (val found = source.lookup(account)) {
+            ClientTrustLookup.None -> Unit
+            ClientTrustLookup.Unreadable -> throw SSLException("The saved certificate choice cannot be read")
+            is ClientTrustLookup.Saved -> found.trust.apply(connection)
+        }
+        return connection
+    }
+
+    data class Seen(val subject: String, val until: Long, val matched: String?)
+
+    /** TLS only, over the same path a real request takes: no login, no request. Throws when [trust] would refuse. */
+    fun check(account: ClientAccount, trust: ClientTrust): Seen {
+        val connection = URI("${account.origin}/").toURL().openConnection() as HttpsURLConnection
+        try {
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 8_000
+            connection.instanceFollowRedirects = false
+            trust.apply(connection)
+            connection.connect()
+            val shown = connection.serverCertificates.first() as X509Certificate
+            return Seen(shown.subjectX500Principal.name.filterNot(Char::isISOControl).take(200), shown.notAfter.time, trust.matched(shown))
+        } finally { connection.disconnect() }
+    }
+}
