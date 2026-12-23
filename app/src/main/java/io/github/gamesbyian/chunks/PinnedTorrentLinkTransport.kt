@@ -73,6 +73,15 @@ internal fun interface TorrentLinkTransport {
     fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                         bytes: ByteArray, progress: (Long) -> Unit = {}, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
+    /** [createDavObject] for a file too large to hold: exactly [size] bytes of [source], with no overall deadline. */
+    fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, size: Long,
+                        source: InputStream, progress: (Long) -> Unit, current: () -> Boolean): TorrentLinkHop =
+        throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
+    /** A signed read of a large body. Each step still times out; the whole transfer does not. */
+    fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                       current: () -> Boolean): TorrentLinkHop = getSigned(uri, addresses, timeoutMs, headers, current)
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
@@ -80,7 +89,11 @@ internal class TorrentLinkTransportRefusal(val reason: String) : IOException(rea
 internal const val SOURCE_AUTHORITY_CHANGED = "The source review changed before the connection."
 
 private const val MAX_POST_BYTES = 16 * 1024
+/** Largest file that delivery, retrieval and relay hold in memory. */
 internal const val MAX_DAV_UPLOAD_BYTES = 8 * 1024 * 1024
+/** Largest file a new delivery streams from this device and reads back. */
+internal const val MAX_DAV_STREAM_BYTES = 64L * 1024 * 1024 * 1024
+private const val LARGE_REPLY_MS = 180_000
 
 /**
  * Only this user-authorized public-source transport uses OkHttp. DNS is pinned
@@ -168,6 +181,36 @@ internal class PinnedTorrentLinkTransport(
             current = current) { put(body) }
     }
 
+    override fun createDavStream(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
+                                 size: Long, source: InputStream, progress: (Long) -> Unit,
+                                 current: () -> Boolean): TorrentLinkHop {
+        if (size !in 1..MAX_DAV_STREAM_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        val body = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = size
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                val block = ByteArray(256 * 1024)
+                var written = 0L
+                while (written < size) {
+                    if (!current()) throw IOException("Delivery review expired")
+                    val count = source.read(block, 0, minOf(size - written, block.size.toLong()).toInt())
+                    if (count <= 0) throw IOException("The source ended early")
+                    sink.write(block, 0, count)
+                    written += count
+                    progress(written)
+                }
+            }
+        }
+        // A server may take a while to store a large file before it answers.
+        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*"),
+            current = current, replyMs = LARGE_REPLY_MS) { put(body) }
+    }
+
+    override fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                                current: () -> Boolean): TorrentLinkHop =
+        exchange(uri, addresses, timeoutMs, headers, current = current, replyMs = timeoutMs)
+
     override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                                 body: ByteArray, current: () -> Boolean): TorrentLinkHop {
         if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -182,7 +225,8 @@ internal class PinnedTorrentLinkTransport(
 
     private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                          postBody: ByteArray? = null, current: (() -> Boolean)? = null,
-                         patch: Boolean = false, dav: (Request.Builder.() -> Unit)? = null): TorrentLinkHop {
+                         patch: Boolean = false, replyMs: Int? = null,
+                         dav: (Request.Builder.() -> Unit)? = null): TorrentLinkHop {
         fun requireCurrent() {
             if (current?.invoke() == false || routeLease?.current() == false) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
         }
@@ -240,8 +284,8 @@ internal class PinnedTorrentLinkTransport(
                 }
             }
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .callTimeout(timeoutMs.toLong() * 2, TimeUnit.MILLISECONDS)
+            .readTimeout((replyMs ?: timeoutMs).toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(if (replyMs == null) timeoutMs.toLong() * 2 else 0L, TimeUnit.MILLISECONDS)
             .build()
         val request = Request.Builder().url(url)
             .header("Accept", "application/x-bittorrent, application/octet-stream;q=0.9, */*;q=0.1")

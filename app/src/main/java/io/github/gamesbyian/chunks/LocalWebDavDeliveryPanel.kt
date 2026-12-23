@@ -206,7 +206,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                 }
             } else if (review == null) {
-                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file up to 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
+                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file. Retrieval, relay and SFTP copies of a delivered file stop at 8 MiB. Supports single files and direct files from folders with up to 32 wanted files. V1 folders need every file selected, no padding and no shared pieces for the chosen file.")
                 OutlinedTextField(address, { password = ""; address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { password = ""; username = it.take(128); status = null }, enabled = !busy, singleLine = true,
@@ -229,7 +229,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             val checked = withContext(Dispatchers.IO) {
                                 val job = currentCoroutineContext()
                                 val running = engine() ?: return@withContext null
-                                val sources = LocalWebDavDelivery.reviewSources(running, transfer)
+                                val sources = LocalWebDavDelivery.reviewSources(running, transfer, MAX_DAV_STREAM_BYTES)
                                 if (sources.isEmpty()) return@withContext null
                                 sources to delivery.inspect(place) { job.isActive && startCurrent() && engine() === running }
                             }
@@ -298,8 +298,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         startCurrent() && history === records && engine() === source.engine &&
                             records.drop(page * 5).take(5) == displayed
                     }
+                    val holdable = source.size <= MAX_DAV_UPLOAD_BYTES
+                    if (!holdable) Text("Files over 8 MiB can be rechecked and compared here. Retrieve them with your server's own tools.")
                     if (displayed.isNotEmpty()) {
-                        DeliveryDocumentPicker(displayed, !busy, ::startCurrent) { uri ->
+                        if (holdable) DeliveryDocumentPicker(displayed, !busy, ::startCurrent) { uri ->
                             run(source, false, displayed, compareLocal = true, document = uri)
                         }
                         Text("Check the Local file against the torrent first, then compare that reading and each shown WebDAV copy with its receipt. Expected payload · ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
@@ -313,31 +315,33 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     }
                     displayed.forEach { record ->
                         Text(record.name)
-                        OutlinedButton(onClick = {
-                            if (!busy && startCurrent() && review?.first === source && history === records &&
-                                records.drop(page * 5).take(5) == displayed) requested = record
-                        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Retrieve ${record.name} to Downloads…")
-                        }
-                        ReviewReadCache(record, enabled && !busy, {
-                            !busy && startCurrent() && review?.first === source && review?.second === destination &&
-                                history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
-                        }) { RetrievalCheckpoint.dav(context, source, destination, record) }
-                        DeliveryMediaReview(source, record, "${destination.place.collection} · ${destination.place.principal}",
-                            WebTraffic.DELIVERY, enabled && !busy, current = {
+                        if (holdable) {
+                            OutlinedButton(onClick = {
+                                if (!busy && startCurrent() && review?.first === source && history === records &&
+                                    records.drop(page * 5).take(5) == displayed) requested = record
+                            }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Retrieve ${record.name} to Downloads…")
+                            }
+                            ReviewReadCache(record, enabled && !busy, {
                                 !busy && startCurrent() && review?.first === source && review?.second === destination &&
                                     history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
-                            }) { _, active ->
-                            val receipts = LocalWebDavReceiptJournal(context)
-                            fun saved() = active() && LocalWebDavDelivery.matches(source) &&
-                                record in receipts.verified(source.scope, destination.place.scope) && active()
-                            if (!saved()) null else destination.owner.retrieve(destination, record.name, record.size,
-                                record.digest, record.etag, active)?.takeIf { saved() }
-                        }
-                        WebDavPlaceCopy(source, destination, record, enabled && !busy) {
-                            !busy && startCurrent() && review?.first === source && review?.second === destination &&
-                                history === records && records.drop(page * 5).take(5) == displayed &&
-                                engine() === source.engine
+                            }) { RetrievalCheckpoint.dav(context, source, destination, record) }
+                            DeliveryMediaReview(source, record, "${destination.place.collection} · ${destination.place.principal}",
+                                WebTraffic.DELIVERY, enabled && !busy, current = {
+                                    !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                        history === records && records.drop(page * 5).take(5) == displayed && engine() === source.engine
+                                }) { _, active ->
+                                val receipts = LocalWebDavReceiptJournal(context)
+                                fun saved() = active() && LocalWebDavDelivery.matches(source) &&
+                                    record in receipts.verified(source.scope, destination.place.scope) && active()
+                                if (!saved()) null else destination.owner.retrieve(destination, record.name, record.size,
+                                    record.digest, record.etag, active)?.takeIf { saved() }
+                            }
+                            WebDavPlaceCopy(source, destination, record, enabled && !busy) {
+                                !busy && startCurrent() && review?.first === source && review?.second === destination &&
+                                    history === records && records.drop(page * 5).take(5) == displayed &&
+                                    engine() === source.engine
+                            }
                         }
                         Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { run(source, false, listOf(record)) }, enabled = !busy,

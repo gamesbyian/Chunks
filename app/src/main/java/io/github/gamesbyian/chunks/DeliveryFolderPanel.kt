@@ -70,7 +70,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                         fun local(member: DeliveryFolderCheck.Member): String? {
                             val source = byScope.getValue(member.scope)
                             checking = source.memberPath
-                            return LocalWebDavDelivery.read(source, ::allowed)?.sha256
+                            return LocalWebDavDelivery.localDigest(source, ::allowed)
                         }
                         fun remote(receipt: LocalWebDavReceiptJournal.Pending): WebDavDelivery.Readback {
                             val member = byScope.getValue(receipt.source)
@@ -216,7 +216,7 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
         }
     }
 
-    Text("Choose one completed file. Only eligible direct files up to 8 MiB are shown. Choosing a file does not upload it.")
+    Text("Choose one completed file. Only eligible direct files are shown; retrieval, relay and SFTP copies stop at 8 MiB. Choosing a file does not upload it.")
     Text(destination.place.collection.toASCIIString() + " · " + destination.place.principal)
     if (sources.size > 5) OutlinedButton({ all = !all; start = 0 }, button, enabled = !busy) {
         Text(if (all) "Show five at a time" else "Show all ${sources.size} eligible files")
@@ -299,7 +299,8 @@ internal fun DeliveryFolderPanel(sources: List<LocalWebDavDelivery.Source>, dest
                 OutlinedButton({ sync(rows, displayed, quota) }, button) { Text(if (uploads.size == 1) "Sync 1 missing file to WebDAV" else "Sync ${uploads.size} missing files to WebDAV") }
             }
             val eligible = rows.mapNotNull { it.receipt }
-            if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled) {
+            if (eligible.size >= 2 && eligible.size == rows.size && selectionEnabled &&
+                eligible.all { it.size <= MAX_DAV_UPLOAD_BYTES }) {
                 if (shown.map { it.file } == shown.first().inventory) DavToSftpFolder(shown, destination, eligible, !busy) {
                     !busy && plan === rows && enabledNow && active()
                 }

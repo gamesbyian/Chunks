@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -66,14 +67,15 @@ internal object LocalWebDavDelivery {
         reviewSources(engine, previous).singleOrNull()?.takeIf { it.memberPath == it.name }
 
     /** Direct children only. Bind the entire wanted inventory before choosing one member. */
-    fun reviewSources(engine: LocalTorrentEngine, previous: LocalTransferStatus): List<Source> = runCatching {
+    fun reviewSources(engine: LocalTorrentEngine, previous: LocalTransferStatus,
+                      limit: Long = MAX_DAV_UPLOAD_BYTES.toLong()): List<Source> = runCatching {
         if (!engine.registrationCurrent(previous)) return emptyList()
         val current = engine.status(previous.infoHash)?.takeIf { ready(it, previous) } ?: return emptyList()
         val source = LocalLibraryCopySource.of(engine, current) ?: return emptyList()
         val root = source.sourceRoot
         val save = File(current.savePath)
         fun eligible(file: LibraryCopyFile) = localName(file.outputPath) &&
-            file.source == File(root, file.outputPath) && file.sizeBytes in 1..MAX_DAV_UPLOAD_BYTES.toLong()
+            file.source == File(root, file.outputPath) && file.sizeBytes in 1..limit
         if (current.verifiedV2Identity != null) {
             val pieces = source.proof ?: return emptyList()
             if (pieces.identity != current.verifiedV2Identity || source.files.size !in 1..32 ||
@@ -152,10 +154,52 @@ internal object LocalWebDavDelivery {
             return Outcome.Refused("Saved delivery receipts could not be read.")
         }
         if (prior != null) return Outcome.Held(prior.name)
+        if (source.size > MAX_DAV_UPLOAD_BYTES)
+            return sendStreamed(journal, source, delivery, place, includeName, current, missingOnly, progress)
         val captured = try { read(source, current) } catch (_: Exception) { null }
             ?: return Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
-        return publish(journal, source, delivery, place, captured.captured, captured.sha256, includeName, current,
-            missingOnly, progress)
+        return publish(journal, source, delivery, place, held(delivery, place, captured.captured), captured.sha256,
+            includeName, current, missingOnly, progress)
+    }
+
+    private fun held(delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace, bytes: ByteArray):
+        (String, (Long) -> Unit, () -> Boolean) -> String? =
+        { name, progress, current -> delivery.create(place, name, bytes, progress, current) }
+
+    /** A file too large to hold: verified once for its digest, then sent from a second pinned read of the same bytes. */
+    private fun sendStreamed(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
+                             place: WebDavDelivery.ReviewedPlace, includeName: Boolean, current: () -> Boolean,
+                             missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {
+        val refused = Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
+        val digest = try { verifiedDigest(source, current) } catch (_: Exception) { null } ?: return refused
+        var outcome: Outcome? = null
+        try {
+            LocalPinnedPayloadRead.withVerifiedStream(source.root, source.file.source, source.size, { !current() },
+                source.pieces) { input, again ->
+                if (again == digest) outcome = publish(journal, source, delivery, place,
+                    { name, sent, allowed -> delivery.create(place, name, input, source.size, sent, allowed) },
+                    digest, includeName, current, missingOnly, progress)
+            }
+        } catch (_: Exception) {
+            // A failure after publication keeps that publication's own result.
+        }
+        return outcome ?: refused
+    }
+
+    /** SHA-256 of the current file, only once its pieces match the torrent. Any size. */
+    internal fun localDigest(source: Source, current: () -> Boolean): String? =
+        if (source.size <= MAX_DAV_UPLOAD_BYTES) read(source, current)?.sha256 else verifiedDigest(source, current)
+
+    private fun verifiedDigest(source: Source, current: () -> Boolean): String? {
+        if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
+            !matches(source)) return null
+        val v2 = source.transfer.verifiedV2Identity
+        if (v2 != null && source.pieces?.identity != v2) return null
+        val digest = LocalPinnedPayloadRead.withVerifiedStream(source.root, source.file.source, source.size,
+            { !current() }, source.pieces) { input, sha ->
+            sha.takeIf { v2 != null || v1PiecesMatch(source, input, current) }
+        }
+        return digest?.takeIf { current() && matches(source) }
     }
 
     /** Only the verified GET supplies the PUT body. No fallback to a Local payload or server-side COPY. */
@@ -174,7 +218,7 @@ internal object LocalWebDavDelivery {
             current() && matches(source)
         } ?: return Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
         if (!active()) return refused
-        return publish(journal, source, to.owner, to, bytes, record.digest, false, ::active, true) {}
+        return publish(journal, source, to.owner, to, held(to.owner, to, bytes), record.digest, false, ::active, true) {}
     }
 
     internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,
@@ -182,7 +226,7 @@ internal object LocalWebDavDelivery {
                                       current: () -> Boolean): Outcome {
         if (!to.place.relayDestination() || bytes.size.toLong() != source.size || io.github.gamesbyian.chunks.storage.sha256(bytes) != digest)
             return Outcome.Refused("Could not verify the received copy.")
-        return publish(journal, source, to.owner, to, bytes, digest, false, current, true) {}
+        return publish(journal, source, to.owner, to, held(to.owner, to, bytes), digest, false, current, true) {}
     }
 
     /**
@@ -201,14 +245,16 @@ internal object LocalWebDavDelivery {
     }
 
     private fun publish(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
-                        place: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String, includeName: Boolean,
+                        place: WebDavDelivery.ReviewedPlace, create: (String, (Long) -> Unit, () -> Boolean) -> String?,
+                        digest: String, includeName: Boolean,
                         current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome =
-        publishOnce(journal, source, delivery, place, bytes, digest, includeName, current, missingOnly, progress).also {
+        publishOnce(journal, source, delivery, place, create, digest, includeName, current, missingOnly, progress).also {
             if (it is Outcome.Verified) recordDelivered(journal, source, place.place.scope)
         }
 
     private fun publishOnce(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
-                        place: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String, includeName: Boolean,
+                        place: WebDavDelivery.ReviewedPlace, create: (String, (Long) -> Unit, () -> Boolean) -> String?,
+                        digest: String, includeName: Boolean,
                         current: () -> Boolean, missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {
         fun ownSource() = current() && matches(source)
         if (!ownSource()) return Outcome.Refused("The source changed before delivery.")
@@ -226,7 +272,7 @@ internal object LocalWebDavDelivery {
                     return Outcome.Refused("Delivery permission changed before submission.")
                 }
                 progress(Progress.Submitted(0))
-                val tag = delivery.create(place, name, bytes, { n -> progress(Progress.Submitted(n)) }, ::ownSource)
+                val tag = create(name, { n -> progress(Progress.Submitted(n)) }, ::ownSource)
                 if (tag == null) Outcome.Held(name)
                 else {
                     it.append(JSONObject().put("etag", tag).toString())
@@ -265,9 +311,8 @@ internal object LocalWebDavDelivery {
             fun active() = current() && matches(source)
             if (!active() || records.isEmpty() || records.size > 5 || records.any { it.size != source.size }) return failure
             val local = if (compareLocal) {
-                val captured = try { read(source, current) } catch (_: Exception) { null }
+                try { localDigest(source, current) } catch (_: Exception) { null }
                     ?: return Outcome.Refused("Could not verify the Local file. No WebDAV copy was requested.")
-                captured.sha256
             } else null
             val results = journal.compare(source.scope, place.place.scope, records, ::active) { record ->
                 delivery.readback(place, record.name, record.size, record.digest, record.etag, current = current)
@@ -329,10 +374,15 @@ internal object LocalWebDavDelivery {
             }
             return current()
         }
+        if (sha256(captured.captured) != captured.sha256) return false
+        return v1PiecesMatch(source, captured.captured.inputStream(), current)
+    }
+
+    private fun v1PiecesMatch(source: Source, input: InputStream, current: () -> Boolean): Boolean {
         val proof = source.proof ?: return false
         val pieceHashes = TorrentMetainfoReader.v1PieceHashes(proof)
         val preview = TorrentMetainfoReader.preview(proof)
-        if (preview.infoHashV1 != source.transfer.infoHash || sha256(captured.captured) != captured.sha256) return false
+        if (preview.infoHashV1 != source.transfer.infoHash) return false
         val first = if (preview.files.isEmpty()) {
             if (source.memberPath != preview.name || source.size != preview.sizeBytes) return false
             0
@@ -343,12 +393,17 @@ internal object LocalWebDavDelivery {
         val sha = MessageDigest.getInstance("SHA-1")
         val countPieces = (1 + (source.size - 1) / preview.pieceLength).toInt()
         if (first < 0 || countPieces > pieceHashes.size / 20 - first) return false
+        val block = ByteArray(64 * 1024)
         for (relative in 0 until countPieces) {
-            if (!current()) return false
             val index = first + relative
-            val from = relative.toLong() * preview.pieceLength
-            val count = minOf(preview.pieceLength, source.size - from).toInt()
-            sha.update(captured.captured, from.toInt(), count)
+            var left = minOf(preview.pieceLength, source.size - relative.toLong() * preview.pieceLength)
+            while (left > 0) {
+                if (!current()) return false
+                val count = input.read(block, 0, minOf(left, block.size.toLong()).toInt())
+                if (count <= 0) return false
+                sha.update(block, 0, count)
+                left -= count
+            }
             if (!MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(index * 20, (index + 1) * 20))) return false
         }
         return current()
@@ -471,7 +526,7 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
         val source = wire.getString("source").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery source")
         val place = wire.getString("place").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery destination")
         val name = wire.getString("name").takeIf(OBJECT::matches) ?: throw IOException("Invalid delivery object name")
-        val size = exactWireInteger(wire.opt("size"))?.takeIf { it in 1..MAX_DAV_UPLOAD_BYTES.toLong() }
+        val size = exactWireInteger(wire.opt("size"))?.takeIf { it in 1..MAX_DAV_STREAM_BYTES }
             ?: throw IOException("Invalid delivery object size")
         val digest = wire.getString("sha256").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery digest")
         if (lines.size == 2 && lines.last() == NOT_SENT) return Entry(verifiedId = id)
