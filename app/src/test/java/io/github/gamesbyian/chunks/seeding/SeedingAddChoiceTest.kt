@@ -51,6 +51,15 @@ class SeedingAddChoiceTest {
         assertEquals(unresolved, local().get(hash))
     }
 
+    @Test fun eachOptionSaysWhichLimitsItWouldApply() {
+        assertTrue(SeedingAddChoice.options(context, LocalSeeding.ENVIRONMENT).isEmpty())
+        rules(LocalSeeding.ENVIRONMENT)
+        val (automatic, twice) = SeedingAddChoice.options(context, LocalSeeding.ENVIRONMENT)
+        assertNull(automatic.id)
+        assertTrue(automatic.limits.endsWith("otherwise ${SeedingPolicy().describe()}"))
+        assertEquals("r1" to policy.describe(), twice.id to twice.limits)
+    }
+
     @Test fun anUnknownTransferKeySavesNothing() {
         rules(LocalSeeding.ENVIRONMENT)
         assertTrue(SeedingAddChoice.assign(context, LocalSeeding.ENVIRONMENT, null, "r1").contains("not saved"))

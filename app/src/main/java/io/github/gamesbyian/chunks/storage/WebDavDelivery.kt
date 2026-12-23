@@ -10,6 +10,8 @@ import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.ByteArrayOutputStream
+import io.github.gamesbyian.chunks.MappedTree
+import io.github.gamesbyian.chunks.RemotePaths
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -151,6 +153,122 @@ internal class WebDavDelivery(
                 else -> throw IOException("The server did not say what is there (${response.status}).")
             }
         }
+    }
+
+    class Listed(val name: String, val folder: Boolean, val size: Long?)
+    class Listing(val rows: List<Listed>, val seen: Int, val truncated: Boolean)
+
+    /** The names directly inside one folder below the reviewed one. Nothing else the server names is followed. */
+    fun list(place: WebDavPlace, path: List<String>, rowLimit: Int, current: () -> Boolean): Listing {
+        require(rowLimit > 0)
+        val uri = below(place, path, true)
+        return command(place, uri, "PROPFIND", mapOf("Depth" to "1"), current).use { response ->
+            if (response.status != 207) throw IOException("The server did not list the folder (${response.status}).")
+            children(uri, response.body().use { it.readNBytesBounded(MAX_LISTING) }, rowLimit)
+        }
+    }
+
+    /** Exactly [length] bytes from [offset] of the file at [path]. */
+    fun read(place: WebDavPlace, path: List<String>, offset: Long, length: Long, current: () -> Boolean): InputStream {
+        require(offset >= 0 && length >= 0 && path.isNotEmpty())
+        if (length == 0L) return ByteArray(0).inputStream()
+        val last = Math.addExact(offset, length - 1)
+        val uri = below(place, path, false)
+        val headers = mapOf("Authorization" to place.authorization, "Accept-Encoding" to "identity",
+            "Range" to "bytes=$offset-$last")
+        val pinned = addresses(uri, current)
+        // The range is streamed to its reader, so a slow link gets the long reply deadline at any size.
+        val response = transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
+        try {
+            refuse(response.status)
+            val exact = response.status == 206 &&
+                response.header("Content-Range")?.startsWith("bytes $offset-$last/") == true
+            // A server ignoring Range answers from the start, which only serves a read from the start.
+            if (!exact && response.status == 200 && offset > 0) throw MappedTree.NonSeekable()
+            if (!exact && response.status != 200) throw IOException("The server did not return the file (${response.status}).")
+            val body = response.body()
+            return object : InputStream() {
+                private var left = length
+                private var open = true
+                override fun read(): Int {
+                    val one = ByteArray(1)
+                    return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+                }
+                override fun read(target: ByteArray, at: Int, count: Int): Int {
+                    if (count == 0) return 0
+                    if (left == 0L) return -1
+                    if (!current()) throw IOException("The sign-in ended")
+                    val read = body.read(target, at, minOf(count.toLong(), left).toInt())
+                    if (read > 0) left -= read
+                    return read
+                }
+                override fun close() {
+                    if (!open) return
+                    open = false
+                    try { runCatching { body.close() } } finally { response.close() }
+                }
+            }
+        } catch (failure: Exception) {
+            response.close()
+            throw failure
+        }
+    }
+
+    private fun children(uri: URI, xml: ByteArray, rowLimit: Int): Listing {
+        val parser = Xml.newPullParser().apply {
+            setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+            setInput(xml.inputStream(), null)
+        }
+        val path = mutableListOf<String>()
+        val property = listOf("multistatus", "response", "propstat")
+        val text = StringBuilder()
+        var href = ""
+        var collection = false
+        var size: Long? = null
+        var pendingCollection = false
+        var pendingSize: Long? = null
+        var ok = false
+        var seen = 0
+        val rows = ArrayList<Listed>()
+        fun plain(value: String) = Normalizer.normalize(value.trimEnd('/'), Normalizer.Form.NFC)
+        val own = plain(uri.path)
+        while (true) {
+            when (parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break
+                XmlPullParser.START_TAG -> {
+                    path += if (parser.namespace == "DAV:") parser.name else ""
+                    text.clear()
+                    if (path == property.take(2)) { href = ""; collection = false; size = null }
+                    if (path == property) { ok = false; pendingCollection = false; pendingSize = null }
+                    if (path == property + listOf("prop", "resourcetype", "collection")) pendingCollection = true
+                }
+                XmlPullParser.TEXT -> text.append(parser.text.orEmpty())
+                XmlPullParser.END_TAG -> {
+                    if (path == property.take(2) + "href") href = text.toString().trim()
+                    if (path == property + listOf("prop", "getcontentlength"))
+                        pendingSize = text.toString().trim().toLongOrNull()?.takeIf { it >= 0 }
+                    if (path == property + "status") ok = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
+                    if (path == property && ok) {
+                        collection = collection || pendingCollection
+                        size = size ?: pendingSize
+                    }
+                    if (path == property.take(2)) {
+                        val named = runCatching { uri.resolve(href) }.getOrNull()
+                        val full = named?.path?.trimEnd('/')
+                        if (full != null && plain(full) != own) {
+                            if (++seen > rowLimit) return Listing(rows, rowLimit, true)
+                            val name = full.substringAfterLast('/')
+                            if (plain(full.substringBeforeLast('/')) == own && RemotePaths.safeSegment(name) &&
+                                !named.rawPath.contains("%2f", ignoreCase = true))
+                                rows += Listed(name, collection, size.takeUnless { collection })
+                        }
+                    }
+                    path.removeAt(path.lastIndex)
+                    text.clear()
+                }
+            }
+        }
+        return Listing(rows, seen, false)
     }
 
     /** True only when this request made the folder. */
@@ -404,6 +522,7 @@ internal class WebDavDelivery(
     companion object {
         private const val TIMEOUT = 20_000
         private const val MAX_PROPFIND = 64 * 1024
+        private const val MAX_LISTING = 4 * 1024 * 1024
 
         internal fun strongEtag(value: String?): String? = value?.takeIf {
             it.length in 3..128 && it.first() == '"' && it.last() == '"' &&

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -44,6 +45,8 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
     var editingFolder by remember(editor) { mutableStateOf(false) }
     var folderDraft by remember(editor) { mutableStateOf("") }
     var folderReview by remember(editor) { mutableStateOf<String?>(null) }
+    var secondDraft by remember(editor) { mutableStateOf<NativeDownloads.Directory?>(null) }
+    var secondReview by remember(editor) { mutableStateOf(false) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val comparisonReport = rememberSettingsComparison(editor, kind)
@@ -54,6 +57,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
         editing = null
         editingFolder = false
         folderReview = null
+        secondDraft = null
         authority = null
         try {
             val witness = guard.capture()
@@ -119,6 +123,21 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
                     }
                 }
+            } else if (secondDraft != null && folderEditor != null) {
+                secondDraft?.let { draft ->
+                    SecondFolderForm(label, kind, draft, current.incompleteDirectory, secondReview,
+                        change = { secondDraft = it }, review = { secondReview = it }, cancel = { secondDraft = null }) {
+                        guard.start(scope, authority,
+                            stillReviewed = { secondDraft === draft && downloads === current && !loading && !applying },
+                            begin = { applying = true }, edit = { folderEditor.applySecond(current, draft) },
+                            settle = { outcome ->
+                                result = downloadsOutcomeText("${secondFolderName(kind)} folder", outcome)
+                                secondDraft = null
+                                loading = true
+                                refresh++
+                            }, release = { applying = false })
+                    }
+                }
             } else if (review == null) {
                 fun available() = authority?.current() == true && downloads === current && editing == null && !loading && !applying
                 fun choose(field: DownloadsField) {
@@ -142,6 +161,13 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                         editingFolder = true
                     }
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Change default folder") }
+                if (folderEditor != null && current.incompleteDirectory != null) OutlinedButton(onClick = {
+                    if (available()) {
+                        result = null
+                        secondDraft = current.incompleteDirectory
+                        secondReview = false
+                    }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${secondFolderName(kind)} folder") }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DownloadsField.entries.filter { ClientDownloadsEditor.valueOf(current, it) != null }.forEach { candidate ->
                         OutlinedButton(onClick = { choose(candidate) },
@@ -185,7 +211,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
 internal fun downloadsLines(downloads: NativeDownloads): List<String> = buildList {
     downloads.defaultDirectory?.let { add("Default folder · $it") }
     downloads.incompleteDirectory?.let {
-        add("Second folder · ${it.path}, ${if (it.enabled) "in use" else "not in use"} (read-only here)")
+        add("Second folder · ${it.path}, ${if (it.enabled) "in use" else "not in use"}")
     }
     downloads.addPaused?.let {
         add("New transfers from other apps start ${if (it) "paused" else "immediately"}. Chunks Adds use the Start choice you review.")
@@ -214,4 +240,37 @@ private fun downloadsOutcomeText(name: String, outcome: SettingEditOutcome<Nativ
         "The client accepted the request but does not yet report exactly the new $name setting. Check before trying again."
     is SettingEditOutcome.Uncertain ->
         "Not confirmed: the client may have changed the $name setting. Check the current values before trying again."
+}
+
+private fun secondFolderName(kind: String) = if (kind == "Deluge") "completed-files" else "unfinished-files"
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SecondFolderForm(label: String, kind: String, draft: NativeDownloads.Directory,
+    saved: NativeDownloads.Directory?, reviewing: Boolean, change: (NativeDownloads.Directory) -> Unit,
+    review: (Boolean) -> Unit, cancel: () -> Unit, apply: () -> Unit) {
+    val name = secondFolderName(kind)
+    val touch = Modifier.heightIn(min = 48.dp)
+    val valid = ClientDefaultFolderEditor.validDefaultFolder(draft.path)
+    if (!reviewing) {
+        OutlinedTextField(value = draft.path, onValueChange = { change(draft.copy(path = it.take(4096))) },
+            label = { Text("The $name folder on $label") }, singleLine = true, isError = !valid)
+        OutlinedButton(onClick = { change(draft.copy(enabled = !draft.enabled)) }, modifier = touch) {
+            Text(if (draft.enabled) "Use this folder: on" else "Use this folder: off")
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { review(true) }, enabled = valid && draft != saved, modifier = touch) {
+                Text("Review second folder")
+            }
+            OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+        }
+    } else {
+        Text("Set the $name folder on $label to ${draft.path}, ${if (draft.enabled) "in use" else "not in use"}?")
+        Text(if (kind == "Deluge") "Only transfers added afterwards use it. Chunks does not check that it exists."
+            else "Allowed only while every transfer on the client is finished. Chunks does not check that the folder exists.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = apply, modifier = touch) { Text("Apply second folder") }
+            OutlinedButton(onClick = { review(false) }, modifier = touch) { Text("Back") }
+        }
+    }
 }

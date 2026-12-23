@@ -215,7 +215,8 @@ internal class PinnedTorrentLinkTransport(
     override fun davCommand(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
                             method: String, headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
         val body = when (method) {
-            "PROPFIND" -> """<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"""
+            "PROPFIND" -> ("""<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/>""" +
+                """<D:getcontentlength/></D:prop></D:propfind>""")
                 .toRequestBody("application/xml; charset=utf-8".toMediaType())
             "MKCOL", "MOVE", "DELETE" -> null
             else -> throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)

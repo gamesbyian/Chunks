@@ -168,7 +168,7 @@ class SeedingRulesScreenTest {
                 SeedingRulesScreen(environments) {}
             } }
         }
-        rule.onNodeWithText("Review defaults", substring = true).performClick()
+        rule.onNodeWithText("Review defaults", substring = true).performScrollTo().performClick()
         field("Find client defaults").performScrollTo()
             .performTextReplacement("no-such-environment")
         rule.onNodeWithText("No client defaults match this search", substring = true)

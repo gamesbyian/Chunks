@@ -177,10 +177,25 @@ internal object DevicePreferences {
         LocalDataBudgetStore(context).let { it.read().settings == reviewed && it.setSettings(target) }
     }
 
-    // The weekly activity window is not carried; a change here keeps the saved one.
     private val conditions = PreferenceOwner(NOW, { LocalTransferConditionStore(it).read() }) { context, reviewed, target ->
         LocalTransferConditionStore(context).save(reviewed, target)
     }
+
+    private const val NO_WINDOW = "off"
+
+    /** Day bits from Monday, start, end and zone. */
+    private fun windowText(window: LocalActivityWindow?): String = if (window == null) NO_WINDOW else
+        "${window.days.sumOf { 1 shl it.ordinal }}|${window.start}|${window.end}|${window.zone.id}"
+
+    /** Null unless [text] is exactly what [windowText] writes. */
+    private fun activityWindow(text: String): LocalActivityWindow? = try {
+        val parts = text.split('|')
+        val days = parts[0].toInt()
+        require(parts.size == 4 && days in 1..127)
+        LocalActivityWindow(java.time.ZoneId.of(parts[3]),
+            java.time.DayOfWeek.entries.filter { days and (1 shl it.ordinal) != 0 }.toSet(),
+            java.time.LocalTime.parse(parts[1]), java.time.LocalTime.parse(parts[2])).takeIf { windowText(it) == text }
+    } catch (_: RuntimeException) { null }
 
     /** A byte count within what its store keeps unchanged. */
     private fun bytes(range: LongRange) = PreferenceCodec<Long>({ it.toString() },
@@ -320,7 +335,16 @@ internal object DevicePreferences {
             { all, on -> all.copy(requireCharging = on) }),
         DevicePreference(conditions, SettingsRegistry.minimumBattery, 0, PreferenceCodec.number(0..100),
             { it.minimumBatteryPercent ?: 0 }, { all, value -> all.copy(minimumBatteryPercent = value.takeIf { it > 0 }) },
-            show = { if (it == 0) "Any battery level" else "$it%" })
+            show = { if (it == 0) "Any battery level" else "$it%" }),
+        DevicePreference(conditions, SettingsRegistry.activityWindow, NO_WINDOW,
+            PreferenceCodec<String>({ it }, { text -> text.takeIf { it == NO_WINDOW || activityWindow(it) != null } }),
+            { windowText(it.activityWindow) },
+            { all, text -> all.copy(activityWindow = if (text == NO_WINDOW) null else requireNotNull(activityWindow(text))) },
+            show = { if (it == NO_WINDOW) "Any time" else requireNotNull(activityWindow(it)).let { window ->
+                "${window.start}–${window.end} ${window.zone.id} · " + window.days.sorted().joinToString(", ") {
+                    day -> day.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
+                }
+            } })
     ) + LocalNetworkKind.entries.flatMapIndexed { index, kind ->
         listOf(false, true).map { upload ->
             networkRate(SettingsRegistry.networkSpeed[index * 2 + if (upload) 1 else 0], kind, upload)
