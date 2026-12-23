@@ -200,9 +200,12 @@ internal object SettingsRegistry {
         SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("power", "battery", "pause"))
     val minimumBattery = SettingDescriptor("conditions.minimumBattery", "Minimum battery percent",
         SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("power", "battery", "pause"))
+    val activityWindow = SettingDescriptor("conditions.activityWindow", "Weekly activity window",
+        SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("schedule", "hours", "pause"))
     val storageAndAdd = listOf(originalTorrent, finishInOrderDefault, lowSpaceGuard, lowSpaceFloor, lowSpaceSavedLimits,
         dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly,
-        requireWifi, requireUnmetered, requireCharging, minimumBattery)
+        requireWifi, requireUnmetered, requireCharging, minimumBattery,
+        activityWindow)
 
     /** Download then upload limit for each kind of network, in [LocalNetworkKind] order. */
     val networkSpeed: List<SettingDescriptor> = LocalNetworkKind.entries.flatMap { kind ->
