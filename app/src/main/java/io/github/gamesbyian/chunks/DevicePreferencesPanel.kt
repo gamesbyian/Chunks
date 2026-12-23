@@ -15,7 +15,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +45,13 @@ internal data class PreferenceComparison(val current: Map<String, String>, val o
     val source: String, val notes: List<String> = emptyList()) {
     val differences = DevicePreferences.all.filter { it.id in current && it.id in other && current[it.id] != other[it.id] }
     val same = other.keys.count { current[it] == other[it] }
+}
+
+/** Hidden Options editors stay composed. After a change made here they start again from what is saved. */
+@Composable
+internal fun ReloadedAfterPreferenceChange(content: @Composable () -> Unit) {
+    val revision by DevicePreferences.revision.collectAsState()
+    key(revision) { content() }
 }
 
 @Composable

@@ -640,6 +640,9 @@ internal fun LocalEngineScreen(
         addFolderState ?: rememberSaveable { mutableStateOf("") }
     var addFolderDraft by addFolderHolder
     var dht by remember { mutableStateOf(LocalEngineHolder.dhtPreferred(context)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        DevicePreferences.revision.collect { dht = withContext(Dispatchers.IO) { LocalEngineHolder.dhtPreferred(context) } }
+    }
     var dhtSaving by remember { mutableStateOf(false) }
     var dhtError by remember { mutableStateOf<String?>(null) }
     // Both the preferences switch and a trackerless-magnet shortcut use this
@@ -3295,20 +3298,24 @@ internal fun LocalEngineScreen(
             LocalPeerProxyOptions()
             WebProxyOptions()
             LocalVpnRequiredOptions()
+            ReloadedAfterPreferenceChange {
             LocalAnonymousModeOptions()
             LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester))
             LocalPeerExchangeOptions(Modifier.bringIntoViewRequester(scrollTargets.exchangeRequester))
             LocalPeerTransportOptions(Modifier.bringIntoViewRequester(scrollTargets.transportRequester))
             LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester))
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
+            }
             DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LocalSpeedLimits()
-                LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
-                LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester))
+                ReloadedAfterPreferenceChange {
+                    LocalSpeedLimits()
+                    LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+                    LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester))
+                }
             }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {

@@ -60,7 +60,7 @@ class DevicePreferencesTest {
     /** One valid value per setting that is not its default. Together they fit one device. */
     private val changed = linkedMapOf(
         "display.appTheme" to "light", "artwork.automaticLookup" to "off", "artwork.showArtwork" to "off",
-        "artwork.downloadArtwork" to "off", "speed.localDownload" to "500000", "speed.localUpload" to "100000",
+        "artwork.downloadArtwork" to "off", "speed.localDownload" to "512000", "speed.localUpload" to "102400",
         "queue.localCountSlow" to "on", "queue.preferSeeds" to "on", "queue.downloadThreshold" to "4096",
         "queue.uploadThreshold" to "1024", "queue.startupDelay" to "90", "queue.queueInterval" to "45",
         "queue.checkingTarget" to "512", "peer.outgoingAttempts" to "20", "peer.connectTimeout" to "20",
@@ -128,6 +128,30 @@ class DevicePreferencesTest {
         assertEquals("8.8.8.8:6881", LocalEngineHolder.trackerPolicy(context).saved.bootstrap)
     }
 
+    @Test fun aFailedSaveIsNeverReportedAsSavedAndALiveOneIsUnconfirmed() = offMain {
+        fun result(live: Boolean, keepsNewValue: Boolean, saves: Boolean): Result {
+            var stored = false
+            val owner = PreferenceOwner<Boolean>("", { stored }, live) { _, _, target ->
+                if (saves || keepsNewValue) stored = target
+                saves
+            }
+            val field = DevicePreference(owner, SettingsRegistry.localDht, false, PreferenceCodec.switch, { it }, { _, on -> on })
+            return runBlocking { DevicePreferences.apply(context, owner, listOf(field), mapOf(field.id to "off"), mapOf(field.id to "on")) }
+                .getValue(field.id)
+        }
+        assertEquals(Result.SAVED, result(live = true, keepsNewValue = true, saves = true))
+        assertEquals(Result.UNCONFIRMED, result(live = false, keepsNewValue = true, saves = false))
+        assertEquals(Result.UNCONFIRMED, result(live = true, keepsNewValue = false, saves = false))
+        assertEquals(Result.NOT_SAVED, result(live = false, keepsNewValue = false, saves = false))
+    }
+
+    @Test fun openEditorsStartAgainFromTheImportedValues() {
+        rule.setContent { Column { ReloadedAfterPreferenceChange { LocalSpeedLimits() } } }
+        offMain { DevicePreferences.apply(context, defaults, mapOf("speed.localDownload" to "512000", "speed.localUpload" to "102400")) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("500").fetchSemanticsNodes().size == 1 &&
+            rule.onAllNodesWithText("100").fetchSemanticsNodes().size == 1 }
+    }
+
     @Test fun damagedForeignAndOutOfRangeTextIsNamedAndNeverUsed() {
         fun refused(text: String) = PortableDevicePreferences.parse(text) is PortableDevicePreferences.Parsed.Refused
         val header = PortableDevicePreferences.HEADER
@@ -138,11 +162,11 @@ class DevicePreferencesTest {
         assertTrue(refused("$header\nnot a setting"))
         assertTrue(refused("$header\n" + "x".repeat(PortableDevicePreferences.MAX_CHARS)))
         val mixed = PortableDevicePreferences.parse(listOf(header, "peer.dscp=64", "peer.idleTimeout=0200", "peer.portFirst=5000-5001",
-            "network.localPeerTransports=0/ALLOW", "network.localTrackerPolicy=64", "future.setting=1", "network.localDht=on")
+            "network.localPeerTransports=0/ALLOW", "network.localTrackerPolicy=64", "speed.localUpload=1000", "future.setting=1", "network.localDht=on")
             .joinToString("\r\n")) as PortableDevicePreferences.Parsed.Ok
         assertEquals(mapOf("network.localDht" to "on"), mixed.values)
         assertEquals(1, mixed.unknown)
-        assertEquals(5, mixed.unusable.size)
+        assertEquals(6, mixed.unusable.size)
     }
 
     @Test fun onlyChosenDifferencesChangeAndOnlyAfterConfirmation() {

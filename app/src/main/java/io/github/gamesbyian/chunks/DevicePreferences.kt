@@ -14,6 +14,8 @@ import io.github.gamesbyian.chunks.media.MediaPrivacySettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /** The one text form of a value. [read] accepts exactly what [write] produces for a value in range. */
@@ -35,6 +37,10 @@ internal class PreferenceCodec<V : Any>(val write: (V) -> String, private val pa
 internal class PreferenceOwner<P : Any>(
     val effect: String,
     private val read: suspend (Context) -> P?,
+    /** The save also reaches a running engine, so a failed one may still have had an effect. */
+    val live: Boolean = false,
+    /** A known reason why [target] is not even tried. */
+    val refuses: (Context, target: P) -> Boolean = { _, _ -> false },
     private val save: suspend (Context, reviewed: P, target: P) -> Boolean
 ) {
     suspend fun open(context: Context): P? = try { withContext(Dispatchers.IO) { read(context) } }
@@ -117,12 +123,12 @@ internal object DevicePreferences {
             it.saved == reviewed && LocalEngineHolder.saveTransports(context, it, target)
         }
     }
-    private val webSeeds = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.webSeedReview(it).saved }) { context, reviewed, target ->
+    private val webSeeds = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.webSeedReview(it).saved }, live = true) { context, reviewed, target ->
         LocalEngineHolder.webSeedReview(context).let {
             it.saved == reviewed && LocalEngineHolder.changeWebSeedLimit(context, it, target)
         }
     }
-    private val trackers = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.trackerPolicy(it).saved }) { context, reviewed, target ->
+    private val trackers = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.trackerPolicy(it).saved }, live = true) { context, reviewed, target ->
         LocalEngineHolder.trackerPolicy(context).let {
             it.saved == reviewed && LocalEngineHolder.changeTrackerPolicy(context, it, target)
         }
@@ -131,14 +137,14 @@ internal object DevicePreferences {
         LocalPeerListenPortStore(context).save(reviewed, target)
     }
     private val dht = PreferenceOwner("$NOW_AND_LATER It cannot be turned on while a peer proxy is saved.",
-        { LocalEngineHolder.dhtPreferred(it) }) { context, reviewed, target ->
+        { LocalEngineHolder.dhtPreferred(it) }, live = true, refuses = { context, on -> on && LocalEngineHolder.peerProxySaved(context) }) { context, reviewed, target ->
         LocalEngineHolder.dhtPreferred(context) == reviewed && LocalEngineHolder.setDhtPreferred(context, target)
     }
-    private val anonymous = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.anonymousModePreferred(it) }) { context, reviewed, target ->
+    private val anonymous = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.anonymousModePreferred(it) }, live = true) { context, reviewed, target ->
         LocalEngineHolder.anonymousModePreferred(context) == reviewed && LocalEngineHolder.setAnonymousModePreferred(context, target)
     }
     private val rates = PreferenceOwner("$NOW_AND_LATER A speed calendar or network limit can still set a lower speed.",
-        { LocalEngineHolder.rateLimitsPreferred(it) }) { context, reviewed, target ->
+        { LocalEngineHolder.rateLimitsPreferred(it) }, live = true) { context, reviewed, target ->
         LocalEngineHolder.rateLimitsPreferred(context) == reviewed && LocalEngineHolder.setRateLimitsPreferred(context, target)
     }
 
@@ -158,8 +164,10 @@ internal object DevicePreferences {
         DevicePreference(queue, setting, get(slots), PreferenceCodec.number(range), get, set)
 
     private fun rate(setting: SettingDescriptor, get: (LocalRateLimits) -> Int, set: (LocalRateLimits, Int) -> LocalRateLimits) =
-        DevicePreference(rates, setting, 0, PreferenceCodec.number(0..Int.MAX_VALUE), get, set,
-            show = { if (it == 0) "No limit" else "$it B/s" })
+        DevicePreference(rates, setting, 0, PreferenceCodec<Int>({ it.toString() }, { text ->
+            // The speed editor works in whole KiB; anything else would change there unnoticed.
+            text.toIntOrNull()?.takeIf { it >= 0 && it % 1024 == 0 }
+        }), get, set, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
 
     private val portPair = PreferenceCodec<Pair<Int, Int>>({ "${it.first}-${it.second}" }, { text ->
         text.split('-').takeIf { it.size == 2 }?.let { (first, last) -> first.toInt() to last.toInt() }
@@ -246,6 +254,10 @@ internal object DevicePreferences {
     private val byId = all.associateBy { it.id }
     fun of(id: String): DevicePreference<*, *>? = byId[id]
 
+    /** Counts changes made here, so editors that already read these stores read them again. */
+    private val changes = MutableStateFlow(0L)
+    val revision: StateFlow<Long> get() = changes
+
     /** Saved values as text. A setting whose store cannot be read, or holds an unknown value, is left out. */
     suspend fun read(context: Context): Map<String, String> {
         val values = linkedMapOf<String, String>()
@@ -273,13 +285,15 @@ internal object DevicePreferences {
      */
     suspend fun apply(context: Context, reviewed: Map<String, String>, targets: Map<String, String>): Map<String, Result> {
         val results = linkedMapOf<String, Result>()
-        for ((owner, fields) in all.filter { it.id in targets }.groupBy { it.owner })
-            results += withContext(NonCancellable) { apply(context, owner, fields, reviewed, targets) }
+        try {
+            for ((owner, fields) in all.filter { it.id in targets }.groupBy { it.owner })
+                results += withContext(NonCancellable) { apply(context, owner, fields, reviewed, targets) }
+        } finally { changes.value++ }
         return results
     }
 
     @Suppress("UNCHECKED_CAST")
-    private suspend fun <P : Any> apply(context: Context, owner: PreferenceOwner<P>, bound: List<DevicePreference<*, *>>,
+    internal suspend fun <P : Any> apply(context: Context, owner: PreferenceOwner<P>, bound: List<DevicePreference<*, *>>,
         reviewed: Map<String, String>, targets: Map<String, String>): Map<String, Result> {
         val fields = bound as List<DevicePreference<P, *>>
         val before = owner.open(context) ?: return fields.associate { it.id to Result.NOT_SAVED }
@@ -300,14 +314,15 @@ internal object DevicePreferences {
             waiting = left
         }
         waiting.forEach { results[it.id] = Result.CONFLICT }
-        if (target != before) owner.write(context, before, target)
+        if (owner.refuses(context, target)) return results + taken.associate { it.id to Result.NOT_SAVED }
+        val saved = target == before || owner.write(context, before, target)
         val after = owner.open(context)
         taken.forEach { field ->
             val now = after?.let(field::current)
-            results[field.id] = when (now) {
-                null -> Result.UNCONFIRMED
-                targets[field.id] -> Result.SAVED
-                field.current(before) -> Result.NOT_SAVED
+            // After a failed save Android can still show the new value until the app restarts.
+            results[field.id] = when {
+                saved && now == targets[field.id] -> Result.SAVED
+                !saved && !owner.live && now != null && now == field.current(before) -> Result.NOT_SAVED
                 else -> Result.UNCONFIRMED
             }
         }
