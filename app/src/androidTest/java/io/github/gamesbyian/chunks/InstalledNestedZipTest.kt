@@ -89,12 +89,13 @@ class InstalledNestedZipTest {
                 port.checkZipCleanup(context, review, file) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
 
             // Automatic extraction leaves inner ZIPs as files unless opening them was chosen.
-            assertEquals(Outcome.Saved(2, 1, 0, 3),
+            // With the subtitle saved earlier, every file of the ZIP is now in Downloads.
+            assertEquals(Outcome.Saved(2, 1, 0, 3, wholeArchive = true),
                 LocalZipTransferExtraction.extractAutomatically(context, engine, review, file, nested = true) { true })
             assertArrayEquals(video, saved("inner.zip › Clip.mkv"))
             assertArrayEquals(notes, saved("Notes.txt"))
             assertFalse("an opened ZIP is not saved as well", recorded("inner.zip") || recorded("inner.zip › deep.zip"))
-            assertEquals(Outcome.Saved(1, 1, 0, 2),
+            assertEquals(Outcome.Saved(1, 1, 0, 2, wholeArchive = true),
                 LocalZipTransferExtraction.extractAutomatically(context, engine, review, file) { true })
             assertArrayEquals(inner, saved("inner.zip"))
 
