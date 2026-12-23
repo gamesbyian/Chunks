@@ -867,6 +867,10 @@ internal class Aria2Rpc(
 
         override suspend fun torrent(hash: String): ClientTorrent? = readRegistration(hash).first
 
+        /** This Add's `torrents()` stays unsupported; suggestions need only the reported folders. */
+        override suspend fun transferFolders(): List<String?> =
+            withTimeout(40_000) { current().torrents.map { it.reportedDirectory } }
+
         // Universal Add uses zero-based metainfo indices, independent of Details' native file numbering.
         override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
             ?: throw IOException("Review the submitted aria2 registration")
@@ -1510,7 +1514,7 @@ internal class Aria2Rpc(
 
     internal object HttpWire : Wire {
         override suspend fun exchange(endpoint: URI, body: ByteArray): Reply = withContext(Dispatchers.IO) {
-            val connection = endpoint.toURL().openConnection() as HttpURLConnection
+            val connection = ClientTrusts.secure(endpoint.toURL().openConnection() as HttpURLConnection, "")
             try {
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 5_000

@@ -196,11 +196,12 @@ internal interface LocalDetailsPort {
         authorized: () -> Boolean): LocalSevenZipDownloadsPublication.AllOutcome? = null
     fun zipReview(infoHash: String): LocalZipTransferExtraction.Review? = null
     fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
-        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
+        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, password: CharArray? = null,
+        authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
         LocalZipTransferExtraction.Inspection.Refused("ZIP review is unavailable.")
     fun saveZipMembers(context: android.content.Context, review: LocalZipTransferExtraction.Review,
-        verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, authorized: () -> Boolean
-    ): LocalZipTransferExtraction.Outcome = LocalZipTransferExtraction.Outcome.Refused("ZIP extraction is unavailable.")
+        verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, password: CharArray? = null,
+        authorized: () -> Boolean): LocalZipTransferExtraction.Outcome = LocalZipTransferExtraction.Outcome.Refused("ZIP extraction is unavailable.")
     fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate) =
         RarVolumeStructure.UNCONFIRMED
@@ -362,11 +363,11 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         LocalSevenZipDownloadsPublication.publishAll(context, engine, review, candidate, password, authorized, members)
     override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
     override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
-        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean) =
-        LocalZipTransferExtraction.inspect(context, engine, review, file, authorized)
+        file: io.github.gamesbyian.chunks.engine.LocalTransferFile, password: CharArray?, authorized: () -> Boolean) =
+        LocalZipTransferExtraction.inspect(context, engine, review, file, password, authorized)
     override fun saveZipMembers(context: android.content.Context, review: LocalZipTransferExtraction.Review,
-        verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, authorized: () -> Boolean
-    ) = LocalZipTransferExtraction.save(context, engine, review, verified, chosen, authorized)
+        verified: LocalZipTransferExtraction.Inspection.Verified, chosen: Set<String>, password: CharArray?,
+        authorized: () -> Boolean) = LocalZipTransferExtraction.save(context, engine, review, verified, chosen, password, authorized)
     override fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate) =
         LocalArchiveInventory.inspectHeaders(engine, review, candidate)

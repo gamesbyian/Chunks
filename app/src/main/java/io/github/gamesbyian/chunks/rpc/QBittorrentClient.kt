@@ -24,7 +24,7 @@ import org.json.JSONObject
  */
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
-    private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire
+    private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
 ) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, FullIdentityJobPort {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
@@ -756,16 +756,31 @@ internal class QBittorrentClient(
     suspend fun addressedShareCopy(expected: QBittorrentReportedIdentity, sessionVersion: String): ByteArray? =
         shareCopy(expected, sessionVersion) { TorrentMetainfoReader.addressedV2Copy(it, expected.identity) }
 
+    /**
+     * Two exports of one exact registration, in any run state: a definition does not depend on it. The registration and
+     * version are read again around each export, and both exports must give the same copy with both full digests.
+     */
     private suspend fun shareCopy(
         expected: QBittorrentReportedIdentity, sessionVersion: String, copy: (ByteArray) -> ByteArray
     ): ByteArray? = optionalRead {
+        suspend fun registered(): Boolean {
+            val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${expected.locator}", maxResponseBytes = 32_768))
+            val row = rows.optJSONObject(0).takeIf { rows.length() == 1 } ?: return false
+            return QBittorrentReportedIdentity.read(row, expected.locator) == expected
+        }
+        // A stale selection must not even request another job's private definition.
+        if (!registered()) return@optionalRead null
+        val generation = loginGeneration
         var first: ByteArray? = null
-        val report = stableFileReport(expected, sessionVersion, allowSkipped = true, observation = true) { bytes ->
-            val stripped = copy(bytes)
-            first?.let { require(it.contentEquals(stripped)) }
+        repeat(2) {
+            if (request("GET", "app/version", maxResponseBytes = 64).trim() != sessionVersion) return@optionalRead null
+            val bytes = exportDefinition(expected.locator, generation) ?: return@optionalRead null
+            val stripped = withContext(Dispatchers.Default) { copy(bytes) }
+            if (!registered() || generation !== loginGeneration) return@optionalRead null
+            if (first?.contentEquals(stripped) == false) return@optionalRead null
             first = stripped
         }
-        if (report == null) null else first
+        first
     }
 
     private suspend fun stableFileReport(

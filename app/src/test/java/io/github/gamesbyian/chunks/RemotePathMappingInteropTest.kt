@@ -63,6 +63,7 @@ class RemotePathMappingInteropTest {
                 "b.bin" to ByteArray(70_003).also(SecureRandom()::nextBytes))
             val torrent = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(name,
                 files.map { (f, b) -> TorrentMetainfoBuilder.Entry(f.split('/'), b.size.toLong()) { b.inputStream() } },
+                trackerTiers = listOf(listOf("http://127.0.0.1:9/$name/announce"), listOf("udp://127.0.0.1:9/announce")),
                 pieceLength = 16 * 1024, hybrid = !v2Only), v2Only).torrent
             val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
             val locator = requireNotNull(identity.v2).take(40)
@@ -96,6 +97,13 @@ class RemotePathMappingInteropTest {
                 }
                 val registration = requireNotNull(requireNotNull(job).reportedBep52)
                 val listed = requireNotNull(client.reportedTransfer(registration))
+                // The job is seeding: sharing needs no stop.
+                val version = client.session().version
+                val copy = requireNotNull(client.addressedShareCopy(registration, version))
+                val addressed = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.shareAddresses(copy)
+                assertEquals(listOf("http://127.0.0.1:9/$name/announce", "udp://127.0.0.1:9/announce"), addressed?.trackers)
+                assertEquals(identity, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(copy).identity)
+                assertTrue(client.trackerlessShareCopy(registration, version) != null)
                 val share = File(temp.root, "typed-on-device-$v2Only")
                 Files.createSymbolicLink(share.toPath(), File(remoteDir).toPath())
                 val tree = FileMappedTree(share)

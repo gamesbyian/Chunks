@@ -17,7 +17,9 @@ object ZipArchiveInventory {
     fun inspect(
         stagedZip: File,
         limits: ZipPreflightLimits = ZipPreflightLimits(),
-        maxInputBytes: Long = DEFAULT_MAX_INPUT_BYTES
+        maxInputBytes: Long = DEFAULT_MAX_INPUT_BYTES,
+        /** Lists the members of an archive with encrypted ones, which [ZipFile] cannot open. Null refuses them. */
+        encryptedMembers: ((File) -> List<ZipMemberDescriptor>)? = null
     ): ZipPreflightResult {
         require(maxInputBytes > 0) { "Invalid input byte limit" }
         val length = stagedZip.length()
@@ -27,8 +29,11 @@ object ZipArchiveInventory {
         return try {
             // ZipEntry omits Unix file-type metadata. Refuse links/special files
             // before reporting an archive eligible for further streaming checks.
-            val typeFailure = ZipCentralDirectoryTypes.rejectReason(stagedZip, limits.maxEntries)
-            if (typeFailure != null) return blocked(typeFailure)
+            val scan = ZipCentralDirectoryTypes.scan(stagedZip, limits.maxEntries)
+            if (scan.reason != null) return blocked(scan.reason)
+            if (scan.encrypted) return if (encryptedMembers == null)
+                blocked("Encrypted ZIP entries are not supported by local preflight")
+                else ZipEntryPreflight.inspect(encryptedMembers(stagedZip), limits)
             ZipFile(stagedZip).use { archive ->
                 val entries = ArrayList<ZipMemberDescriptor>()
                 val members = archive.entries()

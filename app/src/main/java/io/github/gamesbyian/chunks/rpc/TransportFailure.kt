@@ -27,6 +27,8 @@ class TransportFailure(message: String, val stage: Stage) : IOException(message)
         NO_ROUTE("This device has no route to that host. Check this device's network or VPN."),
         TLS_CERTIFICATE("The secure connection was refused because the host's certificate is not trusted or does " +
             "not match the address. Chunks does not fall back to an insecure connection."),
+        TLS_CHANGED("The host's certificate is not the one you saved for this client, so nothing was sent. If you renewed it, " +
+            "check the new fingerprint on the server, then save it under Private certificate."),
         TLS("The secure (TLS) connection could not be set up. Chunks does not fall back to an insecure connection."),
         CONNECTION_LOST("The connection was cut off before a complete reply arrived."),
         UNKNOWN("Could not reach or verify this client.")
@@ -45,6 +47,7 @@ class TransportFailure(message: String, val stage: Stage) : IOException(message)
                     is ConnectException -> return Stage.REFUSED
                     is SocketTimeoutException -> return Stage.TIMEOUT
                     is NoRouteToHostException -> return Stage.NO_ROUTE
+                    is SavedCertificateMismatch -> return Stage.TLS_CHANGED
                     is SSLPeerUnverifiedException, is CertificateException,
                     is java.security.cert.CertPathValidatorException -> return Stage.TLS_CERTIFICATE
                     is SSLHandshakeException, is SSLException -> tls = true

@@ -1,5 +1,7 @@
 # Offline media relationship and cache policy: isolated implementation checkpoint
 
+**Superseded 2026-12-23:** the relation graph described here was folded into `MediaRelationIndex` and removed.
+
 **2026-11-02. Scope:** `VerifiedMediaRelationshipGraph.kt` and `MediaEnrichmentCachePolicy.kt` are **unwired, pure Kotlin model components** with 17 local host-JVM behavior tests. These are building blocks only: there is **no provider JSON adapter, release-approved license decision, persistent SQLite implementation, media lookup, transfer-screen integration, Android/CI performance proof or background fetch**.
 
 ## Existing work and ownership
