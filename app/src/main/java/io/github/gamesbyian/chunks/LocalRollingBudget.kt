@@ -8,6 +8,7 @@ import org.json.JSONObject
 /** Advisory only. Assign each observed payload delta to the UTC date of its reading. */
 internal object LocalRollingBudget {
     const val DAY = 86_400_000L
+    val WINDOWS = listOf(7, 14, 30)
     data class History(
         val baseline: LocalDataBudgetPolicy.Usage,
         val daily: Map<Long, Long>,
@@ -83,6 +84,10 @@ internal object LocalRollingBudget {
         return edit.putBoolean("enabled", settings.enabled).putBoolean("metered", settings.metered)
             .putLong("limit", settings.limit).putInt("days", settings.days).commit()
     }
+
+    /** An editor's own change, made to what is saved now and not to what it last showed. */
+    @Synchronized fun update(context: Context, change: (Settings) -> Settings): Boolean =
+        save(context, change(read(context).first))
 
     @Synchronized fun tick(context: Context, rows: List<LocalTransferStatus>, now: Long) {
         val p = prefs(context)

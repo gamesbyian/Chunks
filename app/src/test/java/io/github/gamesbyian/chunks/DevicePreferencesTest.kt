@@ -86,6 +86,12 @@ class DevicePreferencesTest {
         "downloads.dataBudgetMeteredOnly" to "all", "conditions.requireWifi" to "on",
         "conditions.requireUnmetered" to "on", "conditions.requireCharging" to "on", "conditions.minimumBattery" to "35",
         "conditions.activityWindow" to "31|22:00|06:30|Europe/London",
+        "display.clientColours" to "off", "downloads.rollingWarning" to "on",
+        "downloads.rollingWarningLimit" to "${LocalDataBudgetPolicy.LIMITS.first { it != LocalDataBudgetPolicy.DEFAULT_LIMIT }}",
+        "downloads.rollingWarningDays" to "30", "downloads.rollingWarningMeteredOnly" to "all",
+        "queue.slots.downloads" to "5", "queue.slots.seeds" to "0", "queue.slots.overall" to "-1", "queue.slots.checking" to "2",
+        "downloads.finishInOrder.episodes" to "on", "downloads.finishInOrder.video" to "off",
+        "downloads.finishInOrder.audio" to "on", "downloads.finishInOrder.book" to "off", "downloads.finishInOrder.comic" to "on",
         "speed.network.metered.download" to "1024", "speed.network.metered.upload" to "2048",
         "speed.network.unmetered.download" to "3072", "speed.network.unmetered.upload" to "4096",
         "speed.network.vpn.download" to "5120", "speed.network.vpn.upload" to "6144")
@@ -104,6 +110,9 @@ class DevicePreferencesTest {
         assertFalse(ChunksMedia.get(context).loadSettings().showArtwork)
         assertEquals(50100, LocalEngineHolder.peerTuningReview(context).saved.portLast)
         assertEquals(51413, LocalPeerListenPortStore(context).read())
+        assertFalse(EnvironmentColourStore(context).showEnvironmentColours())
+        assertEquals(false, FinishInOrderStore(context).categoryDefault(FinishOrderCategory.VIDEO))
+        assertEquals(30, LocalRollingBudget.read(context).first.days)
         assertTrue(LocalEngineHolder.exchangeReview(context).blocked)
         val reset = DevicePreferences.apply(context, changed, defaults)
         // Turning VPN required off is left to its own control.
@@ -131,6 +140,14 @@ class DevicePreferencesTest {
         assertEquals(mapOf(id to Result.SAVED), DevicePreferences.apply(context, reviewed, mapOf(id to "4096")))
         assertEquals(mapOf(LocalNetworkKind.VPN to vpn,
             LocalNetworkKind.METERED to io.github.gamesbyian.chunks.engine.LocalRateLimits(0, 4096)), store.read()?.caps)
+    }
+
+    @Test fun aRollingWarningEditKeepsWhatAnImportJustChanged() = offMain {
+        DevicePreferences.apply(context, defaults, mapOf("downloads.rollingWarning" to "on",
+            "downloads.rollingWarningDays" to "30", "downloads.rollingWarningMeteredOnly" to "all"))
+        val limit = LocalDataBudgetPolicy.LIMITS.last()
+        assertTrue(LocalRollingBudget.update(context) { it.copy(limit = limit) })
+        assertEquals(LocalRollingBudget.Settings(true, 30, limit, false), LocalRollingBudget.read(context).first)
     }
 
     @Test fun aValueChangedAfterReviewIsKept() = offMain {
@@ -198,11 +215,12 @@ class DevicePreferencesTest {
         assertTrue(refused("$header\nnot a setting"))
         assertTrue(refused("$header\n" + "x".repeat(PortableDevicePreferences.MAX_CHARS)))
         val mixed = PortableDevicePreferences.parse(listOf(header, "peer.dscp=64", "peer.idleTimeout=0200", "peer.portFirst=5000-5001",
+            "queue.slots.checking=0", "queue.slots.seeds=10001", "downloads.rollingWarningDays=8", "downloads.finishInOrder.audio=yes",
             "network.localPeerTransports=0/ALLOW", "network.localTrackerPolicy=64", "speed.localUpload=1000", "future.setting=1", "network.localDht=on")
             .joinToString("\r\n")) as PortableDevicePreferences.Parsed.Ok
         assertEquals(mapOf("network.localDht" to "on"), mixed.values)
         assertEquals(1, mixed.unknown)
-        assertEquals(6, mixed.unusable.size)
+        assertEquals(10, mixed.unusable.size)
     }
 
     @Test fun onlyChosenDifferencesChangeAndOnlyAfterConfirmation() {

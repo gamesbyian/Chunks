@@ -214,6 +214,25 @@ internal object LocalEngineHolder {
             getInt("checking-blocks", defaults.checkingBlocks))
     }
 
+    /** Saved slot counts; a missing one leaves libtorrent's own default. */
+    @Synchronized
+    fun savedQueueSlots(context: Context): Map<LocalSlot, Int> = prefs(context).let { saved ->
+        LocalSlot.entries.filter { saved.contains(it.key) }.associateWith { saved.getInt(it.key, 0) }
+    }
+
+    /** For the next engine start only: changing a running queue stays with its own reviewed control. */
+    @Synchronized
+    fun saveQueueSlots(context: Context, reviewed: Map<LocalSlot, Int>, target: Map<LocalSlot, Int>): Boolean {
+        if (savedQueueSlots(context) != reviewed || target.any { (slot, count) -> !slot.accepts(count) }) return false
+        fun save(counts: Map<LocalSlot, Int>) = prefs(context).edit().also { edit ->
+            LocalSlot.entries.forEach { slot -> counts[slot]?.let { edit.putInt(slot.key, it) } ?: edit.remove(slot.key) }
+        }.commit()
+        if (runCatching { save(target) }.getOrDefault(false)) return true
+        // Android keeps a value in memory even when it could not be written to disk.
+        runCatching { save(reviewed) }
+        return false
+    }
+
     @Synchronized
     fun queuePolicyReview(context: Context) =
         QueuePolicyReview(savedQueuePolicy(context), countsSlow(context), engine, engine?.queuePolicy())

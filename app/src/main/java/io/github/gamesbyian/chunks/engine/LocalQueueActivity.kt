@@ -15,6 +15,8 @@ internal enum class LocalSlot(val key: String) {
         CHECKING -> settings_pack.int_types.active_checking
     }.swigValue()
 
+    fun accepts(count: Int) = count in -1..10_000 && (this != CHECKING || count != 0)
+
     fun put(pack: SettingsPack, count: Int) { pack.setInteger(id(), count) }
     fun read(pack: SettingsPack) = pack.getInteger(id())
 }
