@@ -330,6 +330,7 @@ internal fun LocalArchiveAutomaticObservation(
         withContext(Dispatchers.IO) {
             LocalEngineHolder.current()?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(app, engine, inventory) { screen.isActive }
+                LocalFolderDeliveryRunner.observe(app, engine, inventory) { screen.isActive }
             }
         }
     }

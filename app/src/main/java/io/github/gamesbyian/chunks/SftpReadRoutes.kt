@@ -29,13 +29,44 @@ import java.io.IOException
 import java.io.InputStream
 import net.schmizz.sshj.SSHClient
 
+/** One pinned account held in memory. Each connection follows the current SFTP routing choice; a changed choice ends it. */
+internal class SftpSession(
+    private val place: SftpReadPlace, password: String,
+    authenticate: (String, () -> Boolean) -> SftpDelivery.Login =
+        { secret, live -> SftpDelivery.passwordLogin(secret) { live() } }
+) : java.io.Closeable {
+    private val secret = password.toCharArray()
+    private val lease = WebTraffic.SFTP.lease()
+    @Volatile var open = true
+        private set
+    val route = SftpDelivery.Route { host, port, current ->
+        val proxy = lease.route() ?: return@Route null
+        val ip = proxy.resolve(host).single()
+        SftpDelivery.Tunnel(ip, PinnedTorrentSocketFactory(setOf(ip), port, proxy) {
+            if (!lease.current() || !current.asBoolean) throw IOException("Route changed")
+        })
+    }
+    val login = SftpDelivery.Login { ssh, user ->
+        authenticate(String(secret)) { open }.authenticate(ssh, user)
+    }
+
+    fun live() = open && lease.current()
+
+    fun connect(current: () -> Boolean): SSHClient =
+        SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, { live() && current() }, false)
+
+    override fun close() {
+        open = false
+        secret.fill('\u0000')
+    }
+}
+
 /**
  * SFTP as another way to reach a client's files, saved as an ordinary path rule. The rule holds no password. A
  * sign-in lives in memory until the person ends it, removes the folder, or Chunks closes.
  */
 internal object SftpReadRoutes {
-    private class SignIn(val tree: SftpReadTree, val password: CharArray, val connect: (() -> Boolean) -> SSHClient,
-                         @Volatile var open: Boolean = true)
+    private class SignIn(val tree: SftpReadTree, val session: SftpSession)
     private val signIns = HashMap<String, SignIn>()
     private val changes = mutableIntStateOf(0)
 
@@ -60,24 +91,8 @@ internal object SftpReadRoutes {
         val place = place(value) ?: return false
         if (password.length !in 1..512) return false
         signOut(value)
-        val secret = password.toCharArray()
-        lateinit var entry: SignIn
-        // Each connection follows the current SFTP routing choice. A changed choice ends the connections using it.
-        val lease = WebTraffic.SFTP.lease()
-        val route = SftpDelivery.Route { host, port, current ->
-            val proxy = lease.route() ?: return@Route null
-            val ip = proxy.resolve(host).single()
-            SftpDelivery.Tunnel(ip, PinnedTorrentSocketFactory(setOf(ip), port, proxy) {
-                if (!lease.current() || !current.asBoolean) throw IOException("Route changed")
-            })
-        }
-        val live = { entry.open && lease.current() }
-        val login = SftpDelivery.Login { ssh, user ->
-            SftpDelivery.passwordLogin(String(secret)) { entry.open }.authenticate(ssh, user)
-        }
-        entry = SignIn(SftpReadTree(place, route, live, login), secret, { current ->
-            SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, { live() && current() }, false)
-        })
+        val session = SftpSession(place, password)
+        val entry = SignIn(SftpReadTree(place, session.route, session::live, session.login), session)
         synchronized(signIns) { signIns[value] = entry }
         changes.intValue++
         return true
@@ -86,8 +101,7 @@ internal object SftpReadRoutes {
     /** Off main when a connection may be open. Every reader using it stops. */
     fun signOut(value: String) {
         val old = synchronized(signIns) { signIns.remove(value) } ?: return
-        old.open = false
-        old.password.fill('\u0000')
+        old.session.close()
         changes.intValue++
         old.tree.close()
     }
@@ -98,8 +112,8 @@ internal object SftpReadRoutes {
     fun upload(value: String, name: String, current: () -> Boolean): SftpSeedUpload {
         val place = place(value) ?: throw IOException("Not an SFTP folder")
         val entry = synchronized(signIns) { signIns[value] } ?: throw IOException("Sign in first")
-        val ssh = entry.connect(current)
-        return try { SftpSeedUpload(ssh, place.root, name) { entry.open && current() } }
+        val ssh = entry.session.connect(current)
+        return try { SftpSeedUpload(ssh, place.root, name) { entry.session.open && current() } }
             catch (failure: Exception) { ssh.close(); throw failure }
     }
 

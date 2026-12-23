@@ -754,6 +754,7 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
         engine()?.observeCompletion(infoHash, shown.nativeReviewToken)
     }
     if (!stale && shown.metadataKnown && shown.progressPpm == 1_000_000) LocalLibraryCopyPanel(shown)
+    if (!stale && shown.metadataKnown && shown.error == null) LocalFolderDeliveryPanel(shown)
 }
 
 /** The job's engine-reported folder, read off the UI thread; null until known. */
