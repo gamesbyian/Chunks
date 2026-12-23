@@ -236,7 +236,7 @@ class SourceTorrentArchiveTest {
     }
 
 
-    @Test fun onlyFullVerifiedLocalDefinitionsCanArchiveOrRequestSeparateDocumentDeletion() {
+    @Test fun onlyFullVerifiedDefinitionsCanArchiveOrRequestSeparateDocumentDeletion() {
         val root = privateDir()
         val archive = SourceTorrentArchive(root)
         val payload = ByteArray(32_769) { it.toByte() }
@@ -252,10 +252,12 @@ class SourceTorrentArchiveTest {
                 archive.apply(handling, OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof)
             for (handling in listOf(OriginalTorrentHandling.ARCHIVE, OriginalTorrentHandling.DELETE)) {
                 val collision = v2.dropLast(1) + if (v2.last() == 'a') "b" else "a"
-                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedLocalV2 = collision), handling))
-                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedLocalV2 = null), handling))
+                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedV2 = collision), handling))
+                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedV2 = null), handling))
                 assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(expectedInfoHashV1 = "0".repeat(40)), handling))
-                assertEquals(SourceArchiveOutcome.UnverifiedAdd, apply(proof.copy(exactEnvironmentId = "remote"), handling))
+                assertEquals("a 40-character v2 locator is not the full digest", SourceArchiveOutcome.IdentityMismatch,
+                    apply(proof.copy(expectedInfoHashV1 = v2.take(40), verifiedV2 = null), handling))
+                assertEquals(SourceArchiveOutcome.UnverifiedAdd, apply(proof.copy(exactEnvironmentId = ""), handling))
                 assertEquals(SourceArchiveOutcome.UnverifiedAdd, apply(proof.copy(verifiedNew = false), handling))
             }
             val archived = apply(proof, OriginalTorrentHandling.ARCHIVE) as SourceArchiveOutcome.ArchivedCopy

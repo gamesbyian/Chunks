@@ -139,4 +139,31 @@ class RemoteOriginalTorrentHandlingTest {
         assertNull(session.originalDeletion)
         assertTrue(archivedCopies().isEmpty())
     }
+
+    @Test fun aFullTopicClientAddArchivesOnlyForTheExactReportedIdentity() = runBlocking {
+        val payload = ByteArray(32_769) { it.toByte() }
+        for (hybrid in listOf(false, true)) {
+            val definition = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.buildForShare(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("full", listOf(
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("full"), payload.size.toLong()) {
+                        payload.inputStream() }), pieceLength = 16_384, hybrid = hybrid), v2Only = !hybrid).torrent
+            val identity = TorrentMetainfoReader.reviewLocalFile(definition).identity
+            val v2 = requireNotNull(identity.v2)
+            fun original(handling: OriginalTorrentHandling) =
+                RemoteAddSession.FrozenOriginalHandling(document, handling, true, definition)
+            fun copies() = archive.listFiles().orEmpty().filter { v2 in it.name }
+            val profile = "a".repeat(64)
+            for ((hash, reported) in listOf(v2 to null, v2.take(40) to identity,
+                v2 to identity.copy(v2 = "0".repeat(64)), null to identity)) {
+                val refused = OriginalSourceRetirement.afterAdd(context, original(OriginalTorrentHandling.DELETE),
+                    profile, hash, verifiedIdentity = reported)
+                assertNull("$hash $reported", refused.deletion)
+                assertTrue(copies().isEmpty())
+            }
+            val archived = OriginalSourceRetirement.afterAdd(context, original(OriginalTorrentHandling.ARCHIVE),
+                profile, v2, verifiedIdentity = identity)
+            assertTrue(requireNotNull(archived.deletion).archived)
+            assertArrayEquals(definition, copies().single().readBytes())
+        }
+    }
 }

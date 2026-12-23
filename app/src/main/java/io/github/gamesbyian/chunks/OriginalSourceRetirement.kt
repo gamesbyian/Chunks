@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,13 +37,17 @@ internal object OriginalSourceRetirement {
         frozen: RemoteAddSession.FrozenOriginalHandling,
         exactEnvironmentId: String,
         verifiedNewHash: String?,
-        verifiedLocalIdentity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
+        /** Both digests read back for this registration. Local reports a legacy locator, a client the full v2 digest. */
+        verifiedIdentity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
     ): Result {
         if (frozen.handling == OriginalTorrentHandling.KEEP) return Result(null, null)
         val verifiedNew = verifiedNewHash
             ?: return Result("The original .torrent file was kept because this Add did not verify a new transfer.", null)
-        if (verifiedLocalIdentity != null && verifiedNew != verifiedLocalIdentity.legacyLocator())
-            return Result("The original .torrent file was kept because the Local identity changed.", null)
+        val reported = verifiedIdentity?.let {
+            if (exactEnvironmentId == EnvironmentSnapshots.LOCAL.value) it.legacyLocator() else it.v2 ?: it.v1
+        }
+        if (reported != null && verifiedNew != reported)
+            return Result("The original .torrent file was kept because the reported identity changed.", null)
         // The archive and the separate deletion review must bind the same immutable snapshot.
         if (frozen.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
             return Result("The original .torrent file was kept because its size could not be verified.", null)
@@ -52,8 +57,8 @@ internal object OriginalSourceRetirement {
                 SourceTorrentArchive(context.filesDir).apply(frozen.handling,
                     OriginalTorrentOrigin.ANDROID_DOCUMENT, definition,
                     SourceAddVerification(exactEnvironmentId,
-                        if (verifiedLocalIdentity == null) verifiedNew else verifiedLocalIdentity.v1,
-                        verifiedNew = true, verifiedLocalV2 = verifiedLocalIdentity?.v2))
+                        if (verifiedIdentity == null) verifiedNew else verifiedIdentity.v1,
+                        verifiedNew = true, verifiedV2 = verifiedIdentity?.v2))
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel

@@ -360,9 +360,9 @@
   "reason": "freeze is a non-suspend (Ticket) -> UniversalAddExecutor<R> parameter."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalNamesReviewPanel.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferNamesReview.kt",
   "kind": "runCatching",
-  "fingerprint": "7b65e75e09d2d11087f55617",
+  "fingerprint": "27f77981a15b5f3e8955c88e",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "TransferAliasStore.saveReviewedBatch is a plain synchronized SharedPreferences commit inside withContext."

@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -27,7 +26,8 @@ internal data class SourceAddVerification(
     val exactEnvironmentId: String,
     val expectedInfoHashV1: String?,
     val verifiedNew: Boolean,
-    val verifiedLocalV2: String? = null
+    /** The full v2 digest independently read back for this registration; never a truncated client locator. */
+    val verifiedV2: String? = null
 )
 
 internal sealed interface SourceArchiveOutcome {
@@ -95,11 +95,9 @@ internal class SourceTorrentArchive(
             return SourceArchiveOutcome.UnverifiedAdd
         if (bytes == null || bytes.isEmpty() || bytes.size > TorrentMetainfoReader.MAX_BYTES)
             return SourceArchiveOutcome.IdentityMismatch
-        if (proof.verifiedLocalV2 != null && proof.exactEnvironmentId != EnvironmentSnapshots.LOCAL.value)
-            return SourceArchiveOutcome.UnverifiedAdd
         val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
             catch (_: Exception) { return SourceArchiveOutcome.IdentityMismatch }
-        if (preview.infoHashV1 != proof.expectedInfoHashV1 || preview.v2InfoHash != proof.verifiedLocalV2)
+        if (preview.infoHashV1 != proof.expectedInfoHashV1 || preview.v2InfoHash != proof.verifiedV2)
             return SourceArchiveOutcome.IdentityMismatch
         // Preserve v1 filenames and bind a hybrid to both hashes, never just the engine locator.
         val hash = listOfNotNull(preview.infoHashV1, preview.v2InfoHash).joinToString("-")
