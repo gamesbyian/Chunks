@@ -1,11 +1,50 @@
 package io.github.gamesbyian.chunks
 
-import io.github.gamesbyian.chunks.model.TorrentIdentity
 import android.content.Context
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.security.MessageDigest
 
-/** Saved timing preferences and one-process consent for an exact native Local registration. */
+/**
+ * A saved, revocable approval for every Local transfer it covers, now and later. It names an exact
+ * folder on this device or a collection the person assigns; nothing inferred from a name can match.
+ */
+internal sealed interface LocalArchiveRule {
+    val encoded: String
+
+    /** Bound to the folder as approved, so another card or a relocated Place needs its own rule. */
+    data class Place(val kind: LocalPlaceKind, val root: String) : LocalArchiveRule {
+        override val encoded get() = "place:${kind.key}:$root"
+    }
+
+    data class Collection(val name: String) : LocalArchiveRule {
+        override val encoded get() = "collection:$name"
+    }
+
+    companion object {
+        fun decode(value: String): LocalArchiveRule? {
+            val rest = value.substringAfter(':')
+            val rule = when (value.substringBefore(':')) {
+                "place" -> LocalPlaceKind.fromKey(rest.substringBefore(':'))
+                    ?.let { Place(it, rest.substringAfter(':')) }?.takeIf { exactFolder(it.root) }
+                "collection" -> Collection(rest).takeIf { CollectionMembershipRules.cleanName(rest) == rest }
+                else -> null
+            }
+            return rule?.takeIf { it.encoded == value }
+        }
+
+        /** An absolute path with no relative or empty parts, so a prefix test cannot escape it. */
+        internal fun exactFolder(path: String): Boolean = path.length in 2..4096 && path.startsWith('/') &&
+            '\u0000' !in path && path.drop(1).split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+        internal fun inside(folder: String, root: String): Boolean =
+            exactFolder(folder) && exactFolder(root) && (folder == root || folder.startsWith("$root/"))
+    }
+}
+
+/** Saved timing preferences, one-process consent for an exact native Local registration, and saved rules. */
 internal class LocalArchiveAutomaticSettings(context: Context) {
+    private val app = context.applicationContext
     private val store = context.applicationContext.getSharedPreferences("local-archive-automatic",
         Context.MODE_PRIVATE)
 
@@ -15,22 +54,116 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     }
 
     class Approval internal constructor(
-        val values: Values, internal val key: String, internal val generation: Any
+        val values: Values, internal val key: String, internal val generation: Any,
+        /** Null for the transfer's own approval. A rule is checked again at each use. */
+        internal val rule: LocalArchiveRule? = null, internal val covered: () -> Boolean = { true }
     )
 
-    /** Admission for one exact Local transfer under the current timing settings. */
-    fun automaticApproval(infoHash: String, savePath: String, nativeToken: String, full: TorrentIdentity? = null): Approval? {
+    /** How one exact transfer is allowed, if at all. */
+    data class Consent(val direct: Boolean, val rule: LocalArchiveRule?, val excluded: Boolean) {
+        val allowed get() = direct || (rule != null && !excluded)
+    }
+
+    /**
+     * Admission for one exact Local transfer under the current timing settings. [recordIdentity] is its
+     * verified private-record owner; without one no saved rule applies.
+     */
+    fun automaticApproval(
+        infoHash: String, savePath: String, nativeToken: String, full: TorrentIdentity? = null,
+        recordIdentity: String? = null
+    ): Approval? {
         val key = approvalKey(infoHash, savePath, full) ?: return null
         return synchronized(writes) {
             val values = read()
-            if (!values.enabled || registrations[key] != nativeToken) return@synchronized null
+            if (!values.enabled) return@synchronized null
+            val rule = if (registrations[key] == nativeToken) null else {
+                if (nativeToken.isBlank() || key in exclusions()) return@synchronized null
+                coveringRule(savePath, recordIdentity) ?: return@synchronized null
+            }
             val generation = activeApprovals[key] ?: Any().also { activeApprovals = activeApprovals + (key to it) }
-            Approval(values, key, generation)
+            Approval(values, key, generation, rule) { rule == null || covers(rule, savePath, recordIdentity) }
         }
     }
 
+    fun consent(infoHash: String, savePath: String, nativeToken: String, full: TorrentIdentity?,
+                recordIdentity: String?): Consent {
+        val key = approvalKey(infoHash, savePath, full) ?: return Consent(false, null, false)
+        return synchronized(writes) {
+            Consent(registrations[key] == nativeToken, coveringRule(savePath, recordIdentity), key in exclusions())
+        }
+    }
+
+    /**
+     * The transfer's own switch. Off also keeps a covering rule away from this exact transfer and folder,
+     * across restarts; on lifts that before asking for a registration approval.
+     */
+    fun setConsent(infoHash: String, savePath: String, nativeToken: String, allowed: Boolean, full: TorrentIdentity?,
+                   recordIdentity: String?, reviewedEpoch: Any): Boolean {
+        val key = approvalKey(infoHash, savePath, full) ?: return false
+        return synchronized(writes) {
+            if (reviewedEpoch !== epoch.value) return@synchronized false
+            val covered = coveringRule(savePath, recordIdentity) != null
+            val excluded = exclusions()
+            if (allowed) {
+                if (key in excluded && !store(EXCLUSIONS, excluded - key)) return@synchronized false
+                covered || setApproved(infoHash, savePath, nativeToken, true, full, reviewedEpoch)
+            } else {
+                if (!setApproved(infoHash, savePath, nativeToken, false, full, reviewedEpoch)) return@synchronized false
+                activeApprovals = activeApprovals - key
+                !covered || key in excluded ||
+                    (excluded.size < MAX_EXCLUSIONS && store(EXCLUSIONS, excluded + key))
+            }
+        }
+    }
+
+    /** Saved rules in a stable order. An unreadable or unconfirmed list grants nothing. */
+    fun rules(): List<LocalArchiveRule> = synchronized(writes) {
+        val stored = stringSet(RULES)
+        if (rulesUnconfirmed || stored.size > MAX_RULES) return@synchronized emptyList()
+        val decoded = stored.map(LocalArchiveRule::decode)
+        if (decoded.any { it == null }) emptyList() else decoded.filterNotNull().sortedBy { it.encoded }
+    }
+
+    /** Adding never revives a retired grant; removing one retires every grant already handed out. */
+    fun setRule(rule: LocalArchiveRule, present: Boolean, reviewedEpoch: Any = revocation): Boolean {
+        if (LocalArchiveRule.decode(rule.encoded) != rule) return false
+        return synchronized(writes) {
+            if (reviewedEpoch !== epoch.value) return@synchronized false
+            if (!present) activeApprovals = emptyMap()
+            val before = rules().mapTo(LinkedHashSet()) { it.encoded }
+            val after = if (present) before + rule.encoded else before - rule.encoded
+            if (after.size > MAX_RULES) return@synchronized false
+            val saved = store(RULES, after)
+            rulesUnconfirmed = !saved
+            saved
+        }
+    }
+
+    private fun coveringRule(savePath: String, recordIdentity: String?): LocalArchiveRule? =
+        if (recordIdentity == null) null else rules().firstOrNull { matches(it, savePath, recordIdentity) }
+
+    private fun covers(rule: LocalArchiveRule, savePath: String, recordIdentity: String?): Boolean =
+        recordIdentity != null && synchronized(writes) { rule in rules() } && matches(rule, savePath, recordIdentity)
+
+    private fun matches(rule: LocalArchiveRule, savePath: String, recordIdentity: String): Boolean = when (rule) {
+        is LocalArchiveRule.Place -> LocalArchiveRule.inside(savePath, rule.root)
+        is LocalArchiveRule.Collection -> try {
+            TransferCollectionStore(app).readForEdit(TransferCollectionStore.LOCAL_ENGINE_SCOPE, recordIdentity)
+                .any { it.equals(rule.name, ignoreCase = true) }
+        } catch (_: RuntimeException) { false } // Unreadable membership covers nothing.
+    }
+
+    private fun exclusions(): Set<String> = stringSet(EXCLUSIONS)
+
+    private fun stringSet(name: String): Set<String> =
+        try { store.getStringSet(name, null)?.toSet().orEmpty() } catch (_: ClassCastException) { emptySet() }
+
+    private fun store(name: String, values: Set<String>): Boolean = try {
+        store.edit().putStringSet(name, values).commit() && stringSet(name) == values
+    } catch (_: RuntimeException) { false }
+
     /** A retired approval cannot regain authority when the same setting is enabled again. */
-    fun stillApproved(approval: Approval): Boolean = activeApprovals[approval.key] === approval.generation
+    fun stillApproved(approval: Approval): Boolean = activeApprovals[approval.key] === approval.generation && approval.covered()
 
     fun read(): Values = synchronized(writes) {
         if (timingUnconfirmed) return@synchronized Values()
@@ -57,10 +190,14 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
 
     val revocation get() = epoch.value
 
-    fun revokeAll() = synchronized(writes) {
+    /** Off the main thread. False means the saved rules could not be confirmed cleared; none applies meanwhile. */
+    fun revokeAll(): Boolean = synchronized(writes) {
         activeApprovals = emptyMap()
         registrations.clear()
         epoch.value = Any()
+        val cleared = store(RULES, emptySet())
+        rulesUnconfirmed = !cleared
+        cleared
     }
 
     fun setApproved(infoHash: String, savePath: String, nativeToken: String, approved: Boolean, full: TorrentIdentity? = null, reviewedEpoch: Any = revocation): Boolean {
@@ -94,10 +231,15 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private companion object {
         const val ENABLED = "automatic-enabled"
         const val EARLY = "early-verified-archive-sets"
+        const val RULES = "standing-rules"
+        const val EXCLUSIONS = "standing-rule-exclusions"
+        const val MAX_RULES = 64
+        const val MAX_EXCLUSIONS = 1024
         val INFO_HASH = Regex("[0-9a-f]{40}")
         val writes = Any()
         val epoch = androidx.compose.runtime.mutableStateOf(Any())
         var timingUnconfirmed = false
+        var rulesUnconfirmed = false
         // The legacy disk key identifies only the hash and path. It grants no authority here.
         val registrations = mutableMapOf<String, String>()
         @Volatile var activeApprovals: Map<String, Any> = emptyMap()

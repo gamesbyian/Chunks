@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -210,36 +211,53 @@ internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String
 /** The transfer's automatic-extraction approval (shared with its RAR review), offered beside its ZIPs. */
 @Composable
 internal fun LocalArchiveAutomaticApproval(
-    hash: String, place: String, token: String, full: TorrentIdentity?, engine: () -> LocalDetailsPort?, explanation: String
+    hash: String, place: String, token: String, full: TorrentIdentity?, engine: () -> LocalDetailsPort?, explanation: String,
+    supported: Boolean = true
 ) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
     val epoch = settings.revocation
-    var approved by remember(epoch, hash, place, token, full) { mutableStateOf<Boolean?>(null) }
+    var consent by remember(epoch, hash, place, token, full) { mutableStateOf<LocalArchiveAutomaticSettings.Consent?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(settings, hash, place, token, full, epoch) {
-        approved = kotlinx.coroutines.withContext(Dispatchers.IO) {
-            settings.approved(hash, place, token, full)
+        consent = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            settings.consent(hash, place, token, full, archiveRecordIdentity(engine(), hash, place, token, full))
         }
     }
-    val current = approved ?: return
+    val current = consent ?: return
     Text(explanation, style = MaterialTheme.typography.bodySmall)
-    ArchiveSwitch("Allow automatic extraction for this transfer", current, !busy) { next ->
+    ArchiveSwitch("Allow automatic extraction for this transfer", current.allowed, !busy && (supported || current.allowed)) { next ->
         busy = true
         failed = false
         scope.launch {
             try {
-                val saved = runInterruptible(Dispatchers.IO) {
+                val result = runInterruptible(Dispatchers.IO) {
                     val status = engine()?.status(hash)
-                    (!next || (status?.nativeReviewToken == token && status.savePath == place &&
+                    val record = archiveRecordIdentity(engine(), hash, place, token, full)
+                    val saved = (!next || (status?.nativeReviewToken == token && status.savePath == place &&
                         status.verifiedV2Identity == full)) &&
-                        settings.setApproved(hash, place, token, next, full, epoch)
+                        settings.setConsent(hash, place, token, next, full, record, epoch)
+                    saved to settings.consent(hash, place, token, full, record)
                 }
-                if (saved) approved = next else failed = true
+                failed = !result.first || result.second.allowed != next
+                consent = result.second
             } finally { busy = false }
         }
     }
+    val rule = current.rule
+    Text(when {
+        rule == null -> "Review automatic extraction again after the Local engine restarts or this transfer is added again."
+        current.excluded -> "Turned off for this transfer. Your rule for ${archiveRuleTitle(rule)} still covers others."
+        else -> "Allowed by your rule for ${archiveRuleTitle(rule)}, also after a restart. Turning this off affects only this transfer."
+    }, style = MaterialTheme.typography.bodySmall)
     if (failed) Text("Could not confirm the extraction approval.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
+
+/** The private-record owner of this exact registration, or null when it is unresolved or has changed. */
+private fun archiveRecordIdentity(
+    engine: LocalDetailsPort?, hash: String, place: String, token: String, full: TorrentIdentity?
+): String? = engine?.status(hash)?.takeIf {
+    it.nativeReviewToken == token && it.savePath == place && it.verifiedV2Identity == full
+}?.seedingIdentity()

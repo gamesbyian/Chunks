@@ -75,15 +75,19 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
             style = MaterialTheme.typography.titleMedium)
         val selected = values ?: return@Column
         val packaged = available ?: return@Column
-        val editable = packaged && !saving && !reviewing
+        val editable = !saving && !reviewing
         BackHandler(reviewing && visible) { reviewing = false }
         ArchiveSwitch("Auto-extract archives", selected.enabled, editable) { save(selected.copy(enabled = it)) }
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
-        Text(if (!packaged) "This build does not include the Local RAR worker."
-            else "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
+        Text((if (packaged) "" else "This build does not include the Local RAR worker; ZIP and 7z still work. ") +
+            "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review, or with a rule below. " +
+            "It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
             style = MaterialTheme.typography.bodySmall)
-        if (visible && !reviewing) RevokeArchiveApprovals(settings, reviewVisible)
+        if (visible && !reviewing) {
+            LocalArchiveRules(settings, reviewVisible)
+            RevokeArchiveApprovals(settings, reviewVisible)
+        }
         if (failed) Text("Could not confirm the archive settings.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (reviewing) {
@@ -110,16 +114,17 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
 @Composable
 private fun RevokeArchiveApprovals(settings: LocalArchiveAutomaticSettings, visible: () -> Boolean) {
     var confirm by remember { mutableStateOf(false) }
-    var revoked by remember { mutableStateOf(false) }
+    var revoked by remember { mutableStateOf<Boolean?>(null) }
+    val scope = rememberCoroutineScope()
     BackHandler(confirm) { confirm = false }
     if (confirm) {
-        Text("Clear automatic extraction approvals for all Local transfers in this process, including hidden transfers. " +
+        Text("Clear automatic extraction approvals for all Local transfers, including hidden transfers, and every saved rule. " +
             "This leaves timing settings and existing outputs in place. Work already publishing may finish.")
         OutlinedButton(onClick = {
             if (visible() && confirm) {
-                settings.revokeAll()
                 confirm = false
-                revoked = true
+                revoked = null
+                scope.launch { revoked = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { settings.revokeAll() } }
             }
         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear all Local extraction approvals") }
         OutlinedButton(onClick = { confirm = false }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -129,14 +134,15 @@ private fun RevokeArchiveApprovals(settings: LocalArchiveAutomaticSettings, visi
         OutlinedButton(onClick = { confirm = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Review clearing automatic extraction approvals")
         }
-        if (revoked) Text("Previous approvals cleared. Approve transfers again in Details to allow automatic extraction.",
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        revoked?.let { cleared -> Text(if (cleared)
+            "Previous approvals cleared. Approve transfers again in Details to allow automatic extraction."
+            else "Approvals are off now, but saved rules could not be confirmed cleared. Clear them again.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }
 
 internal fun archiveTimingReport(saved: LocalArchiveAutomaticSettings.Values, workerAvailable: Boolean): String {
     val timing = when {
-        !workerAvailable -> "Unavailable in this build"
         !saved.enabled -> "Off"
         saved.early -> "Before or after the torrent finishes"
         else -> "After the torrent finishes"
@@ -165,18 +171,11 @@ internal fun LocalArchiveTransferActions(
     copyOwner: DetailCopyOwner?, encrypted: Boolean
 ) {
     val app = LocalContext.current.applicationContext
-    val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
     var available by remember { mutableStateOf(false) }
-    val epoch = settings.revocation
-    var approved by remember(epoch, review) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(settings, review, epoch) {
-        withContext(Dispatchers.IO) {
-            LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath, review.nativeToken, review.full)
-        }.let { (capability, approval) -> available = capability; approved = approval }
-    }
+    LaunchedEffect(app) { available = withContext(Dispatchers.IO) { LocalRarAndroidWorker.packaged(app) } }
     if (!available) return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var manualTask by remember(review, candidate) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -315,24 +314,9 @@ internal fun LocalArchiveTransferActions(
     }
     if (busy) Text("Checking the archive operation…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (candidate.volumes.size < 2) return
-    Text("Automatic extraction applies only to unencrypted multipart archives. It saves their top-level supported files; files in folders stay for review.")
-    ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy && (!encrypted || approved)) { next ->
-        busy = true
-        scope.launch {
-            try {
-                val saved = runInterruptible(Dispatchers.IO) {
-                    val current = engine()?.status(review.infoHash)
-                    (!next || (current?.nativeReviewToken == review.nativeToken && current.savePath == review.savePath && current.verifiedV2Identity == review.full)) &&
-                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next, review.full, epoch)
-                }
-                if (saved) approved = next
-                else message = "Could not confirm the extraction approval."
-            } finally { busy = false }
-        }
-    }
-    Text("Review automatic extraction again after the Local engine restarts or this transfer is added again.",
-        style = MaterialTheme.typography.bodySmall)
+    LocalArchiveAutomaticApproval(review.infoHash, review.savePath, review.nativeToken, review.full, engine,
+        "Automatic extraction applies only to unencrypted archives. It saves their top-level supported files; files in folders stay for review.",
+        supported = !encrypted)
 }
 
 @Composable
