@@ -1,5 +1,7 @@
 # Remote integration, automation and settings portability
 
+**Owner-authorized implementation convergence (2026-12-22):** Extend shared typed settings bindings and per-profile rule/receipt/credential owner where the same behavior is needed; preserve external service origin, consent and exact credentials separately. No wholesale generic privileged service adapter or second preference store. See the [existing-owner convergence map](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22); this clarifies implementation of the same existing requirements, not new release scope.
+
 > **Connections settings placement · 2026-11-15:** The [unified Connections roster](design/CONNECTIONS-UNIFIED-ROSTER.md) shows only compact per-profile status and contextual actions. Per-profile **Manage** is the owner of detailed endpoint, default remote folder, colour, remembered login, Disconnect/Forget, supported server tools and their existing security/authorization boundaries. Do not duplicate saved and live cards or place advanced remote administration on the Connections landing screen.
 
 
