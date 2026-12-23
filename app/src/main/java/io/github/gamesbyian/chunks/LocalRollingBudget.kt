@@ -8,6 +8,7 @@ import org.json.JSONObject
 /** Advisory only. Assign each observed payload delta to the UTC date of its reading. */
 internal object LocalRollingBudget {
     const val DAY = 86_400_000L
+    val WINDOWS = listOf(7, 14, 30)
     data class History(
         val baseline: LocalDataBudgetPolicy.Usage,
         val daily: Map<Long, Long>,

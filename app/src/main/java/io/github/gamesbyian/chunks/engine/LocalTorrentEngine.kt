@@ -7867,7 +7867,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** One reviewed native field. No Start, pause or change of management flags. */
     @Synchronized
     internal fun setQueueLimit(reviewed: LocalQueueActivity, field: LocalSlot, count: Int): Boolean {
-        check(started && count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
+        check(started && field.accepts(count))
         if (reviewed.managedImpact() == null || queueActivity() != reviewed) return false
         if (reviewed.jobs.any { it.managed } && !capacityStartAllowed()) return false
         val settings = SettingsPack()
@@ -7882,7 +7882,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (saved.isEmpty()) return
         val settings = SettingsPack()
         saved.forEach { (field, count) ->
-            require(count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
+            require(field.accepts(count))
             field.put(settings, count)
         }
         session.applySettings(settings)

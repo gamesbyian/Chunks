@@ -316,7 +316,7 @@ private fun RollingWarningOptions(now: Long) {
     Text("Counts downloaded and uploaded torrent payload by reading date. Includes today and the preceding UTC days. " +
         "This warning never pauses transfers. Changing networks below clears the rolling history.")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (days in listOf(7, 14, 30)) FilterChip(selected = days == settings.days,
+        for (days in LocalRollingBudget.WINDOWS) FilterChip(selected = days == settings.days,
             onClick = { save(settings.copy(days = days)) }, label = { Text("$days days") },
             modifier = Modifier.heightIn(min = 48.dp))
     }

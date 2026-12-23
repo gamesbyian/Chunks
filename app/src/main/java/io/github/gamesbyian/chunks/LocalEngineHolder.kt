@@ -214,6 +214,21 @@ internal object LocalEngineHolder {
             getInt("checking-blocks", defaults.checkingBlocks))
     }
 
+    /** Saved slot counts; a missing one leaves libtorrent's own default. */
+    @Synchronized
+    fun savedQueueSlots(context: Context): Map<LocalSlot, Int> = prefs(context).let { saved ->
+        LocalSlot.entries.filter { saved.contains(it.key) }.associateWith { saved.getInt(it.key, 0) }
+    }
+
+    /** For the next engine start only: changing a running queue stays with its own reviewed control. */
+    @Synchronized
+    fun saveQueueSlots(context: Context, reviewed: Map<LocalSlot, Int>, target: Map<LocalSlot, Int>): Boolean {
+        if (savedQueueSlots(context) != reviewed || target.any { (slot, count) -> !slot.accepts(count) }) return false
+        val edit = prefs(context).edit()
+        LocalSlot.entries.forEach { slot -> target[slot]?.let { edit.putInt(slot.key, it) } ?: edit.remove(slot.key) }
+        return edit.commit()
+    }
+
     @Synchronized
     fun queuePolicyReview(context: Context) =
         QueuePolicyReview(savedQueuePolicy(context), countsSlow(context), engine, engine?.queuePolicy())

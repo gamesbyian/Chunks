@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.engine.LocalPeerTransports
 import io.github.gamesbyian.chunks.engine.LocalPeerTuning
 import io.github.gamesbyian.chunks.engine.LocalQueuePolicy
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
+import io.github.gamesbyian.chunks.engine.LocalSlot
 import io.github.gamesbyian.chunks.engine.LocalSeedRotation
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.media.ChunksMedia
@@ -212,6 +213,36 @@ internal object DevicePreferences {
         LocalTransferConditionStore(context).save(reviewed, target)
     }
 
+    private val colours = PreferenceOwner(NOW, { EnvironmentColourStore(it).showEnvironmentColours() }) { context, reviewed, target ->
+        EnvironmentColourStore(context).let { it.showEnvironmentColours() == reviewed && it.setShowEnvironmentColours(target) }
+    }
+    private val rolling = PreferenceOwner("$NOW Turning it off, or changing which networks it counts, clears its history.",
+        { LocalRollingBudget.read(it).first }) { context, reviewed, target ->
+        LocalRollingBudget.read(context).first == reviewed && LocalRollingBudget.save(context, target)
+    }
+    private val slotCounts = PreferenceOwner(NEXT_START, { LocalEngineHolder.savedQueueSlots(it) }) { context, reviewed, target ->
+        LocalEngineHolder.saveQueueSlots(context, reviewed, target)
+    }
+
+    private fun slot(setting: SettingDescriptor, slot: LocalSlot) = DevicePreference(slotCounts, setting, UNSET,
+        PreferenceCodec<Int>({ if (it == UNSET) "default" else it.toString() },
+            { text -> if (text == "default") UNSET else text.toIntOrNull()?.takeIf(slot::accepts) }),
+        { it[slot] ?: UNSET }, { all, count -> if (count == UNSET) all - slot else all + (slot to count) },
+        show = { when (it) { UNSET -> "Engine default"; -1 -> "Unlimited"; else -> it.toString() } })
+
+    /** One owner per kind: each default is its own saved value. */
+    private fun orderKind(setting: SettingDescriptor, kind: FinishOrderCategory) = DevicePreference(
+        PreferenceOwner<Map<FinishOrderCategory, Boolean>>(NOW, { context ->
+            FinishInOrderStore(context).categoryDefault(kind)?.let { mapOf(kind to it) } ?: emptyMap()
+        }) { context, reviewed, target ->
+            FinishInOrderStore(context).saveCategoryDefault(kind, reviewed[kind], target[kind])
+        }, setting, "general",
+        PreferenceCodec.choice(listOf("general", "on", "off")) { it },
+        { saved -> when (saved[kind]) { true -> "on"; false -> "off"; null -> "general" } },
+        { _, text -> if (text == "general") emptyMap() else mapOf(kind to (text == "on")) },
+        show = { when (it) { "on" -> "On"; "off" -> "Off"; else -> "Use the general default" } })
+
+    private const val UNSET = Int.MIN_VALUE
     private const val NO_WINDOW = "off"
 
     /** Day bits from Monday, start, end and zone. */
@@ -229,6 +260,9 @@ internal object DevicePreferences {
     } catch (_: RuntimeException) { null }
 
     /** A byte count within what its store keeps unchanged. */
+    private val meteredCodec = PreferenceCodec<Boolean>({ if (it) "metered" else "all" },
+        { text -> when (text) { "metered" -> true; "all" -> false; else -> null } })
+    private fun meteredText(only: Boolean) = if (only) "Mobile and other metered data" else "All networks"
     private fun bytes(range: LongRange) = PreferenceCodec<Long>({ it.toString() },
         { text -> text.toLongOrNull()?.takeIf { it in range } })
     private fun gibibytes(value: Long) = if (value % LocalSpaceGuardPolicy.GIB == 0L)
@@ -364,9 +398,7 @@ internal object DevicePreferences {
         DevicePreference(dataBudget, SettingsRegistry.dataBudgetResetDay, 1, PreferenceCodec.number(1..28), { it.resetDay },
             { all, value -> all.copy(resetDay = value) }, show = { "Day $it" }),
         DevicePreference(dataBudget, SettingsRegistry.dataBudgetMeteredOnly, true,
-            PreferenceCodec<Boolean>({ if (it) "metered" else "all" }, { text -> when (text) { "metered" -> true; "all" -> false; else -> null } }),
-            { it.meteredOnly }, { all, value -> all.copy(meteredOnly = value) },
-            show = { if (it) "Mobile and other metered data" else "All networks" }),
+            meteredCodec, { it.meteredOnly }, { all, value -> all.copy(meteredOnly = value) }, show = ::meteredText),
         DevicePreference(conditions, SettingsRegistry.requireWifi, false, PreferenceCodec.switch, { it.requireWifi },
             { all, on -> all.copy(requireWifi = on) }),
         DevicePreference(conditions, SettingsRegistry.requireUnmetered, false, PreferenceCodec.switch, { it.requireUnmetered },
@@ -385,7 +417,21 @@ internal object DevicePreferences {
                     day -> day.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
                 }
             } })
-    ) + LocalNetworkKind.entries.flatMapIndexed { index, kind ->
+    ) + listOf(
+        DevicePreference(colours, SettingsRegistry.clientColours, true, PreferenceCodec.switch, { it }, { _, value -> value }),
+        DevicePreference(rolling, SettingsRegistry.rollingWarning, false, PreferenceCodec.switch, { it.enabled },
+            { all, on -> all.copy(enabled = on) }),
+        DevicePreference(rolling, SettingsRegistry.rollingWarningLimit, LocalDataBudgetPolicy.DEFAULT_LIMIT,
+            PreferenceCodec.choice(LocalDataBudgetPolicy.LIMITS) { it.toString() }, { it.limit },
+            { all, value -> all.copy(limit = value) }, show = ::gibibytes),
+        DevicePreference(rolling, SettingsRegistry.rollingWarningDays, 7,
+            PreferenceCodec.choice(LocalRollingBudget.WINDOWS) { it.toString() }, { it.days },
+            { all, value -> all.copy(days = value) }, show = { "$it days" }),
+        DevicePreference(rolling, SettingsRegistry.rollingWarningMeteredOnly, true, meteredCodec, { it.metered },
+            { all, value -> all.copy(metered = value) }, show = ::meteredText)
+    ) + LocalSlot.entries.map { slot(SettingsRegistry.queueSlots[it.ordinal], it) } +
+        FinishOrderCategory.entries.map { orderKind(SettingsRegistry.finishInOrderKinds[it.ordinal], it) } +
+        LocalNetworkKind.entries.flatMapIndexed { index, kind ->
         listOf(false, true).map { upload ->
             networkRate(SettingsRegistry.networkSpeed[index * 2 + if (upload) 1 else 0], kind, upload)
         }

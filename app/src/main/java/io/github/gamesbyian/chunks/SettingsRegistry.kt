@@ -206,10 +206,35 @@ internal object SettingsRegistry {
         SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.SEEDING, setOf("speed", "schedule", "bandwidth"))
     val vpnRequired = SettingDescriptor("network.localVpnRequired", "VPN required",
         SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.PRIVACY, setOf("vpn", "leak", "network"))
+    val clientColours = SettingDescriptor("display.clientColours", "Show client colours",
+        SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.APPEARANCE, setOf("colour", "color", "hue", "badge"))
+    val rollingWarning = SettingDescriptor("downloads.rollingWarning", "Rolling data warning",
+        SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "warning", "usage"))
+    val rollingWarningLimit = SettingDescriptor("downloads.rollingWarningLimit", "Rolling data warning threshold",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "warning", "usage"))
+    val rollingWarningDays = SettingDescriptor("downloads.rollingWarningDays", "Rolling data warning window",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "warning", "days"))
+    val rollingWarningMeteredOnly = SettingDescriptor("downloads.rollingWarningMeteredOnly", "Networks the rolling warning counts",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("metered", "mobile", "wifi"))
+    val rolling = listOf(rollingWarning, rollingWarningLimit, rollingWarningDays, rollingWarningMeteredOnly)
+
+    /** Finish in Order defaults for one kind of content, in [FinishOrderCategory] order. */
+    val finishInOrderKinds: List<SettingDescriptor> = FinishOrderCategory.entries.map { kind ->
+        SettingDescriptor("downloads.finishInOrder.${kind.name.lowercase(java.util.Locale.ROOT)}",
+            "Finish in Order on new Adds · ${kind.label}", SettingControl.CHOICE, SettingScope.CLIENT,
+            OptionsCategory.DOWNLOADS, setOf("order", "sequential", "category"))
+    }
+
+    /** How many transfers the queue runs at once, in [LocalSlot] order. */
+    val queueSlots: List<SettingDescriptor> = listOf("downloads" to "Active downloads", "seeds" to "Active seeds",
+        "overall" to "All active transfers", "checking" to "Transfers checked at once").map { (id, label) ->
+        SettingDescriptor("queue.slots.$id", label, SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.SEEDING,
+            setOf("queue", "slots", "limit", "active"))
+    }
     val storageAndAdd = listOf(originalTorrent, finishInOrderDefault, lowSpaceGuard, lowSpaceFloor, lowSpaceSavedLimits,
         dataBudget, dataBudgetLimit, dataBudgetResetDay, dataBudgetMeteredOnly,
         requireWifi, requireUnmetered, requireCharging, minimumBattery,
-        activityWindow)
+        activityWindow) + finishInOrderKinds + rolling
 
     /** Download then upload limit for each kind of network, in [LocalNetworkKind] order. */
     val networkSpeed: List<SettingDescriptor> = LocalNetworkKind.entries.flatMap { kind ->
@@ -236,9 +261,9 @@ internal object SettingsRegistry {
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
         ),
-        appTheme, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
+        appTheme, clientColours, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort, vpnRequired, speedCalendar
-    ) + queueTuning + peerTuning + storageAndAdd + networkSpeed
+    ) + queueSlots + queueTuning + peerTuning + storageAndAdd + networkSpeed
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
 
@@ -249,8 +274,8 @@ internal object SettingsRegistry {
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
         SettingsPageDefinition(OptionsCategory.SEEDING,
-            listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id, speedCalendar.id) + (queueTuning + peerTuning + networkSpeed).map { it.id }),
-        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id)),
+            listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id, speedCalendar.id) + (queueSlots + queueTuning + peerTuning + networkSpeed).map { it.id }),
+        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id, clientColours.id)),
         SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id, vpnRequired.id)),
         SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })
     )
