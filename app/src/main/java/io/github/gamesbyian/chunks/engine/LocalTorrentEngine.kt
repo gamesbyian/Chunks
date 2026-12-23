@@ -6364,9 +6364,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** The shared client accepts only v1 keys. Commit one native vector including untouched padding. */
+    /** [verified] names an exact v2 or hybrid job; without it only a v1 job is changed. */
     internal fun applyClientPriorities(
-        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>
-    ): LocalFileBatchOutcome = applyPriorityVector(infoHash, reviewed, changes, null)
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, verified: TorrentIdentity? = null
+    ): LocalFileBatchOutcome = applyPriorityVector(infoHash, reviewed, changes, null, verified)
 
     /** Add owns the final stopped checkpoint. Its second phase changes only already wanted files. */
     internal fun applyAddedPriorities(
@@ -6379,19 +6380,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun applyPriorityVector(
-        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?,
+        verified: TorrentIdentity? = added?.verifiedV2Identity
     ): LocalFileBatchOutcome =
         recorded(infoHash, TransferActionKind.FILE_PRIORITY, LocalFileBatchOutcome::recorded) {
-            applyPriorityVectorNow(infoHash, reviewed, changes, added)
+            applyPriorityVectorNow(infoHash, reviewed, changes, added, verified)
         }
 
     private fun applyPriorityVectorNow(
-        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?,
+        verified: TorrentIdentity?
     ): LocalFileBatchOutcome {
         val key = normal(infoHash)
         val stale = LocalFileBatchOutcome.STALE_REVIEW
         val owner = reviewed.firstOrNull()?.registration ?: return stale
-        if (owner.identity != (added?.verifiedV2Identity ?: TorrentIdentity(key, null))) return stale
+        if (owner.identity != (verified ?: TorrentIdentity(key, null)) || owner.identity.legacyLocator() != key) return stale
         val handle: TorrentHandle
         val desired: Array<Priority>
         synchronized(this) {

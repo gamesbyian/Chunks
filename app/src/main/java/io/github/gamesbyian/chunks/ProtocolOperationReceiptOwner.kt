@@ -67,7 +67,8 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
         this == ProtocolOperationKind.RETURN_TO_QUEUE || this == ProtocolOperationKind.REMOVE ||
-        this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.REMOVE_DATA
+        this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.REMOVE_DATA ||
+        this == ProtocolOperationKind.FILE_PRIORITIES
 
 /**
  * Process-owned receipts for typed remote commands and leases for per-transfer policies.
