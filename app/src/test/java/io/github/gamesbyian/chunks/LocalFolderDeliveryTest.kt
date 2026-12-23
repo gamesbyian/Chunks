@@ -195,4 +195,44 @@ class LocalFolderDeliveryTest {
         assertFalse(File(disk, "never").exists())
         assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
     }
+
+    @Test fun anUnfinishedFileIsContinuedOnlyWhenItsBytesMatchAndADeliveredFolderCanBeUpdated() {
+        val disk = temp.newFolder("disk")
+        val row = v1(payload("one"))
+        assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
+        for ((name, held) in listOf("kept" to bytes(1, 120_000), "damaged" to ByteArray(120_000),
+            "longer" to ByteArray(300_001))) {
+            // As after a kill during the first file: the folder and a partial private file are on the server.
+            val folder = File(disk, name).apply { mkdir() }
+            val part = File(folder, ".chunks-left.part").apply { writeBytes(held) }
+            // A second name holds the old file, so its number cannot be given to a new one.
+            java.nio.file.Files.createLink(File(disk, "$name.link").toPath(), part.toPath())
+            val inode = java.nio.file.Files.getAttribute(part.toPath(), "unix:ino")
+            val rule = rule(row, disk, name).copy(state = io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State(
+                io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.CREATED, part.name, "one.mkv"))
+            assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
+            observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+            assertDelivered(folder)
+            // Only a matching start is continued in the same file.
+            assertEquals(name, name == "kept",
+                inode == java.nio.file.Files.getAttribute(File(folder, "one.mkv").toPath(), "unix:ino"))
+            LocalFolderDeliveries.forget(app, rule.owner)
+        }
+
+        // A file removed from the server is sent again; the others are only read back.
+        val rule = rule(row, disk, "update")
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        val folder = File(disk, "update")
+        assertTrue(File(folder, "Subs/en.srt").delete())
+        assertTrue(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        assertDelivered(folder)
+        // Something else changed there: nothing is replaced and the person decides.
+        File(folder, "one.mkv").writeBytes(bytes(3, 300_000))
+        assertTrue(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertArrayEquals(bytes(3, 300_000), File(folder, "one.mkv").readBytes())
+        assertFalse(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
+    }
 }
