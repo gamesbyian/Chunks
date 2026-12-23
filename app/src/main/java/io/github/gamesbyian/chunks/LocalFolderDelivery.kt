@@ -156,7 +156,10 @@ internal object LocalFolderDeliveries {
         return SftpReadRoutes.place(rule.route)?.let { open(it, password) }?.also { sessions[rule.owner] = it }
     }
 
-    @Synchronized internal fun finished(context: Context, owner: String) {
+    /** Only for the rule that just ended: a newer confirmation keeps its own sign-in. */
+    @Synchronized internal fun finished(context: Context, rule: Rule) {
+        val owner = rule.owner
+        if (rules[owner]?.id != rule.id) return
         sessions.remove(owner)?.close()
         SavedPassword(context).forget(owner)
         sent.remove(owner)
@@ -291,7 +294,7 @@ internal object LocalFolderDeliveryRunner {
 
     private fun stop(app: Context, rule: LocalFolderDeliveries.Rule, reason: String) {
         if (LocalFolderDeliveries.update(app, rule.copy(phase = LocalFolderDeliveries.Phase.REVIEW, note = reason)))
-            LocalFolderDeliveries.finished(app, rule.owner)
+            LocalFolderDeliveries.finished(app, rule)
     }
 
     private fun deliver(app: Context, engine: LocalTorrentEngine, row: LocalTransferStatus, reviewed: LocalFolderDeliveries.Rule,
@@ -325,12 +328,12 @@ internal object LocalFolderDeliveryRunner {
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value, row.localRecordIdentity(), TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
-            LocalFolderDeliveries.finished(app, rule.owner)
+            LocalFolderDeliveries.finished(app, rule)
         } catch (conflict: SftpFolderDelivery.Conflict) {
             stop(app, rule, conflict.message ?: "The server's files differ.")
         } catch (_: UserAuthException) {
             settle(LocalFolderDeliveries.Phase.SIGN_IN, "The server refused the sign-in.")
-            LocalFolderDeliveries.finished(app, rule.owner)
+            LocalFolderDeliveries.finished(app, rule)
         } catch (failure: Exception) {
             val attempts = rule.attempts + 1
             when {
