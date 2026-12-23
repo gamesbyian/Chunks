@@ -8,6 +8,8 @@ Use the owner's assignment, [work queue](docs/WORK-QUEUE.md#dependency-first-com
 
 Choose your own implementation, architecture, decomposition, tools, sequencing and checks. Existing owner authority persists throughout the assignment. Make reversible engineering decisions independently; ask only about material product/scope choices or actions outside authorization. No fixed roles, compulsory delegation, scripted reasoning, artificial resource/effort quotas or review rituals. Keep working on useful independent tasks until the assignment is complete, actual resources are exhausted or a real blocker prevents progress. Use repo/hosted CI, not owner PC/Desktop Commander.
 
+For functional-progress updates, use the [canonical scoring projection](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#functional-completion-measurement-active-baseline-2026-12-22) and `python3 tools/v1_functional_progress.py`. After integrating changed behavior or discovering material new source evidence, revise only affected score rows with the exact PR/commit and rationale. Do not award progress for branch-only work or tests alone, change scoring scope unilaterally, or hold safe merges on score bookkeeping. No extra CI or blanket audit.
+
 ## Non-negotiable behavior
 
 All adopted requirements remain binding; [specific product and permission boundaries](docs/ACCELERATED-DEVELOPMENT.md#product-and-permission-boundaries) consolidate the detailed operating rules. In particular:
