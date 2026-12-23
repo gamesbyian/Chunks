@@ -13,13 +13,16 @@ internal class LocalPeerLayers private constructor(
     private val lengths: List<Int>, private val document: TorrentMetainfoReader.LayerInput? = null
 ) {
     companion object {
-        const val LIMIT = 8 * 1024 * 1024
+        /** Sources are read a block at a time from their files. */
+        const val LIMIT = StoppedPieceComparison.SEARCH_LIMIT
+        /** Documents from the system picker are held in memory. */
+        const val DOCUMENT_LIMIT = 8 * 1024 * 1024
         const val MAX_COPIES = 32
 
         fun validSizes(sizes: List<Int>) = sizes.size in 1..MAX_COPIES &&
-            sizes.all { it in 1..LIMIT } && sizes.sum() <= LIMIT
+            sizes.all { it in 1..LIMIT } && sizes.sumOf { it.toLong() } <= LIMIT
 
-        fun repair(input: TorrentMetainfoReader.LayerInput, copies: List<ByteArray>): ByteArray? {
+        fun repair(input: TorrentMetainfoReader.LayerInput, copies: List<PieceBytes>): ByteArray? {
             val sizes = copies.map { it.size }
             if (!validSizes(sizes) || input.pieceSize > LIMIT) return null
             return LocalPeerLayers(input.identity, input.raw, input.pieceSize, sizes.sorted(), input).rebuild(copies)
@@ -41,15 +44,16 @@ internal class LocalPeerLayers private constructor(
         }
     }
 
-    fun rebuild(copies: List<ByteArray>): ByteArray? {
+    fun rebuild(copies: List<PieceBytes>): ByteArray? {
         if (copies.size != lengths.size || copies.map { it.size }.sorted() != lengths) return null
         // Match by content only. Hex ordering is unsigned byte ordering for the bencoded keys.
-        val sources = mutableMapOf<String, ByteArray>()
+        val sources = mutableMapOf<String, PieceBytes>()
         val layers = sortedMapOf<String, ByteArray>()
         document?.let { layers.putAll(it.layers) }
+        val block = ByteArray(PieceBytes.BLOCK)
         for (copy in copies) {
             val hasher = TorrentMetainfoBuilder.V2FileHasher(pieceSize)
-            hasher.update(copy, copy.size)
+            copy.chunks(0, copy.size, block) { _, count -> hasher.update(block, count) }
             val (root, layer) = hasher.finish(copy.size.toLong()) ?: return null
             val key = root.toHexString()
             if (sources.put(key, copy) != null) return null
@@ -79,7 +83,7 @@ internal class LocalPeerLayers private constructor(
             while (offset < copy.size) {
                 val piece = definition.piece(index, (offset / pieceSize).toLong()) ?: return null
                 if (!piece.matchesBlocks { start, block, count ->
-                        copy.copyInto(block, 0, offset + start, offset + start + count)
+                        copy.read(offset + start, block, 0, count)
                     }) return null
                 offset += piece.length
             }

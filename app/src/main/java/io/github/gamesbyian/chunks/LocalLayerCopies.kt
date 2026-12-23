@@ -13,7 +13,7 @@ internal suspend fun ContentResolver.readLayerCopies(uris: List<Uri>, reserved: 
         uris.any { it.scheme != ContentResolver.SCHEME_CONTENT }) return null
     if (reserved.size > LocalPeerLayers.MAX_COPIES - uris.size ||
         reserved.any { it.job.readSize !in 1L..LocalPeerLayers.LIMIT.toLong() }) return null
-    var remaining = LocalPeerLayers.LIMIT - reserved.sumOf { it.job.readSize.toInt() }
+    var remaining = minOf(LocalPeerLayers.LIMIT - reserved.sumOf { it.job.readSize }, LocalPeerLayers.DOCUMENT_LIMIT.toLong()).toInt()
     if (remaining < uris.size) return null
     return uris.map { uri ->
         currentCoroutineContext().ensureActive()

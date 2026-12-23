@@ -148,4 +148,16 @@ class LocalJoinedCopyTest {
             assertNull(report(port, hash, v2).verification)
         }
     }
+
+    @Test fun theSameFilesInAnotherOrderAreNeverCalledSplit() {
+        val padding = io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("Set/.pad/8192", 8_192, true)
+        fun files(vararg sizes: Long) = sizes.mapIndexed { i, size ->
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("Set/$i", size, false)
+        }
+        assertFalse(LocalCrossSeedComparison.joinedLayout(files(24_576, 32_768), files(32_768, 24_576) + padding))
+        assertFalse(LocalCrossSeedComparison.joinedLayout(files(5, 0, 7), files(7, 5)))
+        assertTrue(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(12)))
+        assertTrue(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(6, 6)))
+        assertFalse(LocalCrossSeedComparison.joinedLayout(files(5, 7), files(13)))
+    }
 }

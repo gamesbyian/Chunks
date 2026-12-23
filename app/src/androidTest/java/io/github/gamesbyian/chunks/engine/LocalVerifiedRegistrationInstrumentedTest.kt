@@ -610,7 +610,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         val expected = if (usePayload) TorrentMetainfoReader.trackerlessV2Copy(fixture.metainfo, fixture.identity)
             else fixture.metainfo
         fun checkSource(engine: LocalTorrentEngine, row: LocalTransferStatus) = if (usePayload)
-            LocalDefinitionBinding.fromPayload(engine, row, copies)
+            LocalDefinitionBinding.fromPayload(engine, row, copies.map { PieceBytes.Memory(it) })
         else LocalDefinitionBinding.review(engine, row, fixture.metainfo)
         val destination = File(fixture.place.parentFile, "magnet-place").apply { check(mkdir()) }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
@@ -638,8 +638,8 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertNull(LocalDefinitionBinding.review(receiver, row.copy(savePath = fixture.place.path), fixture.metainfo))
                 if (usePayload) {
                     val damagedCopy = fixture.bytes.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
-                    assertNull(LocalDefinitionBinding.fromPayload(receiver, row, listOf(damagedCopy) + copies.drop(1)))
-                    if (multi) assertNull(LocalDefinitionBinding.fromPayload(receiver, row, copies.take(1)))
+                    assertNull(LocalDefinitionBinding.fromPayload(receiver, row, (listOf(damagedCopy) + copies.drop(1)).map { PieceBytes.Memory(it) }))
+                    if (multi) assertNull(LocalDefinitionBinding.fromPayload(receiver, row, copies.take(1).map { PieceBytes.Memory(it) }))
                     assertNull(checkSource(receiver, row.copy(nativeReviewToken = "retired")))
                     assertNull(checkSource(receiver, row.copy(savePath = fixture.place.path)))
                 }

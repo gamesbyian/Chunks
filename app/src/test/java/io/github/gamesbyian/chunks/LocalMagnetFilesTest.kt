@@ -128,13 +128,13 @@ class LocalMagnetFilesTest {
                 val wanted = files[1].index
                 val input = TorrentMetainfoReader.layerInput(bytes)
                 val missing = "d4:info".toByteArray() + input.raw + "e".toByteArray()
-                val copies = (0..2).map { File(root, "$it.bin").readBytes() }
+                val copies = (0..2).map<Int, PieceBytes> { PieceBytes.Memory(File(root, "$it.bin").readBytes()) }
                 if (repair) {
                     val request = requireNotNull(LocalPeerDefinition.forLocalDraft(topic))
                     assertNull(request.matchDocument(missing))
                     assertNull(request.matchDocument(missing, copies.drop(1)))
                     assertNull(request.matchDocument(missing, copies + copies.first()))
-                    assertNull(request.matchDocument(missing, copies.dropLast(1) + ByteArray(32769)))
+                    assertNull(request.matchDocument(missing, copies.dropLast(1) + PieceBytes.Memory(ByteArray(32769))))
                     val other = requireNotNull(LocalPeerDefinition.forLocalDraft("magnet:?xt=urn:btmh:1220" + "c".repeat(64)))
                     assertNull(other.matchDocument(missing, copies))
                     val fileRoot = requireNotNull(TorrentMetainfoReader.inspectV2(bytes).files.first().piecesRoot)

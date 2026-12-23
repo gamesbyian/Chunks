@@ -129,7 +129,7 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
                         val payload = if (sources.isEmpty()) null else resolver.readLayerCopies(sources, selected) ?: return@withContext null
                         if (selected.isNotEmpty()) return@withContext LocalStoppedSwarmReview.pendingLayers(
                             engine, hash, token, place, bytes, selected, payload.orEmpty()) { isActive && allowed() }
-                        if (allowed()) LocalPendingDefinition.review(engine, hash, token, place, bytes, payload) else null
+                        if (allowed()) LocalPendingDefinition.review(engine, hash, token, place, bytes, payload?.map { io.github.gamesbyian.chunks.engine.PieceBytes.Memory(it) }) else null
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { null }
                 }
@@ -160,7 +160,7 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
         Text(if (reading) "Checking definition…" else "Check a matching .torrent offline")
     }
     if (proposal == null) {
-        Text("If a hybrid .torrent lacks piece layers, choose the matching files first. Chunks reads up to 32 files and 8 MiB total without changing them.")
+        Text("If a hybrid .torrent lacks piece layers, choose the matching files first. Chunks reads up to 32 files: 1 GiB total from other transfers, 8 MiB from the file picker, without changing them.")
         OutlinedButton(onClick = {
             if (allowed()) {
                 choosingCopies = true

@@ -559,8 +559,7 @@ internal object LocalStoppedSwarmReview {
         if (!current()) return emptyList()
         val source = source(engine, digest) ?: return emptyList()
         if (target?.infoHash == source.key.identity.legacyLocator()) return emptyList()
-        // Layer rebuilding holds every source in memory, so only small files qualify.
-        return choices(engine, source).filter { it.readSize <= StoppedPieceComparison.LIMIT }.mapNotNull { job ->
+        return choices(engine, source).mapNotNull { job ->
             if (!current()) return emptyList()
             if (target != null && engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
             sample(engine, job, pending = pending)?.takeIf { it.have.any { present -> present } }
@@ -639,7 +638,7 @@ internal object LocalStoppedSwarmReview {
 
     private fun <T : Any> withLayerCopies(engine: LocalTorrentEngine, target: LocalTransferStatus?,
         selected: List<Sample>, documents: List<ByteArray>, current: () -> Boolean,
-        pending: LocalPendingDefinition.Target? = null, verify: (List<ByteArray>, () -> Boolean) -> T?): T? {
+        pending: LocalPendingDefinition.Target? = null, verify: (List<PieceBytes>, () -> Boolean) -> T?): T? {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
@@ -653,32 +652,41 @@ internal object LocalStoppedSwarmReview {
         val groups = partialGroups(partial) ?: return null
         val lengths = whole.map { it.plan.size } + groups.map { it.first().plan.size } + documents.map { it.size }
         if (target != null && engine.stoppedLayerInput(target, lengths) == null) return null
-        fun read(source: Sample): ByteArray? {
-            if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
-            return LocalPinnedPayloadRead.captureForReview(
-                source.root, source.backing, source.physical, ::cancelled) {}
-        }
-        val copies = whole.map { source ->
-            val bytes = read(source) ?: return null
-            if (!source.plan.verifiesWholeFile(bytes, ::cancelled)) return null
-            bytes
-        } + groups.map { sources ->
-            val size = sources.first().plan.size
-            val combined = ByteArray(size)
-            val covered = java.util.BitSet(size)
-            for (source in sources) {
-                val bytes = read(source) ?: return null
-                if (!source.plan.contributeToLayer(bytes, source.have, combined, covered, ::cancelled)) return null
+        fun reviewed(opened: Map<Sample, PieceBytes>): T? {
+            val copies = whole.map { source ->
+                opened.getValue(source).also { if (!source.plan.verifiesWholeFile(it, ::cancelled)) return null }
+            } + groups.map { sources ->
+                val combined = StoppedPieceComparison.Combined(sources.first().plan.size)
+                for (source in sources)
+                    if (!source.plan.contributeToLayer(opened.getValue(source), source.have, combined, ::cancelled)) return null
+                if (!combined.complete || sources.any { !it.plan.verifiesWholeFile(combined, ::cancelled) }) return null
+                combined
             }
-            if (covered.nextClearBit(0) != size ||
-                sources.any { !it.plan.verifiesWholeFile(combined, ::cancelled) }) return null
-            combined
+            return if (cancelled()) null else verify(copies + documents.map { PieceBytes.Memory(it) }, ::cancelled)
         }
-        if (cancelled()) return null
-        val review = verify(copies + documents, ::cancelled) ?: return null
+        // Every source stays pinned until the definition built from all of them has been checked.
+        var review: T? = null
+        fun pinned(index: Int, opened: Map<Sample, PieceBytes>) {
+            if (index == selected.size) { review = reviewed(opened); return }
+            val source = selected[index]
+            if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return
+            LocalPinnedPayloadRead.withPinnedBytes(source.root, source.backing, source.physical, ::cancelled, {}) { bytes, _ ->
+                pinned(index + 1, opened + (source to object : PieceBytes(bytes.size) {
+                    // Later checks have no cancellation of their own.
+                    override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+                        if (cancelled()) throw Stopped()
+                        bytes.read(offset, into, at, length)
+                    }
+                }))
+            }
+        }
+        try { pinned(0, emptyMap()) } catch (_: Stopped) { return null }
+        if (review == null) return null
         for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job, pending = pending))) return null
         return review.takeUnless { cancelled() }
     }
+
+    private class Stopped : CancellationException("The source check was stopped")
 
     class Contribution(val sample: Sample, val digest: String, val evidence: StoppedPieceComparison.Evidence) {
         fun same(other: Contribution) = sample.unchanged(other.sample) && digest == other.digest && evidence == other.evidence

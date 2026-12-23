@@ -139,7 +139,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
 
     /** Use the selected file only as a source of verified info and layers. Never inherit
      * its announcements, web seeds, private metadata or deletion authority. */
-    fun matchDocument(document: ByteArray, copies: List<ByteArray>? = null): ByteArray? {
+    fun matchDocument(document: ByteArray, copies: List<PieceBytes>? = null): ByteArray? {
         return try {
             val complete = if (copies == null) document else {
                 val input = TorrentMetainfoReader.layerInput(document)
@@ -205,7 +205,7 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         engine.exactStatus(identity) == null
     } catch (_: java.io.IOException) { false }
 
-    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<ByteArray>?,
+    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<PieceBytes>?,
               binding: TorrentIdentity? = null, current: () -> Boolean): ByteArray? {
         if (layerSource != null && !LocalPeerLayers.validSizes(layerSource.map { it.size })) return null
         val folder = Files.createTempDirectory(cache.canonicalFile.toPath(), "peer-review").toFile()

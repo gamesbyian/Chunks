@@ -125,7 +125,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, authorized: (
                     review = withContext(Dispatchers.IO) {
                         if (useCopies) {
                             val copies = resolver.readLayerCopies(uris) ?: return@withContext null
-                            LocalDefinitionBinding.fromPayload(engine, row, copies)
+                            LocalDefinitionBinding.fromPayload(engine, row, copies.map { io.github.gamesbyian.chunks.engine.PieceBytes.Memory(it) })
                         } else {
                             val uri = uris.singleOrNull() ?: return@withContext null
                             LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)

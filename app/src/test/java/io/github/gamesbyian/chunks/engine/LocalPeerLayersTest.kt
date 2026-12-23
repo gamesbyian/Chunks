@@ -35,7 +35,7 @@ class LocalPeerLayersTest {
                 fun rebuild(vararg copies: ByteArray, input: ByteArray = bytes): ByteArray? {
                     val info = TorrentInfo.bdecode(input)
                     return LocalPeerLayers.capture(info, requireNotNull(TorrentMetainfoReader.inspectV2(input).identity.v2), copies.map { it.size })
-                        ?.rebuild(copies.toList())
+                        ?.rebuild(copies.map { PieceBytes.Memory(it) })
                 }
                 val rebuilt = requireNotNull(rebuild(b, a))
                 assertEquals(owner, TorrentMetainfoReader.inspectV2(rebuilt).identity)

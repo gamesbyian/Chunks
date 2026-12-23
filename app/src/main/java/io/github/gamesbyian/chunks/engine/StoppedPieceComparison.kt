@@ -54,33 +54,52 @@ internal class StoppedPieceComparison private constructor(
     }
 
     /** A complete member used to recover another definition must also prove its own pieces. */
-    fun verifiesWholeFile(bytes: ByteArray, cancelled: () -> Boolean): Boolean {
-        if (size > LIMIT || bytes.size != size) return false
+    fun verifiesWholeFile(bytes: PieceBytes, cancelled: () -> Boolean): Boolean {
+        if (size > SEARCH_LIMIT || bytes.size != size) return false
         val sha1 = MessageDigest.getInstance("SHA-1")
-        val image = PieceBytes.Memory(bytes)
-        return (0 until count).all { !cancelled() && matches(image, it, sha1) }
+        val buffer = ByteArray(PieceBytes.BLOCK)
+        return (0 until count).all { !cancelled() && matches(bytes, it, sha1, buffer = buffer) }
+    }
+
+    /** One file put together from verified ranges of several partial copies, read from them as needed. */
+    class Combined(size: Int) : PieceBytes(size) {
+        // Pieces start on 16 KiB boundaries and end on one or at the end of the file.
+        private val from = arrayOfNulls<PieceBytes>((size + GRAIN - 1) / GRAIN)
+        val complete: Boolean get() = from.none { it == null }
+
+        /** False when [bytes] disagrees with a range another copy already supplied. */
+        internal fun add(bytes: PieceBytes, start: Int, end: Int): Boolean {
+            val held = ByteArray(GRAIN)
+            val offered = ByteArray(GRAIN)
+            for (at in start until end step GRAIN) {
+                val length = minOf(GRAIN, end - at)
+                val prior = from[at / GRAIN]
+                if (prior == null) { from[at / GRAIN] = bytes; continue }
+                prior.read(at, held, 0, length)
+                bytes.read(at, offered, 0, length)
+                for (i in 0 until length) if (held[i] != offered[i]) return false
+            }
+            return true
+        }
+
+        override fun read(offset: Int, into: ByteArray, at: Int, length: Int) {
+            require(offset >= 0 && length >= 0 && offset <= size - length)
+            var done = 0
+            while (done < length) {
+                val here = offset + done
+                val count = minOf(length - done, GRAIN - here % GRAIN)
+                requireNotNull(from[here / GRAIN]).read(here, into, at + done, count)
+                done += count
+            }
+        }
+
+        private companion object { const val GRAIN = 16_384 }
     }
 
     /** Only combine native-verified ranges at their original file offsets. Never credit a gap. */
-    fun contributeToLayer(bytes: ByteArray, have: List<Boolean>, output: ByteArray,
-                          covered: java.util.BitSet, cancelled: () -> Boolean): Boolean {
-        if (output.size != size || !verifiedOriginalMap(bytes, have, cancelled)) return false
-        for (i in have.indices) {
-            if (!have[i]) continue
-            if (cancelled()) return false
-            val from = start(i)
-            val limit = end(i)
-            var overlap = covered.nextSetBit(from)
-            while (overlap in from until limit) {
-                val stop = minOf(limit, covered.nextClearBit(overlap))
-                for (offset in overlap until stop) if (bytes[offset] != output[offset]) return false
-                overlap = covered.nextSetBit(stop)
-            }
-            bytes.copyInto(output, from, from, limit)
-            covered.set(from, limit)
-        }
-        return true
-    }
+    fun contributeToLayer(bytes: PieceBytes, have: List<Boolean>, output: Combined, cancelled: () -> Boolean): Boolean =
+        output.size == size && verifiedOriginalMap(bytes, have, cancelled) &&
+            have.indices.all { !have[it] || !cancelled() && output.add(bytes, start(it), end(it)) }
 
     private fun matches(bytes: PieceBytes, piece: Int, digest: MessageDigest, from: Int = start(piece),
                         buffer: ByteArray = ByteArray(PieceBytes.BLOCK)): Boolean {
@@ -407,7 +426,7 @@ internal class StoppedPieceComparison private constructor(
         return expected.indices.all { !cancelled() && matches(bytes, it, digest, buffer = buffer) == expected[it] }
     }
 
-    /** Missing pieces can be rebuilt and journaled. Layer rebuilding stays under [LIMIT]. */
+    /** Missing pieces can be rebuilt and journaled. */
     val reconstructible: Boolean get() = size <= SEARCH_LIMIT && count <= RECOVERY_PIECES
 
     companion object {

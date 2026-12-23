@@ -626,12 +626,13 @@ internal object LocalCrossSeedComparison {
         fun finish(): Boolean = advance() && left == 0L && next == members.size
     }
 
-    /** The same payload total with other file boundaries. A proposal only: every candidate piece must still match. */
+    /** The same payload total with other file boundaries. A proposal only: every candidate piece must still match.
+     * The same file sizes in another order are a rearrangement, never a split or joined file. */
     internal fun joinedLayout(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>): Boolean {
         val from = source.filterNot { it.padding }.map { it.sizeBytes }
         val to = candidate.filterNot { it.padding }.map { it.sizeBytes }
         return from.isNotEmpty() && to.isNotEmpty() && from.sum() == to.sum() &&
-            from.filter { it > 0 } != to.filter { it > 0 }
+            from.filter { it > 0 }.sorted() != to.filter { it > 0 }.sorted()
     }
 
     internal fun verifyPieceStream(input: InputStream, length: Long, pieceLength: Int,

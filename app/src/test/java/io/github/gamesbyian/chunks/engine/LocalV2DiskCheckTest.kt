@@ -237,7 +237,7 @@ class LocalV2DiskCheckTest {
                 val partial = "d4:info".toByteArray() + reader.layerInput(bytes).raw + "e".toByteArray()
                 val files = (0..1).map { File(set, "$it.bin").readBytes() }
                 fun supply(selected: List<ByteArray>) = LocalPendingDefinition.review(local, key,
-                    row.nativeReviewToken, place.path, partial, selected)
+                    row.nativeReviewToken, place.path, partial, selected.map { PieceBytes.Memory(it) })
                 assertNull(review(partial))
                 assertNull(supply(files.drop(1)))
                 assertNull(supply(files + files.first()))
