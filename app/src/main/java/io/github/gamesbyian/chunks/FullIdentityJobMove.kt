@@ -126,15 +126,25 @@ internal suspend fun checkFullJobSource(
     }
 }
 
+/** Carries the Chunks name and artwork of a verified Copy. False when they may not have been kept. */
+internal suspend fun carryFullJobNames(
+    context: Context, stored: String, sourceClientId: String, sourceAliasScope: String?, target: ProtocolMoveTarget,
+    ownerCurrent: () -> Boolean
+): Boolean = try {
+    carryJobPresentation(context, stored, sourceClientId, sourceAliasScope, target, ownerCurrent)
+        ?.first != TransferAliasStore.MoveAliasCarry.FAILED
+} catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+
 private class FullDestination(val target: ProtocolMoveTarget, val port: FullIdentityJobPort)
 
-private fun ProtocolMoveTarget.fullPort(): FullIdentityJobPort? =
+/** Constructing a client reads and starts nothing. */
+internal fun ProtocolMoveTarget.fullPort(): FullIdentityJobPort? =
     runCatching { createOperations().client as? FullIdentityJobPort }.getOrNull()
 
 /** Job-only Copy and Move of one v2 or hybrid transfer to another client that can hold its complete identity. */
 @Composable
 internal fun FullIdentityJobMove(
-    sourceClientId: String, sourceLabel: String, identity: TorrentIdentity,
+    sourceClientId: String, sourceLabel: String, sourceAliasScope: String?, identity: TorrentIdentity,
     createSource: () -> FullIdentityJobPort?, targets: List<ProtocolMoveTarget>,
     current: Boolean, onChanged: () -> Unit, ownerCurrent: () -> Boolean
 ) {
@@ -246,11 +256,15 @@ internal fun FullIdentityJobMove(
                         val attempt = performFullJobCopy(store, receipts, ticket,
                             FullIdentityJobTransfer(source, destination.port), identity, sourceClientId, target.id,
                             { media.prepareJobCopy(identity, sourceClientId, target.id) }, owner)
+                        // Presentation only; it never changes what the Copy reports.
+                        val namesKept = attempt.result !is FullIdentityJobTransfer.CopyResult.Copied ||
+                            carryFullJobNames(context, stored, sourceClientId, sourceAliasScope, target, owner)
                         onChanged()
                         when (val result = attempt.result) {
                             is FullIdentityJobTransfer.CopyResult.Copied ->
                                 "Job copied to ${target.label} (confirmed, stopped)." +
-                                    if (attempt.record == null) " The move could not be saved; both jobs are kept." else ""
+                                    (if (attempt.record == null) " The move could not be saved; both jobs are kept." else "") +
+                                    (if (namesKept) "" else " Its names in Chunks may not have been kept.")
                             is FullIdentityJobTransfer.CopyResult.Refused -> result.reason
                             is FullIdentityJobTransfer.CopyResult.NotCopied ->
                                 ProtocolOperationText.describe("Copy to ${target.label}", result.outcome, target.label)

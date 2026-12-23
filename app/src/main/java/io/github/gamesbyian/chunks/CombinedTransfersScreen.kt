@@ -1350,7 +1350,7 @@ internal fun CombinedTransfersScreen(
                                             ?.qbittorrentRegistration == registration
                                 } == true
                         }
-                        FullIdentityJobMove(profile.id, profile.label, registration.identity,
+                        FullIdentityJobMove(profile.id, profile.label, aliasScopes[profile.environment], registration.identity,
                             { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
                             protocolMoveTargets + listOfNotNull(localMoveTarget), current = true,
                             onChanged = { protocolSources.reload(profile.environment) }) {
@@ -1518,7 +1518,8 @@ internal fun CombinedTransfersScreen(
                     // A queue command temporarily invalidates inventory. Keep its exact-session
                     // host and registration-scoped result across that refresh, even after settlement.
                     if (focusedKey.identity.v2 != null && localMoveSession) FullIdentityJobMove(
-                        EnvironmentSnapshots.LOCAL.value, "this device", focusedKey.identity,
+                        EnvironmentSnapshots.LOCAL.value, "this device",
+                        aliasScopes[EnvironmentSnapshots.LOCAL], focusedKey.identity,
                         { localClientOperations().client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
                         outbound, current = current && localMoveReadable, onChanged = {}) {
                         latestDetailScope.value.focus == focusedKey && latestDetailScope.value.localMayShow &&

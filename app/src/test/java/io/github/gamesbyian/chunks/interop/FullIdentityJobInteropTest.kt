@@ -1,15 +1,30 @@
 package io.github.gamesbyian.chunks.interop
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.ClientBatchJob
+import io.github.gamesbyian.chunks.ClientBatchResult
 import io.github.gamesbyian.chunks.LocalClientPlaces
 import io.github.gamesbyian.chunks.LocalTorrentClient
 import io.github.gamesbyian.chunks.LocalWriteFence
+import io.github.gamesbyian.chunks.ProtocolMoveTarget
+import io.github.gamesbyian.chunks.ProtocolOperationReceipts
+import io.github.gamesbyian.chunks.TransferMoveStore
+import io.github.gamesbyian.chunks.copyClientJobs
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.ResumeHostOsShadow
+import io.github.gamesbyian.chunks.finishClientMoves
+import io.github.gamesbyian.chunks.finishableClientMoves
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.reviewClientMoves
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobTransfer
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -105,6 +120,48 @@ class FullIdentityJobInteropTest {
                 assertNotNull(a.fullJob(id))
             }
         }
+    }
+
+    @Test fun aMixedBatchCopiesAndFinishesFullIdentityJobsThroughTheSharedReceiptsAndJournal() = runBlocking {
+        val first = env("QB5_URL")
+        val second = env("QB5B_URL")
+        assumeTrue("Two real qBittorrent 5.x daemons are not configured", first.isNotEmpty() && second.isNotEmpty())
+        fun remote(url: String) = QBittorrentClient(RemoteCredentials(url, env("QB5_USER"), env("QB5_PASS")))
+        val a = remote(first)
+        val b = remote(second)
+        val device = local()
+        val (idA, idB) = listOf("a", "b").map { it.repeat(64) }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ProtocolOperationReceipts.install(context)
+        val receipts = ProtocolOperationReceipts.owner
+        val connections = listOf(idA to a, EnvironmentSnapshots.LOCAL.value to device, idB to b).associate { (id, client) ->
+            id to ProtocolMoveTarget(id, id) { ClientOperations(client) }
+        }
+        val ids = listOf(true, false).map { v2Only ->
+            val bytes = definition(v2Only)
+            TorrentMetainfoReader.inspectV2(bytes).identity.also { id ->
+                val owner = if (v2Only) a else device
+                val seeded = withContext(RemoteWriteOwnerFence { true }) { owner.addFullStopped(id, bytes) {} }
+                assertTrue("$seeded", seeded is ClientOperationOutcome.Verified)
+            }
+        }
+        val jobs = listOf(idA to ids[0], EnvironmentSnapshots.LOCAL.value to ids[1]).map { (client, id) ->
+            ClientBatchJob(UnifiedTransferKey.verified(EnvironmentId(client), id), "job", false)
+        }
+        val copied = mutableListOf<ClientBatchResult>()
+        copyClientJobs(context, receipts, jobs, connections, connections.getValue(idB), false, { true }) { copied += it }
+        assertEquals("$copied", listOf(true, true), copied.map { it.done })
+        ids.forEach { assertNotNull(b.fullJob(it)) }
+        val reviewed = reviewClientMoves(finishableClientMoves(TransferMoveStore(context), connections))
+        assertEquals(2, reviewed.size)
+        assertTrue(reviewed.none { it.changed })
+        val finished = mutableListOf<ClientBatchResult>()
+        finishClientMoves(context, receipts, reviewed, { true }) { finished += it }
+        assertEquals("$finished", listOf(true, true), finished.map { it.done })
+        assertNull(a.fullJob(ids[0]))
+        assertNull(device.fullJob(ids[1]))
+        ids.forEach { assertNotNull(b.fullJob(it)) }
+        assertTrue(finishableClientMoves(TransferMoveStore(context), connections).isEmpty())
     }
 
     private suspend fun move(label: String, source: FullIdentityJobPort, target: FullIdentityJobPort,
