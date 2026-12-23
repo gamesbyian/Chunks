@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.sha256
 import org.libtorrent4j.TorrentBuilder
@@ -126,6 +127,45 @@ class InstalledSftpDeliveryTest {
             }
             assertFalse(lease.current())
             assertThrows(IOException::class.java) { place.readBack(password, id, bytes) { true } }
+        }
+    }
+
+    /** The production runner with the device's Keystore, descriptors and password sign-in, continued after a restart. */
+    @Test fun aFinishedFolderIsDeliveredAfterARestartWithItsKeptPassword() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.dataDir, "sftp-fixture")
+        assumeTrue(fixture.isFile)
+        val (pin, password) = fixture.readLines()
+        WebTraffic.initialize(context)
+        val save = java.nio.file.Files.createTempDirectory(context.filesDir.toPath(), "finished").toFile()
+        val show = File(save, "Show").apply { check(File(this, "Subs").mkdirs()) }
+        File(show, "one.mkv").writeBytes(ByteArray(300_000) { (it % 233).toByte() })
+        File(show, "Subs/en.srt").writeBytes(ByteArray(9_000) { (it % 229).toByte() })
+        val torrent = TorrentBuilder().path(show).pieceSize(16384).generate().entry().bencode()
+        val engine = LocalEngineHolder.get(context)
+        val added = (engine.addStoppedChecked(torrent, save, TorrentMetainfoReader.inspectV2(torrent).identity)
+            as LocalAddResult.AddedStopped).status
+        val place = requireNotNull(io.github.gamesbyian.chunks.storage.SftpReadPlace.of("127.0.0.1:42224", "fixture", pin, "/finished"))
+        val owner = requireNotNull(added.seedingIdentity())
+        try {
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+            val rule = LocalFolderDeliveries.Rule(owner, added.infoHash, added.addedAtEpochMillis,
+                SftpReadRoutes.encode(place), "Show", unmetered = false, charging = false)
+            assertTrue(LocalFolderDeliveries.confirm(context, rule, password, keepPassword = true))
+            LocalFolderDeliveries.restart()
+            LocalFolderDeliveries.load(context)
+            val deadline = System.nanoTime() + 60_000_000_000L
+            while (LocalFolderDeliveries.rules[owner]?.phase != LocalFolderDeliveries.Phase.DONE) {
+                check(System.nanoTime() < deadline) { "${LocalFolderDeliveries.rules[owner]?.phase} ${LocalFolderDeliveries.rules[owner]?.note}" }
+                LocalFolderDeliveryRunner.observe(context, engine, engine.list()) { true }
+                Thread.sleep(200)
+            }
+            assertTrue(context.getSharedPreferences("folder_delivery_sign_in", 0).all.isEmpty())
+            assertEquals(300_000L, File(show, "one.mkv").length())
+        } finally {
+            LocalFolderDeliveries.forget(context, owner)
+            engine.removeKeepingData(added.infoHash)
+            save.deleteRecursively()
         }
     }
 

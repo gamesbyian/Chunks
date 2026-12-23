@@ -21,8 +21,8 @@ BUILD
         ssh-keygen -q -N "" -t ecdsa -b 256 -f /run/host
         chown fixture /metered
         chmod 0700 /metered
-        mkdir -p /shared/child /delivery/unknown /published /reverse /batch /sibling /fromdav
-        chown fixture /delivery/unknown /published /reverse /batch /sibling /fromdav
+        mkdir -p /shared/child /delivery/unknown /published /reverse /batch /sibling /fromdav /finished
+        chown fixture /finished /delivery/unknown /published /reverse /batch /sibling /fromdav
         chown fixture /shared/child
         chmod 0700 /shared/child
         chmod 0777 /shared
@@ -80,6 +80,7 @@ elif [[ "$1" == verify ]]; then
     docker cp "$id:/sibling" "$dir/sibling"
     docker cp "$id:/fromdav" "$dir/fromdav"
     docker cp "$id:/batch" "$dir/batch"
+    docker cp "$id:/finished" "$dir/finished"
     quota_id="$(cat "$dir/quota-id")"
     [[ "$quota_id" =~ ^[0-9a-f]{32}$ ]]
     docker exec "$id" cat "/metered/copy-$quota_id.bin" > "$dir/quota-final"
@@ -124,6 +125,11 @@ batch = sorted((root/"batch").iterdir(), key=lambda path: path.stat().st_size)
 assert all(obj.is_file() and not obj.is_symlink() for obj in batch)
 assert [obj.read_bytes() for obj in batch] == [first.read_bytes(), second.read_bytes()]
 assert dav.is_file() and not dav.is_symlink() and dav.read_bytes() == (root/'local-payload').read_bytes()
+finished = {str(p.relative_to(root/'finished')): p for p in (root/'finished').rglob('*') if not p.is_dir() or p.is_symlink()}
+assert set(finished) == {'Show/one.mkv', 'Show/Subs/en.srt'} and not any(p.is_symlink() for p in finished.values()), finished
+assert finished['Show/one.mkv'].read_bytes() == bytes(i % 233 for i in range(300000))
+assert finished['Show/Subs/en.srt'].read_bytes() == bytes(i % 229 for i in range(9000))
+print('OpenSSH holds the whole finished folder under its real names, with no unfinished upload left')
 requests = (root/'dav-requests').read_text().splitlines()
 batch = sorted((root/'dav-batch').iterdir(), key=lambda path: path.stat().st_size)
 assert len(batch) == 2 and all(p.is_file() and not p.is_symlink() for p in batch)

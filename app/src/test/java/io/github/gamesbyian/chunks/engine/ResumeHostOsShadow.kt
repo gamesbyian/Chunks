@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import android.system.Os
 import android.system.StructStat
 import java.io.FileDescriptor
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -27,7 +28,9 @@ class ResumeHostOsShadow {
         @Implementation @JvmStatic fun open(path: String, flags: Int, mode: Int): FileDescriptor {
             val target = Path.of(path)
             val channel = FileChannel.open(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            return FileDescriptor().also { channels[it] = target to channel }
+            // A regular file also gets a real host descriptor, so ParcelFileDescriptor can duplicate it.
+            val fd = if (Files.isRegularFile(target)) RandomAccessFile(path, "r").fd else FileDescriptor()
+            return fd.also { channels[it] = target to channel }
         }
 
         @Implementation @JvmStatic fun fsync(fd: FileDescriptor) { channels.getValue(fd).second.force(true) }

@@ -12,13 +12,19 @@ internal sealed class LocalServicePoll {
     object Unavailable : LocalServicePoll()
     /** F12.11: nothing runs, but a watched transfer has a retry due, so the service stays to send it. */
     data class Waiting(val count: Int) : LocalServicePoll()
+    /** Nothing runs in the engine, but finished files are on their way to a server the person chose. */
+    object Delivering : LocalServicePoll()
     data class Active(val count: Int, val averagePercent: Long) : LocalServicePoll()
 
     companion object {
-        fun classify(transfers: List<LocalTransferStatus>?, retriesWaiting: Int = 0): LocalServicePoll {
+        fun classify(transfers: List<LocalTransferStatus>?, retriesWaiting: Int = 0, delivering: Int = 0): LocalServicePoll {
             if (transfers == null) return Unavailable
             val running = transfers.filterNot { it.stopped }
-            if (running.isEmpty()) return if (retriesWaiting > 0) Waiting(retriesWaiting) else Idle
+            if (running.isEmpty()) return when {
+                delivering > 0 -> Delivering
+                retriesWaiting > 0 -> Waiting(retriesWaiting)
+                else -> Idle
+            }
             return Active(
                 count = running.size,
                 // A native status can be temporarily malformed during teardown or

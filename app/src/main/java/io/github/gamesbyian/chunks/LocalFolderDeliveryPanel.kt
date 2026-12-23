@@ -1,0 +1,156 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.seedingIdentity
+import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.storage.SftpReadPlace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal const val FOLDER_DELIVERY_TAG = "chunks.details.folder_delivery"
+
+/** Local Details: set, watch or end one transfer's delivery. */
+@Composable
+internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
+    val owner = transfer.seedingIdentity() ?: return
+    val app = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LocalFolderDeliveries.load(app) } }
+    key(owner, transfer.addedAtEpochMillis) {
+        val rule = LocalFolderDeliveries.rules[owner]
+        Column(Modifier.fillMaxWidth().testTag(FOLDER_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (rule == null) FolderDeliverySetup(transfer, owner) else FolderDeliveryStatus(rule)
+        }
+    }
+}
+
+@Composable
+private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val place = remember(rule.route) { SftpReadRoutes.place(rule.route) }
+    var password by remember(rule.id) { mutableStateOf("") }
+    fun act(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() } } }
+    Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text("${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
+    val sent = LocalFolderDeliveries.sent[rule.owner]
+    Text(rule.phase.label + (sent?.takeIf { rule.phase == LocalFolderDeliveries.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
+        (rule.note?.let { ". $it" } ?: ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (rule.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+    if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")
+    if (rule.phase == LocalFolderDeliveries.Phase.SIGN_IN) {
+        DeliveryPassword(password) { password = it }
+        OutlinedButton({
+            val typed = password
+            password = ""
+            act { if (LocalFolderDeliveries.signIn(app, rule.owner, typed)) LocalEngineService.start(app) }
+        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = password.isNotEmpty()) { Text("Sign in and continue") }
+    }
+    if (rule.phase == LocalFolderDeliveries.Phase.REVIEW || rule.phase == LocalFolderDeliveries.Phase.RETRY)
+        OutlinedButton({ act { LocalFolderDeliveries.again(app, rule.owner); LocalEngineService.start(app) } },
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
+    if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.NONE)
+        Text("Ending it leaves the files already on the server.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (rule.unfinished) "End this delivery" else "Clear this result")
+    }
+}
+
+@Composable
+private fun DeliveryPassword(value: String, change: (String) -> Unit) = OutlinedTextField(value, change,
+    singleLine = true, label = { Text("SFTP password") }, visualTransformation = PasswordVisualTransformation(),
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    modifier = Modifier.fillMaxWidth().testTag("$FOLDER_DELIVERY_TAG.password"))
+
+@Composable
+private fun DeliveryField(label: String, tag: String, value: String, change: (String) -> Unit) =
+    OutlinedTextField(value, change, singleLine = true, label = { Text(label) },
+        modifier = Modifier.fillMaxWidth().testTag("$FOLDER_DELIVERY_TAG.$tag"))
+
+@Composable
+private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
+    if (!open) {
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.open")) {
+            Text(if (complete) "Deliver the whole folder over SFTP…" else "Deliver over SFTP when finished…")
+        }
+        return
+    }
+    // The last server used here, without its password.
+    val last = remember { LocalFolderDeliveries.rules.values.firstNotNullOfOrNull { SftpReadRoutes.place(it.route) } }
+    var server by remember { mutableStateOf(last?.let { it.host + if (it.port == 22) "" else ":${it.port}" }.orEmpty()) }
+    var user by remember { mutableStateOf(last?.user.orEmpty()) }
+    var pin by remember { mutableStateOf(last?.pin.orEmpty()) }
+    var root by remember { mutableStateOf(last?.root.orEmpty()) }
+    var folder by remember { mutableStateOf(transfer.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.take(200)) }
+    var password by remember { mutableStateOf("") }
+    var keep by remember { mutableStateOf(false) }
+    var conditions by remember { mutableStateOf(FolderRequirements()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text("When every wanted file is complete, Chunks sends them to a new folder over SFTP and reads every byte back. It " +
+        "never replaces anything there, continues after interruptions, and keeps this transfer and its files here. " +
+        "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
+    DeliveryField("Server or server:port", "server", server) { server = it }
+    DeliveryField("SFTP account", "user", user) { user = it }
+    DeliveryField("Host fingerprint (SHA256:…)", "pin", pin) { pin = it }
+    DeliveryField("Existing folder on the server", "root", root) { root = it }
+    DeliveryField("New folder name", "folder", folder) { folder = it }
+    DeliveryPassword(password) { password = it }
+    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
+    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
+    FilterChip(keep, { keep = !keep }, { Text("Keep the password until this finishes") }, modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.keep"))
+    Text(if (keep) "The password is encrypted on this device and erased when the delivery ends, so it can continue after a restart."
+        else "The password stays in memory. After a restart Chunks asks for it again.", style = MaterialTheme.typography.bodySmall)
+    val place = SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())
+    val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
+    Button({
+        val route = SftpReadRoutes.encode(requireNotNull(place))
+        val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route,
+            folder.trim(), conditions.unmetered, conditions.charging)
+        val typed = password
+        password = ""
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try { LocalFolderDeliveries.confirm(app, rule, typed, keep) } catch (_: java.io.IOException) { false }
+            }
+            if (!saved) message = "The delivery could not be saved. Nothing was sent."
+            else if (complete) LocalEngineService.start(app)
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.confirm"),
+        enabled = place != null && named && password.isNotEmpty()) { Text(if (complete) "Deliver now" else "Deliver when finished") }
+    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+}

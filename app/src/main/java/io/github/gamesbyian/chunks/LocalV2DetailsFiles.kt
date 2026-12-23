@@ -74,12 +74,16 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide files & priorities" else "Files & priorities…")
     }
-    if (!locked && expected.progressPpm == 1_000_000) {
-        var completed by remember(engine, expected.localRegistration, revision) { mutableStateOf<LocalTransferStatus?>(null) }
-        LaunchedEffect(engine, expected.localRegistration, revision) {
-            completed = withContext(Dispatchers.IO) { engine.reviewV2Files(expected)?.status }
+    if (!locked) {
+        val finished = expected.progressPpm == 1_000_000
+        var reviewed by remember(engine, expected.localRegistration, revision, finished) { mutableStateOf<LocalTransferStatus?>(null) }
+        LaunchedEffect(engine, expected.localRegistration, revision, finished) {
+            reviewed = withContext(Dispatchers.IO) { engine.reviewV2Files(expected)?.status }
         }
-        completed?.takeIf { it.progressPpm == 1_000_000 }?.let { LocalLibraryCopyPanel(it) }
+        reviewed?.let { row ->
+            if (row.progressPpm == 1_000_000) LocalLibraryCopyPanel(row)
+            if (row.error == null) LocalFolderDeliveryPanel(row)
+        }
     }
     if (!expanded) return
     LaunchedEffect(refresh, scope, engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,

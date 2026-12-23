@@ -297,6 +297,7 @@ class LocalEngineService : Service() {
             }
             LocalEngineHolder.current()?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
+                try { LocalFolderDeliveryRunner.observe(this, engine, observed) { !stopping } } catch (_: Exception) {}
             }
             try { FinishInOrderController.tick(this, observed) }
             catch (_: Exception) {}
@@ -379,7 +380,8 @@ class LocalEngineService : Service() {
                 if (result.endedWithNotice > 0) postWatchdogNotice()
             }
         } catch (_: Exception) {}
-        val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting)
+        val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting,
+            LocalFolderDeliveryRunner.pending(this, inventoryForService.orEmpty()))
         // Earlier policy actions may have paused the last running job. Never renew from
         // their input inventory or from the time a delayed main-thread callback arrives.
         val deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
@@ -401,6 +403,8 @@ class LocalEngineService : Service() {
                 is LocalServicePoll.Waiting -> getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification("Waiting to retry " + poll.count +
                         (if (poll.count == 1) " transfer" else " transfers") + " after an error"))
+                LocalServicePoll.Delivering -> getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID, notification("Delivering finished files"))
                 LocalServicePoll.Unavailable ->
                     getSystemService(NotificationManager::class.java).notify(
                         NOTIFICATION_ID, notification("Transfer status unavailable; checking again")

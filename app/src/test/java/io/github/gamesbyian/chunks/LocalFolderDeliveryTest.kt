@@ -1,0 +1,183 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.libtorrent4j.TorrentBuilder
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.ResumeHostOsShadow
+import io.github.gamesbyian.chunks.engine.seedingIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.storage.LocalOpenSsh
+import io.github.gamesbyian.chunks.storage.SftpReadPlace
+import java.io.File
+import java.util.concurrent.TimeUnit
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The real Local engine, runner, saved record and a real OpenSSH server. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
+class LocalFolderDeliveryTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val app: Context get() = ApplicationProvider.getApplicationContext()
+    private var server: LocalOpenSsh? = null
+    private var engine: LocalTorrentEngine? = null
+    private val passwords = ArrayList<String>()
+    private val holder = LocalEngineHolder::class.java.getDeclaredField("engine").apply { isAccessible = true }
+
+    private class Keys : SealingKeys {
+        private val secret: SecretKey = SecretKeySpec(ByteArray(32) { (it * 7 + 13).toByte() }, "AES")
+        override fun encryptionKey() = secret
+        override fun decryptionKey(): SecretKey? = secret
+        override fun erase() = Unit
+    }
+
+    @Before fun start() {
+        DesktopLibtorrent.ensureLoaded()
+        LocalFolderDeliveries.restart()
+        LocalFolderDeliveries.keys = Keys()
+        engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state")))
+            .also { it.start(); holder.set(null, it) }
+        val ssh = LocalOpenSsh(temp.newFolder("ssh")).also { server = it }
+        LocalFolderDeliveries.open = { place, password ->
+            SftpSession(place, password) { typed, _ -> passwords += typed; ssh.login }
+        }
+    }
+
+    @After fun stop() {
+        LocalFolderDeliveries.rules.keys.toList().forEach { LocalFolderDeliveries.forget(app, it) }
+        LocalFolderDeliveries.open = { place, password -> SftpSession(place, password) }
+        LocalFolderDeliveries.restart()
+        holder.set(null, null)
+        engine?.close()
+        server?.close()
+    }
+
+    private fun bytes(seed: Int, size: Int) = ByteArray(size).also { Random(seed).nextBytes(it) }
+
+    private fun payload(label: String): File = temp.newFolder(label).also { save ->
+        File(save, "Show/Subs").mkdirs()
+        File(save, "Show/one.mkv").writeBytes(bytes(1, 300_000))
+        File(save, "Show/Subs/en.srt").writeBytes(bytes(2, 9_000))
+    }
+
+    private fun v1(save: File) = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show", listOf(
+        TorrentMetainfoBuilder.Entry(listOf("one.mkv"), 300_000) { bytes(1, 300_000).inputStream() },
+        TorrentMetainfoBuilder.Entry(listOf("Subs", "en.srt"), 9_000) { bytes(2, 9_000).inputStream() }), pieceLength = 16384)).torrent
+        .let { (engine!!.addStoppedChecked(it, save) as LocalAddResult.AddedStopped).status }
+
+    private fun v2(save: File): LocalTransferStatus {
+        val torrent = TorrentBuilder().path(File(save, "Show")).pieceSize(16384).flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        return (engine!!.addStoppedChecked(torrent, save, TorrentMetainfoReader.inspectV2(torrent).identity) as LocalAddResult.AddedStopped).status
+    }
+
+    private fun rule(row: LocalTransferStatus, root: File, folder: String): LocalFolderDeliveries.Rule {
+        val ssh = server!!
+        val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${ssh.port}", ssh.user, ssh.pin, root.path))
+        return LocalFolderDeliveries.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
+            SftpReadRoutes.encode(place), folder, unmetered = false, charging = false)
+    }
+
+    /** The service's repeated accepted observations. */
+    private fun observeUntil(owner: String, wanted: LocalFolderDeliveries.Phase) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (LocalFolderDeliveries.rules[owner]?.phase != wanted) {
+            check(System.nanoTime() < deadline) { "${LocalFolderDeliveries.rules[owner]} ${server!!.log.readText()}" }
+            LocalFolderDeliveryRunner.observe(app, engine!!, engine!!.list()) { true }
+            Thread.sleep(50)
+        }
+    }
+
+    private fun assertDelivered(folder: File) {
+        assertArrayEquals(bytes(1, 300_000), File(folder, "one.mkv").readBytes())
+        assertArrayEquals(bytes(2, 9_000), File(folder, "Subs/en.srt").readBytes())
+        assertEquals(3, folder.walk().drop(1).count())
+    }
+
+    @Test fun aFinishedTransferIsDeliveredOnceAndItsPasswordIsErased() {
+        val disk = temp.newFolder("disk")
+        for ((name, add) in listOf("v1" to ::v1, "v2" to ::v2)) {
+            val save = payload(name)
+            val row = add(save)
+            val rule = rule(row, disk, name)
+            assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = true))
+            repeat(4) {
+                LocalFolderDeliveryRunner.observe(app, engine!!, engine!!.list()) { true }
+                Thread.sleep(50)
+            }
+            assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+            assertFalse("nothing leaves before the files are complete", File(disk, name).exists())
+            assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
+            // The process ended in between: the saved rule and password are enough to continue.
+            LocalFolderDeliveries.restart()
+            LocalFolderDeliveries.load(app)
+            // The service must stay for it even before the lane starts, and must not stay afterwards.
+            assertEquals(1, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+            observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+            assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+            assertDelivered(File(disk, name))
+            assertTrue(File(save, "Show/one.mkv").isFile)
+            assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
+            val record = File(app.noBackupFilesDir, "folder-deliveries").listFiles().orEmpty().joinToString { it.readText() }
+            assertFalse(record, "secret" in record)
+            engine!!.removeKeepingData(row.infoHash)
+        }
+        assertEquals(setOf("secret"), passwords.toSet())
+    }
+
+    @Test fun aRestartWithoutASavedPasswordAsksAgainAndATakenFolderNeedsReview() {
+        val disk = temp.newFolder("disk")
+        val row = v1(payload("one"))
+        assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
+        val taken = File(disk, "taken").apply { mkdir() }
+        val refused = rule(row, disk, "taken")
+        assertTrue(LocalFolderDeliveries.confirm(app, refused, "secret", keepPassword = false))
+        assertFalse("one unfinished delivery per transfer",
+            LocalFolderDeliveries.confirm(app, rule(row, disk, "other"), "secret", keepPassword = false))
+        LocalFolderDeliveries.restart()
+        LocalFolderDeliveries.load(app)
+        observeUntil(refused.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+        assertTrue(LocalFolderDeliveries.signIn(app, refused.owner, "again"))
+        observeUntil(refused.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertEquals(0, taken.list()!!.size)
+        // The person frees the name and asks for another try.
+        assertTrue(taken.delete())
+        LocalFolderDeliveries.again(app, refused.owner)
+        observeUntil(refused.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        assertTrue(LocalFolderDeliveries.signIn(app, refused.owner, "again"))
+        observeUntil(refused.owner, LocalFolderDeliveries.Phase.DONE)
+        assertDelivered(taken)
+        assertEquals(setOf("again"), passwords.toSet())
+    }
+
+    @Test fun removingTheTransferEndsItsDelivery() {
+        val disk = temp.newFolder("disk")
+        val row = v1(payload("one"))
+        val rule = rule(row, disk, "never")
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = true))
+        engine!!.removeKeepingData(row.infoHash)
+        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertFalse(File(disk, "never").exists())
+        assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
+    }
+}

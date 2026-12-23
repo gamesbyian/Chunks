@@ -119,7 +119,8 @@ internal class RememberedRemoteLogin(
             // prevent encrypted bytes in the other from being purged.
             val legacyCleared = RememberedRemoteProfileRoster(appContext).clearAll()
             val protocolCleared = RememberedRemoteProtocolProfiles(appContext).clearAll()
-            return legacyCleared && protocolCleared
+            val deliveriesCleared = LocalFolderDeliveries.forgetPasswords(appContext)
+            return legacyCleared && protocolCleared && deliveriesCleared
         }
         return true
     }
