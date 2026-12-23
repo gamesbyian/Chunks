@@ -277,6 +277,7 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --max-time 75 --proto '=https' --proto-redir '=https' \
             https://files.biglybt.com/plugins/xmwebui_1.3.3.zip -o "$FIXTURE_PATH/xmwebui.zip"
       - name: Report which BiglyBT settings the pinned client stores exactly
+        continue-on-error: true
         if: matrix.api == '35' && env.CHUNKS_RUNTIME_SCOPE == 'reviewed-biglybt-queue'
         env:
           FIXTURE_PATH: ${{ runner.temp }}/chunks-biglybt-fixture

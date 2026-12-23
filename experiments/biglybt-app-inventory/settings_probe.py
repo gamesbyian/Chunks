@@ -45,29 +45,40 @@ def exercise(container, secret, command):
     csrf, = [v.strip() for k, v in headers if k.lower() == "x-transmission-session-id"]
 
     def rpc(method, **args):
-        code, _, raw = exchange(container, body_for(method, **args), auth, csrf)
-        reply = json.loads(raw)
-        return reply.get("arguments") if code == 200 and reply.get("result") == "success" else None
+        answer = exchange(container, body_for(method, **args), auth, csrf)
+        if answer is None or answer[0] != 200:
+            return None
+        try:
+            reply = json.loads(answer[2])
+        except ValueError:
+            return None
+        return reply.get("arguments") if reply.get("result") == "success" else None
+
+    def required(method, **args):
+        reply = rpc(method, **args)
+        assert reply is not None, f"{method} was not answered"
+        return reply
 
     watched = sorted({*CLIENT, "speed-limit-down-enabled", "download-queue-size", "active-queue-size", "seedRatioLimit",
                       "start-added-torrents", "rename-partial-files"})
     job_fields = sorted({*JOB, "id", "hashString", "name", "downloadDir", "uploadLimited", "downloadLimited",
                          "speedLimitDownload", "status", "priorities", "wanted", "sequential"})
-    job = rpc("torrent-get", fields=["id"])["torrents"][0]["id"]
+    job = required("torrent-get", fields=["id"])["torrents"][0]["id"]
 
     def client():
-        return rpc("session-get", fields=watched)
+        return required("session-get", fields=watched)
 
     def rows():
-        return {row["id"]: row for row in rpc("torrent-get", fields=job_fields)["torrents"]}
+        return {row["id"]: row for row in required("torrent-get", fields=job_fields)["torrents"]}
 
     def settle(read, expected=None):
+        """Read until two answers agree, or, after a restore, until the first state is back."""
         value = read()
         for _ in range(6):
-            if expected is not None and value == expected:
-                break
             sleep(0.25)
-            value = read()
+            last, value = value, read()
+            if value == expected or (expected is None and value == last):
+                break
         return value
 
     def probe(scope, key, change, read, write, cell):
