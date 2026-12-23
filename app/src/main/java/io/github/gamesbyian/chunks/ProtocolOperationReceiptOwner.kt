@@ -26,7 +26,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
     TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
     FIRST_LAST_PRIORITY("First and last piece priority"),
-    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move")
+    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move"), FULL_REMOVE_JOB("Remove job")
 }
 
 internal val ProtocolOperationKind.action: TransferActionKind
@@ -44,7 +44,7 @@ internal val ProtocolOperationKind.action: TransferActionKind
         ProtocolOperationKind.FILE_PRIORITIES, ProtocolOperationKind.FIRST_LAST_PRIORITY -> TransferActionKind.FILE_PRIORITY
         ProtocolOperationKind.SET_LOCATION -> TransferActionKind.LOCATION
         ProtocolOperationKind.MOVE_FILES -> TransferActionKind.MOVE_FILES
-        ProtocolOperationKind.REMOVE -> TransferActionKind.REMOVE
+        ProtocolOperationKind.REMOVE, ProtocolOperationKind.FULL_REMOVE_JOB -> TransferActionKind.REMOVE
         ProtocolOperationKind.REMOVE_DATA -> TransferActionKind.REMOVE_DATA
         ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
         ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
@@ -67,7 +67,8 @@ internal val ProtocolOperationKind.reportedQBittorrent: Boolean
 
 /** Job Copy/Move of a v2 or hybrid job, journaled under its complete identity on either side. */
 internal val ProtocolOperationKind.fullJob: Boolean
-    get() = this == ProtocolOperationKind.FULL_COPY_TARGET || this == ProtocolOperationKind.FULL_RETIRE_SOURCE
+    get() = this == ProtocolOperationKind.FULL_COPY_TARGET || this == ProtocolOperationKind.FULL_RETIRE_SOURCE ||
+        this == ProtocolOperationKind.FULL_REMOVE_JOB
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
     get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
