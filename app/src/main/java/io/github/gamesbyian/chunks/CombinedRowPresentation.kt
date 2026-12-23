@@ -10,12 +10,19 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
+import io.github.gamesbyian.chunks.model.UnifiedSortKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
+import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import java.text.DateFormat
 import java.util.Date
 
@@ -80,18 +87,78 @@ internal fun TransferRowDensity.label() = when (this) {
 internal fun CombinedExpertRowFields(row: UnifiedTransferObservation, fields: Set<TransferRowField>) {
     if (fields.isEmpty()) return
     val values = TransferRowField.entries.filter { it in fields }.map { field ->
-        val value = when (field) {
-            TransferRowField.SIZE_BYTES -> row.sizeBytes?.let { "$it bytes" }
-            TransferRowField.CONNECTED_PEERS -> row.peers?.toString()
-            TransferRowField.ADDED_DATE -> row.addedAtEpochMillis?.let { DateFormat.getDateInstance().format(Date(it)) }
-        }
-        field.label() + " · " + (value ?: "Not reported")
+        field.label() + " · " + (field.reported(row) ?: "Not reported")
     }
     Text(values.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+}
+
+/** The value as this row's own client reported it, or null when it did not. */
+internal fun TransferRowField.reported(row: UnifiedTransferObservation): String? = when (this) {
+    TransferRowField.SIZE_BYTES -> row.sizeBytes?.let { "$it bytes" }
+    TransferRowField.CONNECTED_PEERS -> row.peers?.toString()
+    TransferRowField.ADDED_DATE -> row.addedAtEpochMillis?.let { DateFormat.getDateInstance().format(Date(it)) }
+    TransferRowField.COMPLETED_BYTES -> row.completedPayloadBytes?.let { "$it bytes" }
+    TransferRowField.REMAINING_BYTES -> row.remainingBytes?.let { "$it bytes" }
+    TransferRowField.CONNECTED_SEEDS -> row.swarm?.connectedSeeds?.toString()
+    TransferRowField.SWARM_SEEDS -> row.swarm?.trackerReportedSeeds?.toString()
+    TransferRowField.SWARM_LEECHERS -> row.swarm?.trackerReportedLeechers?.toString()
+    TransferRowField.AVAILABILITY -> row.swarm?.availabilityThousandths?.let {
+        String.format(java.util.Locale.US, "%.2f copies", it / 1_000.0)
+    }
+    TransferRowField.TRACKERS -> row.trackers?.let {
+        "${it.working} working, ${it.updating} updating, ${it.failing} failing, ${it.notContacted} not contacted"
+    }
+    TransferRowField.SAVE_FOLDER -> row.reportedSaveFolder
+    TransferRowField.INFO_HASH -> row.key.identity.v1 ?: row.key.identity.v2 ?: row.key.infoHash
 }
 
 internal fun TransferRowField.label() = when (this) {
     TransferRowField.SIZE_BYTES -> "Exact size"
     TransferRowField.CONNECTED_PEERS -> "Connected peers"
     TransferRowField.ADDED_DATE -> "Added date"
+    TransferRowField.COMPLETED_BYTES -> "Completed bytes"
+    TransferRowField.REMAINING_BYTES -> "Remaining bytes"
+    TransferRowField.CONNECTED_SEEDS -> "Connected seeds"
+    TransferRowField.SWARM_SEEDS -> "Tracker-reported seeds"
+    TransferRowField.SWARM_LEECHERS -> "Tracker-reported leechers"
+    TransferRowField.AVAILABILITY -> "Availability"
+    TransferRowField.TRACKERS -> "Tracker status"
+    TransferRowField.SAVE_FOLDER -> "Save folder"
+    TransferRowField.INFO_HASH -> "Info hash"
+}
+
+internal fun UnifiedTransferFilter.label() = when (this) {
+    UnifiedTransferFilter.ALL -> "All transfers"
+    UnifiedTransferFilter.STARTED -> "Started"
+    UnifiedTransferFilter.STOPPED -> "Stopped"
+    UnifiedTransferFilter.COMPLETE -> "Complete"
+    UnifiedTransferFilter.TRANSFERRING -> "Transferring"
+    UnifiedTransferFilter.ATTENTION -> "Needs attention"
+    UnifiedTransferFilter.UNFINISHED -> "Unfinished"
+    UnifiedTransferFilter.TRACKER_ERROR -> "Tracker error"
+}
+
+/**
+ * Which clients, going by the lists they last sent, report none of a chosen value. Their rows sort last,
+ * show "Not reported" and cannot match that filter. A client with an empty list says nothing either way.
+ */
+internal fun unreportedFacts(sources: List<EnvironmentTransferSnapshot>, labels: Map<EnvironmentId, String>,
+    query: UnifiedTransferQuery): List<String> {
+    val wanted = linkedMapOf<String, (UnifiedTransferObservation) -> Boolean>()
+    val sort = CombinedSortChoices.first { it.first == query.sortKey }.second
+    if (query.sortKey != UnifiedSortKey.NAME) wanted[sort] = { UnifiedTransferCatalog.sortValue(it, query.sortKey) != null }
+    if (query.filter == UnifiedTransferFilter.TRACKER_ERROR) wanted[TransferRowField.TRACKERS.label()] = { it.trackers != null }
+    TransferRowField.entries.filter { it in query.rowPresentation.fields }
+        .forEach { field -> wanted[field.label()] = { field.reported(it) != null } }
+    return sources.filter { it.transfers.isNotEmpty() }.mapNotNull { source ->
+        val missing = wanted.filterValues { reports -> source.transfers.none(reports) }.keys
+        if (missing.isEmpty()) null else (labels[source.environment] ?: "Client") + ": " + missing.joinToString(", ")
+    }
+}
+
+@Composable
+internal fun UnreportedFactsNote(sources: List<EnvironmentTransferSnapshot>, labels: Map<EnvironmentId, String>,
+    query: UnifiedTransferQuery) {
+    val lines = remember(sources, labels, query) { unreportedFacts(sources, labels, query) }
+    if (lines.isNotEmpty()) Text("Not reported by\n" + lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
 }

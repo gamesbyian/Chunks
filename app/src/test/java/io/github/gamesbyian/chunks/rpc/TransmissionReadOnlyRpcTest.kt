@@ -52,6 +52,31 @@ class TransmissionReadOnlyRpcTest {
         "metadataPercentComplete":1.0,"pieceCount":3,"pieceSize":16384,"totalSize":34768,"haveValid":$valid,
         "haveUnchecked":0,"pieces":"$bits"}""".trimIndent()
 
+    @Test fun ratioAndAddedDateReachTheTransferRowAndOddValuesStayUnknown() = runBlocking {
+        for (modern in listOf(false, true)) {
+            fun reply(extra: String) = if (modern) modernTorrents(2, modernRow(hashA).dropLast(1) + extra)
+                else legacyTorrents(legacyRow(hashA).dropLast(1) + extra)
+            val ratio = if (modern) "upload_ratio" else "uploadRatio"
+            val added = if (modern) "added_date" else "addedDate"
+            suspend fun row(extra: String): io.github.gamesbyian.chunks.model.UnifiedTransferObservation {
+                val script = Scripted(legacySession(if (modern) 18 else 17), reply(extra))
+                val inventory = client(script).inspect()
+                val fields = JSONObject(script.seen.last().body.decodeToString())
+                    .getJSONObject(if (modern) "params" else "arguments").getJSONArray("fields").toString()
+                assertTrue(ratio in fields && added in fields)
+                return io.github.gamesbyian.chunks.model.RemoteProtocolObservations.transmission(io.github.gamesbyian.chunks.model.EnvironmentId("exact-profile"), inventory).single()
+            }
+            val known = row(""","$ratio":1.25,"$added":1700000000}""")
+            assertEquals(1_250L, known.ratioThousandths)
+            assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
+            for (extra in listOf("}", ""","$ratio":-2,"$added":0}""", ""","$ratio":"x","$added":[]}""")) {
+                val unknown = row(extra)
+                assertEquals(null, unknown.ratioThousandths)
+                assertEquals(null, unknown.addedAtEpochMillis)
+            }
+        }
+    }
+
     @Test fun pieceReportCorroboratesTheBitOrderAndShortTailThroughTheSameSignedInEndpoint() = runBlocking {
         val native = legacyTorrents(stoppedPieceReport())
         val script = Scripted(response(401, headers = mapOf("WWW-Authenticate" to listOf("Basic realm=Transmission"))),

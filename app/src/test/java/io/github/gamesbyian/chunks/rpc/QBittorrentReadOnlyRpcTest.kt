@@ -44,6 +44,18 @@ class QBittorrentReadOnlyRpcTest {
         "state":"$state","total_size":49152,"save_path":"/private/probe"}]
     """.trimIndent())
 
+    @Test fun ratioAndAddedDateReachTheTransferRowAndOddValuesStayUnknown() = runBlocking {
+        suspend fun observed(extra: String) = io.github.gamesbyian.chunks.model.RemoteProtocolObservations.qbittorrent(io.github.gamesbyian.chunks.model.EnvironmentId("exact-profile"),
+            client(Scripted(loginOk(), ok("v5.0.0"), ok("2.11"), ok("[" + row(hash).trim().dropLast(1) + extra + "]"))).inspect()).single()
+        val known = observed(""","ratio":0.5,"added_on":1700000000}""")
+        assertEquals(500L, known.ratioThousandths)
+        assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
+        for (extra in listOf("}", ""","ratio":9999,"added_on":-1}""", ""","ratio":-1,"added_on":"x"}""")) {
+            assertEquals(null, observed(extra).ratioThousandths)
+            assertEquals(null, observed(extra).addedAtEpochMillis)
+        }
+    }
+
     @Test fun bep52InventoryRepeatsTheRegistrationReadAndNeverUsesTheLocatorAsV1() = runBlocking {
         val suffix = hash + "b".repeat(24)
         val first = "c".repeat(40)

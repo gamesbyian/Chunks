@@ -83,6 +83,8 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
+            ratioThousandths = transfer.ratioThousandths,
+            addedAtEpochMillis = transfer.addedAtEpochMillis,
             metadataPending = false.takeIf { transfer.totalBytes > 0 },
             // The server's directory is presentation evidence, never Place
             // authorization or proof that any path exists on this device.
@@ -121,6 +123,8 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
+            ratioThousandths = transfer.ratioThousandths,
+            addedAtEpochMillis = transfer.addedAtEpochMillis,
             hasError = transfer.state in setOf("error", "missingFiles"),
             metadataPending = when {
                 transfer.hasMetadata == false || transfer.state in setOf("metaDL", "forcedMetaDL") -> true
@@ -153,6 +157,8 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = transfer.uploadBytesPerSecond,
             peers = transfer.swarm?.connectedPeers,
             swarm = transfer.swarm,
+            ratioThousandths = transfer.ratioThousandths,
+            addedAtEpochMillis = transfer.addedAtEpochMillis,
             hasError = transfer.state == "Error",
             metadataPending = false.takeIf { (transfer.totalSizeBytes ?: 0) > 0 },
             reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },

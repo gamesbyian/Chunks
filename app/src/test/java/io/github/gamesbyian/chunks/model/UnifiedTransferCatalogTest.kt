@@ -15,7 +15,9 @@ class UnifiedTransferCatalogTest {
         UnifiedTransferObservation(
             UnifiedTransferKey.of(env, hash(h)), name, name, value,
             value?.toInt(), true, value, value, value?.toInt(),
-            addedAtEpochMillis = value
+            addedAtEpochMillis = value, ratioThousandths = value,
+            completedPayloadBytes = value?.let { it / 2 },
+            swarm = SwarmHealthFacts("Test", 100, value?.toInt(), null, null, null, value?.toInt())
         )
     private fun snapshot(env: EnvironmentId, vararg items: UnifiedTransferObservation,
                          availability: EnvironmentAvailability = EnvironmentAvailability.LIVE,
@@ -106,6 +108,22 @@ class UnifiedTransferCatalogTest {
         assertEquals(listOf(unknown, second, first), UnifiedTransferCatalog.query(listOf(source),
             UnifiedTransferQuery(sortKey = UnifiedSortKey.NAME,
                 direction = UnifiedSortDirection.DESCENDING)).transfers)
+    }
+
+    @Test fun remainingBytesNeedBothCountersAndNewFiltersIgnoreUnreportedFacts() {
+        val whole = item(local, 'a', "Whole", 10L).copy(progressPpm = 1_000_000, completedPayloadBytes = 10L)
+        val partial = item(local, 'b', "Partial", 10L).copy(trackers = TrackerFacts.of(2, 1, 0, 1))
+        val quiet = item(server1, 'c', "Quiet").copy(trackers = null)
+        assertEquals(0L, whole.remainingBytes)
+        assertEquals(5L, partial.remainingBytes)
+        assertNull(quiet.remainingBytes)
+        assertNull(partial.copy(completedPayloadBytes = null).remainingBytes)
+        assertNull(partial.copy(completedPayloadBytes = 11L).remainingBytes)
+        val sources = listOf(snapshot(local, whole, partial), snapshot(server1, quiet))
+        fun shown(filter: UnifiedTransferFilter) =
+            UnifiedTransferCatalog.query(sources, UnifiedTransferQuery(filter = filter)).transfers
+        assertEquals(listOf(partial), shown(UnifiedTransferFilter.UNFINISHED))
+        assertEquals(listOf(partial), shown(UnifiedTransferFilter.TRACKER_ERROR))
     }
 
     @Test fun nameKeysPreserveRootLowercaseOrderingAndExactTiesAcrossQueries() {

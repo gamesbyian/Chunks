@@ -107,6 +107,11 @@ data class UnifiedTransferObservation(
     val localIdentityUnresolved: Boolean = false,
     val qbittorrentLookupActive: Boolean = false
 ) {
+    /** Bytes still needed, only when the client reports both size and completed bytes. */
+    internal val remainingBytes: Long? get() = sizeBytes?.let { size ->
+        completedPayloadBytes?.takeIf { it <= size }?.let { size - it }
+    }
+
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
 
     init {
@@ -173,7 +178,7 @@ sealed class EnvironmentViewScope {
     data class Only(val ids: Set<EnvironmentId>) : EnvironmentViewScope()
 }
 
-enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING, ATTENTION }
+enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING, ATTENTION, UNFINISHED, TRACKER_ERROR }
 
 internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): Boolean = when (this) {
     UnifiedTransferFilter.ALL -> true
@@ -184,11 +189,19 @@ internal fun UnifiedTransferFilter.includes(item: UnifiedTransferObservation): B
         (item.downloadBytesPerSecond ?: 0) > 0 ||
         (item.uploadBytesPerSecond ?: 0) > 0
     UnifiedTransferFilter.ATTENTION -> item.hasError
+    // Unreported progress or tracker results never match: unknown is not a finding.
+    UnifiedTransferFilter.UNFINISHED -> item.progressPpm?.let { it < 1_000_000 } == true
+    UnifiedTransferFilter.TRACKER_ERROR -> item.trackers?.let { it.failing > 0 } == true
 }
-enum class UnifiedSortKey { NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS }
+enum class UnifiedSortKey {
+    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, RATIO, REMAINING, SEEDS, AVAILABILITY
+}
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
-enum class TransferRowField { SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE }
+enum class TransferRowField {
+    SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, COMPLETED_BYTES, REMAINING_BYTES, CONNECTED_SEEDS,
+    SWARM_SEEDS, SWARM_LEECHERS, AVAILABILITY, TRACKERS, SAVE_FOLDER, INFO_HASH
+}
 enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
 data class TransferRowPresentation(
@@ -355,6 +368,21 @@ object UnifiedTransferCatalog {
         return UnifiedTransferQueryResult(groups.flatMap { it.transfers }, selected, groups, missing)
     }
 
+    /** Null when the client did not report this value. Names are compared as text. */
+    internal fun sortValue(item: UnifiedTransferObservation, key: UnifiedSortKey): Long? = when (key) {
+        UnifiedSortKey.ADDED_AT -> item.addedAtEpochMillis
+        UnifiedSortKey.SIZE -> item.sizeBytes
+        UnifiedSortKey.PROGRESS -> item.progressPpm?.toLong()
+        UnifiedSortKey.DOWNLOAD_SPEED -> item.downloadBytesPerSecond
+        UnifiedSortKey.UPLOAD_SPEED -> item.uploadBytesPerSecond
+        UnifiedSortKey.PEERS -> item.peers?.toLong()
+        UnifiedSortKey.RATIO -> item.ratioThousandths
+        UnifiedSortKey.REMAINING -> item.remainingBytes
+        UnifiedSortKey.SEEDS -> item.swarm?.connectedSeeds?.toLong()
+        UnifiedSortKey.AVAILABILITY -> item.swarm?.availabilityThousandths?.toLong()
+        UnifiedSortKey.NAME -> null
+    }
+
     private fun comparator(key: UnifiedSortKey, direction: UnifiedSortDirection,
                            nameKeys: Map<String, String>):
         Comparator<UnifiedTransferObservation> = Comparator { a, b ->
@@ -362,16 +390,7 @@ object UnifiedTransferCatalog {
             UnifiedSortKey.NAME -> TransferSortOrdering.compareKnown(nameKeys.getValue(a.displayName),
                 nameKeys.getValue(b.displayName), direction)
             else -> {
-                fun value(item: UnifiedTransferObservation): Long? = when (key) {
-                    UnifiedSortKey.ADDED_AT -> item.addedAtEpochMillis
-                    UnifiedSortKey.SIZE -> item.sizeBytes
-                    UnifiedSortKey.PROGRESS -> item.progressPpm?.toLong()
-                    UnifiedSortKey.DOWNLOAD_SPEED -> item.downloadBytesPerSecond
-                    UnifiedSortKey.UPLOAD_SPEED -> item.uploadBytesPerSecond
-                    UnifiedSortKey.PEERS -> item.peers?.toLong()
-                    UnifiedSortKey.NAME -> null
-                }
-                TransferSortOrdering.compareKnown(value(a), value(b), direction)
+                TransferSortOrdering.compareKnown(sortValue(a, key), sortValue(b, key), direction)
             }
         }
         if (primary != 0) primary

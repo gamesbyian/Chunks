@@ -153,15 +153,15 @@ class CombinedTransfersLargeTextTest {
         // The current-value summary opens all chips on demand, without
         // horizontal scrolling or losing the saved environment selection.
         clickFilters()
-        list.performScrollToNode(hasText("Attention"))
-        rule.onNodeWithText("Attention").performClick()
-        assertEquals(UnifiedTransferFilter.ATTENTION,
+        list.performScrollToNode(hasText("Tracker error"))
+        rule.onNodeWithText("Tracker error").performClick()
+        assertEquals(UnifiedTransferFilter.TRACKER_ERROR,
             CombinedViewPreferences(ApplicationProvider.getApplicationContext<android.content.Context>()).load().filter)
         list.performScrollToNode(hasText("Change sort & grouping", substring = true))
         rule.onNodeWithText("Change sort & grouping", substring = true).performClick()
-        list.performScrollToNode(hasText("Peers"))
-        rule.onNodeWithText("Peers").performClick()
-        assertEquals(UnifiedSortKey.PEERS,
+        list.performScrollToNode(hasText("Availability"))
+        rule.onNodeWithText("Availability").performClick()
+        assertEquals(UnifiedSortKey.AVAILABILITY,
             CombinedViewPreferences(ApplicationProvider.getApplicationContext<android.content.Context>()).load().sortKey)
         assertEquals(0, opened[0])
         assertEquals(0, backed[0])

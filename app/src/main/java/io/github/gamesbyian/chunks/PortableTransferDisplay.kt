@@ -94,7 +94,7 @@ private fun RemapTransferView(template: PortableViewScope, current: UnifiedTrans
                               apply: (UnifiedTransferQuery) -> Unit) {
     var chosen by remember(template, labels, current) { mutableStateOf(emptySet<EnvironmentId>()) }
     val local = EnvironmentSnapshots.LOCAL
-    Text("Proposed client filter · ${template.filter.name.lowercase()} · Local ${if (template.local) "included" else "excluded"}")
+    Text("Proposed client filter · ${template.filter.label()} · Local ${if (template.local) "included" else "excluded"}")
     Text("Choose ${template.remotes} remote accounts here. Selected ${chosen.size}. The current search stays in place.")
     if (template.remotes > 0) labels.forEach { (id, label) ->
         if (id != local && available(EnvironmentViewScope.Only(setOf(id)))) {

@@ -254,6 +254,25 @@ class DelugeReadOnlyRpcTest {
             org.json.JSONObject(script.calls.last().body.toString(Charsets.UTF_8)).getString("method"))
     }
 
+    @Test fun ratioAndAddedDateReachTheTransferRowAndOddValuesStayUnknown() = runBlocking {
+        suspend fun observed(extra: String): io.github.gamesbyian.chunks.model.UnifiedTransferObservation {
+            val reply = update().let { it.copy(body = it.body.replace("\"name\":\"Linux\"", "\"name\":\"Linux\"$extra")) }
+            val script = Scripted(login(), hosts(), status(), connected(), active(), reply, finalStatus())
+            val inventory = client(script).inspect()
+            val asked = script.calls.map { it.body.toString(Charsets.UTF_8) }.single { "web.update_ui" in it }
+            assertTrue("\"ratio\"" in asked && "\"time_added\"" in asked)
+            return io.github.gamesbyian.chunks.model.RemoteProtocolObservations.deluge(
+                io.github.gamesbyian.chunks.model.EnvironmentId("exact-daemon"), inventory).single()
+        }
+        val known = observed(",\"ratio\":2.5,\"time_added\":1700000000.25")
+        assertEquals(2_500L, known.ratioThousandths)
+        assertEquals(1_700_000_000_000L, known.addedAtEpochMillis)
+        for (extra in listOf("", ",\"ratio\":-1.0,\"time_added\":0", ",\"ratio\":null,\"time_added\":\"x\"")) {
+            assertEquals(null, observed(extra).ratioThousandths)
+            assertEquals(null, observed(extra).addedAtEpochMillis)
+        }
+    }
+
     @Test fun anAlreadyBoundDaemonIsNeverReconnectedButStillProvesInventoryCapability() = runBlocking {
         // #2109: web.connect re-establishes the shared slot, breaking another
         // Chunks session's bracketed read or write on the same Web UI.
