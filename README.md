@@ -10,7 +10,7 @@ Chunks Torrent Client & Remote is an Android-native BitTorrent client and unifie
 
 Download directly to your device with the powerful libtorrent engine, manage torrents on your remote clients and seedboxes, or bring everything together in one place. No remote account is required for local downloads.
 
-> **In active development.** Chunks is not yet a production release or available on Google Play. The original client integrations have working, independently tested features; the expanded integrations and advanced capabilities are being delivered incrementally. This page describes the product direction as well as implemented work. See [current coverage](docs/SPEC-COVERAGE.md) and [release acceptance](docs/RELEASE-ACCEPTANCE.md) for the precise status.
+> **In active development.** Chunks is not yet a production release or available on Google Play. The original client integrations have working, independently tested features; the expanded integrations and advanced capabilities are being delivered incrementally. This page describes the product direction as well as implemented work. See [current outcome register](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), [coverage requirements](docs/SPEC-COVERAGE.md) and [release acceptance](docs/RELEASE-ACCEPTANCE.md) for the distinction between actual functionality and qualification.
 
 ## One app. Your torrents, wherever they are.
 
