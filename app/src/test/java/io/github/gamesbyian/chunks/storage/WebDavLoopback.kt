@@ -30,6 +30,8 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
     @Volatile var loseJoin = false
     /** An earlier join finishes just before the next one is asked for. */
     @Volatile var joinedBefore = false
+    /** Opens the next folder for pieces, but a gateway in front of the server gives up waiting. */
+    var gatewayOnOpen = false
     /** Refuses the folder that would collect pieces, as a server without them does. */
     var refusePieces: Int? = null
     /** Answers this many uploads of a piece with [pieceAnswer]. */
@@ -95,6 +97,11 @@ internal class WebDavLoopback(private val port: Int = 20896) : TorrentLinkTransp
                             method: String, headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
         check(current())
         refusePieces?.let { if ("/uploads/" in uri.rawPath) return answer(it) }
+        if (gatewayOnOpen && method == "MKCOL" && "/uploads/" in uri.rawPath) {
+            gatewayOnOpen = false
+            check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)
+            return answer(504)
+        }
         if (joinedBefore && method == "MOVE" && uri.rawPath.endsWith("/.file")) {
             joinedBefore = false
             check(send(uri, method, mapOf("Authorization" to authorization) + headers, null).status == 201)

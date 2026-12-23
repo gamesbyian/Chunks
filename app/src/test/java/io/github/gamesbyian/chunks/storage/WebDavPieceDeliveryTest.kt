@@ -61,7 +61,7 @@ class WebDavPieceDeliveryTest {
         saved = State()
         transport.cutPiece = "00002"
         assertThrows(IOException::class.java) { delivery(folder).run(members, State()) {} }
-        assertTrue(saved.appends && saved.partOf == members[0].key)
+        assertTrue(saved.pieces && saved.partOf == members[0].key)
         assertEquals(listOf("00001"), pieces().list()!!.toList())
         transport.uploaded = 0
         return saved
@@ -139,12 +139,23 @@ class WebDavPieceDeliveryTest {
             transport.pieceAnswer = answer
             transport.failPieces = 1
             assertThrows(IOException::class.java) { delivery(busy).run(members, State()) {} }
-            assertTrue(saved.appends && pieces().isDirectory)
+            assertTrue(saved.pieces && pieces().isDirectory)
             transport.verbs.clear()
             delivery(busy).run(members, saved) {}
             assertDelivered(busy)
             assertEquals("three pieces and the small file", 4, transport.verbs.count { it == "PUT" })
         }
+
+        // The folder was opened although the answer said otherwise.
+        saved = State()
+        transport.gatewayOnOpen = true
+        assertThrows(IOException::class.java) { delivery("gateway-$name").run(members, State()) {} }
+        assertTrue(saved.pieces && pieces().isDirectory)
+        transport.verbs.clear()
+        delivery("gateway-$name").run(members, saved) {}
+        assertDelivered("gateway-$name")
+        assertEquals(4, transport.verbs.count { it == "PUT" })
+        assertFalse("the opened folder was used", "MKCOL" in transport.verbs.dropLastWhile { it != "MOVE" }.takeWhile { it != "PUT" })
     }
 
     @Test fun aFileContinuedByRangesIsNotMistakenForPieces() {
@@ -158,7 +169,7 @@ class WebDavPieceDeliveryTest {
         fun run(from: State) = WebDavFolderDelivery(WebDavDelivery({ listOf(pin) }, ranged),
             place("https://cloud.example/collection/remote.php/dav/files/fixture/", "unused"), name, { true }) { saved = it }.run(members, from) {}
         assertThrows(IOException::class.java) { run(State()) }
-        assertTrue(saved.appends)
+        assertTrue(saved.appends && !saved.pieces)
         Thread.sleep(500)
         val held = File(files, "$name/${saved.part}").length()
         assertTrue("$held", held > 1_100_000)
@@ -166,6 +177,12 @@ class WebDavPieceDeliveryTest {
         run(saved)
         assertArrayEquals(large, File(files, "$name/${members[0].key}").readBytes())
         assertEquals("only the missing bytes were sent", large.size - held + small.size, ranged.uploaded)
+
+        // It got its name, but the answer was lost, and the upload area only fails.
+        val named = saved
+        ranged.refusePieces = 500
+        run(named.copy(verified = named.verified - members[0].key, part = ".chunks-${"0".repeat(32)}.partial", partOf = members[0].key, appends = true))
+        assertEquals(named, saved)
     }
 
     @Test fun anEarlierJoinIsNeitherRepeatedNorForgotten() {
@@ -175,6 +192,14 @@ class WebDavPieceDeliveryTest {
         delivery().run(members, before) {}
         assertDelivered()
         assertEquals("nothing was sent twice", large.size - WebDavPieceUpload.PIECE + small.size, transport.uploaded)
+
+        // The join finished after the pieces were asked for again.
+        val again = interrupted("again-$name")
+        File(data, "files/again-$name/${again.part}").apply { writeBytes(large) }.setWritable(true, false)
+        delivery("again-$name").run(members, again) {}
+        assertDelivered("again-$name")
+        assertEquals(small.size.toLong(), transport.uploaded)
+        assertFalse(pieces(again.part).exists())
 
         // Its member is no longer wanted: the name is remembered until a second look.
         val changed = interrupted("changed-$name").copy(joining = true)

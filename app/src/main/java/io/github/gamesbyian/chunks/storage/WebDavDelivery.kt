@@ -304,7 +304,7 @@ internal class WebDavDelivery(
 
     /** Whether [area] holds the caller's private [folder]. An area the server refuses to show holds nothing of ours. */
     fun holdsPieces(area: WebDavPlace, folder: String, current: () -> Boolean): Boolean =
-        plain(area, below(area, listOf(folder), false), "PROPFIND", mapOf("Depth" to "0"), TIMEOUT, current).let { status ->
+        plain(area, below(area, listOf(folder), true), "PROPFIND", mapOf("Depth" to "0"), TIMEOUT, current).let { status ->
             if (status == 207) true else if (refused(status) || status in 300..399) false
             else throw IOException("The server did not say what is there ($status).")
         }

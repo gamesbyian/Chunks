@@ -248,7 +248,8 @@ internal object LocalFolderDeliveries {
         .put("phase", rule.phase.name).put("note", rule.note ?: JSONObject.NULL).put("attempts", rule.attempts)
         .put("remote", rule.state.folder.name).put("part", rule.state.part ?: JSONObject.NULL)
         .put("partOf", rule.state.partOf ?: JSONObject.NULL)
-        .put("appends", rule.state.appends).put("joining", rule.state.joining)
+        .put("appends", rule.state.appends).put("pieces", rule.state.pieces)
+        .put("joining", rule.state.joining)
         .put("sent", JSONObject(rule.state.sent as Map<*, *>)).put("verified", JSONArray(rule.state.verified))
 
     internal fun decode(json: JSONObject): Rule {
@@ -261,7 +262,7 @@ internal object LocalFolderDeliveries {
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
             SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
                 if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
-                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("joining")),
+                (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining")),
             text("note"), json.getInt("attempts"), json.getString("id"))
     }
 

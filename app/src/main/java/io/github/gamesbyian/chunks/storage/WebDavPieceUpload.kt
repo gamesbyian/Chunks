@@ -30,10 +30,11 @@ internal class WebDavPieceUpload(
     fun holds(path: List<String>): Boolean = area?.let { server.holdsPieces(it, folder(path), current) } == true
 
     /**
-     * Creates the file at [path], whose name is private to the caller. [begun] says that an earlier run opened its
-     * folder of pieces, [onBegun] is called once this one has, and [onJoin] before the server is asked to join them.
+     * Creates the file at [path], whose name is private to the caller. [begun] says that an earlier run asked for
+     * its folder of pieces. [onOpen] is called with true before this one asks and with false when the server refuses,
+     * and [onJoin] before the server is asked to join them.
      */
-    fun send(path: List<String>, input: InputStream, size: Long, begun: Boolean, onBegun: () -> Unit, onJoin: () -> Unit,
+    fun send(path: List<String>, input: InputStream, size: Long, begun: Boolean, onOpen: (Boolean) -> Unit, onJoin: () -> Unit,
              progress: (Long) -> Unit): Sent {
         val area = requireNotNull(area)
         val folder = folder(path)
@@ -44,14 +45,16 @@ internal class WebDavPieceUpload(
         }
         val kept = begun && holds(path)
         if (!kept) {
-            fun open() = server.openPieces(area, folder, place, path, current)
-            // The account's files just answered, so an upload area that fails twice is broken rather than busy.
-            fun broken(status: Int) = status in 500..599 && status != 503
-            var status = open()
-            if (broken(status)) status = open()
-            if (WebDavDelivery.refused(status) || status in 300..399 || broken(status)) { supported = false; return Sent.NO }
+            onOpen(true)
+            val status = server.openPieces(area, folder, place, path, current)
+            // The account's files just answered, so an upload area with an error of its own is not merely busy.
+            if (WebDavDelivery.refused(status) || status in 300..399 || status == 500) {
+                supported = false
+                onOpen(false)
+                return Sent.NO
+            }
+            // It may have been opened all the same. The next run looks.
             if (status != 201) throw IOException("The server did not open the upload ($status).")
-            onBegun()
         }
         // By number: some servers list a piece without the zeros it was sent with.
         val held = if (!kept) emptyMap() else server.list(area, listOf(folder), MAX_PIECES + 10, current).let { found ->

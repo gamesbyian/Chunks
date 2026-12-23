@@ -40,6 +40,8 @@ internal class SftpFolderDelivery(
         val verified: Set<String> = emptySet(),
         /** WebDAV only: this server was seen to continue [part], so an interrupted one is worth keeping. */
         val appends: Boolean = false,
+        /** WebDAV only: the server was asked for a folder that collects the pieces of [part]. */
+        val pieces: Boolean = false,
         /** WebDAV only: the server was asked to join the pieces of [part], and may have done so. */
         val joining: Boolean = false
     ) {
