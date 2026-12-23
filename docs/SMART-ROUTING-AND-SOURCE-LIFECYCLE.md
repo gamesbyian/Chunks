@@ -80,9 +80,9 @@ Once a job's real name is known (never while `metadataPending`), Details evaluat
 
 ### Allow one stopped job copy after metadata
 
-In Details, open **Copy or move job to another client…** while the magnet is pending. Select an eligible destination and saved category rule, then **Review automatic job copy after metadata…**. Confirm the exact account and directory. Keep this review open. The grant expires after two minutes. You can cancel it while waiting. **Leave existing jobs where they are** disables this route.
+In Details, open **Copy or move job to another client…** while the magnet is pending. Select an eligible destination and saved category rule, then **Review automatic job copy after metadata…**. Confirm the exact account and directory. Keep this review open. The grant expires after 30 minutes, and every part of it is checked again when metadata arrives. You can cancel it while waiting. **Leave existing jobs where they are** disables this route.
 
-The selected rule must match first at 90% confidence or higher and meet its own minimum. Only stopped, public v1 definitions up to 64 MiB qualify. The folder option requires all 2–32 files to be wanted and match the category. The destination receives an info-only definition and can check existing data. The Local job remains in place. Retirement requires separate approval.
+The selected rule must match first at 90% confidence or higher and meet its own minimum. Only stopped, public v1 definitions qualify, with one file or a folder of up to 2,000 files. Payload size is not limited, because no payload is sent. Every file must be wanted. Each must match the category, except subtitles, playlists, checksums and release notes by extension. Any other file refuses the whole job. A video counts as a film at 92% only when a name has both a year and a release quality; other videos stay at 65%. Rules for archives, documents and pictures are not offered, because names alone never reach 90% for them. The destination receives an info-only definition and can check existing data. The Local job remains in place. Retirement requires separate approval.
 
 If the outcome is unclear, use **Check both clients without retrying**. The two observations are taken separately. They cannot establish where payload bytes are stored. Review the prior attempt before any manual action.
 

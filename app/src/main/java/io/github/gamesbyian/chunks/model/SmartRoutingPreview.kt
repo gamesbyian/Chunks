@@ -108,6 +108,20 @@ internal object SmartRoutingPreview {
     private val docs = setOf("pdf", "doc", "docx", "odt", "txt", "rtf")
     private val software = setOf("apk", "exe", "msi", "deb", "rpm")
     private val games = setOf("nes", "sfc", "smc", "gba", "nsp", "xci")
+    private const val FILM_RELEASE = 92
+    private val filmYear = Regex("[ ._(\\[\\-](?:19|20)[0-9]{2}(?:$|[ ._)\\]\\-])")
+    private val filmQuality = Regex("(?i)(?:^|[ ._(\\[\\-])(?:2160p|1080p|720p|480p|4k|uhd|blu-?ray|b[dr]rip|web-?dl|webrip|dvdrip|remux)(?:$|[ ._)\\]\\-])")
+    private fun film(name: String) = filmYear.containsMatchIn(name) && filmQuality.containsMatchIn(name)
+
+    /** The most a name and file list can ever prove about [kind]. */
+    fun highestConfidence(kind: Kind) = when (kind) {
+        Kind.MOVIE -> FILM_RELEASE
+        Kind.ARCHIVE, Kind.DOCUMENT, Kind.PICTURE -> 75
+        Kind.TV -> 96
+        Kind.BOOK, Kind.COMIC, Kind.MUSIC, Kind.GAME, Kind.SOFTWARE -> 90
+        Kind.AUDIOBOOK -> 95 // audiobook-specific container, not generic audio
+    }
+
     private val episode = Regex("(?i)(?:^|[ ._\\-])s[0-9]{1,2}e[0-9]{1,3}(?:$|[ ._\\-])")
 
     fun classify(evidence: Evidence): Classification {
@@ -143,11 +157,9 @@ internal object SmartRoutingPreview {
             return Classification(null, 0, listOf("mixed-file-types"), true)
         val kind = counts.keys.single()
         val confidence = when (kind) {
-            Kind.MOVIE -> 65 // video files are also clips, concerts, tutorials
-            Kind.ARCHIVE, Kind.DOCUMENT, Kind.PICTURE -> 75
-            Kind.TV -> 96
-            Kind.BOOK, Kind.COMIC, Kind.MUSIC, Kind.GAME, Kind.SOFTWARE -> 90
-            Kind.AUDIOBOOK -> 95 // audiobook-specific container, not generic audio
+            // Video files are also clips, concerts and tutorials, unless the name has a film release's year and quality.
+            Kind.MOVIE -> if (film(evidence.title) || candidates.any { film(it.substringAfterLast('/')) }) FILM_RELEASE else 65
+            else -> highestConfidence(kind)
         }
         return Classification(kind, confidence,
             listOf(if (evidence.fileNames.isEmpty()) "title-extension" else "file-extensions",
