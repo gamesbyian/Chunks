@@ -18,6 +18,27 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 These are flexible co-ordination boundaries, not permanent roles or staffing rules. Choose independent slices by actual dependency and contention; each agent self-integrates. Prioritize F, resolve V in the relevant family, use E evidence-first without rewriting, preserve D for actual decisions and Q for deliberate hardening. Do not restart the CI reliability campaign, repeat a full census, or undertake discretionary visual polish before functional completion. No unapproved third-party writes.
 
+## Identity, job and client-lifecycle lane — stopped December 23
+
+Development on this lane has stopped for another agent to take over. Nothing is running or claimed. IDs for between-session reconciliation: O013, O136, O137, O173, O174, O177. No score rows were edited.
+
+**Integrated:** #3867, #3872, #3878 (v2/hybrid Copy/Move, batch, remove job); #3883, #3885 (list and multi-selection Start/Stop for qBittorrent, Transmission, Deluge); #3888, #3890 (Smart Seeding and its Details explanation for v2/hybrid); #3897 (routing history for v2/hybrid copies); #3902, #3905, #3906, #3908 (multi-selection Remove keeping files; aria2 Start/Stop and Remove). Finish in Order for v2/hybrid qBittorrent jobs is #3910: merge it if still open and its hosted build is green.
+
+**Known test problems**
+- `OwnedMediaStorePublicationJournalTest.mediaReceiptsRequireExactTypeAndASafeName` fails on `main` (expects null, gets `video/mp4`).
+- `SmartRoutingTemplateTest` had one failing case on untouched `main` when checked December 23 (missing "Minimum classification confidence: 92%" text). Not diagnosed.
+- `FullIdentityJobInteropTest`'s mixed-batch finish step failed intermittently in combined runs: `awaitLocalList` timed out on the process-wide `LocalMutationFence`, which other tests in the same JVM share. It passed alone and on rerun.
+- `tools/coroutine_cancellation_reviews.json`: concurrent merges have twice duplicated or dropped the `VerifiedAddScreen` entry `fc01568c991a9b719b253d46`. Keep exactly one.
+
+**Real-daemon tests** skip unless configured: `CHUNKS_INTEROP_QB5_URL`, `QB5B_URL`, `QB5_USER`, `QB5_PASS`, `QB5_CONTAINER` (qBittorrent 5.1.0 in Docker; Smart Seeding copies payload into the first) and `ARIA2_URL`, `ARIA2_SECRET` (aria2 1.37.0), all with the `CHUNKS_INTEROP_` prefix. Use `--no-configuration-cache`.
+
+**Open limitations**
+- Not exercised on a device: every new screen control. Not run live: qBittorrent 5.3.1, and the list Start/Stop and Remove paths on Transmission and Deluge.
+- Multi-selection Remove leaves this device's v2/hybrid jobs to Details (`FullIdentityJobRemove` can only recheck an unconfirmed receipt on a saved qBittorrent client), and does not cover rTorrent or BiglyBT. It re-checks each job by name, not registration time, for v1.
+- aria2 queue admission with a free slot stays in Details; BiglyBT rows have no list actions; multi-selection queue priority (O137) is not built.
+- v2/hybrid: no Finish in Order setup at Add time (Add-time Finish in Order has a separate active owner); no automatic metadata-late routing; routing history does not record name or artwork outcomes; client-to-device file copy and device-to-client fill remain v1.
+- Full identity is qualified only on qBittorrent 5.x and this device. Do not extend it to another client without an exact capability finding.
+
 ## Verification and closeout
 
 Compile, run affected checks, and merge safe behavior. After integration, update only the [affected functional score rows](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#functional-completion-measurement-active-baseline-2026-12-22) alongside changed residuals/evidence, citing the actual production PR or commit. Run `python3 tools/v1_functional_progress.py` for the headline; no new CI or routine comprehensive audit. Consequential operations retain independent real positive/negative proof and review. Update the existing outcome register for changed dispositions and owning PR/issue for actual results.
