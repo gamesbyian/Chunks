@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.LifecycleReply
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.UnifiedBatchLifecycle
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
@@ -84,31 +86,52 @@ private suspend fun needsQueueChoice(operations: ClientOperations, hash: String)
 } catch (cancel: CancellationException) { throw cancel }
   catch (_: Exception) { true }
 
-/** Adapters for the selected saved clients whose everyday Start/Stop is offered in Details. */
+/** The aria2 registration read behind the rows currently listed for one profile. */
+internal val CombinedProtocolSources.ariaRead: (CombinedReadOnlyProtocolProfile) -> Aria2Rpc.RegistrationRead?
+    get() = { profile ->
+        listings[profile.environment]?.takeIf { it.witness == profile.identityWitness && !it.failed }?.ariaRegistration
+    }
+
+/**
+ * Adapters for the selected saved clients whose everyday Start/Stop is offered in Details.
+ * aria2 uses the registration read behind its listed rows; it re-reads its whole queue before
+ * a write and refuses a Start while anything is active.
+ */
 internal fun combinedTypedLifecycle(
     profiles: List<CombinedReadOnlyProtocolProfile>,
     sources: List<io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot>,
-    receipts: ProtocolOperationReceiptOwner, ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+    receipts: ProtocolOperationReceiptOwner, ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    ariaRead: (CombinedReadOnlyProtocolProfile) -> Aria2Rpc.RegistrationRead? = { null }
 ): Map<io.github.gamesbyian.chunks.model.EnvironmentId, UnifiedBatchLifecycle.Adapter> {
     val rows = sources.flatMap { it.transfers }
+    fun adapter(profile: CombinedReadOnlyProtocolProfile, create: () -> ClientOperations) =
+        typedLifecycleAdapter(profile.id, rows, receipts, create) { ownerCurrent(profile) }
     return profiles.filter { it.backend in typedLifecycleBackends }.mapNotNull { profile ->
         val create = profile.operations ?: return@mapNotNull null
-        profile.environment to typedLifecycleAdapter(profile.id, rows, receipts, create) { ownerCurrent(profile) }
-    }.toMap()
+        profile.environment to adapter(profile, create)
+    }.toMap() + profiles.filter { it.backend == RemoteBackendKind.ARIA2 }.mapNotNull { profile ->
+        val read = ariaRead(profile) ?: return@mapNotNull null
+        profile.environment to UnifiedBatchLifecycle.Adapter { hash, start ->
+            if (read.snapshot.torrents.none { it.infoHash == hash }) LifecycleReply.HELD
+            else adapter(profile) { read.operations(hash) }.setStarted(hash, start)
+        }
+    }
 }
 
 /** The connected, unlocked saved clients among [environments] that can be started and stopped from the list. */
 internal fun typedLifecycleProfiles(
     profiles: List<CombinedReadOnlyProtocolProfile>,
     allowed: Set<io.github.gamesbyian.chunks.model.EnvironmentId>,
-    environments: Set<io.github.gamesbyian.chunks.model.EnvironmentId>
+    environments: Set<io.github.gamesbyian.chunks.model.EnvironmentId>,
+    ariaRead: (CombinedReadOnlyProtocolProfile) -> Aria2Rpc.RegistrationRead? = { null }
 ) = profiles.filter {
-    it.environment in allowed && it.environment in environments && it.operations != null &&
-        it.backend in typedLifecycleBackends
+    it.environment in allowed && it.environment in environments &&
+        (it.operations != null && it.backend in typedLifecycleBackends ||
+            it.backend == RemoteBackendKind.ARIA2 && ariaRead(it) != null)
 }
 
 private val typedLifecycleBackends = setOf(
-    io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT,
-    io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION,
-    io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE
+    RemoteBackendKind.QBITTORRENT,
+    RemoteBackendKind.TRANSMISSION,
+    RemoteBackendKind.DELUGE
 )

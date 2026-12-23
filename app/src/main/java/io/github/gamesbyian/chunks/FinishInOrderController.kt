@@ -135,6 +135,32 @@ internal class FinishInOrderStore(
         } catch (_: RuntimeException) { false }
     }
 
+    /**
+     * A magnet's "once the file list arrives" choice on a saved client. Kept per client and apart
+     * from the Local engine's requests, whose inventory cleanup must never see these.
+     */
+    fun requestClientOrder(hash: String): Boolean = synchronized(policyLock) {
+        try {
+            require(hashPattern.matches(hash))
+            prefs.edit().putStringSet(clientOrderKey, (clientOrderRequests() + hash.lowercase(Locale.ROOT)).toHashSet())
+                .commit()
+        } catch (_: RuntimeException) { false }
+    }
+
+    fun clientOrderRequests(): Set<String> = try {
+        prefs.getStringSet(clientOrderKey, emptySet()).orEmpty().toSet()
+    } catch (_: RuntimeException) { emptySet() }
+
+    fun clearClientOrder(hash: String): Boolean = synchronized(policyLock) {
+        try {
+            val saved = clientOrderRequests()
+            val kept = saved - hash.lowercase(Locale.ROOT)
+            kept == saved || prefs.edit().putStringSet(clientOrderKey, kept.toHashSet()).commit()
+        } catch (_: RuntimeException) { false }
+    }
+
+    private val clientOrderKey get() = CLIENT_ORDER + scopeDigest
+
     /** A partial service poll is never evidence that a pending magnet was removed. */
     fun removeAbsentRequests(engine: LocalTorrentEngine) = synchronized(engine) {
         val observed = engine.completeIdentityInventory()?.toSet() ?: return@synchronized
@@ -198,6 +224,7 @@ internal class FinishInOrderStore(
     companion object {
         private const val PREFS = "chunks_finish_in_order_v1"
         private const val AFTER_METADATA = "after_metadata_v1"
+        private const val CLIENT_ORDER = "client_after_metadata_v1:"
         private const val DEFAULT_NEW_ADDS = "default_new_adds_v1:"
         private const val POLICY_KEY = "policy_"
         private const val OWNER_KEY = "owner_"
@@ -211,6 +238,8 @@ internal class FinishInOrderStore(
             val owners = mutableSetOf<String>()
             var unattributed = false
             for ((key, value) in all) {
+                if (key.startsWith(CLIENT_ORDER) && (value as? Set<*>)?.isNotEmpty() == true)
+                    owners += key.removePrefix(CLIENT_ORDER)
                 if (!key.startsWith(POLICY_KEY) || !digestPattern.matches(key.removePrefix(POLICY_KEY))) continue
                 val record = (value as? String)?.let(FinishInOrderRecord::decode) ?: continue
                 if (!record.isScheduled()) continue

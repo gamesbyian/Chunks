@@ -50,9 +50,10 @@ internal class FullCopyAttempt(val result: FullIdentityJobTransfer.CopyResult, v
 internal suspend fun performFullJobCopy(
     store: TransferMoveStore, receipts: ProtocolOperationReceiptOwner, ticket: ProtocolOperationReceiptOwner.Ticket,
     transfer: FullIdentityJobTransfer, identity: TorrentIdentity, sourceClientId: String, targetClientId: String,
-    keepLookupChoice: () -> Boolean, ownerCurrent: () -> Boolean
+    keepLookupChoice: () -> Boolean, history: RoutingHistory? = null, ownerCurrent: () -> Boolean
 ): FullCopyAttempt {
     val key = identity.storedIdentity()
+    val begun = withContext(Dispatchers.IO) { if (ownerCurrent()) history?.begin(RoutingHistory.Match.MANUAL) else null }
     val result = try {
         withContext(RemoteWriteOwnerFence(ownerCurrent)) {
             transfer.copy(identity, beforeWrite = {
@@ -71,6 +72,14 @@ internal suspend fun performFullJobCopy(
         is FullIdentityJobTransfer.CopyResult.NotCopied -> result.outcome
         is FullIdentityJobTransfer.CopyResult.Refused -> ClientOperationOutcome.Refused(key, result.reason)
     })
+    // History is presentation only; an interrupted Copy stays recorded as requested.
+    if (history != null && begun != null) withContext(Dispatchers.IO) {
+        history.settle(begun, when (result) {
+            is FullIdentityJobTransfer.CopyResult.Copied -> RoutingHistory.Copy.VERIFIED
+            is FullIdentityJobTransfer.CopyResult.Refused -> RoutingHistory.Copy.REFUSED
+            is FullIdentityJobTransfer.CopyResult.NotCopied -> RoutingHistory.Copy.UNCONFIRMED
+        }, null)
+    }
     val record = if (result !is FullIdentityJobTransfer.CopyResult.Copied) null else try {
         TransferMove.Record(TransferMove.Direction.CLIENT_TO_CLIENT, key, result.source.name.take(2048),
             TransferMoveStore.scopeDigest(sourceClientId), "", TransferMove.Stage.TARGET_VERIFIED,
@@ -80,6 +89,35 @@ internal suspend fun performFullJobCopy(
     } catch (_: IllegalArgumentException) { null }
     val saved = record?.let { withContext(Dispatchers.IO) { it.takeIf(store::saveVerifiedCopy) } }
     return FullCopyAttempt(result, saved)
+}
+
+/** History needs both account scopes; without them a Copy still runs and nothing is recorded. */
+internal fun fullJobHistory(context: Context, sourceScope: String?, targetScope: String?, stored: String): RoutingHistory? =
+    if (sourceScope == null || targetScope == null) null
+    else RoutingHistory(context.noBackupFilesDir, sourceScope, targetScope, stored)
+
+/** The last Copy each way between this account and [target] for one complete identity. */
+@Composable
+private fun FullJobRoutingHistory(
+    context: Context, sourceAliasScope: String?, target: ProtocolMoveTarget, identity: TorrentIdentity,
+    createSource: () -> FullIdentityJobPort?, enabled: Boolean, current: () -> Boolean
+) {
+    val from = sourceAliasScope ?: return
+    val to = target.aliasScope ?: return
+    val stored = identity.storedIdentity()
+    for (reverse in listOf(false, true)) key(from, to, stored, reverse, target.connectionWitness) {
+        val history = remember {
+            if (reverse) RoutingHistory(context.noBackupFilesDir, to, from, stored)
+            else RoutingHistory(context.noBackupFilesDir, from, to, stored)
+        }
+        RoutingHistoryPanel(history, target.label, reverse, enabled, current) {
+            val here = createSource()
+            val there = target.fullPort()
+            if (here == null || there == null) null else RoutingHistory.inspectFull(current,
+                { (if (reverse) there else here).fullJob(identity) },
+                { (if (reverse) here else there).fullJob(identity) })
+        }
+    }
 }
 
 /** Removes only the reviewed original of a journaled full-identity Move, once. */
@@ -346,7 +384,8 @@ internal fun FullIdentityJobMove(
                         val media = io.github.gamesbyian.chunks.media.ChunksMedia.get(context).controller
                         val attempt = performFullJobCopy(store, receipts, ticket,
                             FullIdentityJobTransfer(source, destination.port), identity, sourceClientId, target.id,
-                            { media.prepareJobCopy(identity, sourceClientId, target.id) }, owner)
+                            { media.prepareJobCopy(identity, sourceClientId, target.id) },
+                            fullJobHistory(context, sourceAliasScope, target.aliasScope, stored), owner)
                         // Presentation only; it never changes what the Copy reports.
                         val namesKept = attempt.result !is FullIdentityJobTransfer.CopyResult.Copied ||
                             carryFullJobNames(context, stored, sourceClientId, sourceAliasScope, target, owner)
@@ -364,6 +403,9 @@ internal fun FullIdentityJobMove(
                 } }, enabled = current && !busy && receipt?.blocksWrites != true,
                     modifier = button.testTag(ChunksSemantics.PROTOCOL_MOVE + "." + target.id)) {
                     Text("Copy job to ${target.label}")
+                }
+                FullJobRoutingHistory(context, sourceAliasScope, target, identity, createSource, current && !busy) {
+                    latest() && target.ownerCurrent()
                 }
                 if (receipt != null) {
                     Text(receipt.description(), style = MaterialTheme.typography.bodySmall)

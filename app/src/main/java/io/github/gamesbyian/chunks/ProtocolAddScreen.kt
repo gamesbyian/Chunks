@@ -430,6 +430,11 @@ internal fun ProtocolAddScreen(
     }
     val orderOffered = capabilities.finishInOrderAtAdd && source is ClientAddSource.TorrentFile &&
         (layout?.size ?: 0) >= 2 && chosenSkips.isEmpty() && levels.isEmpty()
+    val orderLaterOffered = capabilities.finishInOrderAtAdd && source is ClientAddSource.Magnet &&
+        topics == null && fullDocument == null
+    var orderLater by androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value) {
+        mutableStateOf(orderDefault)
+    }
     // Smart Seeding reads v1 hashes on these clients; a full-topic or hybrid Add keeps the rules.
     val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId)
     var seedingRule by androidx.compose.runtime.saveable.rememberSaveable(profileId, sourceDraft.value,
@@ -656,6 +661,13 @@ internal fun ProtocolAddScreen(
                     onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
                 FinishCategoryChoice(orderStore, orderCategory, !attempt.busy && !unresolved)
             }
+            if (orderLaterOffered) FinishInOrderAddChoice(
+                "Finish in Order once the file list arrives (episodes or numbered files). " +
+                    "Set up while Chunks is open and connected.",
+                checked = orderLater, enabled = !attempt.busy && !unresolved,
+                onChecked = { orderLater = it },
+                defaultOn = orderDefault,
+                onDefault = { on -> if (orderStore.setDefaultForNewAdds(on)) orderDefault = on })
             if (seedingRuleOffered) AddSeedingRuleChoice(seedingEnvironment, seedingRule,
                 !attempt.busy && !unresolved,
                 torrent = remember(source) { (source as? ClientAddSource.TorrentFile)?.bytes }) { seedingRule = it }
@@ -713,6 +725,7 @@ internal fun ProtocolAddScreen(
                 }
                 val allowArtwork = automaticArtwork // freeze on this one explicit click
                 val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
+                val orderLaterAtClick = orderLaterOffered && orderLater
                 // The same Universal Add admission as Local and rTorrent: capability-bound
                 // review, the explicit tap as approval, this client's one-Add claim as the
                 // mutation gate, then ONE immutable ticket, all before the write boundary.
@@ -831,6 +844,12 @@ internal fun ProtocolAddScreen(
                                 io.github.gamesbyian.chunks.seeding.SeedingAddChoice.assign(appContext,
                                     seedingEnvironment, hash.lowercase(java.util.Locale.ROOT), ruleAtClick)
                             }
+                            attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
+                        }
+                        if (orderLaterAtClick && verifiedNewHash == hash && hash.length == 40) {
+                            val saved = withContext(Dispatchers.IO) { orderStore.requestClientOrder(hash) }
+                            val note = if (saved) "Finish in Order will be set up when the file list arrives."
+                                else "Finish in Order was not saved for this magnet."
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }
                         // The shared original-.torrent policy: only this Add's positively

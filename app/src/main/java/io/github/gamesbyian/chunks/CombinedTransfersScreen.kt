@@ -1768,7 +1768,8 @@ internal fun CombinedTransfersScreen(
         val owningSource = sourcesByEnvironment[key.environment]
         val known = row.started
         val live = owningSource?.availability == EnvironmentAvailability.LIVE
-        val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment))
+        val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
+            protocolSources.ariaRead)
         val typedReady = live && owningSource?.canClaimCompleteLiveInventory == true &&
             typed.singleOrNull()?.let(protocolOwnerCurrent) == true
         val block = when {
@@ -1808,9 +1809,9 @@ internal fun CombinedTransfersScreen(
                                         latestBatchIdentity.value == owner
                                     },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
-                                    typed = combinedTypedLifecycle(typed, snapshot, typedReceipts) {
+                                    typed = combinedTypedLifecycle(typed, snapshot, typedReceipts, {
                                         latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
-                                    })
+                                    }, protocolSources.ariaRead))
                             }
                             if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
                         } finally {
@@ -2189,6 +2190,30 @@ internal fun CombinedTransfersScreen(
                 labels = labels,
                 running = batchControls.batchRunning || batchControls.quickRunning != null,
                 result = batchControls.batchResult,
+                rows = { sources.flatMap { it.transfers } },
+                onRemove = { reviewed ->
+                    batchControls.batchRunning = true
+                    batchControls.batchResult = emptyList()
+                    val owner = batchIdentity
+                    val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
+                        reviewed.mapTo(mutableSetOf()) { it.key.environment })
+                    val targets = typedRemoveTargets(chosenProfiles, labels) { protocolOwnerCurrent(it) }
+                    batchScope.launch {
+                        if (latestBatchIdentity.value != owner) return@launch
+                        try {
+                            val lines = removeSelectedJobs(context, reviewed, targets) {
+                                latestBatchIdentity.value == owner
+                            }
+                            if (latestBatchIdentity.value == owner) batchControls.batchResult = lines
+                        } finally {
+                            if (latestBatchIdentity.value == owner) {
+                                batchControls.selected = emptySet()
+                                batchControls.batchRunning = false
+                                chosenProfiles.forEach { protocolSources.reload(it.environment) }
+                            }
+                        }
+                    }
+                },
                 onClear = { batchControls.selected = emptySet() },
                 onRun = { start ->
                     batchControls.batchRunning = true
@@ -2200,7 +2225,7 @@ internal fun CombinedTransfersScreen(
                     val capturedServer = server
                     val targetServer = serverId
                     val chosenProfiles = typedLifecycleProfiles(protocolProfiles, protocolAllowed,
-                        chosen.mapTo(mutableSetOf()) { it.environment })
+                        chosen.mapTo(mutableSetOf()) { it.environment }, protocolSources.ariaRead)
                     ProtocolOperationReceipts.install(context)
                     val typedReceipts = ProtocolOperationReceipts.owner
                     batchScope.launch {
@@ -2217,9 +2242,9 @@ internal fun CombinedTransfersScreen(
                                     },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
                                     onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ },
-                                    typed = combinedTypedLifecycle(chosenProfiles, snapshot, typedReceipts) {
+                                    typed = combinedTypedLifecycle(chosenProfiles, snapshot, typedReceipts, {
                                         latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
-                                    })
+                                    }, protocolSources.ariaRead))
                             }
                             // A late completion is evidence about the OLD owner only.
                             if (latestBatchIdentity.value == owner) {

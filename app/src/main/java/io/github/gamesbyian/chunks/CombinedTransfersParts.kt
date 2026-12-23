@@ -666,7 +666,9 @@ internal fun CombinedBatchSection(
     running: Boolean,
     result: List<String>,
     onClear: () -> Unit,
-    onRun: (Boolean) -> Unit
+    onRun: (Boolean) -> Unit,
+    rows: () -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> = { emptyList() },
+    onRemove: ((List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>) -> Unit)? = null
 ) {
     var confirming by remember { mutableStateOf<Boolean?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -685,6 +687,7 @@ internal fun CombinedBatchSection(
             OutlinedButton(onClick = { onClear(); confirming = null }, enabled = !running,
                 modifier = actionModifier) { Text("Clear") }
         }
+        if (onRemove != null) CombinedBatchRemove(selected, rows, running, onRemove)
         val wanted = confirming ?: return@Column
         Text(combinedBatchPreview(wanted, selected, labels), style = MaterialTheme.typography.bodyMedium)
         ResponsiveActionGroup { actionModifier ->
