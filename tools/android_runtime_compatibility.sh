@@ -233,7 +233,8 @@ if [[ "$scope" == cross-seed-copy ]]; then
            'LocalDetailsOperationsInstrumentedTest#hybridToReorderedV1UsesEntireEqualLengthMemberSignatures'
            'LocalDetailsOperationsInstrumentedTest#hybridToReorderedV1PreservesExplicitPaddingWithoutCopyingIt'
            'LocalDetailsOperationsInstrumentedTest#mappedPureV2MemberCopiesOnlyItsConfirmedBacking'
-           'LocalDetailsOperationsInstrumentedTest#mappedHybridMemberCopiesOnlyItsConfirmedBacking')
+           'LocalDetailsOperationsInstrumentedTest#mappedHybridMemberCopiesOnlyItsConfirmedBacking'
+           'LocalDetailsOperationsInstrumentedTest#joinedAndSplitCandidatesCopyOnlyAfterEveryPieceMatches')
 fi
 if [[ "$scope" == plex-batch ]]; then
     cases=('LocalSingleLibraryMediaStoreCopyInstrumentedTest#reviewedPlexBatchPreservesSeedingAndPairsSubtitle'
