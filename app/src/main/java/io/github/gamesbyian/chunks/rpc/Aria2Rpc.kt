@@ -234,6 +234,21 @@ internal class Aria2Rpc(
     ) {
         private val limitsBinding = Any()
 
+        /** The same registration in a later read of the same daemon process, or null when anything identifying it changed. */
+        fun sameJobIn(later: RegistrationRead, hash: String): Torrent? {
+            if (later.session != session) return null
+            val before = snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return null
+            return later.snapshot.torrents.singleOrNull { it.infoHash == hash }?.takeIf {
+                it.gid == before.gid && it.name == before.name && it.reportedDirectory == before.reportedDirectory
+            }
+        }
+
+        suspend fun reviewQueue(): QueueReview = this@Aria2Rpc.reviewQueue()
+        suspend fun freshInventory(): Snapshot = this@Aria2Rpc.inspect()
+        val queueScope get() = this@Aria2Rpc.queueScope
+        suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row, move: Aria2QueueMove) =
+            this@Aria2Rpc.moveInPausedQueue(review, row, move)
+
         /** A restarted daemon needs a new baseline. Never expose its session ID. */
         fun policyScope(profileId: String): String {
             val identity = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
