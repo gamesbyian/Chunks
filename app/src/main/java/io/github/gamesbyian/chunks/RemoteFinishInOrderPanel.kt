@@ -135,14 +135,14 @@ internal suspend fun planClientOrderRequests(
         if (!ownerCurrent()) return
         val (job, files) = try {
             val job = jobFor(request)
-            job to if (job != null && store.absent(job.owner)) job.files() else null
+            job to if (job != null && store.openForNewAdd(job.owner)) job.files() else null
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
             continue
         }
         if (!ownerCurrent()) return
-        if (job == null || !store.absent(job.owner)) {
+        if (job == null || !store.openForNewAdd(job.owner)) {
             store.clearClientOrder(request)
             continue
         }
@@ -151,7 +151,7 @@ internal suspend fun planClientOrderRequests(
         if (policy == null) {
             if (files.size > 1 && !store.setUnordered(job.owner, true)) continue
         } else if (!FinishInOrderController.exclusive {
-                withContext(Dispatchers.IO) { store.saveNew(job.owner, FinishInOrderRecord(policy)) }
+                withContext(Dispatchers.IO) { store.saveForNewAdd(job.owner, FinishInOrderRecord(policy)) }
             }) continue
         store.clearClientOrder(request)
     }

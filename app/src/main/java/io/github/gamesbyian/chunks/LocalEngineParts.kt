@@ -1101,7 +1101,7 @@ internal suspend fun enableFinishInOrderAfterAdd(
     val policy = plan.policy ?: return plan.refusal ?: AddFinishOrder.NO_ORDER
     val store = FinishInOrderStore(context)
     if (!FinishInOrderController.exclusive {
-            engine.registrationCurrent(row) && store.saveNew(owner,
+            engine.registrationCurrent(row) && store.saveForNewAdd(owner,
                 io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
         }) return "Finish in Order was not set up. Check for a saved order in Files."
     val step = FinishInOrderController.exclusive {
