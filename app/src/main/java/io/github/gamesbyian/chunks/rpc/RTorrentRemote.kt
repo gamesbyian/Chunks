@@ -2658,6 +2658,48 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return builder.build()
     }
 
+    /** F04.11 read-only: each connected peer of one freshly guarded infohash, with rTorrent's own peer ID. */
+    internal suspend fun readConnectedPeers(hash: String): List<Pair<String, io.github.gamesbyian.chunks.model.RemoteConnectedPeer>> {
+        guardPeerTransfer(hash)
+        val rows = extractRows(call("p.multicall", listOf(hash, "") + PEER_LIST_FIELDS))
+        require(rows.size <= io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS) { "Too many rTorrent peers" }
+        val peers = rows.map { raw ->
+            val row = raw as? List<*> ?: error("Malformed rTorrent peer row")
+            require(row.size == PEER_LIST_FIELDS.size) { "Unsupported rTorrent peer field layout" }
+            val id = (row[0] as? String)?.takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) } ?: error("Invalid rTorrent peer ID")
+            id to io.github.gamesbyian.chunks.model.RemoteConnectedPeer(
+                address = (row[1] as? String)?.let(io.github.gamesbyian.chunks.engine.LocalPeerAddress::canonical),
+                port = number(row[2]).toInt().takeIf { it in 1..65535 },
+                client = (row[3] as? String).orEmpty().take(64),
+                downBytesPerSecond = number(row[4]).coerceAtLeast(0L), upBytesPerSecond = number(row[5]).coerceAtLeast(0L),
+                incoming = number(row[6]) == 1L)
+        }
+        guardPeerTransfer(hash)
+        return peers
+    }
+
+    private suspend fun guardPeerTransfer(hash: String) {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
+            "rTorrent transfer identity not confirmed" }
+    }
+
+    /** ONE write that hands rTorrent one exact peer for this transfer; never replayed. */
+    internal suspend fun addPeer(hash: String, address: String, port: Int) {
+        val peer = exactPeerEndpoint(address, port)
+        guardPeerTransfer(hash)
+        call("add_peer", listOf(hash, peer))
+    }
+
+    /** Bans exactly one listed peer from this transfer, then disconnects it. Neither write is replayed. */
+    internal suspend fun dropPeer(hash: String, address: String, port: Int): Boolean {
+        val id = readConnectedPeers(hash).singleOrNull { it.second.address == address && it.second.port == port }?.first ?: return false
+        call("p.banned.set", listOf("$hash:p$id", 1L))
+        // The ban alone may already have ended the connection; the caller's fresh peer list decides.
+        try { call("p.disconnect", listOf("$hash:p$id")) } catch (_: RpcFault) { }
+        return true
+    }
+
     /**
      * F08.11 read-only, on request: rTorrent's own swarm counts for one freshly guarded infohash. Connected peers and
      * connected seeds (`d.peers_connected`, `d.peers_complete`), known addresses (connected plus
@@ -2998,6 +3040,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "f.range_first=", "f.range_second="
         )
         private val PEER_DIRECTION_FIELDS = listOf("p.is_incoming=", "p.address=")
+        private val PEER_LIST_FIELDS = listOf("p.id=", "p.address=", "p.port=", "p.client_version=", "p.down_rate=",
+            "p.up_rate=", "p.is_incoming=")
         private val SCRAPE_FIELDS = listOf("t.type=", "t.is_enabled=", "t.scrape_complete=", "t.scrape_incomplete=",
             "t.scrape_time_last=")
         private val TRACKER_READ_FIELDS = setOf(
@@ -3016,9 +3060,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 return params.size in 3..(3 + EXTENDED_FIELDS.size) &&
                     params.drop(2).all { it is String && (it in EXTENDED_FIELDS || it == "d.is_meta=") }
             }
-            // F08.07 peer directions (readPeerDirections): exactly these two peer getters, nothing else.
+            // F08.07 peer directions and F04.11 connected peers: exactly these peer getters, nothing else.
             if (method == "p.multicall")
-                return params.size == 4 && params[0] is String && params[1] == "" && params.drop(2) == PEER_DIRECTION_FIELDS
+                return params.size > 2 && params[0] is String && params[1] == "" &&
+                    params.drop(2).let { it == PEER_DIRECTION_FIELDS || it == PEER_LIST_FIELDS }
             if (method == "f.multicall" || method == "t.multicall") {
                 val allowed = if (method == "f.multicall") FILE_READ_FIELDS else TRACKER_READ_FIELDS
                 return params.size in 3..8 &&

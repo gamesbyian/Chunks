@@ -21,6 +21,7 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePeerAddInteropTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
@@ -169,6 +170,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
+            --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
             "${prowlarr[@]}" \
@@ -252,6 +254,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
                   ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
+                  # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.
+                  ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).

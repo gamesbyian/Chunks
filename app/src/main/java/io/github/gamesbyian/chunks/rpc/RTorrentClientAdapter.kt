@@ -25,6 +25,17 @@ internal class RTorrentClientAdapter(
     override suspend fun nativeNetwork() = remote.nativeNetwork()
     override val reportsPeerDirections: Boolean get() = true
     override suspend fun peerDirections(hash: String) = remote.readPeerDirections(hash)
+    override val supportsPeerAdd: Boolean get() = true
+    override val supportsPeerDrop: Boolean get() = true
+    override suspend fun privateTorrent(hash: String): Boolean? = remote.peerSource(hash).isPrivate
+    override suspend fun connectedPeers(hash: String) = remote.readConnectedPeers(hash).map { it.second }
+    override suspend fun addPeer(hash: String, address: String, port: Int) = peerWrite { remote.addPeer(hash, address, port) }
+    override suspend fun dropPeer(hash: String, address: String, port: Int) = peerWrite {
+        if (!remote.dropPeer(hash, address, port)) throw ClientRefusedException("That peer is no longer connected")
+    }
+    private suspend fun peerWrite(block: suspend () -> Unit) = try { block() } catch (fault: RpcFault) {
+        throw ClientRefusedException("rTorrent refused the peer change")
+    }
     override val reportsTrackerStatus: Boolean get() = true
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
     override val reportsSwarmHealth: Boolean get() = true

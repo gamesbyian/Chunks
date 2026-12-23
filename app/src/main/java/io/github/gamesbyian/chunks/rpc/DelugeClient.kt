@@ -140,6 +140,9 @@ internal class DelugeClient(
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) =
         routed { core.setLocation(hash, directory, moveData) }
     override suspend fun reannounce(hash: String) = routed { core.reannounce(hash) }
+    override val supportsPeerAdd get() = true
+    override suspend fun addPeer(hash: String, address: String, port: Int) = routed { core.addPeer(hash, address, port) }
+    override suspend fun connectedPeers(hash: String) = routed { core.connectedPeers(hash) }
     override suspend fun recheck(hash: String) = routed { core.recheck(hash) }
     suspend fun stoppedRates(hash: String) = routed { core.stoppedRates(hash) }
     suspend fun changeStoppedRate(before: StoppedTransferRates, field: String, target: Long) =
@@ -400,6 +403,22 @@ internal class DelugeClientCore(
     override suspend fun reannounce(hash: String) {
         connect()
         call("core.force_reannounce", JSONArray().put(JSONArray().put(ClientHashes.requireHash(hash))), mutating = true)
+    }
+
+    override suspend fun addPeer(hash: String, address: String, port: Int) {
+        exactPeerEndpoint(address, port)
+        connect()
+        if ("core.connect_peer" !in daemonMethods.orEmpty()) throw ClientRefusedException("This Deluge does not take peers")
+        call("core.connect_peer", JSONArray().put(ClientHashes.requireHash(hash)).put(address).put(port), mutating = true)
+    }
+
+    override suspend fun connectedPeers(hash: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        val row = call("core.get_torrent_status", JSONArray().put(exact).put(JSONArray().put("hash").put("peers"))) as? JSONObject
+        if (row == null || !exact.equals(row.opt("hash") as? String, ignoreCase = true))
+            throw IOException("Deluge did not confirm this transfer")
+        return delugeConnectedPeers(row)
     }
 
     override suspend fun recheck(hash: String) {
@@ -1220,3 +1239,20 @@ internal fun delugeLatestTrackerAnnounce(raw: Any?): LatestTrackerAnnounce? {
 
 private const val DELUGE_PAYLOAD_DOWN = "total_payload_download"
 private const val DELUGE_PAYLOAD_UP = "total_payload_upload"
+
+/** Deluge writes each peer as address:port without brackets, so an IPv6 port follows the last colon. */
+internal fun delugeConnectedPeers(row: JSONObject): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
+    val peers = row.opt("peers") as? JSONArray ?: throw IOException("Deluge did not report a peer list")
+    if (peers.length() > io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS) throw IOException("Deluge reported too many peers")
+    return (0 until peers.length()).map { index ->
+        val peer = peers.opt(index) as? JSONObject ?: throw IOException("Invalid Deluge peer entry")
+        val endpoint = (peer.opt("ip") as? String).orEmpty()
+        fun rate(name: String) = (peer.opt(name) as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        io.github.gamesbyian.chunks.model.RemoteConnectedPeer(
+            address = io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(
+                endpoint.substringBeforeLast(':', "").removeSurrounding("[", "]")),
+            port = endpoint.substringAfterLast(':').toIntOrNull()?.takeIf { it in 1..65535 },
+            client = (peer.opt("client") as? String).orEmpty().take(64),
+            downBytesPerSecond = rate("down_speed"), upBytesPerSecond = rate("up_speed"), incoming = null)
+    }
+}

@@ -2112,6 +2112,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
+     * F04.11: ask libtorrent to connect this exact reviewed transfer to one peer, through its normal proxy, encryption
+     * and block rules. Null when the transfer changed; false when it is private, whose peers come only from its tracker.
+     */
+    @Synchronized
+    internal fun addReviewedPeer(owner: LocalFolderOwner, address: String, port: Int): Boolean? {
+        require(port in 1..65535 && LocalPeerAddress.canonical(address) == address)
+        if (reviewedPeers(owner) == null) return null
+        val key = owner.identity.legacyLocator()
+        if (handles[normal(key)]?.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return false
+        return handles[normal(key)]?.let { it.swig().connect_peer(TcpEndpoint(address, port).swig()); true }
+    }
+
+    /**
      * F08.07: one read-only, user-requested reachability read for an exact registered transfer: its connected
      * peers' direction (libtorrent's outgoing_connection flag) and address kind, and has_incoming. No command, no
      * external test. Null when the engine is not running or the transfer is not registered here.
