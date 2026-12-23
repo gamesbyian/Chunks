@@ -90,7 +90,9 @@ internal object LocalStoppedSwarmReview {
 
     class Suggestion(val source: Job, val bytes: Int, val additional: Int, val coverage: StoppedPieceComparison.Coverage,
                      val related: Boolean = false,
-                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0, val stopEvidence: StopEvidence? = null) {
+                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0, val stopEvidence: StopEvidence? = null,
+                     /** False when the destination has too many pieces for a journaled copy. Matching still works. */
+                     val rebuildable: Boolean = true) {
         fun summary() = if (bytes == 0) "No match from metadata alone"
             else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
@@ -278,7 +280,7 @@ internal object LocalStoppedSwarmReview {
                 val evidence = if (running && bytes > 0) {
                     samples.singleOrNull { it.job == job }?.let { StopEvidence(it, key, token, have, byJob.getValue(job), member, destination.firstNativePiece) }
                 } else null
-                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence)
+                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0, evidence, destination.reconstructible)
             }
         }
         if (verify != null) {

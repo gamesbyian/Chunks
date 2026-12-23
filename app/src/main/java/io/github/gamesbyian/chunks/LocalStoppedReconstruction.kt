@@ -177,7 +177,8 @@ internal object LocalStoppedReconstruction {
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
     fun history(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity, token: String,
-                place: String? = null, offer: (Interrupted) -> Unit = {}): List<String> {
+                place: String? = null, cancelled: () -> Boolean = { false },
+                offer: (Interrupted) -> Unit = {}): List<String> {
         val hash = owner.legacyLocator()
         val folder = records(root)
         if (Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
@@ -215,7 +216,7 @@ internal object LocalStoppedReconstruction {
                     "Interrupted switch. A later stopped checkpoint was verified.$remainder"
                 else {
                     unresolved++
-                    if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token)) {
+                    if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token, cancelled = cancelled)) {
                         pending = Interrupted(owner, token, expected.path, confirmation(lines), before.doneBytes)
                         "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
                     } else if (before.savePath != expected.path && original(engine, receipt, token, before.savePath) != null) {

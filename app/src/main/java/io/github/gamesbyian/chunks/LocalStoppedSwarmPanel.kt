@@ -300,7 +300,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
                             if (current()) approval = result?.takeIf { it.recoverable }
                             if (current()) message = if (result == null)
-                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
+                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations, stale piece data or a destination of more than 2,048 pieces."
                             else if (result.evidence.present == 0 && !result.recoverable)
                                 "The destination has no verified pieces. The source cannot supply the whole file. No bytes recovered."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
@@ -429,7 +429,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             history = withContext(Dispatchers.IO) {
                 try {
                     LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine,
-                        observation.key.identity, token, place) { candidate = it } +
+                        observation.key.identity, token, place, { !isActive }) { candidate = it } +
                         LocalMemberRecovery.history(app.noBackupFilesDir.canonicalFile, engine, observation) { member = it }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
@@ -561,8 +561,13 @@ private fun MetadataSourceSearch(
             else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
     }
     if (!matches.isNullOrEmpty()) key(matches, request, member) {
-        SourceByteChecks(matches, observation, engine, target, if (target == null) choose else null,
-            if (target == null) chooseGroup else null, if (target != null || (observation.sizeBytes ?: 0L) <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT) stop else null, current)
+        // Matching still works past the piece limit; nothing that would end in a copy is offered.
+        val rebuildable = matches.all { it.rebuildable }
+        if (!rebuildable) Text("This file has too many pieces to copy. Chunks can rebuild up to 2,048 pieces.")
+        SourceByteChecks(matches, observation, engine, target, choose.takeIf { rebuildable && target == null },
+            chooseGroup.takeIf { rebuildable && target == null },
+            stop.takeIf { rebuildable && (target != null || (observation.sizeBytes ?: 0L) <=
+                io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT) }, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }
@@ -634,6 +639,7 @@ private fun SourceByteChecks(
         LocalStoppedSwarmReview.distinctFiles(verified.keys) &&
         verified.keys.sumOf { it.readSize } <= 2L * io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT
     if (target != null && observation.started == false && report != null && selected == null &&
+        matches.all { it.rebuildable } &&
         verified.isNotEmpty() && verified.values.all { it.additional > 0 && it.coverage.matched == it.coverage.missing } &&
         target.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.StoppedPieceComparison.SEARCH_LIMIT.toLong()) {
         key(verified, target) {
@@ -790,7 +796,7 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
                         catch (_: Exception) { null }
                     }
                     if (allowed()) review = result
-                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh." else ""
+                    message = if (review == null) "Cannot confirm this recovery. Check the files and refresh. Chunks can rebuild up to 2,048 pieces." else ""
                 } finally { task = null }
             }
             task?.start()

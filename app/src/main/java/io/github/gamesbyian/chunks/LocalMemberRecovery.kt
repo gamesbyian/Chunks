@@ -85,7 +85,7 @@ internal object LocalMemberRecovery {
         return try {
             if (row.started != false || !stillCurrent()) return false
             val before = engine.status(hash)?.takeIf(row::matchesLocalLifecycle) ?: return false
-            val check = engine.recheckRegistration(before)
+            val check = engine.recheckRegistration(before, 60_000 + before.wantedBytes / 5_000L)
             if (check.outcome != io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) return false
             val live = check.status?.takeIf(row::matchesLocalLifecycle) ?: return false
             if (!live.stopped || live.progressPpm != 1_000_000 || !stillCurrent()) return false
@@ -206,7 +206,9 @@ internal object LocalMemberRecovery {
                 journal.append("ATTACH " + stamp(header, plan.copy.canonicalPath, index, pin))
                 sent = true
                 val result = engine.relinkFiles(hash, job.token, job.place, mapOf(index to plan.relative),
-                    mapOf(index to identity), reviewCurrent = {
+                    // The check after a layout change takes proportionally longer for a large roster.
+                    mapOf(index to identity), checkTimeoutMs = 120_000L + plan.roster.sumOf { it.sizeBytes } / 5_000L,
+                    reviewCurrent = {
                         !cancelled() && current() && review.donors.all { donor ->
                             val source = donor.sample
                             engine.status(source.job.key.identity.legacyLocator())?.let(source.job::matches) == true &&
