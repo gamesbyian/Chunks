@@ -37,6 +37,7 @@ class LocalTuningChangesTest {
     }
 
     @Test fun nextStartPreferencesRoundTripAndRejectStaleRestorationWithoutOpeningAnEngine() {
+        io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val originalPeer = LocalEngineHolder.peerTuningReview(context)
         val originalQueue = LocalEngineHolder.queuePolicyReview(context)

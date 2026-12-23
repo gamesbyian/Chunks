@@ -32,7 +32,7 @@ class SettingsRegistryTest {
         assertEquals(SettingScope.CLIENT, countSlow.scope)
         assertEquals(SettingControl.CHOICE, countSlow.control)
         val privacy = SettingsRegistry.pages.single { it.category == OptionsCategory.PRIVACY }
-        assertEquals(listOf("network.localTrackerPolicy", "network.localPeerExchange", "network.localPeerTransports", "network.localWebSeedLimit", "network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
+        assertEquals(listOf("network.remoteRefresh", "network.localDht", "network.localAnonymousMode", "network.localTrackerPolicy", "network.localPeerExchange", "network.localPeerTransports", "network.localWebSeedLimit", "network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
     }
 
     @Test fun everyNativeTuningNameOpensItsExistingClientEditor() {
@@ -51,6 +51,12 @@ class SettingsRegistryTest {
             assertEquals(key, expected, LocalOptionsShortcut.search(" ${key.uppercase()} ").first())
         }
         assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("dont_count_slow_torrents").first())
+    }
+
+    @Test fun everyRegisteredSettingIsBoundOnceToTheStoreThatOwnsIt() {
+        val bound = DevicePreferences.all.flatMap { listOfNotNull(it.setting, it.includes) }
+        assertEquals(SettingsRegistry.descriptors.toSet(), bound.toSet())
+        assertEquals(bound.size, bound.toSet().size)
     }
 
     @Test fun reusedDefinitionHasNoIndependentValueOrPersistence() {
