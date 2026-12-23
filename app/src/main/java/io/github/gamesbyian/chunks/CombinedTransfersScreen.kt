@@ -944,6 +944,7 @@ internal fun CombinedTransfersScreen(
     val capacityDialog = remember(batchIdentity) { LocalCapacityDialog() }
     capacityDialog.Host()
     val batchControls = remember(batchIdentity) { CombinedBatchViewControls() }
+    val clientMove = remember { ClientBatchMoveState() }
     val nameReviews = remember(batchIdentity) { mutableMapOf<EnvironmentId, TransferNamesReviewState>() }
     // Rows are compact by default; one tap expands a row in place for quick controls.
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
@@ -2190,6 +2191,21 @@ internal fun CombinedTransfersScreen(
             }
         }
         }
+        if (disclosures.showingBatchTools && !textSelection.value) item(key = "client-batch-move") {
+            key(batchIdentity) {
+                CombinedClientBatchMove(clientMove, batchControls, sources, protocolProfiles, protocolAllowed, aliasScopes,
+                    protocolOwnerCurrent, server.takeIf { serverPrivacy?.mayShow == true && !it.staleOrMissing() }, serverId,
+                    localPrivacy.mayShow && !(inventory.localRunning && inventory.localFrame.stale), labels, batchScope, onChanged = { touched ->
+                        protocolProfiles.filter { it.id in touched }.forEach { protocolSources.reload(it.environment) }
+                        if (serverId?.value in touched) server?.refresh?.invoke()
+                    }) {
+                    latestBatchIdentity.value == batchIdentity &&
+                        TransferPrivacyPolicyStore.revision == policyRevision &&
+                        TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                        TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+                }
+            }
+        }
         if (batchControls.findingFiles && !batchControls.batchRunning && batchControls.quickRunning == null) {
             item(key = "selected-file-search-selection") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2654,6 +2670,41 @@ private fun availableMoveTargets(
             connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) },
             createOperations = requireNotNull(it.operations))
     }
+
+private fun CombinedServerSource?.staleOrMissing() = this == null || stale
+
+/** Batch Copy/Move over every connected client that Details could use for one job. */
+@Composable
+private fun CombinedClientBatchMove(
+    state: ClientBatchMoveState, controls: CombinedBatchViewControls, sources: List<EnvironmentTransferSnapshot>,
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
+    aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    server: CombinedServerSource?, serverId: EnvironmentId?, localUsable: Boolean,
+    labels: Map<EnvironmentId, String>, scope: kotlinx.coroutines.CoroutineScope,
+    onChanged: (Set<String>) -> Unit, current: () -> Boolean
+) {
+    val context = LocalContext.current.applicationContext
+    val remote = (server?.authenticatedSession as? RTorrentRemote)?.takeIf { it.addAccountScope() == server.aliasScope }
+    val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
+        if (remote == null || serverId == null) null else ProtocolMoveTarget(serverId.value,
+            "rTorrent", aliasScopes[serverId], connectionWitness = remote) {
+            io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
+        },
+        if (!localUsable) null else ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
+            aliasScopes[EnvironmentSnapshots.LOCAL]) {
+            io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context, startForExplicitUse = true))
+        })
+    // The same names as the rest of the list, which tell two accounts with one label apart.
+        .map { it.copy(label = labels[EnvironmentId(it.id)]?.removePrefix("Remote · ") ?: it.label) }
+    // Like Start and Stop, the whole selection counts, including rows the current view hides.
+    val jobs = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
+        .map { ClientBatchJob(it.key, it.displayName, it.started == true) }
+    ClientBatchMovePanel(state, jobs, connections, enabled = !controls.batchRunning && controls.quickRunning == null,
+        current = current, scope = scope, onRunning = { controls.batchRunning = it }, onChanged = onChanged, read = {
+            if (it.id != EnvironmentSnapshots.LOCAL.value) it.createOperations()
+            else io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context))
+        })
+}
 
 /** This transient registration is never an Add, Move or automation destination. */
 private fun ariaDetailsControls(

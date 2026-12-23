@@ -985,6 +985,47 @@ class RealClientInteropTest {
         }
     }
 
+    /** One reviewed batch over several real clients: copies, then a separate finish, bystanders untouched. */
+    @Test fun batchMovesOnlyTheSelectedRealJobs() = runBlocking {
+        val clients = listOf(RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT,
+            RemoteBackendKind.RTORRENT, RemoteBackendKind.DELUGE).filter {
+            envOf(it, "URL").isNotBlank() && envOf(it, "PAYLOAD_DIR").isNotBlank()
+        }
+        assumeTrue("Needs three local real clients", clients.size >= 3)
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val receipts = io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner()
+        fun operations(kind: RemoteBackendKind) = ClientOperations(clientOf(kind), 40, 500)
+        val connections = clients.associate { client -> client.name to
+            io.github.gamesbyian.chunks.ProtocolMoveTarget(client.name, client.name) { operations(client) } }
+        val target = clients.last()
+        val before = clients.associateWith { client -> clientOf(client).torrents().map { it.hash }.toSet() }
+        val jobs = clients.dropLast(1).map { source ->
+            kind = source
+            val fx = fixture()
+            assertVerified("$source batch_source", operations(source).add(ClientAddRequest(
+                ClientAddSource.TorrentFile(fx.result.torrent), null, startNow = false)))
+            io.github.gamesbyian.chunks.ClientBatchJob(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
+                io.github.gamesbyian.chunks.model.EnvironmentId(source.name), fx.result.infoHashV1), "$source job", false)
+        }
+        val results = mutableListOf<io.github.gamesbyian.chunks.ClientBatchResult>()
+        io.github.gamesbyian.chunks.copyClientJobs(context, receipts, jobs, connections,
+            connections.getValue(target.name), start = false, current = { true }) { results += it }
+        assertTrue("$results", results.size == jobs.size && results.all { it.done })
+        jobs.forEach { assertNotNull(clientOf(RemoteBackendKind.valueOf(it.key.environment.value)).torrent(it.key.infoHash)) }
+        val reviewed = io.github.gamesbyian.chunks.reviewClientMoves(io.github.gamesbyian.chunks.finishableClientMoves(
+            io.github.gamesbyian.chunks.TransferMoveStore(context), connections))
+        assertEquals(jobs.size, reviewed.size)
+        results.clear()
+        io.github.gamesbyian.chunks.finishClientMoves(context, receipts, reviewed, { true }) { results += it }
+        assertTrue("$results", results.size == jobs.size && results.all { it.done })
+        clients.dropLast(1).forEach { source ->
+            assertEquals("$source keeps its other jobs", before[source], clientOf(source).torrents().map { it.hash }.toSet())
+        }
+        val moved = jobs.map { it.key.infoHash }.toSet()
+        assertEquals(before.getValue(target) + moved, clientOf(target).torrents().map { it.hash }.toSet())
+        moved.forEach { assertVerified("batch_target_fixture_cleanup", operations(target).remove(it, deleteData = false)) }
+    }
+
     /**
      * Protected live variant (no payload on the server): a unique fixture job
      * is added STOPPED to CHUNKS_INTEROP_MOVE_FROM, copied job-only to
