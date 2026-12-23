@@ -28,8 +28,10 @@ class SharedTorrentLinkIntakeInstrumentedTest {
             reviewableLocalExternalText(url))
         org.junit.Assert.assertTrue("Existing magnet handoff remains supported",
             reviewableLocalExternalText("magnet:?xt=urn:btih:" + "a".repeat(40)))
-        org.junit.Assert.assertFalse("HTTP text cannot become an implicit fetch",
+        org.junit.Assert.assertTrue("A credential-free HTTP source is only an unfetched draft",
             reviewableLocalExternalText("http://downloads.example.org/test.torrent"))
+        org.junit.Assert.assertFalse("A keyed HTTP address is never offered",
+            reviewableLocalExternalText("http://downloads.example.org/serve?file=42"))
         assertEquals(ExternalAddSource.TorrentLink(url),
             ExternalAddSource.fromIntent(Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"

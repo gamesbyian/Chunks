@@ -211,11 +211,11 @@ internal class PendingLocalAdd(
 }
 
 /** Presentation destinations share the same local engine and Add coordinator. */
-/** An explicit local handoff is only a draft. HTTPS still needs Get torrent,
+/** An explicit local handoff is only a draft. A web link still needs Get torrent,
  * strict metainfo verification, Place and the ordinary Add confirmation. */
 internal fun reviewableLocalExternalText(value: String?): Boolean =
     value != null && (value.startsWith("magnet:?", ignoreCase = true) ||
-        TorrentLinkCheck.inspect(value) is TorrentLinkCheck.Fetchable)
+        TorrentLinkCheck.inspect(value, allowHttp = true) is TorrentLinkCheck.Fetchable)
 
 internal enum class LocalPane { TRANSFERS, ADD, OPTIONS }
 

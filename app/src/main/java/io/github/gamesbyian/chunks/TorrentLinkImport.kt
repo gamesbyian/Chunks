@@ -22,11 +22,13 @@ import java.util.Locale
 
 /**
  * A typed or pasted torrent web link, before anything is fetched
- * ([ADD-SOURCE-INTAKE]). Only HTTPS is fetched: every hop's host is resolved
- * and refused if it names this device or a private network. The production
- * transport pins those answers before connecting, independently guards the
- * socket endpoint, and retains normal TLS hostname and certificate checks. A plain-HTTP
- * link is refused with a way forward instead of fetched unverified.
+ * ([ADD-SOURCE-INTAKE]). Every hop's host is resolved and refused if it names
+ * this device or a private network. The production transport pins those answers
+ * before connecting, independently guards the socket endpoint, and retains normal
+ * TLS hostname and certificate checks. HTTPS is the rule. Plain HTTP is accepted
+ * only where [inspect] is asked for a source the person entered or shared
+ * (O022), and only for an address that carries nothing that looks private.
+ * Feeds, clipboard prefill and every unattended or authenticated path keep HTTPS.
  */
 internal sealed class TorrentLinkCheck {
     object NotALink : TorrentLinkCheck()
@@ -34,6 +36,8 @@ internal sealed class TorrentLinkCheck {
     /** [display] is the host and last path segment only; queries (tokens, passkeys) are never shown. */
     data class Fetchable(val uri: URI, val display: String, val expectedV2: String? = null,
                          val selected: Set<Int>? = null, val expectedV1: String? = null) : TorrentLinkCheck() {
+        /** An unencrypted source: others on the network can read the request and change the file. */
+        val cleartext get() = uri.scheme.equals("http", ignoreCase = true)
         override fun toString() = "Torrent link"
     }
 
@@ -42,10 +46,15 @@ internal sealed class TorrentLinkCheck {
             "Chunks fetches torrent links over HTTPS only. Open this link in your browser, then share or open the downloaded .torrent with Chunks."
         const val UNSUPPORTED =
             "This web link cannot be fetched. Use an https:// link to a .torrent file."
+        const val PRIVATE_HTTP =
+            "This http:// link looks like it carries a private key or token, so Chunks will not send it unencrypted. Use the site's https:// link."
+        const val CLEARTEXT_WARNING =
+            "Not encrypted: others on the network can see this address and could change the file. Check the name and files before adding."
         const val CREDENTIALS =
             "This link contains a username or password. Chunks does not send those; use a link without them."
 
-        fun inspect(raw: String): TorrentLinkCheck {
+        /** [allowHttp] is only for a literal source the person entered, scanned or explicitly shared. */
+        fun inspect(raw: String, allowHttp: Boolean = false): TorrentLinkCheck {
             val text = raw.trim()
             val lower = text.lowercase(Locale.ROOT)
             if (!lower.startsWith("https://") && !lower.startsWith("http://")) return NotALink
@@ -54,12 +63,38 @@ internal sealed class TorrentLinkCheck {
             // HTTP omits fragments. Fetching this page could substitute an unrelated torrent.
             if (uri.fragment?.startsWith("chunks-peer-v1:", ignoreCase = true) == true)
                 return Problem("In Local Add, choose Paste browser peer code or link to check this definition offline.")
-            if (uri.scheme.equals("http", ignoreCase = true)) return Problem(PLAIN_HTTP)
+            val cleartext = uri.scheme.equals("http", ignoreCase = true)
+            if (cleartext && !allowHttp) return Problem(PLAIN_HTTP)
             if (uri.rawUserInfo != null) return Problem(CREDENTIALS)
+            if (cleartext && !carriesNothingPrivate(uri)) return Problem(PRIVATE_HTTP)
             val host = uri.host?.takeIf { it.isNotBlank() } ?: return Problem(UNSUPPORTED)
             if (uri.port != -1 && uri.port !in 1..65535) return Problem(UNSUPPORTED)
             return Fetchable(uri, displayOf(uri, host))
         }
+
+        /**
+         * Whether an address can be shown to hold no credential: no query or fragment, no key/value path
+         * parameter, no segment naming a secret and no long random-looking run. Anything else is refused.
+         */
+        fun carriesNothingPrivate(uri: URI): Boolean {
+            if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
+            val path = uri.path ?: return false
+            if ('=' in path) return false
+            return path.split('/').all { raw ->
+                val segment = if (raw.endsWith(".torrent", ignoreCase = true)) raw.dropLast(8) else raw
+                val words = segment.lowercase(Locale.ROOT).split(Regex("[^a-z]+"))
+                val mixed = segment.any { it.isUpperCase() } && segment.any { it.isLowerCase() } &&
+                    segment.any { it.isDigit() }
+                words.none { it in SECRET_WORDS } &&
+                    !(segment.length >= 24 && mixed && segment.none { it == '.' || it == ' ' }) &&
+                    segment.split(Regex("[^A-Za-z0-9]+")).none { run ->
+                        run.length >= 32 || run.length >= 16 && run.any { it.isDigit() } && run.any { it.isLetter() }
+                    }
+            }
+        }
+
+        private val SECRET_WORDS = setOf("passkey", "token", "apikey", "authkey", "rsskey", "secret", "auth",
+            "torrentpass", "key")
 
         /** Host plus the last path segment, decoded and bounded; never the query. */
         fun displayOf(uri: URI, host: String = uri.host.orEmpty()): String {
@@ -136,7 +171,7 @@ internal sealed class TorrentLinkResult {
     data class Refused(val message: String) : TorrentLinkResult()
 
     companion object {
-        const val LOCAL_NETWORK = "This link points to this device or a private network. Chunks only fetches torrent links from public HTTPS sites."
+        const val LOCAL_NETWORK = "This link points to this device or a private network. Chunks only fetches torrent links from public sites."
         const val PROXY = "Chunks cannot verify the destination behind this network proxy. Open the link in your browser, then share the downloaded .torrent with Chunks."
         const val NO_HOST = "This link's site could not be found. Check the link or your connection. Nothing was added."
         const val TIMEOUT = "The site did not answer in time. Nothing was added; you can try again."
@@ -150,6 +185,8 @@ internal sealed class TorrentLinkResult {
         const val WEB_PAGE = "This link opened a web page, not a .torrent file. Open it in your browser and share the downloaded .torrent with Chunks."
         const val TOO_LARGE = "This link returned more than 2 MiB, which is too large for a .torrent file. Nothing was added."
         const val NOT_TORRENT = "The link did not return a supported BitTorrent .torrent file. Nothing was added."
+        const val CLEARTEXT_PRIVATE = "This torrent is private or carries a private tracker key, and it arrived " +
+            "unencrypted. Get it from the site's https:// link instead. Nothing was added."
         const val UNEXPECTED = "The site returned an unexpected response. Nothing was added."
         const val STOPPED = "Stopped before the download finished. Nothing was added."
 
@@ -185,6 +222,8 @@ internal class TorrentLinkFetcher(
               qBittorrentDocument: Boolean = false, sameSiteOnly: Boolean = false, proceed: () -> Boolean = { true }): TorrentLinkResult {
         if ((!local && start.expectedV2 != null) || start.expectedV1 != null && (!local || start.expectedV2 == null)) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
+        // Once any hop is HTTPS, a later plain-HTTP hop is a downgrade.
+        var secured = false
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
         // request: never a silent fetch without it.
         val origin = DownloadSignIn.origin(start.uri)
@@ -198,18 +237,21 @@ internal class TorrentLinkFetcher(
         repeat(maxRedirects + 1) {
             // An unattended caller can withdraw before any further request.
             if (!proceed()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
-            if (!uri.scheme.equals("https", ignoreCase = true))
+            val encrypted = uri.scheme.equals("https", ignoreCase = true)
+            val permittedCleartext = start.cleartext && !secured && uri.scheme.equals("http", ignoreCase = true)
+            if (!encrypted && !permittedCleartext)
                 return TorrentLinkResult.Refused(TorrentLinkResult.DOWNGRADE)
             // A redirect is a new source chosen by a remote site, not a user
             // waiver of the original HTTPS-only/credential/length/port policy.
             // Reuse the exact admission check on EVERY hop before DNS or I/O.
-            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
+            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString(), allowHttp = permittedCleartext)) {
                 is TorrentLinkCheck.Fetchable -> check
                 is TorrentLinkCheck.Problem -> return TorrentLinkResult.Refused(check.message)
                 TorrentLinkCheck.NotALink -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             }
             if (sameSiteOnly && (origin == null || DownloadSignIn.origin(hop.uri) != origin))
                 return TorrentLinkResult.Refused(TorrentLinkResult.FEED_REDIRECT)
+            secured = secured || encrypted
             val host = hop.uri.host ?: return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             val addresses = try { resolve(host).toList() } catch (_: UnknownHostException) {
                 return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
@@ -244,7 +286,7 @@ internal class TorrentLinkFetcher(
                             if (signIn != null) TorrentLinkResult.signInRefused(start.uri.host.orEmpty()) else TorrentLinkResult.REFUSED)
                         404, 410 -> return TorrentLinkResult.Refused(TorrentLinkResult.NOT_FOUND)
                         429, in 500..599 -> return TorrentLinkResult.Refused(TorrentLinkResult.BUSY)
-                        200 -> return read(response, start, local || qBittorrentDocument)
+                        200 -> return read(response, start, local || qBittorrentDocument, !encrypted)
                         else -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
                     }
                 }
@@ -263,7 +305,8 @@ internal class TorrentLinkFetcher(
         return TorrentLinkResult.Refused(TorrentLinkResult.TOO_MANY_REDIRECTS)
     }
 
-    private fun read(response: TorrentLinkHop, start: TorrentLinkCheck.Fetchable, fullReview: Boolean): TorrentLinkResult {
+    private fun read(response: TorrentLinkHop, start: TorrentLinkCheck.Fetchable, fullReview: Boolean,
+                     cleartext: Boolean): TorrentLinkResult {
         val declared = response.contentLength
         if (declared > maxBytes) return TorrentLinkResult.Refused(TorrentLinkResult.TOO_LARGE)
         val out = java.io.ByteArrayOutputStream()
@@ -293,11 +336,22 @@ internal class TorrentLinkFetcher(
         } catch (_: Exception) {
             return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         }
+        if (cleartext && (preview.isPrivate || !addressesCarryNothingPrivate(bytes)))
+            return TorrentLinkResult.Refused(TorrentLinkResult.CLEARTEXT_PRIVATE)
         if (start.expectedV2 != null && preview.v2InfoHash != start.expectedV2)
             return TorrentLinkResult.Refused("The downloaded file does not match the magnet’s full v2 hash. Nothing was added.")
         if (start.expectedV1 != null && (preview.infoHashV1 != start.expectedV1 || preview.isPrivate))
             return TorrentLinkResult.Refused("This exact source must be a public hybrid matching both magnet hashes.")
         return TorrentLinkResult.Fetched(bytes, preview, start.display)
+    }
+
+    /** An unreadable or partly unusual tracker list cannot be shown to be public. */
+    private fun addressesCarryNothingPrivate(bytes: ByteArray): Boolean {
+        val addresses = TorrentMetainfoReader.declaredAddresses(bytes) ?: return false
+        return addresses.all { address ->
+            val uri = try { URI(address) } catch (_: Exception) { return@all false }
+            TorrentLinkCheck.carriesNothingPrivate(uri)
+        }
     }
 
     companion object {
@@ -335,6 +389,9 @@ internal fun TorrentLinkPanel(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
             androidx.compose.material3.Text("Torrent link: " + check.display,
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+            if (check.cleartext) androidx.compose.material3.Text(TorrentLinkCheck.CLEARTEXT_WARNING,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.error, style = small,
+                modifier = androidx.compose.ui.Modifier.testTag("chunks.add.link.cleartext"))
             androidx.compose.material3.Text(
                 "Chunks downloads only the .torrent file from this site when you tap below, then shows it for review. " +
                     "Nothing is added until you confirm.", style = small)

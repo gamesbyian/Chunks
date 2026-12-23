@@ -413,7 +413,7 @@ internal fun VerifiedAddScreen(
     }
 
     val magnetCheck = remember(sourceText) { MagnetDraftCheck.inspect(sourceText) }
-    val linkCheck = remember(sourceText) { TorrentLinkCheck.inspect(sourceText) }
+    val linkCheck = remember(sourceText) { TorrentLinkCheck.inspect(sourceText, allowHttp = true) }
     var linkFetching by remember { mutableStateOf(false) }
     // Foreground clipboard prefill, once when this Add screen opens.
     var clipboardPrefillOn by remember { mutableStateOf<Boolean?>(null) }
